@@ -68,7 +68,11 @@ Brief: `briefs/big-models-phase1.md`.
 ### Phase 5: Better harness loops (measured)
 
 - **Cheap-first workflow:** answer once, check it, and start the agent loop only on failure. Kept only if it beats raw and the plain harness on dev and held-out, per model.
-- **Project task set:** a few of your real tasks with hidden checks, so project work gets a score like VerilogEval.
+- **Project task set:** real changes in your Vivado projects, each with a hidden check, so project work gets a score like VerilogEval. Projects chosen 2026-11-28:
+  - **PyRPL** (FPGA design for the Red Pitaya).
+  - **RFSoC-PYNQ ZCU208 base design:** `Study/ZCU208/RFSoC-PYNQ/boards/ZCU208/base` (Vivado project).
+
+  Tasks are changes or new features you would really make there. Each is checked by a simulation, a Vivado batch build or a script.
 - Later: notes per project, and lint in the loop.
 
 ## Order
@@ -85,7 +89,7 @@ Codex does the building from a short brief per step. Claude checks every result 
 ## Open questions (one at a time, before each phase)
 
 - Phase 4: which DPU and GPU tools and versions you use (Vitis AI? Vivado version? CUDA version?).
-- Phase 5: which real project tasks to use as the project task set.
+- Phase 5: the exact tasks in PyRPL and the ZCU208 base design, and where your PyRPL copy lives.
 - The Mac Studio address and model IDs (you fill them in on the server).
 
 ## Easy to understand and change (all phases)
