@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Score VerilogEval on the office server. Run scripts/server_setup.sh once first.
+# Score VerilogEval on the office server. Run examples/eval/scripts/server_setup.sh once first.
 # Run from the repository root; see docs/usage.md for every case.
 set -uo pipefail
 
@@ -12,7 +12,7 @@ SECONDS_PER_PROBLEM="${SECONDS_PER_PROBLEM:-}"
 LIMIT=""                 # number of problems for a quick try, e.g. 3; empty = all
 WORKFLOW=""              # harness only: e.g. workflows/fpga-fast.json; empty = plain agent
 # --------------------------
-# Usage: bash scripts/server_run.sh [dev|heldout|all] [raw|harness|cheap|both] [-r repeats] [-t seconds] [-n limit] [-w workflow]
+# Usage: bash examples/eval/scripts/server_run.sh [dev|heldout|all] [raw|harness|cheap|both] [-r repeats] [-t seconds] [-n limit] [-w workflow]
 [ $# -gt 0 ] && case "$1" in dev|heldout|all) SET="$1"; shift;; esac
 [ $# -gt 0 ] && case "$1" in raw|harness|cheap|both) WHAT="$1"; shift;; esac
 while [ $# -gt 0 ]; do
@@ -21,12 +21,13 @@ while [ $# -gt 0 ]; do
 		-t) SECONDS_PER_PROBLEM="$2"; shift 2;;
 		-n) LIMIT="$2"; shift 2;;
 		-w) WORKFLOW="$2"; shift 2;;
-		*) echo "Unknown argument: $1. Usage: bash scripts/server_run.sh [dev|heldout|all] [raw|harness|cheap|both] [-r N] [-t S] [-n N] [-w file]"; exit 2;;
+		*) echo "Unknown argument: $1. Usage: bash examples/eval/scripts/server_run.sh [dev|heldout|all] [raw|harness|cheap|both] [-r N] [-t S] [-n N] [-w file]"; exit 2;;
 	esac
 done
 echo "Set: $SET, what: $WHAT, repeats: $REPEATS, server: $SERVER, seconds per problem: ${SECONDS_PER_PROBLEM:-server default}${LIMIT:+, first $LIMIT problems}${WORKFLOW:+, workflow $WORKFLOW}"
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$script_dir/../../.."
 [ -f config.local.json ] || { echo "Run examples/eval/scripts/server_setup.sh first."; exit 2; }
 compile="$(node --input-type=module -e 'import {loadConfig} from "./src/config.ts"; console.log((await loadConfig(".")).commands.compile?.[0] ?? "iverilog")')"
 export PATH="$(dirname "$compile"):$PATH"
@@ -58,9 +59,12 @@ case "$WHAT" in raw|harness|cheap|both) ;; *) echo "WHAT must be raw, harness, c
 
 if [ -n "$raw" ] && [ -n "$harness" ]; then
 	echo "== Comparison"
-	node scripts/verilog_eval_report.mjs --compare "$harness" "$raw" | tee "runs/compare-$SET-$stamp.txt"
-	echo "Saved to runs/compare-$SET-$stamp.txt"
+	if node "$script_dir/verilog_eval_report.mjs" --compare "$harness" "$raw" | tee "runs/compare-$SET-$stamp.txt"; then
+		echo "Saved to runs/compare-$SET-$stamp.txt"
+	else
+		exit $?
+	fi
 else
 	echo "Run folder: ${raw:-${harness:-$cheap}}"
-	echo "Compare later with: node scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>"
+	echo "Compare later with: node examples/eval/scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>"
 fi

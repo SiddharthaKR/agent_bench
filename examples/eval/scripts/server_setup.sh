@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-time setup of the office server for VerilogEval scoring. Runs no model.
-# Edit the values below, then run from the repository root:  bash scripts/server_setup.sh
-# After this, start runs with scripts/server_run.sh.
+# Edit the values below, then run from the repository root:  bash examples/eval/scripts/server_setup.sh
+# After this, start runs with examples/eval/scripts/server_run.sh.
 set -euo pipefail
 
 # ---- Values to change ----
@@ -12,7 +12,8 @@ IVERILOG="/usr/bin/iverilog"
 VVP="/usr/bin/vvp"
 # --------------------------
 
-cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$script_dir/../../.."
 [ "$MODEL_ID" = "SET-THE-LM-STUDIO-MODEL-ID" ] && { echo "Set MODEL_ID at the top of $0 first."; exit 2; }
 
 echo "== Checking tools"
@@ -39,8 +40,8 @@ NODE
 echo "== Fetching VerilogEval (pinned)"
 [ -d external/verilog-eval/.git ] || git clone https://github.com/NVlabs/verilog-eval external/verilog-eval
 git -C external/verilog-eval checkout -q c498220d0a52248f8e3fdffe279075215bde2da6
-node scripts/verilog_eval_report.mjs --write-split
+node "$script_dir/verilog_eval_report.mjs" --write-split
 
 echo "== Checking the judge with the reference solutions (no model calls)"
-PATH="$(dirname "$IVERILOG"):$(dirname "$VVP"):$PATH" node examples/eval/scripts/verilog_eval_raw.mjs --check-references
-echo "Setup done. Next: edit and run scripts/server_run.sh"
+PATH="$(dirname "$IVERILOG"):$(dirname "$VVP"):$PATH" node "$script_dir/verilog_eval_raw.mjs" --check-references
+echo "Setup done. Next: edit and run examples/eval/scripts/server_run.sh"
