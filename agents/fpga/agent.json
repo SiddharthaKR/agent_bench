@@ -8,7 +8,13 @@
 		"run_sim",
 		"tb_skeleton",
 		"tb_checks",
-		"repo_map"
+		"repo_map",
+		"calc_fixed",
+		"calc_cordic",
+		"calc_crc",
+		"calc_numbers",
+		"calc_sizing",
+		"golden_compare"
 	],
 	"maxTurns": 40,
 	"subagents": [

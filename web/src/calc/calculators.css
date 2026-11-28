@@ -1,0 +1,97 @@
+.calc-page {
+	display: flex;
+	flex-direction: column;
+	gap: 16px;
+	max-width: 1120px;
+	margin: 0 auto;
+}
+.calc-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+.calc-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.calc-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 12px;
+}
+.calc-card {
+	padding: 16px;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+.calc-result {
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--bg);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.calc-kv {
+	display: flex;
+	justify-content: space-between;
+	gap: 12px;
+	font-size: 13px;
+}
+.calc-kv span:first-child {
+	color: var(--muted);
+}
+.calc-error {
+	padding: 8px 12px;
+	border-radius: 6px;
+	background: var(--badb);
+	color: var(--badink);
+	font-size: 13px;
+}
+.calc-table-wrap {
+	overflow-x: auto;
+	max-height: 260px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+}
+.calc-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-family: var(--mono);
+	font-size: 12px;
+}
+.calc-table th,
+.calc-table td {
+	padding: 6px 10px;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+}
+.calc-table th {
+	background: var(--card);
+	color: var(--muted);
+	position: sticky;
+	top: 0;
+}
+.calc-code {
+	margin: 0;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 6px;
+	background: var(--bg);
+	font-family: var(--mono);
+	font-size: 12px;
+	overflow: auto;
+	max-height: 280px;
+	white-space: pre;
+}
+.calc-actions {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}

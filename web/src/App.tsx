@@ -6,6 +6,7 @@ import { WorkScreen } from "./work/WorkScreen.tsx";
 import { WorkflowsScreen } from "./workflows/WorkflowsScreen.tsx";
 import { TraceScreen } from "./trace/TraceScreen.tsx";
 import { ResultsScreen } from "./results/ResultsScreen.tsx";
+import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 
 /** What every screen is given: the configuration and the user's current choices. */
 export interface ScreenProps {
@@ -18,7 +19,7 @@ export interface ScreenProps {
 	folder: string;
 	setFolder: (folder: string) => void;
 }
-type View = "work" | "workflows" | "trace" | "agents" | "results";
+type View = "work" | "workflows" | "trace" | "agents" | "results" | "calc";
 
 function stored(key: string, fallback: string): string {
 	try {
@@ -42,6 +43,7 @@ const views = [
 	{ id: "trace", label: "Trace", icon: "M2 12h5l3-8 4 16 3-8h5" },
 	{ id: "agents", label: "Agents", icon: "M4 7h16v13H4z M12 3v4 M8 12h1 M15 12h1 M9 16h6" },
 	{ id: "results", label: "Results", icon: "M4 3v17h17 M8 16v-4 M13 16V7 M18 16v-7" },
+	{ id: "calc", label: "Calculators", icon: "M5 3h14v18H5z M8 7h8 M8 11h2 M12 11h2 M16 11h0 M8 15h2 M12 15h2 M16 15h0 M8 18h2 M12 18h2 M16 18h0" },
 ] as const;
 
 export function App() {
@@ -51,7 +53,7 @@ export function App() {
 	const [view, setView] = useState<View>(() => {
 		const saved = stored("ab.view", "work");
 		if (saved === "results" && lab) return "results";
-		return saved === "workflows" || saved === "trace" || saved === "agents" ? saved : "work";
+		return saved === "workflows" || saved === "trace" || saved === "agents" || saved === "calc" ? saved : "work";
 	});
 	const [dark, setDark] = useState(() => stored("ab.theme", "dark") === "dark");
 	const [agent, setAgent] = useState(() => stored("ab.agent", ""));
@@ -185,6 +187,9 @@ export function App() {
 					<AgentsScreen {...props} onChanged={reloadConfig} />
 				</div>
 				{lab && view === "results" && <ResultsScreen />}
+				<div hidden={view !== "calc"} style={{ height: "100%" }}>
+					<CalculatorsScreen folder={projectFolder} />
+				</div>
 				</>}
 			</main>
 			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span><span title={traceFolder}>{traceFolder}</span></footer>
