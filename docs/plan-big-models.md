@@ -86,7 +86,7 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 - The model servers and settings stay as they are (`config.json` and `config.local.json`).
 - The browser version keeps working from the same build.
 
-### Phase 2g: A real terminal (being built, asked for 2026-11-28)
+### Phase 2g: A real terminal (done, 91652e8; Electron/Linux pty not yet run on the server)
 
 xterm.js + node-pty, like VS Code: real shells (vim, htop, ssh, interactive Vivado Tcl, tmux itself) with tabs, tmux-like splits and shells that keep running. "Send to agent" copies a pane's last lines into the chat; the agent never types into a terminal. Two packages, approved by Siddhartha. If node-pty cannot load, the old one-shot terminal is used. Brief: `briefs/terminal-2g-real.md`.
 
@@ -101,7 +101,7 @@ xterm.js + node-pty, like VS Code: real shells (vim, htop, ssh, interactive Viva
   - It goes live only if the dev or project task score does not drop.
   - Unused skills are listed for you to remove; none are removed automatically.
 
-### Phase 4: Your toolchains (being built; office servers use Vivado and Vitis only, no Yosys)
+### Phase 4: Your toolchains (done, f2fb3af; office servers use Vivado and Vitis only, no Yosys)
 
 - **Your own tools for the agent, without code:**
   - A command tool: a name, a one-line description, and a command such as `yosys -p "synth; stat" {files}` or a Vivado batch script, defined in `project.json`. The agent can call it, gets the output trimmed with a hint, and it shows as a step in the feed.
@@ -118,7 +118,7 @@ xterm.js + node-pty, like VS Code: real shells (vim, htop, ssh, interactive Viva
 - Problems panel: errors from these tools are parsed and clickable, and sent to the agent with the existing hints.
 - **Repo map** (from Aider): a short, token-budgeted list of files with their modules and ports, from tree-sitter (Verilog/SV, C/C++, Python, Tcl), so the model finds the right file in big Vivado and PyRPL repos.
 
-### Phase 4b: Workflow and editor additions (after Phase 4)
+### Phase 4b: Workflow and editor additions (done, 627cb43; run_workflow in the last stage)
 
 Asked for by Siddhartha on 2026-11-28:
 - **Image preview:** PNG, JPG and SVG files open in a preview tab instead of the text editor (for example a graph written by a Python script step).
@@ -127,7 +127,7 @@ Asked for by Siddhartha on 2026-11-28:
 - Already possible, no change: a workflow of only command steps runs with no AI at all.
 - **Agent can start a workflow (maybe):** a `run_workflow` tool, so a chat can say "run sim-plot and fix what fails".
 
-### Phase 4c: Tool library for everyday FPGA work (after 4b)
+### Phase 4c: Tool library for everyday FPGA work (done: 4c-1 3005050, presets/float 63d4358, 4c-2 cff38f6, readability 9637893)
 
 Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You switch each one on per project, or import your own. Each one is a `project.json` command template with `{placeholders}` (top module, part, tcl file), so the user sees exactly what runs. Vivado and Vitis come first; nothing needs Yosys.
 - **Simulation:** xvlog/xelab/xsim compile and run, rerun one testbench, a waveform dump (`.wdb`/VCD), Icarus and Verilator where installed.
@@ -178,7 +178,7 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
 - Each tool says whether the agent may run it (short checks) or it stays a button (long builds, anything that touches the board).
 - Tests first: every template is valid and fills its placeholders, import keeps names unique, board tools are never agent tools by default.
 
-### Phase 4d: Git option and parallel agents across two servers (after 4c)
+### Phase 4d: Git option and parallel agents across two servers (done, 030093e + scope fix 22a24d6; not yet run on .187/.126)
 
 Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-120b, Qwen 27B) and an A100 on .126 (Gemma 4 26B). Each can run its own agent at full speed, so parallel work now pays off across servers. It does not pay off on one server.
 - **Git, when the folder is a repo:** a Changes view (`git diff` against HEAD); an optional session branch with one commit per turn (the walkthrough is the message); an optional isolated session in a git worktree, for code-only repos only and never by default for Vivado folders.
@@ -188,7 +188,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 - Never two agents on the same server at once (they would only slow each other down).
 - Tests first: worktree create and clean-up, the keep-one merge, parallel steps really overlapping in time with fake servers, and the same-server guard.
 
-### Phase 5: Better harness loops (measured)
+### Phase 5: Better harness loops (built, 527fa44; measuring on the servers is for the owner; now in examples/eval)
 
 - **Cheap-first workflow:** answer once, check it, and start the agent loop only on failure. Kept only if it beats raw and the plain harness on dev and held-out, per model.
 - **Project task set:** real changes in your Vivado projects, each with a hidden check, so project work gets a score like VerilogEval. Projects chosen 2026-11-28:
@@ -198,11 +198,18 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
   Tasks are changes or new features you would really make there. Each is checked by a simulation, a Vivado batch build or a script.
 - Later: notes per project, and lint in the loop.
 
-### Last stage: saved workflow and VerilogEval runs
+### Last stage: saved workflow and VerilogEval runs (done, 99e0daf, with run_workflow)
 
 - Today a workflow run's state (which step, each step's status, the live view) and a VerilogEval run's live list live only in server memory (`src/server/http.ts` maps `runs` and `evalRuns`), so a restart loses them. Step traces and VerilogEval results are already on disk.
 - Save each run the way 2c saves sessions, reusing its code.
 - The Workflows screen lists past runs and reopens them read-only.
+
+### Added on 2026-11-28 after the plan (all done)
+
+- **Daily-work starters, skills and workflows** (44457be): general starters for new/existing Vivado projects, block-design projects, Vitis HLS and apps, and Git HDL repos; ZCU208 and PyRPL as deletable samples in `examples/zcu208` and `examples/pyrpl`.
+- **Evaluation as an example** (e4b8882): VerilogEval, cheap-first, project tasks, RTLLM 2.0, CVDP, the evaluation report (with FPGA Horizons metrics) and the Mac vs A100 perf workflow, all in `examples/eval`. Deleting it leaves a working app (checked both ways); a broken example cannot stop start-up (eb555de).
+- **Full-quality server settings** (213b7eb): 3600 s, 32K tokens, high reasoning on the Mac; 1800 s on the A100.
+- **Newcomer docs** (ac0b393): `docs/ARCHITECTURE.md`, `docs/GLOSSARY.md`, `docs/HOWTO.md`.
 
 ## Order
 
