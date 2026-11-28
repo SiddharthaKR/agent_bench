@@ -1,5 +1,5 @@
 import { AgentsScreen } from "./agents/AgentsScreen.tsx";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { AppConfig } from "../../src/shared/api.ts";
 import { api } from "./api.ts";
 import { WorkScreen } from "./work/WorkScreen.tsx";
@@ -7,6 +7,8 @@ import { WorkflowsScreen } from "./workflows/WorkflowsScreen.tsx";
 import { TraceScreen } from "./trace/TraceScreen.tsx";
 import { getEvalPlugin } from "./eval-plugin.ts";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
+import { GuideTour } from "./guide/GuideTour.tsx";
+import { TOUR_KEY, shouldShowTour } from "./guide/steps.ts";
 
 /** What every screen is given: the configuration and the user's current choices. */
 export interface ScreenProps {
@@ -62,6 +64,9 @@ export function App() {
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
 
 	const [traceFolder, setTraceFolder] = useState("");
+	// The first-use tour opens until it is finished or skipped; the Guide button opens it again.
+	const [tour, setTour] = useState(() => shouldShowTour(stored(TOUR_KEY, "") || null));
+	const closeTour = useCallback(() => { setTour(false); store(TOUR_KEY, "done"); }, []);
 	const reloadConfig = () => api.config().then((next) => { setConfig(next); setError(""); }, (e: Error) => setError(e.message));
 
 	useEffect(() => {
@@ -107,10 +112,10 @@ export function App() {
 			store("ab.folder", next);
 		},
 	};
-	const go = (next: View) => {
+	const go = useCallback((next: View) => {
 		setView(next);
 		store("ab.view", next);
-	};
+	}, []);
 
 	return (
 		<div className="shell">
@@ -153,6 +158,7 @@ export function App() {
 					</select>
 				</label>
 				<span role="status" className={connected ? "connection connected" : "connection"}>{error || (connected ? "Connected" : "Connecting…")}</span>
+				<button type="button" className="btn" onClick={() => setTour(true)}>Guide</button>
 				<button type="button" className="btn" onClick={() => setDark(!dark)}>
 					{dark ? "Light theme" : "Dark theme"}
 				</button>
@@ -193,6 +199,7 @@ export function App() {
 				</div>
 				</>}
 			</main>
+			{tour && config && <GuideTour onClose={closeTour} onView={go} />}
 			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span><span title={traceFolder}>{traceFolder}</span></footer>
 		</div>
 	);
