@@ -29,7 +29,7 @@ import { createTrace } from "./trace.ts";
 import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
 import type { CommandConfig, Exec, ToolSpec } from "./types.ts";
-import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
+import { checkpointsDir, finalizeTurnCheckpoint, initTurnCheckpoint, listCheckpoints, previewRestoreToTurn, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary, type RestorePreview } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
 import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
@@ -150,7 +150,8 @@ export interface ResumableSession extends Session {
 	setMode?(mode: SessionMode): void;
 	getMode?(): SessionMode;
 	listCheckpoints?(): Promise<CheckpointSummary[]>;
-	restoreCheckpoint?(turn: number, target: "files" | "chat" | "both"): Promise<{ restored: string[]; notRestorable: string[] }>;
+	previewRestore?(turn: number): Promise<RestorePreview>;
+	restoreCheckpoint?(turn: number, target: "files" | "chat" | "both", overwriteConflicts?: string[]): Promise<{ restored: string[]; skipped: string[]; notRestorable: string[] }>;
 	proposeSkill?(walkthroughId: string, turn: number): Promise<LearnedSkillDraft>;
 	onHistoryChange?: () => void;
 }
@@ -560,6 +561,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				note((error as Error).message, "bad");
 			} finally {
 				deadline?.close();
+				if (turn > 0) await finalizeTurnCheckpoint(cpDir, turn, ctx.workspace).catch(() => {});
 				trace.write({ type: "run_end", ...questions.counts() });
 				totals.questions += questions.counts().questions;
 				totals.unanswered += questions.counts().unanswered;
@@ -638,16 +640,24 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				await pendingCheckpointInit;
 				return listCheckpoints(cpDir);
 			},
-			async restoreCheckpoint(targetTurn, target) {
+			async previewRestore(targetTurn) {
+				await pendingCheckpointInit;
+				const manifest = await readCheckpoint(cpDir, targetTurn);
+				if (!manifest) throw new Error(`No checkpoint for turn ${targetTurn}.`);
+				return previewRestoreToTurn(cpDir, ctx.workspace, targetTurn);
+			},
+			async restoreCheckpoint(targetTurn, target, overwriteConflicts) {
 				if (busy || pendingQuestion || waiting.size > 0) throw new Error("Stop this session before restoring.");
 				await pendingCheckpointInit;
 				const manifest = await readCheckpoint(cpDir, targetTurn);
 				if (!manifest) throw new Error(`No checkpoint for turn ${targetTurn}.`);
 				let restored: string[] = [];
+				let skipped: string[] = [];
 				let notRestorable: string[] = [];
 				if (target === "files" || target === "both") {
-					const res = await restoreFilesToTurn(cpDir, ctx.workspace, targetTurn);
+					const res = await restoreFilesToTurn(cpDir, ctx.workspace, targetTurn, { overwriteConflicts });
 					restored = res.restored;
+					skipped = res.skipped;
 					notRestorable = res.notRestorable;
 					for (const p of restored) emit({ type: "file", path: p });
 				}
@@ -660,12 +670,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					await removeCheckpointsFrom(cpDir, targetTurn);
 				}
 				if (target === "files" || target === "both") {
-					note(`Restored files to turn ${targetTurn}: ${restored.length} ${restored.length === 1 ? "file" : "files"}`);
+					const skippedNote = skipped.length > 0 ? ` (kept ${skipped.length} conflicted)` : "";
+					note(`Restored files to turn ${targetTurn}: ${restored.length} ${restored.length === 1 ? "file" : "files"}${skippedNote}`);
 				} else {
 					note(`Restored chat to turn ${targetTurn}`);
 				}
 				session.onHistoryChange?.();
-				return { restored, notRestorable };
+				return { restored, skipped, notRestorable };
 			},
 			async compact() {
 				if (busy) return;

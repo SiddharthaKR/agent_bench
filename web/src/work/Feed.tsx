@@ -1,7 +1,7 @@
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
 import type { FeedItem } from "./reduce.ts";
-import { filesAffectedFromTurn, type CheckpointInfo, type RestoreTarget } from "./safety.ts";
+import { filesAffectedFromTurn, summarizeRestorePreview, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 
 interface FeedProps {
@@ -11,7 +11,8 @@ interface FeedProps {
 	idle?: boolean;
 	turn?: number;
 	loadCheckpoints?: () => Promise<CheckpointInfo[]>;
-	onRestore?: (turn: number, target: RestoreTarget) => Promise<void>;
+	previewRestore?: (turn: number) => Promise<RestorePreview>;
+	onRestore?: (turn: number, target: RestoreTarget, overwriteConflicts?: string[]) => Promise<void>;
 	showPlanActions?: boolean;
 	onApprovePlan?: () => Promise<void>;
 	onRevisePlan?: () => void;
@@ -27,6 +28,7 @@ export function Feed({
 	idle = false,
 	turn,
 	loadCheckpoints,
+	previewRestore,
 	onRestore,
 	showPlanActions = false,
 	onApprovePlan,
@@ -38,7 +40,9 @@ export function Feed({
 	const [expanded, setExpanded] = useState(false);
 	const [restoreOpen, setRestoreOpen] = useState(false);
 	const [pendingTarget, setPendingTarget] = useState<RestoreTarget | null>(null);
-	const [affected, setAffected] = useState<{ restorable: string[]; notRestorable: string[] } | null>(null);
+	const [affected, setAffected] = useState<RestorePreviewSummary | null>(null);
+	const [overwriteConflicts, setOverwriteConflicts] = useState<Record<string, boolean>>({});
+	const [expandedDiffs, setExpandedDiffs] = useState<Record<string, boolean>>({});
 	const [busy, setBusy] = useState(false);
 	const [skillDraft, setSkillDraft] = useState<LearnedSkillDraft | null>(null);
 	const [skillBusy, setSkillBusy] = useState(false);
@@ -50,12 +54,25 @@ export function Feed({
 	if (item.type === "user") {
 		const effectiveTurn = item.turn ?? turn;
 		const pickTarget = async (target: RestoreTarget) => {
-			if (!effectiveTurn || !loadCheckpoints) return;
+			if (!effectiveTurn || (!previewRestore && !loadCheckpoints)) return;
 			setPendingTarget(target);
+			setOverwriteConflicts({});
+			setExpandedDiffs({});
 			setBusy(true);
 			try {
-				const checkpoints = await loadCheckpoints();
-				setAffected(filesAffectedFromTurn(checkpoints, effectiveTurn));
+				if (target !== "chat" && previewRestore) {
+					const preview = await previewRestore(effectiveTurn);
+					setAffected(summarizeRestorePreview(preview));
+				} else if (loadCheckpoints) {
+					const checkpoints = await loadCheckpoints();
+					const basic = filesAffectedFromTurn(checkpoints, effectiveTurn);
+					setAffected({
+						restore: basic.restorable.map((p) => ({ path: p, action: "restore" })),
+						delete: [],
+						conflict: [],
+						notRestorable: basic.notRestorable.map((p) => ({ path: p, action: "not_restorable" })),
+					});
+				}
 			} finally {
 				setBusy(false);
 			}
@@ -64,10 +81,13 @@ export function Feed({
 			if (!effectiveTurn || !pendingTarget || !onRestore) return;
 			setBusy(true);
 			try {
-				await onRestore(effectiveTurn, pendingTarget);
+				const overwrite = Object.entries(overwriteConflicts).filter(([, v]) => v).map(([p]) => p);
+				await onRestore(effectiveTurn, pendingTarget, overwrite);
 				setRestoreOpen(false);
 				setPendingTarget(null);
 				setAffected(null);
+				setOverwriteConflicts({});
+				setExpandedDiffs({});
 			} finally {
 				setBusy(false);
 			}
@@ -87,14 +107,46 @@ export function Feed({
 				<button type="button" className="btn" disabled={!idle || busy} onClick={() => void pickTarget("both")}>Restore both</button>
 			</div>}
 			{restoreOpen && pendingTarget && affected && <div className="work-restore-confirm" role="alert">
-				<div className="small">Only files the agent wrote are touched; your own edits to other files are never changed.</div>
-				{pendingTarget !== "chat" && (affected.restorable.length > 0
-					? <ul className="work-restore-files mono small">{affected.restorable.map((p) => <li key={p}>{p}</li>)}</ul>
-					: <div className="small muted">No agent-written files will change.</div>)}
-				{pendingTarget !== "chat" && affected.notRestorable.length > 0 && <div className="small tone-warn">Over 5 MB (not restorable): {affected.notRestorable.join(", ")}</div>}
+				<div className="small">Only files the agent wrote are touched; conflicts keep your current file by default.</div>
+				{pendingTarget !== "chat" && affected.restore.length > 0 && <>
+					<div className="small">Restore:</div>
+					<ul className="work-restore-files mono small">{affected.restore.map((f) => <li key={f.path}>{f.path}</li>)}</ul>
+				</>}
+				{pendingTarget !== "chat" && affected.delete.length > 0 && <>
+					<div className="small">Delete:</div>
+					<ul className="work-restore-files mono small">{affected.delete.map((f) => <li key={f.path}>{f.path}</li>)}</ul>
+				</>}
+				{pendingTarget !== "chat" && affected.conflict.length > 0 && <>
+					<div className="small tone-warn">Conflicts (current file kept by default):</div>
+					<ul className="work-restore-files small">{affected.conflict.map((f) => {
+						const showDiff = Boolean(expandedDiffs[f.path]);
+						const overwrite = Boolean(overwriteConflicts[f.path]);
+						return <li key={f.path}>
+							<div className="work-actions">
+								<span className="mono">{f.path}</span>
+								<span className="muted">({f.reason === "unknown" ? "unknown history" : "edited after turn"})</span>
+								<label className="check small"><input type="checkbox" checked={overwrite} onChange={(e) => setOverwriteConflicts((prev) => ({ ...prev, [f.path]: e.target.checked }))} />Overwrite</label>
+								{f.diff && <button type="button" className="btn btn-ghost small" onClick={() => setExpandedDiffs((prev) => ({ ...prev, [f.path]: !showDiff }))}>{showDiff ? "Hide diff" : "Show diff"}</button>}
+							</div>
+							{showDiff && f.diff && <div className="work-diff mono">
+								{f.diff.length > 0 ? f.diff.map((line, idx) => (
+									<div key={idx} className={`work-diff-line ${line.kind}`}>
+										<span>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span>
+										<span className="muted">{line.line}</span>
+										<span>{line.text || " "}</span>
+									</div>
+								)) : <div className="muted">No line differences.</div>}
+							</div>}
+						</li>;
+					})}</ul>
+				</>}
+				{pendingTarget !== "chat" && affected.restore.length === 0 && affected.delete.length === 0 && affected.conflict.length === 0 && (
+					<div className="small muted">No agent-written files will change.</div>
+				)}
+				{pendingTarget !== "chat" && affected.notRestorable.length > 0 && <div className="small tone-warn">Over 5 MB (not restorable): {affected.notRestorable.map((f) => f.path).join(", ")}</div>}
 				<div className="work-actions">
 					<button type="button" className="btn btn-primary" disabled={busy || !idle} onClick={() => void confirmRestore()}>Confirm</button>
-					<button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { setPendingTarget(null); setAffected(null); setRestoreOpen(false); }}>Cancel</button>
+					<button type="button" className="btn btn-ghost" disabled={busy} onClick={() => { setPendingTarget(null); setAffected(null); setOverwriteConflicts({}); setExpandedDiffs({}); setRestoreOpen(false); }}>Cancel</button>
 				</div>
 			</div>}
 		</div>;

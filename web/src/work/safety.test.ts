@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { approvePlan, filesAffectedFromTurn } from "./safety.ts";
+import { approvePlan, filesAffectedFromTurn, summarizeRestorePreview } from "./safety.ts";
 import { initialState, reduce } from "./reduce.ts";
 
 describe("work safety helpers", () => {
@@ -42,5 +42,21 @@ describe("work safety helpers", () => {
 		const next = reduce(initialState(), wt as never);
 		expect(next.items).toHaveLength(1);
 		expect(next.items[0]).toEqual(wt);
+	});
+
+	it("groups restore preview items into restore, delete, conflict, and notRestorable", () => {
+		const grouped = summarizeRestorePreview({
+			turn: 2,
+			files: [
+				{ path: "a.v", action: "restore" },
+				{ path: "b.v", action: "delete" },
+				{ path: "c.v", action: "conflict", reason: "modified", diff: [{ kind: "del", text: "new", line: 1 }] },
+				{ path: "big.bin", action: "not_restorable" },
+			],
+		});
+		expect(grouped.restore.map((f) => f.path)).toEqual(["a.v"]);
+		expect(grouped.delete.map((f) => f.path)).toEqual(["b.v"]);
+		expect(grouped.conflict.map((f) => f.path)).toEqual(["c.v"]);
+		expect(grouped.notRestorable.map((f) => f.path)).toEqual(["big.bin"]);
 	});
 });

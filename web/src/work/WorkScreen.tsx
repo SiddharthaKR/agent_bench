@@ -25,7 +25,7 @@ import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { RepoMapTree } from "./RepoMapTree.tsx";
 import { closedPanels, PanelClose, ReopenBar, usePanelsOpen } from "./panel-visibility.tsx";
-import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
+import { compactSession, createSessionWithMode, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
 	commandResultOnData,
@@ -730,10 +730,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								idle={state.status === "idle"}
 								turn={turn}
 								loadCheckpoints={session.current ? () => listCheckpoints(session.current!) : undefined}
-								onRestore={session.current ? async (targetTurn: number, target: RestoreTarget) => {
+								previewRestore={session.current ? (targetTurn: number) => previewRestore(session.current!, targetTurn) : undefined}
+								onRestore={session.current ? async (targetTurn: number, target: RestoreTarget, overwriteConflicts?: string[]) => {
 									const id = session.current;
 									if (!id) return;
-									await restoreCheckpoint(id, targetTurn, target);
+									await restoreCheckpoint(id, targetTurn, target, overwriteConflicts);
 									if (target === "chat" || target === "both") {
 										const version = generation.current;
 										close.current?.();

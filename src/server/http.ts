@@ -715,13 +715,23 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			sessions.delete(id);
 			return sendJson(response, { ok: true });
 		}
-		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore|propose-skill)$/.exec(pathname);
+		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore|restore-preview|propose-skill)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
-			method(request, action === "events" || action === "checkpoints" ? "GET" : "POST");
+			method(request, action === "events" || action === "checkpoints" || action === "restore-preview" ? "GET" : "POST");
 			const { session, info } = await openSession(id!);
 			if (action === "events") return streamEvents(response, session);
 			if (action === "checkpoints") return sendJson(response, (await (session as Partial<ResumableSession>).listCheckpoints?.()) ?? []);
+			if (action === "restore-preview") {
+				const turn = Number(query.get("turn"));
+				if (!Number.isInteger(turn) || turn < 1) throw new HttpError(400, "Turn must be a positive integer.");
+				try {
+					const preview = await (session as Partial<ResumableSession>).previewRestore?.(turn);
+					return sendJson(response, preview ?? { turn, files: [] });
+				} catch (error) {
+					throw new HttpError(400, error instanceof Error ? error.message : String(error));
+				}
+			}
 			if (action === "propose-skill") {
 				const body = record(await readJson(request));
 				const walkthroughId = stringField(body.walkthroughId, "Walkthrough id");
@@ -768,10 +778,17 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					const turn = Number(body.turn);
 					if (!Number.isInteger(turn) || turn < 1) throw new HttpError(400, "Turn must be a positive integer.");
 					if (body.target !== "files" && body.target !== "chat" && body.target !== "both") throw new HttpError(400, "Target must be files, chat, or both.");
+					let overwriteConflicts: string[] | undefined;
+					if (body.overwriteConflicts !== undefined) {
+						if (!Array.isArray(body.overwriteConflicts) || !body.overwriteConflicts.every((p) => typeof p === "string")) {
+							throw new HttpError(400, "overwriteConflicts must be an array of strings.");
+						}
+						overwriteConflicts = body.overwriteConflicts;
+					}
 					if (session.events.some((e) => e.type === "status" && e.state !== "idle")) throw new HttpError(409, "Stop this session before restoring.");
 					try {
-						const result = await (session as Partial<ResumableSession>).restoreCheckpoint?.(turn, body.target);
-						return sendJson(response, { ok: true, ...(result ?? { restored: [], notRestorable: [] }) });
+						const result = await (session as Partial<ResumableSession>).restoreCheckpoint?.(turn, body.target, overwriteConflicts);
+						return sendJson(response, { ok: true, ...(result ?? { restored: [], skipped: [], notRestorable: [] }) });
 					} catch (error) {
 						const msg = error instanceof Error ? error.message : String(error);
 						throw new HttpError(msg.includes("Stop this session") ? 409 : 400, msg);

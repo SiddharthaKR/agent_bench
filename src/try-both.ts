@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { checkpointsDir, initTurnCheckpoint, recordFileBeforeWrite } from "./checkpoints.ts";
+import { checkpointsDir, finalizeTurnCheckpoint, initTurnCheckpoint, recordFileBeforeWrite } from "./checkpoints.ts";
 import { lineDiff } from "./diff.ts";
 import { addWorktree, changedFiles, fileDiff, isRepo, removeWorktree, type ChangeKind } from "./git.ts";
 import type { ResumableSession } from "./session.ts";
@@ -302,6 +302,7 @@ export async function keepTryBoth(run: TryBothRun, choice: "a" | "b"): Promise<{
 		}
 		copied.push(dest.rel.replace(/\\/g, "/"));
 	}
+	await finalizeTurnCheckpoint(cpDir, 1, run.folder);
 	await cleanupTryBoth(run);
 	return { copied, checkpointDir: cpDir };
 }
