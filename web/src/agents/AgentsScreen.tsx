@@ -126,6 +126,8 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 	const [importError, setImportError] = useState("");
 	const [importBusy, setImportBusy] = useState(false);
 	const [editingSkill, setEditingSkill] = useState<{ name: string; description: string; always: boolean; text: string } | null>(null);
+	/** True while the skill form is for a new skill, so its name can be typed. */
+	const [newSkill, setNewSkill] = useState(false);
 	const [skillError, setSkillError] = useState("");
 	const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saves = useRef(new Map<string, Promise<void>>());
@@ -239,6 +241,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 			{errors[""] && <div className="tone-bad" role="alert">{errors[""]}</div>}
 			{agent && <>
 				<fieldset className="agents-grid" disabled={busy} aria-label={`Setup ${agent.name}`}>
+					<section className="card agents-card agents-prompt"><h2>System prompt</h2><label className="field">prompt.md<textarea className="input mono" rows={10} value={agent.prompt} onChange={(event) => edit({ ...agent, prompt: event.target.value })} /></label></section>
 					<section className="card agents-card"><h2>Basics</h2>
 						<label className="field">Name<input className="input" value={agent.name} onChange={(event) => edit({ ...agent, name: event.target.value })} /></label>
 						<label className="field">Most tool calls per run<input className="input" type="number" min={1} max={200} value={agent.maxTurns} onChange={(event) => edit({ ...agent, maxTurns: Number(event.target.value) })} /></label>
@@ -246,25 +249,48 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						<label className="field">Rewrite whole file under this many lines<input className="input" type="number" min={0} max={2000} value={agent.smallFileLines} onChange={(event) => edit({ ...agent, smallFileLines: Number(event.target.value) })} /></label>
 						<label className="check"><input type="checkbox" checked={agent.trimContext} onChange={(event) => edit({ ...agent, trimContext: event.target.checked })} />Trim old tool output from the context</label>
 					</section>
-					<section className="card agents-card"><h2>Tools</h2>{agent.tools.map((tool) => <label className="agents-check" key={tool.name}><input type="checkbox" checked={tool.enabled} onChange={(event) => edit({ ...agent, tools: agent.tools.map((item) => item.name === tool.name ? { ...item, enabled: event.target.checked } : item) })} /><span><span className="mono agents-tool">{tool.name}</span><span className="small muted agents-description">{tool.summary}</span></span></label>)}</section>
-					<section className="card agents-card"><h2>Skills</h2>
+					<section className="card agents-card"><div className="agents-card-head"><h2>Tools</h2>
+						{/* Only the tools this agent uses are listed; "+ Add tool" offers the rest. */}
+						{agent.tools.some((tool) => !tool.enabled) && <select className="input agents-add" aria-label="Add a tool" value="" onChange={(event) => {
+							const name = event.target.value;
+							if (name) edit({ ...agent, tools: agent.tools.map((item) => item.name === name ? { ...item, enabled: true } : item) });
+						}}>
+							<option value="">+ Add tool</option>
+							{agent.tools.filter((tool) => !tool.enabled).map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
+						</select>}</div>
+						{agent.tools.filter((tool) => tool.enabled).map((tool) => <div className="agents-item" key={tool.name}>
+							<span><span className="mono agents-tool">{tool.name}</span><span className="small muted agents-description">{tool.summary}</span></span>
+							<button type="button" className="btn btn-ghost small" aria-label={`Remove tool ${tool.name}`} title="Remove from this agent" onClick={() => edit({ ...agent, tools: agent.tools.map((item) => item.name === tool.name ? { ...item, enabled: false } : item) })}>×</button>
+						</div>)}
+						{!agent.tools.some((tool) => tool.enabled) && <p className="muted small">No tools: this agent can only chat.</p>}
+					</section>
+					<section className="card agents-card"><div className="agents-card-head"><h2>Skills</h2>
+						<button type="button" className="btn btn-ghost small" onClick={() => { setSkillError(""); setNewSkill(true); setEditingSkill({ name: "", description: "", always: false, text: "" }); }}>+ New skill</button></div>
 						{agent.skills.length ? agent.skills.map((skill) => <div className="agents-mcp-row" key={skill.name}>
 							<label className="agents-check"><input type="checkbox" checked={skill.enabled} onChange={(event) => edit({ ...agent, skills: agent.skills.map((item) => item.name === skill.name ? { ...item, enabled: event.target.checked } : item) })} /><span>{skill.name}<span className="small muted agents-description">{skill.description}</span><span className="pill">{skill.always ? "always in the prompt" : "loaded on request"}</span></span></label>
 							<button type="button" className="btn" onClick={() => {
 								setSkillError("");
-								void agentExtraApi.readSkill(agent.id, skill.name).then((loaded) => setEditingSkill(loaded)).catch((e) => setSkillError(sentence(e)));
+								void agentExtraApi.readSkill(agent.id, skill.name).then((loaded) => { setNewSkill(false); setEditingSkill(loaded); }).catch((e) => setSkillError(sentence(e)));
 							}}>Edit</button>
-						</div>) : <p className="muted">No skills in this agent's folder. Add a Markdown file under agents/{agent.id}/skills/.</p>}
+						</div>) : <p className="muted">No skills yet. Use + New skill or Import skill.</p>}
 						{skillError && <div className="tone-bad small" role="alert">{skillError}</div>}
 						{editingSkill && <form className="agents-form" onSubmit={(event) => {
 							event.preventDefault();
 							void agentExtraApi.saveSkill(agent.id, editingSkill.name, editingSkill).then(async () => {
 								const refreshed = await api.agent(agent.id);
-								replace(drafts.current.map((c) => c.id === agent.id ? refreshed : c));
+								// Take only the skill list from the server: other edits on this screen may not be saved yet.
+								const current = drafts.current.find((c) => c.id === agent.id) ?? agent;
+								const merged = { ...current, skills: refreshed.skills.map((s) => ({ ...s, enabled: current.skills.find((old) => old.name === s.name)?.enabled ?? s.enabled })) };
+								// A new skill is switched on for this agent straight away (saved like any other change).
+								if (newSkill) edit({ ...merged, skills: merged.skills.map((s) => s.name === editingSkill.name ? { ...s, enabled: true } : s) });
+								else replace(drafts.current.map((c) => c.id === agent.id ? merged : c));
+								setNewSkill(false);
 								setEditingSkill(null);
 							}).catch((e) => setSkillError(sentence(e)));
 						}}>
-							<div className="small">Editing <span className="mono">{editingSkill.name}</span></div>
+							{newSkill
+								? <label className="field">Name (lowercase letters, digits, dashes)<input className="input mono" required pattern="[a-z0-9-]{1,64}" placeholder="my-skill" value={editingSkill.name} onChange={(e) => setEditingSkill({ ...editingSkill, name: e.target.value })} /></label>
+								: <div className="small">Editing <span className="mono">{editingSkill.name}</span></div>}
 							<label className="field">Description<input className="input" required value={editingSkill.description} onChange={(e) => setEditingSkill({ ...editingSkill, description: e.target.value })} /></label>
 							<label className="check"><input type="checkbox" checked={editingSkill.always} onChange={(e) => setEditingSkill({ ...editingSkill, always: e.target.checked })} />Always in the prompt</label>
 							<label className="field">Body<textarea className="input mono" rows={6} value={editingSkill.text} onChange={(e) => setEditingSkill({ ...editingSkill, text: e.target.value })} /></label>
@@ -315,7 +341,6 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						</div>}
 					</section>
 					<section className="card agents-card"><h2>Sub-agents</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agents.find((item) => item.id === subagent.id)?.name ?? subagent.name}</label>) : <p className="muted">No other agents yet.</p>}</section>
-					<section className="card agents-card agents-prompt"><h2>System prompt</h2><label className="field">prompt.md<textarea className="input mono" rows={10} value={agent.prompt} onChange={(event) => edit({ ...agent, prompt: event.target.value })} /></label></section>
 					<McpCard key={agent.id} agentId={agent.id} servers={agent.mcp as McpServerWithTools[]} onChange={(mcp) => edit({ ...agent, mcp: mcp as McpServerInfo[] })} />
 				</fieldset>
 				<div className="agents-delete"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>Delete agent</button></div>
