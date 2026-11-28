@@ -373,6 +373,8 @@
 .context-chip-text { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .context-chip-x { width: 16px; height: 16px; border: 0; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; line-height: 1; }
 .context-chip-x:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
+.context-session-picker { position: relative; }
+.context-session-list { top: auto; bottom: calc(100% + 2px); left: 0; right: auto; min-width: 220px; max-width: 320px; }
 
 /* Sticky folder rows (VS Code "sticky scroll"): top and z-index are set per depth in WorkScreen's Tree. */
 .work-tree-row.work-tree-sticky { position: sticky; background: var(--card); }

@@ -26,10 +26,10 @@ import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { NotesDialog } from "./NotesDialog.tsx";
 import { buildChatNotesSource } from "./notes.ts";
 import { RepoMapTree } from "./RepoMapTree.tsx";
-import { ContextChips, selectionKey, withContext, type ChatContext } from "./context-chips.tsx";
+import { ContextChips, prepareMessageWithSessionChips, selectionKey, type ChatContext, type ChatSessionRef } from "./context-chips.tsx";
 import { SessionPicker } from "./SessionPicker.tsx";
 import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
-import { compactSession, createSessionWithMode, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
+import { compactSession, createSessionWithMode, fetchSessionSummary, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
 	commandResultOnData,
@@ -159,6 +159,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	// Chips above the chat box: the open file and the selection go with each message unless removed (×).
 	const [removedFile, setRemovedFile] = useState("");
 	const [removedSelection, setRemovedSelection] = useState("");
+	const [sessionChips, setSessionChips] = useState<ChatSessionRef[]>([]);
+	const sessionChipsRef = useRef(sessionChips);
+	sessionChipsRef.current = sessionChips;
 	const chatContext = useRef<ChatContext>({});
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
@@ -204,6 +207,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		setSending(false);
 		setResolving(false);
 		setMessage("");
+		setSessionChips([]);
 		setMetrics(initialFigures());
 		onTraceFolder?.("");
 		pinned.current = true;
@@ -448,7 +452,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				id = await creating.current;
 			}
 			if (!id || version !== generation.current) return;
-			await api.sendMessage(id, withContext(text, chatContext.current));
+			const payload = await prepareMessageWithSessionChips(
+				text,
+				chatContext.current,
+				sessionChipsRef.current,
+				fetchSessionSummary,
+				() => setSessionChips([]),
+			);
+			if (version !== generation.current) return;
+			await api.sendMessage(id, payload);
 			if (version === generation.current) {
 				setMessage((draft) => draft === text ? "" : draft);
 				const rows = await list();
@@ -825,7 +837,17 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					})()}
 					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
 				</div>
-				<div className="work-compose"><ContextChips file={chatContext.current.file} selection={chatContext.current.selection} onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")} onRemoveSelection={() => setRemovedSelection(selectionKey(selection))} />					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
+				<div className="work-compose"><ContextChips
+					file={chatContext.current.file}
+					selection={chatContext.current.selection}
+					sessions={sessionChips}
+					availableSessions={choices}
+					onOpenSessions={() => { void list().catch(report); }}
+					onAddSession={(row) => setSessionChips((prev) => prev.some((s) => s.id === row.id) ? prev : [...prev, row])}
+					onRemoveSession={(id) => setSessionChips((prev) => prev.filter((s) => s.id !== id))}
+					onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")}
+					onRemoveSelection={() => setRemovedSelection(selectionKey(selection))}
+				/>					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
 						setTryServers(defaultTryServers(props.config.servers, props.server));
 						setTryPickerOpen((v) => !v);
 					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button><button type="button" className="btn btn-ghost small" disabled={!state.items.some((i) => i.type === "user" || i.type === "agent")} onClick={() => setNotesSource(buildChatNotesSource(state.items, state.files))}>Save chat to notes</button>{message && <button type="button" className="btn btn-ghost work-clear-draft" aria-label="Clear message" title="Clear message (for example text sent from the terminal)" onClick={() => { setMessage(""); messageInput.current?.focus(); }}>× Clear</button>}</div></form>
