@@ -3,6 +3,8 @@ import type { ScreenProps } from "../App.tsx";
 import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
 import { api, listen, sessionEventsUrl } from "../api.ts";
 import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
+import { Markdown } from "../markdown.tsx";
+import { MarkdownPreviewToggle } from "./MarkdownPreviewToggle.tsx";
 import { Editor } from "./Editor.tsx";
 import { appendSelectionDraft, type EditorSelection } from "./editor-selection.ts";
 import { WaveView } from "./WaveView.tsx";
@@ -155,6 +157,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [tryPickerOpen, setTryPickerOpen] = useState(false);
 	const [tryServers, setTryServers] = useState<[string, string]>(() => defaultTryServers(props.config.servers, props.server));
 	const [tryBothId, setTryBothId] = useState<string | null>(null);
+	const [previewPaths, setPreviewPaths] = useState<Set<string>>(() => new Set());
 	const [selection, setSelection] = useState<EditorSelection | null>(null);
 	// Chips above the chat box: the open file and the selection go with each message unless removed (×).
 	const [removedFile, setRemovedFile] = useState("");
@@ -495,6 +498,18 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	// A removed file chip comes back when another file is opened.
 	const openPath = file.document?.path;
 	useEffect(() => { setRemovedFile(""); }, [openPath]);
+	const previewPath = file.document?.path;
+	const preview = previewPath !== undefined && previewPaths.has(previewPath);
+	const togglePreview = () => {
+		if (!previewPath) return;
+		setSelection(null);
+		setPreviewPaths(previous => {
+			const next = new Set(previous);
+			if (next.has(previewPath)) next.delete(previewPath);
+			else next.add(previewPath);
+			return next;
+		});
+	};
 	const dirty = file.document ? isDirty(file.document) : false;
 	{
 		// Text files only (not waves, images or diffs). Removing a chip lasts until another file or selection.
@@ -705,7 +720,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 										<span>{line.text || " "}</span>
 									</div>
 								)) : <p className="muted work-padding">No diff against HEAD.</p>}</div></>
-						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span><button type="button" className="btn small" disabled={!selection || selection.path !== file.document.path} onClick={() => {
+						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span>
+							<MarkdownPreviewToggle path={file.document.path} preview={preview} onToggle={togglePreview} />
+							<span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span><button type="button" className="btn small" disabled={!selection || selection.path !== file.document.path} onClick={() => {
 							if (!selection) return;
 							const rel = { ...selection, path: relativeToFolder(props.folder, selection.path) };
 							setMessage((prev) => appendSelectionDraft(prev, rel, dirty));
@@ -713,7 +730,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							setTimeout(() => messageInput.current?.focus(), 0);
 						}}>Ask about selection</button></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
-					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} onSelectionChange={setSelection} /></> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
+					{preview ? <Markdown className="work-markdown-preview" text={file.document.text} /> :
+					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} onSelectionChange={setSelection} />}</> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
 				</div>
 				{shown.terminal && bottomOpen && <Separator {...bottomPanel} />}
 				{shown.terminal && <BottomPanel
@@ -799,6 +817,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							const turn = item.type === "user" ? ++userTurn : undefined;
 							const showPlanActions = item.type === "agent" && mode === "plan" && state.status === "idle" && index === lastAgentIndex && Boolean(item.plan);
 							return <Feed
+								renderMarkdown={props.settings.renderMarkdown}
 								showThinking={props.settings.showThinking}
 								item={item}
 								key={`${item.type}:${item.id}`}

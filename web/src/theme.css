@@ -309,6 +309,7 @@ textarea.input {
 .settings-theme .input { width: auto; }
 
 /* Rendered Markdown (agent answers, .md preview). Compact, like VS Code's preview. */
+.work-markdown-preview { flex: 1; min-height: 0; overflow: auto; padding: 12px; }
 .md { line-height: 1.5; overflow-wrap: anywhere; }
 .md > :first-child { margin-top: 0; }
 .md > :last-child { margin-bottom: 0; }

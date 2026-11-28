@@ -4,7 +4,9 @@ import { expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
 it("starts with everything on and the dark theme, and keeps only known, well-typed values", () => {
-	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, contextChips: true, stickyFolders: true, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
+	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
+	expect(parseSettings('{"renderMarkdown":false}', null).renderMarkdown).toBe(false);
+	expect(parseSettings('{"renderMarkdown":"off"}', null).renderMarkdown).toBe(true);
 	expect(parseSettings(null, null)).toEqual(DEFAULT_SETTINGS);
 	expect(parseSettings('{"showThinking":false,"theme":"light","junk":1,"guides":"no"}', null)).toEqual({ ...DEFAULT_SETTINGS, showThinking: false, theme: "light" });
 	expect(parseSettings('{"loadNotes":false,"notesLimit":8000}', null)).toEqual({ ...DEFAULT_SETTINGS, loadNotes: false, notesLimit: 8000 });
@@ -21,6 +23,7 @@ it("renders a gear that opens a VS Code style menu of switches", () => {
 	expect(closed).toContain('aria-expanded="false"');
 	const open = renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: true, initiallyOpen: true }));
 	for (const text of ["Show model thinking", "Send open file and selection", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
+	expect(open).toContain("Render Markdown");
 	// AGENT_BENCH_GUIDES=off removes the guides switch.
 	expect(renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: false, initiallyOpen: true }))).not.toContain("Beginner guides");
 });
