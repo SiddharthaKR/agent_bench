@@ -18,10 +18,12 @@ export interface Settings {
 	loadNotes: boolean;
 	/** Maximum character length for .agentbench/NOTES.md. */
 	notesLimit: 4000 | 8000 | 16000;
+	/** Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/. */
+	vivadoLogDigest: boolean;
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, gtkwaveButton: true, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, gtkwaveButton: true, guides: true, loadNotes: true, notesLimit: 4000, vivadoLogDigest: true, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -30,7 +32,7 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "renderMarkdown", "contextChips", "stickyFolders", "gtkwaveButton", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "renderMarkdown", "contextChips", "stickyFolders", "gtkwaveButton", "guides", "loadNotes", "vivadoLogDigest"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
 	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
@@ -70,7 +72,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "stickyFolders" | "gtkwaveButton" | "guides" | "loadNotes", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "stickyFolders" | "gtkwaveButton" | "guides" | "loadNotes" | "vivadoLogDigest", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -92,6 +94,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 			{toggle("gtkwaveButton", "GTKWave button", "Show the Open in GTKWave button in the wave viewer when GTKWave is installed.")}
 			{guidesAllowed && toggle("guides", "Beginner guides", "The Guide button, first-use tour and Workflow tutorial.")}
 			{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}
+			{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}
 			<label className="settings-item settings-theme">
 				<span>Notes limit</span>
 				<select className="input" value={settings.notesLimit} onChange={(event) => change({ notesLimit: Number(event.target.value) as Settings["notesLimit"] })}>

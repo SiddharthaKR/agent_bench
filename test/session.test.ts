@@ -531,3 +531,18 @@ it.each(["starter", "fallback"])("adds IP reference to the first model message f
 	expect(first).toContain("xilinx.com:ip:axi_dma");
 	expect(model.requests[1]!.messages.at(-1)!.content).toBe("Next task");
 });
+
+it("appends Compile: PASS to write_file in fpga session", async () => {
+	let compiles = 0;
+	const model = fakeModel(["@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end", "Done."]);
+	const session = await open(model, false, async () => {
+		compiles++;
+		return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
+	});
+	const done = idleAfterWork(session);
+	session.send("Write m.v");
+	await done;
+	expect(compiles).toBe(1);
+	expect(model.requests[1]!.messages.at(-1)!.content).toContain("Compile: PASS");
+	expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "write_file", status: "ok", result: expect.stringContaining("Compile: PASS") }));
+});

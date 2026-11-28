@@ -31,9 +31,12 @@ import { connectMcp } from "./mcp.ts";
 import type { CommandConfig, Exec, ToolContext, ToolHelp, ToolSpec } from "./types.ts";
 import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
+import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
+import { compileAfterEdit } from "./tools/edit_compile.ts";
 
 export interface AgentFile {
 	ipPins?: boolean;
+	compileAfterEdit?: boolean;
 	maxQuestions?: number;
 	name: string;
 	tools: string[];
@@ -48,6 +51,8 @@ export interface AgentFile {
 
 export interface RunOptions {
 	ipPins?: boolean;
+	compileAfterEdit?: boolean;
+	vivadoLogDigest?: boolean;
 	vivadoRoot?: string;
 	/** Shared across the fresh agent contexts in a workflow run. */
 	questionBudget?: { used: number };
@@ -274,7 +279,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const trace = createTrace(options.runsDir, path.basename(options.agentDir));
 		for (const text of skillNotes) trace.write({ type: "note", text });
 		for (const text of [...mcpResolved.problems, ...(mcp?.problems ?? [])]) trace.write({ type: "note", text });
-		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands };
+		const ctx: ProtectedContext & { smallFileLines?: number; vivadoLogDigest?: boolean } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, vivadoLogDigest: options.vivadoLogDigest };
 		const guard = new LoopGuard({ maxCalls: options.overrides?.maxTurns ?? agentFile.maxTurns ?? 40 });
 		const seconds = options.maxSeconds ?? agentFile.maxSeconds;
 		let timedOut = false;
@@ -300,6 +305,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let lastArgs: Record<string, unknown> = {};
 		const uncompiled = new Set<string>();
 		const touched = new Set<string>();
+		const compiledByEdit = new Map<string, string[]>();
+		const autoCompile = options.compileAfterEdit !== false && compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit);
 		let reminded = 0;
 		const say = options.onStep ?? (() => {});
 
@@ -327,9 +334,22 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				? undefined
 				: async (messages) => fitContext(trimContext(messages), { budget: options.server.contextTokens, systemPrompt }),
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
-				const text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+				let changed = false;
+				if (autoCompile) {
+					const compiled = await compileAfterEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, isError, ctx);
+					if (compiled) {
+						text = `${text}\n${compiled.text}`;
+						changed = true;
+						if (compiled.ok) compiledByEdit.set(toolCall.id, compiled.compiledFiles);
+					}
+				}
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
-				return hint ? { content: [{ type: "text", text: `${text}\n${hint}` }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
+				if (hint) {
+					text = `${text}\n${hint}`;
+					changed = true;
+				}
+				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
 				const verdict = guard.check({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> });
@@ -379,6 +399,11 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				}
 				if (!event.isError && ["compile", "run_sim"].includes(event.toolName)) {
 					for (const file of String(lastArgs.files ?? "").split(/\s+/).filter(Boolean)) uncompiled.delete(file.replace(/\\/g, "/"));
+				}
+				const autoCompiled = compiledByEdit.get(event.toolCallId);
+				if (autoCompiled) {
+					compiledByEdit.delete(event.toolCallId);
+					for (const file of autoCompiled) uncompiled.delete(file);
 				}
 				if (awaitingInvalidRetry) {
 					const parsed = event.toolName !== INVALID_CALL;

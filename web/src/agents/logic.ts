@@ -1,4 +1,5 @@
 import type { IpAgentDetail as AgentDetail, IpAgentUpdate as AgentUpdate } from "../../../src/tools/ip/settings.ts";
+import "../../../src/tools/compile_settings.ts";
 import type { McpServerInfo } from "../../../src/shared/agents.ts";
 
 export type McpServerWithTools = McpServerInfo & {
@@ -20,6 +21,7 @@ export function allMcpToolsEnabled(tools: string[] | undefined, allToolNames: st
 export function agentUpdate(agent: AgentDetail): AgentUpdate {
 	return {
 		...(agent.ipPins !== undefined ? { ipPins: agent.ipPins } : {}),
+		...(agent.compileAfterEdit !== undefined ? { compileAfterEdit: agent.compileAfterEdit } : {}),
 		name: agent.name, prompt: agent.prompt,
 		tools: agent.tools.filter((tool) => tool.enabled).map((tool) => tool.name),
 		skills: agent.skills.filter((skill) => skill.enabled).map((skill) => skill.name),

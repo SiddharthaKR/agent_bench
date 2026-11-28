@@ -124,6 +124,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				branch: request.branch,
 				loadNotes: request.loadNotes,
 				notesLimit: request.notesLimit,
+				vivadoLogDigest: request.vivadoLogDigest,
 				continueFrom: reqExtra.continueFromContext,
 				protect: request.protect,
 				exec,
@@ -236,7 +237,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
 			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
-			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id);
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, request.vivadoLogDigest);
 		},
 
 		async draftNotes(serverId, source) {
@@ -250,7 +251,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 	};
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string) {
+	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, vivadoLogDigest?: boolean) {
 			return createWorkflowRun(runId ?? randomUUID(), workflow, task, {
 				// A VerilogEval run has nobody to answer questions.
 				interactiveQuestions: !runSpecial,
@@ -274,6 +275,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const config = await readConfig();
 					const result = await runAgent({
 						ipPins: step.ipPins,
+						compileAfterEdit: step.compileAfterEdit,
+						vivadoLogDigest,
 						vivadoRoot: config.vivado?.root,
 						questionBudget,
 						agentDir: await agentDirOf(step.agent),

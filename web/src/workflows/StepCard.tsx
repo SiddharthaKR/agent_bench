@@ -62,6 +62,7 @@ export function StepCard(props: Props) {
 					</select></label>
 					<div className="wf-wide label">Settings for this step</div>
 					<label className="check wf-wide"><input type="checkbox" checked={step.ipPins !== false} onChange={event => change(setStepSwitch(step, "ipPins", event.target.checked))} />Allow IP pins up front</label>
+					<label className="check wf-wide"><input type="checkbox" checked={step.compileAfterEdit !== false} onChange={event => change(setStepSwitch(step, "compileAfterEdit", event.target.checked))} />Allow compile after edit</label>
 					<label>Server<select className="input" value={agentStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = agentStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
 						<option value="">(run's server)</option>
 						{agentStep.server && !props.servers.some((s) => s.id === agentStep.server) && <option value={agentStep.server}>{agentStep.server}</option>}

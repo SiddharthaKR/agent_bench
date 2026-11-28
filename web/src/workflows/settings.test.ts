@@ -11,6 +11,12 @@ it("stores only off switches and preserves the disabled state across step types"
 	expect(setStepSwitch(command, "enabled", true)).not.toHaveProperty("enabled");
 	expect(setStepSwitch(off, "ipPins", true)).not.toHaveProperty("ipPins");
 });
+it("stores compileAfterEdit only when false and clears it when turned back on", () => {
+	const off = setStepSwitch(step, "compileAfterEdit", false);
+	expect(JSON.parse(JSON.stringify(off))).toMatchObject({ compileAfterEdit: false });
+	expect(setStepSwitch(off, "compileAfterEdit", true)).not.toHaveProperty("compileAfterEdit");
+	expect(changeStepType(off, "command", "")).not.toHaveProperty("compileAfterEdit");
+});
 it("shows disabled steps distinctly from steps skipped by a partial run", () => {
 	expect(stepStatus("skipped", false).text).toBe("Skipped (disabled)");
 	expect(stepStatus("skipped").text).toBe("Skipped");

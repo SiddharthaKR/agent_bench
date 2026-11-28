@@ -112,6 +112,12 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 2. This hides the first-use tour, its **Guide** button and the **Workflow tutorial** for everyone on that setup (`guidesEnabled` in [`src/config.ts`](../src/config.ts)); a user can also turn them off for themselves in Settings.
 3. **Test:** [`test/guides-switch.test.ts`](../test/guides-switch.test.ts).
 
+## Command output and Vivado log digest
+
+1. `run_shell` ([`src/tools/run_shell.ts`](../src/tools/run_shell.ts)) and project command tools ([`src/project-tools.ts`](../src/project-tools.ts)) trim normal command output to the last 80 lines.
+2. When **Vivado log digest** is on (the default in [`web/src/settings.tsx`](../web/src/settings.tsx)) and a Xilinx tool (`vivado`, `vitis`, `vitis_hls`, `v++`, `xsim`, `xelab`, `xvlog`, `xvhdl`, `xsct`, `xsdb`, or `make`/scripts with Vivado banners or `ERROR: [` / `CRITICAL WARNING: [` lines) outputs more than 80 lines, [`src/tools/xilinx_digest.ts`](../src/tools/xilinx_digest.ts) writes the full output to `.agentbench/logs/<tool>-<timestamp>.log` and returns a header with counts plus deduplicated errors, critical warnings, assertions, timing lines, and the last 10 lines.
+3. **Test:** [`test/xilinx-digest.test.ts`](../test/xilinx-digest.test.ts) using fixtures in `test/fixtures/xilinx-logs/`.
+
 ## Run the tests and build the desktop app
 
 ### Run the tests

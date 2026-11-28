@@ -60,7 +60,7 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-function run(model: ReturnType<typeof fakeModel>, exec: Exec = okExec) {
+function run(model: ReturnType<typeof fakeModel>, exec: Exec = okExec, compileAfterEdit?: boolean) {
 	return runAgent({
 		agentDir,
 		workspace,
@@ -68,6 +68,7 @@ function run(model: ReturnType<typeof fakeModel>, exec: Exec = okExec) {
 		server: { baseUrl: "http://fake/v1", model: "fake" },
 		commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
 		runsDir,
+		compileAfterEdit,
 		exec,
 		fetchFn: model.fetchFn,
 	});
@@ -123,7 +124,7 @@ describe("runAgent with a scripted model", () => {
 			"@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end",
 			"Fixed.",
 		]);
-		const result = await run(model, exec);
+		const result = await run(model, exec, false);
 		expect(result.reason).toBe("done");
 		expect(result.modelCalls).toBe(4);
 		expect(String(model.requests[2]!.messages.at(-1)!.content)).toContain(FINAL_CHECK_FAILED);
@@ -147,7 +148,7 @@ describe("runAgent with a scripted model", () => {
 			"@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end",
 			"@tool compile\nfiles: a.v\n@end", "Fixed.",
 		]);
-		const result = await run(model, exec);
+		const result = await run(model, exec, false);
 		expect(result.reason).toBe("done");
 		expect(compiles).toBe(4);
 		expect(model.requests[4]!.messages.at(-1)!.content).toBe(`${diagnostic}\n    1| ${source}`);
@@ -157,7 +158,7 @@ describe("runAgent with a scripted model", () => {
 	it("bounds final compile recovery at three rounds without rewriting the design", async () => {
 		let compiles = 0;
 		const model = fakeModel(["@tool write_file\npath: a.v\n---\nmodule a endmodule\n@end", "Done.", "Done.", "Done.", "Done."]);
-		await run(model, async () => { compiles++; return { code: 1, stdout: "", stderr: "a.v:1: syntax error", timedOut: false, notFound: false }; });
+		await run(model, async () => { compiles++; return { code: 1, stdout: "", stderr: "a.v:1: syntax error", timedOut: false, notFound: false }; }, false);
 		expect(compiles).toBe(3);
 		expect(model.requests).toHaveLength(5);
 		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe("module a endmodule\n");
@@ -167,10 +168,10 @@ describe("runAgent with a scripted model", () => {
 		let compiles = 0;
 		const exec: Exec = async () => { compiles++; return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; };
 		const compiled = fakeModel(["@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end", "@tool compile\nfiles: a.v\n@end", "Done."]);
-		expect((await run(compiled, exec)).modelCalls).toBe(3);
+		expect((await run(compiled, exec, false)).modelCalls).toBe(3);
 		expect(compiles).toBe(1);
 		const notes = fakeModel(["@tool write_file\npath: notes.md\n---\nhello\n@end", "Done."]);
-		expect((await run(notes, exec)).modelCalls).toBe(2);
+		expect((await run(notes, exec, false)).modelCalls).toBe(2);
 		expect(compiles).toBe(1);
 	});
 
@@ -530,5 +531,83 @@ describe("trace streaming metrics and stopReason", () => {
 		const events = await traceEvents(result.traceDir);
 		const resp = events.find((e) => e.type === "response");
 		expect(resp).toMatchObject({ type: "response", stopReason: "length", runaway: true });
+	});
+});
+
+describe("compile after every edit", () => {
+	it("appends Compile: PASS on write_file for fpga, records it in trace, and counts for final check", async () => {
+		let compiles = 0;
+		const model = fakeModel([
+			"@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end",
+			"Done.",
+		]);
+		const result = await run(model, async () => {
+			compiles++;
+			return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
+		});
+		expect(compiles).toBe(1);
+		expect(model.requests[1]!.messages.at(-1)!.content).toContain("Compile: PASS");
+		const events = await traceEvents(result.traceDir);
+		expect(events).toContainEqual(expect.objectContaining({ type: "tool_result", tool: "write_file", ok: true, text: expect.stringContaining("Compile: PASS") }));
+		expect(events.some((e) => e.type === "guard" && String(e.reason).includes("Final check"))).toBe(false);
+	});
+
+	it("appends short compile errors on replace_lines and still triggers final check if unfixed", async () => {
+		const model = fakeModel([
+			"@tool write_file\npath: m.v\n---\nmodule m;\nline2;\nline3;\nline4;\nendmodule\n@end",
+			"@tool replace_lines\npath: m.v\nfrom: 2\nto: 2\n---\nbad\n@end",
+			"Done.",
+			"Done.",
+			"Done.",
+			"Done.",
+		]);
+		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "FPGA", tools: ["write_file", "replace_lines", "compile"], smallFileLines: 0 }));
+		const result = await run(model, async () => ({ code: 1, stdout: "", stderr: "m.v:2: syntax error", stdout2: "" } as unknown as ExecResult));
+		expect(model.requests[2]!.messages.at(-1)!.content).toContain("Compile: FAIL");
+		expect(model.requests[2]!.messages.at(-1)!.content).toContain("m.v:2: syntax error");
+		const events = await traceEvents(result.traceDir);
+		expect(events.some((e) => e.type === "guard" && String(e.reason).includes("Final check: compile m.v: failed"))).toBe(true);
+	});
+
+	it("does not compile testbench-only saves when no design is written yet", async () => {
+		let compiles = 0;
+		const model = fakeModel([
+			"@tool write_file\npath: tb_m.v\n---\nmodule tb_m; endmodule\n@end",
+			"Done.",
+		]);
+		await runAgent({
+			agentDir,
+			workspace,
+			task: "Write a testbench tb_m.v.",
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
+			runsDir,
+			exec: async () => { compiles++; return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; },
+			fetchFn: model.fetchFn,
+		});
+		expect(compiles).toBe(0);
+		expect(model.requests[1]!.messages.at(-1)!.content).not.toContain("Compile:");
+	});
+
+	it("skips compile after edit when disabled in RunOptions or agent.json", async () => {
+		let compiles = 0;
+		const model = fakeModel([
+			"@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end",
+			"@tool compile\nfiles: m.v\n@end",
+			"Done.",
+		]);
+		await runAgent({
+			agentDir,
+			workspace,
+			task: "Write m.v.",
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
+			runsDir,
+			compileAfterEdit: false,
+			exec: async () => { compiles++; return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; },
+			fetchFn: model.fetchFn,
+		});
+		expect(compiles).toBe(1);
+		expect(model.requests[1]!.messages.at(-1)!.content).not.toContain("Compile:");
 	});
 });

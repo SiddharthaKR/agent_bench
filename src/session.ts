@@ -38,6 +38,8 @@ import { buildProjectCommandTools } from "./project-tools.ts";
 import { createRepoMapTool } from "./repo-map.ts";
 import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
+import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
+import { compileAfterEdit } from "./tools/edit_compile.ts";
 
 export type SessionMode = "act" | "plan";
 
@@ -55,6 +57,7 @@ export interface SessionOptions {
 	branch?: boolean;
 	loadNotes?: boolean;
 	notesLimit?: number;
+	vivadoLogDigest?: boolean;
 	continueFrom?: { title: string; summary: string };
 	exec?: Exec;
 	fetchFn?: typeof fetch;
@@ -273,7 +276,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => mode === "plan" ? planSystemPrompt : actSystemPrompt;
-		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, notesLimit };
+		const ctx: ProtectedContext & { smallFileLines?: number; vivadoLogDigest?: boolean } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, notesLimit, vivadoLogDigest: options.vivadoLogDigest };
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
@@ -424,14 +427,26 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				},
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
 				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+				let changed = false;
 				const notRestorable = notRestorableCalls.delete(toolCall.id);
 				if (notRestorable) {
 					const target = targetOf((args ?? {}) as Record<string, unknown>);
 					text = `${text}\nNote: ${target} is over 5 MB and is not restorable by checkpoints.`;
+					changed = true;
+				}
+				if (compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit)) {
+					const compiled = await compileAfterEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, isError, ctx);
+					if (compiled) {
+						text = `${text}\n${compiled.text}`;
+						changed = true;
+					}
 				}
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
-				const finalText = hint ? `${text}\n${hint}` : text;
-				return (notRestorable || hint) ? { content: [{ type: "text", text: finalText }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
+				if (hint) {
+					text = `${text}\n${hint}`;
+					changed = true;
+				}
+				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
 				const typed = (args ?? {}) as Record<string, string | number>;
