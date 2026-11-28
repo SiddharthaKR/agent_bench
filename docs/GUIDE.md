@@ -31,7 +31,7 @@ The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.
 
 ## 9. Settings
-The gear at the bottom of the left bar: **Show model thinking**, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, and the **Theme** (dark or light). Your choices are saved for you.
+The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, and the **Theme** (dark or light). Your choices are saved for you.
 
 ## 10. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.

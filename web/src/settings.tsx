@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 export interface Settings {
 	/** Live thinking while the agent works, and the folded "Thinking" above answers. */
 	showThinking: boolean;
+	renderMarkdown: boolean;
 	/** Chips above the chat box that send the open file and the selection with each message. */
 	contextChips: boolean;
 	/** Folder names stay pinned at the top of the file tree while you scroll inside them. */
@@ -18,7 +19,7 @@ export interface Settings {
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, contextChips: true, stickyFolders: true, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -27,7 +28,7 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "contextChips", "stickyFolders", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "renderMarkdown", "contextChips", "stickyFolders", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
 	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
@@ -67,7 +68,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "contextChips" | "stickyFolders" | "guides" | "loadNotes", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "stickyFolders" | "guides" | "loadNotes", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -83,6 +84,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		{open && <div className="settings-menu" role="menu" aria-label="Settings" style={place}>
 			<div className="settings-head">Settings</div>
 			{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
+			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
 			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
 			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
 			{guidesAllowed && toggle("guides", "Beginner guides", "The Guide button, first-use tour and Workflow tutorial.")}

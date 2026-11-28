@@ -1,3 +1,4 @@
+import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
 import type { FeedItem } from "./reduce.ts";
@@ -22,6 +23,7 @@ interface FeedProps {
 	onAddToNotes?: (text: string) => void;
 	/** Setting "Show model thinking": false hides the model's thinking everywhere in the feed. */
 	showThinking?: boolean;
+	renderMarkdown?: boolean;
 }
 
 export function Feed({
@@ -41,6 +43,7 @@ export function Feed({
 	onSaveLearnedSkill,
 	onAddToNotes,
 	showThinking = true,
+	renderMarkdown = true,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
 	const [restoreOpen, setRestoreOpen] = useState(false);
@@ -159,7 +162,7 @@ export function Feed({
 	if (item.type === "agent") {
 		return <div className="work-agent-wrap">
 			{showThinking && item.thinking && <details className="work-thinking"><summary>Thinking</summary><div className="work-thinking-text">{item.thinking}</div></details>}
-			<div className="work-agent">{item.text}</div>
+			{renderMarkdown ? <Markdown text={item.text} /> : <div className="work-agent">{item.text}</div>}
 			{onAddToNotes && item.text.trim() && <div className="work-agent-actions">
 				<button type="button" className="btn btn-ghost small" onClick={() => onAddToNotes(item.text)}>+ Notes</button>
 			</div>}
