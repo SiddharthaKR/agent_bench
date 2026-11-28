@@ -120,6 +120,20 @@ The problem: a local model has a small context. Today the harness keeps the firs
 
 Codex does the building from a short brief per step. Claude checks every result (types, tests, build, a live run in the browser) and commits each change on its own, with a message that says why, what changed and how it was checked.
 
+## To run on the servers later (only you can reach them)
+
+1. **Compaction check per model,** after the characters ÷ 3 fix is committed:
+   - First set `contextTokens` for each server in `config.local.json` on the server.
+   - Then run:
+     ```bash
+     npx tsx scripts/check_compaction.ts -s mac-gptoss -f 0.85
+     npx tsx scripts/check_compaction.ts -s mac-qwen -f 0.85
+     npx tsx scripts/check_compaction.ts -s office -f 0.85
+     ```
+   - Each prints the real tokens against the estimate, whether the summary request fits, its time, and the summary.
+   - Why: on Gemma 4 E4B (laptop, 2026-11-28) characters ÷ 4 was only 82 % of the real count for code, and the summary request failed at 85 %.
+2. **Phase 1 numbers:** `bash scripts/server_run.sh all raw` then `all harness` per model, then `node scripts/deck_numbers.mjs`.
+
 ## Open questions (one at a time, before each phase)
 
 - Phase 4: which DPU and GPU tools and versions you use (Vitis AI? Vivado version? CUDA version?).
