@@ -13,13 +13,14 @@ it("leaves missing figures empty and counts each step event", () => {
 	expect(readFigures(update, 1100)).toMatchObject({ elapsed: 1, steps: 2 });
 });
 
-it("times the first stream, estimates speed and freezes elapsed time at idle", () => {
+it("times the first stream, estimates speed and keeps the last speed at idle", () => {
 	let state = recordFigure(initialFigures(), working, 0);
 	state = recordFigure(state, stream, 1000);
 	state = recordFigure(state, stream, 2000);
 	expect(readFigures(state, 2000)).toMatchObject({ speed: 1, first: 1 });
 	state = recordFigure(state, { type: "status", state: "idle" }, 3000);
-	expect(readFigures(state, 8000)).toMatchObject({ elapsed: 3, speed: null, first: 1 });
+	// After the turn the cell keeps the last speed (shown as "(last)") instead of a dash.
+	expect(readFigures(state, 8000)).toMatchObject({ elapsed: 3, speed: 1, first: 1 });
 });
 
 it("uses cumulative usage deltas and starts a fresh timer on the next turn", () => {

@@ -105,7 +105,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const limit = server && "contextTokens" in server && typeof server.contextTokens === "number" ? server.contextTokens : null;
 	const contextCell = formatContextCell(figures.context, limit);
 	const cells: { label: string; value: string; warn?: boolean; title?: string }[] = [
-		{ label: "Speed", value: figures.speed === null || state.status !== "working" ? "—" : `${figures.speed.toFixed(1)} ~tok/s` },
+		// Live while the model writes; "waiting…" before its first token; the last turn's speed afterwards.
+		{ label: "Speed", value: figures.speed !== null ? `${figures.speed.toFixed(1)} ~tok/s${state.status === "working" ? "" : " (last)"}` : state.status === "working" ? "waiting…" : "—", title: "Generated tokens per second (estimated). Before the first token the model is loading or reading the prompt." },
 		{ label: "First token", value: figures.first === null ? "—" : `${figures.first.toFixed(2)} s` },
 		{ label: "Context", value: contextCell.text, warn: contextCell.warn, title: contextCell.title },
 		{ label: "Step and time", value: figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s` },

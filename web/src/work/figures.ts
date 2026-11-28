@@ -40,7 +40,8 @@ export function readFigures(state: Figures, time: number) {
 	const seconds = observed !== null && first !== null ? (observed - first) / 1000 : 0;
 	const tokens = state.totalOutput - state.baseline + state.characters / 4;
 	return {
-		speed: end === null && seconds > 0 ? tokens / seconds : null,
+		// While working: live speed. After the turn: that turn's speed, kept until the next turn starts.
+		speed: seconds > 0 ? tokens / seconds : null,
 		first: first !== null && start !== null ? (first - start) / 1000 : null,
 		context: state.context,
 		steps: state.steps,
