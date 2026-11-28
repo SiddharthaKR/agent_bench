@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ServerResponse } from "node:http";
@@ -22,16 +23,34 @@ export function isMissing(error: unknown): boolean {
 	return typeof error === "object" && error !== null && "code" in error && (error.code === "ENOENT" || error.code === "ENOTDIR");
 }
 
-export async function readTree(folder: string): Promise<TreeNode[]> {
+function samePath(a: string, b: string): boolean {
+	return process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+function resolveHiddenPath(hiddenFile?: string): string | null {
+	if (!hiddenFile) return null;
+	try {
+		return realpathSync.native(hiddenFile);
+	} catch (error) {
+		if (isMissing(error)) return null;
+		throw error;
+	}
+}
+
+export async function readTree(folder: string, hiddenFile?: string): Promise<TreeNode[]> {
+	const hiddenReal = resolveHiddenPath(hiddenFile);
 	let count = 0;
 	async function walk(relative: string, depth: number): Promise<TreeNode[]> {
 		if (depth >= 8 || count >= 5000) return [];
-		const entries = (await fs.readdir(path.join(folder, relative), { withFileTypes: true }))
+		const dirPath = path.join(folder, relative);
+		const dirReal = hiddenReal ? realpathSync.native(dirPath) : "";
+		const entries = (await fs.readdir(dirPath, { withFileTypes: true }))
 			.filter((entry) => !skipped.has(entry.name) && !entry.isSymbolicLink() && (entry.isDirectory() || entry.isFile()))
 			.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 		const nodes: TreeNode[] = [];
 		for (const entry of entries) {
 			if (count >= 5000) break;
+			if (hiddenReal && entry.isFile() && samePath(path.join(dirReal, entry.name), hiddenReal)) continue;
 			count++;
 			const rel = relative ? `${relative}/${entry.name}` : entry.name;
 			const node: TreeNode = { name: entry.name, path: rel };
@@ -60,8 +79,10 @@ const rawImageTypes: Record<string, string> = {
 
 const MAX_RAW_FILE_BYTES = 20 * 1024 * 1024;
 
-export async function readRawFile(folder: string, value: unknown): Promise<{ bytes: Buffer; contentType: string; isSvg: boolean; size: number; modified: Date }> {
+export async function readRawFile(folder: string, value: unknown, hiddenFile?: string): Promise<{ bytes: Buffer; contentType: string; isSvg: boolean; size: number; modified: Date }> {
 	const target = filePath(folder, value);
+	const hiddenReal = resolveHiddenPath(hiddenFile);
+	if (hiddenReal && samePath(target.abs, hiddenReal)) throw new HttpError(404, `File not found: ${String(value)}`);
 	try {
 		const handle = await fs.open(target.abs, "r");
 		try {
@@ -85,8 +106,10 @@ export async function readRawFile(folder: string, value: unknown): Promise<{ byt
 	}
 }
 
-export async function readText(folder: string, value: unknown): Promise<{ text: string }> {
+export async function readText(folder: string, value: unknown, hiddenFile?: string): Promise<{ text: string }> {
 	const target = filePath(folder, value);
+	const hiddenReal = resolveHiddenPath(hiddenFile);
+	if (hiddenReal && samePath(target.abs, hiddenReal)) throw new HttpError(404, `File not found: ${String(value)}`);
 	const notText = () => new HttpError(400, `${String(value)} is not a text file the editor can open.`);
 	try {
 		const handle = await fs.open(target.abs, "r");
@@ -109,7 +132,8 @@ export interface SearchMatch {
 	text: string;
 }
 
-export async function searchFiles(folder: string, query: string, isRegex: boolean): Promise<SearchMatch[]> {
+export async function searchFiles(folder: string, query: string, isRegex: boolean, hiddenFile?: string): Promise<SearchMatch[]> {
+	const hiddenReal = resolveHiddenPath(hiddenFile);
 	let pattern: RegExp | null = null;
 	if (isRegex) {
 		try { pattern = new RegExp(query); }
@@ -131,6 +155,7 @@ export async function searchFiles(folder: string, query: string, isRegex: boolea
 			}
 			const check = resolveInWorkspace(folder, rel);
 			if (!check.ok) continue;
+			if (hiddenReal && samePath(check.abs, hiddenReal)) continue;
 			try {
 				const stat = await fs.stat(check.abs);
 				if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue;
@@ -152,8 +177,10 @@ export async function searchFiles(folder: string, query: string, isRegex: boolea
 	return matches;
 }
 
-export async function writeText(folder: string, value: unknown, text: unknown): Promise<void> {
+export async function writeText(folder: string, value: unknown, text: unknown, hiddenFile?: string): Promise<void> {
 	const target = filePath(folder, value);
+	const hiddenReal = resolveHiddenPath(hiddenFile);
+	if (hiddenReal && samePath(target.abs, hiddenReal)) throw new HttpError(403, `Cannot overwrite ${String(value)}.`);
 	if (typeof text !== "string") throw new HttpError(400, "Text must be a string.");
 	await writeWorkspaceText(folder, target.rel, text);
 }
