@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+import type { Workflow } from "./shared/api.ts";
+import { loadConfig } from "./config.ts";
 import { prepareWorkflowRun } from "./index.ts";
 
 export interface WorkflowArgs {
@@ -25,7 +27,7 @@ export function parseWorkflowArgs(argv: string[]): WorkflowArgs {
 	let noPause = false;
 	let ask = false;
 	for (let i = 0; i < argv.length; i++) {
-		const key = argv[i]!;
+		const key = argv[i] === "-t" ? "--max-seconds" : argv[i]!;
 		if (key === "--ask") { ask = true; continue; }
 		if (key === "--no-pause") { noPause = true; continue; }
 		if (!["--workflow", "--folder", "--task", "--task-file", "--server", "--model", "--var", "--max-seconds", "--skills", "--protect"].includes(key)) throw new Error(`Unknown option ${key}.`);
@@ -53,7 +55,17 @@ export async function workflowMain(argv: string[], reader?: (prompt: string) => 
 	const args = parseWorkflowArgs(argv);
 	const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 	const controller = new AbortController();
-	const { run, workflow } = await prepareWorkflowRun({ ...args, root, onQuestion: questionReader(args.ask === true, reader, controller.signal, () => stop()) });
+	let source: Workflow | string = args.workflow;
+	if (args.maxSeconds !== undefined) {
+		source = JSON.parse(readFileSync(args.workflow, "utf8")) as Workflow;
+		for (const step of source.steps) {
+			if (step.type !== "agent") continue;
+			step.maxSeconds = args.maxSeconds;
+			if (step.retry) step.retry.maxSeconds = args.maxSeconds;
+		}
+	}
+	const maxSeconds = args.maxSeconds ?? (await loadConfig(root)).servers[args.server]?.seconds;
+	const { run, workflow } = await prepareWorkflowRun({ ...args, maxSeconds, workflow: source, root, onQuestion: questionReader(args.ask === true, reader, controller.signal, () => stop()) });
 	const stop = () => { controller.abort(); run.stop(); };
 	process.once("SIGINT", stop);
 	try {

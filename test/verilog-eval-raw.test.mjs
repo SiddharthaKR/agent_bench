@@ -57,6 +57,7 @@ it("compares heldout attempts without the failure-report guard and names differe
 	expect(text).toContain("missing | TIME | 8.0 | — | —");
 	expect(text).toContain("Harness: passed 2 of 4 (50.0%). Median 5.0 s.");
 	expect(text).toContain("Raw: passed 2 of 3 (66.7%). Median 3.0 s.");
+	expect(text).toContain("P95 8.0 s. Mean tool calls omitted");
 	expect(text).toContain("Passed by both: both");
 	expect(text).toContain("Passed only with the harness: assisted");
 	expect(text).toContain("Passed only raw: bare");
@@ -67,8 +68,16 @@ it("compares heldout attempts without the failure-report guard and names differe
 
 it("does not warn for equal coverage, model and server", () => {
 	const folder = temporary();
-	fs.writeFileSync(path.join(folder, "result.json"), JSON.stringify({ task: "same", verdict: "PASS", pass: true, seconds: 1, model: "m", server: "s" }));
+	fs.writeFileSync(path.join(folder, "result.json"), JSON.stringify({ task: "same", verdict: "PASS", pass: true, seconds: 1, toolCalls: 3, model: "m", server: "s" }));
+	expect(report.compareRuns(folder, folder)).toContain("Mean tool calls per problem: 3.0");
 	expect(report.compareRuns(folder, folder)).not.toContain("Note:");
+	const file = path.join(folder, "result.json");
+	const row = JSON.parse(fs.readFileSync(file, "utf8"));
+	delete row.toolCalls;
+	fs.writeFileSync(file, JSON.stringify(row));
+	fs.mkdirSync(path.join(folder, "traces"));
+	fs.writeFileSync(path.join(folder, "traces", "trace.jsonl"), JSON.stringify({ type: "tool_call" }));
+	expect(report.compareRuns(folder, folder)).toContain("Mean tool calls per problem: 1.0");
 });
 
 it("sends one streamed zero-shot request using server settings and preserves reasoning", async () => {
@@ -83,9 +92,9 @@ it("sends one streamed zero-shot request using server settings and preserves rea
 	});
 	await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 	try {
-		const result = await raw.requestReply({ baseUrl: `http://127.0.0.1:${server.address().port}/v1/`, model: "fixture", temperature: 0.2, apiKey: "test", extra: { reasoning_effort: "none" } }, "  spec text\n", 2);
+		const result = await raw.requestReply({ baseUrl: `http://127.0.0.1:${server.address().port}/v1/`, model: "fixture", temperature: 0.2, maxTokens: 16384, apiKey: "test", extra: { reasoning_effort: "none" } }, "  spec text\n", 2);
 		expect(requests).toEqual([{ url: "/v1/chat/completions", authorization: "Bearer test", body: {
-			reasoning_effort: "none", model: "fixture", temperature: 0.2, stream: true, stream_options: { include_usage: true },
+			reasoning_effort: "none", max_tokens: 16384, model: "fixture", temperature: 0.2, stream: true, stream_options: { include_usage: true },
 			messages: [
 				{ role: "system", content: "\nYou are a Verilog RTL designer that only writes code using correct Verilog syntax.\n" },
 				{ role: "user", content: "\nQuestion:\nspec text\n\nEnclose your code with [BEGIN] and [DONE]. Only output the code snippet\nand do NOT output anything else.\n\nAnswer:\n" },

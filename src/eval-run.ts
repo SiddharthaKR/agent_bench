@@ -102,7 +102,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 			const where = path.join(base, `raw-${step.id}`);
 			await mkdir(where, { recursive: true });
 			const server = step.model ? { ...deps.server, model: step.model } : deps.server;
-			const reply = await askRaw(server, prompt, step.maxSeconds ?? 120, where);
+			const reply = await askRaw(server, prompt, step.maxSeconds ?? server.seconds ?? 120, where);
 			const code = extractCode(reply.text);
 			if (code) {
 				await mkdir(path.dirname(file), { recursive: true });
@@ -112,7 +112,9 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 			return { ok: !!code, text: [reply.error, code ? `Wrote ${path.relative(workspace, file).replace(/\\/g, "/")}.` : "No code found in the reply; nothing written.", head].filter(Boolean).join("\n") };
 		};
 		const vars = { design: "rtl/TopModule.sv", tb: "tb/tb_top.sv" };
-		const wired: Workflow = { ...workflow, vars: { ...workflow.vars, ...vars }, protect: [...(workflow.protect ?? []), "spec.md"] };
+		const steps = workflow.steps.map(step => step.type === "agent" && step.maxSeconds === undefined && deps.server.seconds !== undefined
+			? { ...step, maxSeconds: deps.server.seconds } : step);
+		const wired: Workflow = { ...workflow, steps, vars: { ...workflow.vars, ...vars }, protect: [...(workflow.protect ?? []), "spec.md"] };
 		const run = await deps.makeRun(workspace, wired, evalTask, runSpecial);
 		current = run;
 		await new Promise<void>((resolve) => {

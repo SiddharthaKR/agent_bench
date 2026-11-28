@@ -8,7 +8,25 @@
 		"office": {
 			"baseUrl": "http://172.20.1.126:1234/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
-			"temperature": 0.2
+			"temperature": 0.2,
+			"seconds": 300
+		},
+		"mac-gptoss": {
+			"baseUrl": "http://SET-MAC-STUDIO-ADDRESS:1234/v1",
+			"model": "SET-THE-LM-STUDIO-MODEL-ID",
+			"temperature": 0.2,
+			"seconds": 300,
+			"maxTokens": 16384,
+			"extra": {
+				"reasoning_effort": "medium"
+			}
+		},
+		"mac-qwen": {
+			"baseUrl": "http://SET-MAC-STUDIO-ADDRESS:1234/v1",
+			"model": "SET-THE-LM-STUDIO-MODEL-ID",
+			"temperature": 0.2,
+			"seconds": 300,
+			"maxTokens": 16384
 		},
 		"office-shim": {
 			"baseUrl": "http://127.0.0.1:8088/v1",

@@ -7,7 +7,8 @@ set -uo pipefail
 SET="heldout"            # dev | heldout | all
 WHAT="both"              # raw | harness | both  (both also prints the comparison)
 REPEATS=3                # runs per problem; one run can swing by about 3 problems
-SECONDS_PER_PROBLEM=120  # raise (e.g. 300) if you see many TIME verdicts
+SERVER="${SERVER:-office}"
+SECONDS_PER_PROBLEM="${SECONDS_PER_PROBLEM:-}"
 LIMIT=""                 # number of problems for a quick try, e.g. 3; empty = all
 WORKFLOW=""              # harness only: e.g. workflows/fpga-fast.json; empty = plain agent
 # --------------------------
@@ -23,15 +24,15 @@ while [ $# -gt 0 ]; do
 		*) echo "Unknown argument: $1. Usage: bash scripts/server_run.sh [dev|heldout|all] [raw|harness|both] [-r N] [-t S] [-n N] [-w file]"; exit 2;;
 	esac
 done
-echo "Set: $SET, what: $WHAT, repeats: $REPEATS, seconds per problem: $SECONDS_PER_PROBLEM${LIMIT:+, first $LIMIT problems}${WORKFLOW:+, workflow $WORKFLOW}"
+echo "Set: $SET, what: $WHAT, repeats: $REPEATS, server: $SERVER, seconds per problem: ${SECONDS_PER_PROBLEM:-server default}${LIMIT:+, first $LIMIT problems}${WORKFLOW:+, workflow $WORKFLOW}"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 [ -f config.local.json ] || { echo "Run scripts/server_setup.sh first."; exit 2; }
-model="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.local.json","utf8")).servers.office.model)')"
-compile="$(node -e 'console.log(JSON.parse(require("fs").readFileSync("config.local.json","utf8")).commands.compile[0])')"
+compile="$(node --input-type=module -e 'import {loadConfig} from "./src/config.ts"; console.log((await loadConfig(".")).commands.compile?.[0] ?? "iverilog")')"
 export PATH="$(dirname "$compile"):$PATH"
 
-common=(-s office -m "$model" -r "$REPEATS" -t "$SECONDS_PER_PROBLEM")
+common=(-s "$SERVER" -r "$REPEATS")
+[ -n "$SECONDS_PER_PROBLEM" ] && common+=(-t "$SECONDS_PER_PROBLEM")
 [ -n "$LIMIT" ] && common+=(-n "$LIMIT")
 stamp="$(date +%Y%m%d-%H%M%S)"
 raw=""; harness=""

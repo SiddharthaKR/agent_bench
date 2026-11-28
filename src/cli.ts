@@ -18,7 +18,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export function parseArgs(argv: string[]): Record<string, string> {
 	const out: Record<string, string> = {};
 	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i] ?? "";
+		const arg = argv[i] === "-t" ? "--max-seconds" : argv[i] ?? "";
 		if (!arg.startsWith("--")) throw new Error(`Unexpected argument "${arg}".`);
 		if (arg === "--ask") { out.ask = "true"; continue; }
 		const value = argv[i + 1];
@@ -61,7 +61,7 @@ async function main(): Promise<number> {
 		runsDir: args.runs ?? path.join(ROOT, "runs"),
 		onStep: (line) => console.log(line),
 		signal: controller.signal,
-		maxSeconds,
+		maxSeconds: maxSeconds ?? chosen.seconds,
 		protect: args.protect?.split(",").map((entry) => entry.trim()).filter(Boolean),
 		skills: args.skills?.split(",").map((name) => name.trim()).filter(Boolean),
 	});
@@ -70,7 +70,7 @@ async function main(): Promise<number> {
 	if (result.finalText) console.log(result.finalText);
 	console.log("");
 	const agentFile = JSON.parse(await readFile(path.join(ROOT, "agents", agentName, "agent.json"), "utf8")) as { maxSeconds?: number };
-	console.log(`Ended: ${result.reason}${result.reason === "time" ? ` (limit ${maxSeconds ?? agentFile.maxSeconds} s)` : result.error ? ` (${result.error})` : ""}`);
+	console.log(`Ended: ${result.reason}${result.reason === "time" ? ` (limit ${maxSeconds ?? chosen.seconds ?? agentFile.maxSeconds} s)` : result.error ? ` (${result.error})` : ""}`);
 	console.log(
 		`Model calls ${result.modelCalls} · tool calls ${result.toolCalls} · tool errors ${result.toolErrors} · unreadable calls ${result.invalidCalls} · blocked ${result.blocked}`,
 	);

@@ -16,6 +16,9 @@ export interface ServerConfig {
 	/** Left unset unless configured, so the server's own default applies. */
 	temperature?: number;
 	apiKey?: string;
+	seconds?: number;
+	maxTokens?: number;
+	contextTokens?: number;
 	/** Extra fields added to every chat request, for server-specific settings such as reasoning_effort. */
 	extra?: Record<string, unknown>;
 }
@@ -39,8 +42,13 @@ export type DeltaListener = (kind: "thinking" | "text", delta: string) => void;
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
+/** The reply cap sent as max_tokens: only when the server sets one, since a cap cost accuracy on Gemma. */
+export function replyTokenLimit(server: ServerConfig): unknown {
+	return server.maxTokens ?? server.extra?.max_tokens;
+}
+
 /** The model object pi wants. Only id and baseUrl matter to us. */
-export function makeModel(server: ServerConfig, contextWindow = 65536): Model<Api> {
+export function makeModel(server: ServerConfig, contextWindow = server.contextTokens ?? 65536): Model<Api> {
 	return {
 		id: server.model,
 		name: server.model,
@@ -51,7 +59,7 @@ export function makeModel(server: ServerConfig, contextWindow = 65536): Model<Ap
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		reasoning: false,
 		contextWindow,
-		maxTokens: 8192,
+		maxTokens: server.maxTokens ?? 8192,
 	} as unknown as Model<Api>;
 }
 
@@ -161,18 +169,50 @@ interface Reply {
  * 5-minute wait for the response headers. A plain JSON answer is accepted too.
  */
 export async function readReply(response: Response, onDelta?: DeltaListener): Promise<Reply> {
+	const reply: Reply = { text: "", reasoning: "", usage: undefined, finish: null };
+	let phase: "prefix" | "thinking" | "text" = "prefix";
+	let pending = "";
+	const emit = (kind: "thinking" | "text", value: string) => {
+		if (!value) return;
+		reply[kind === "thinking" ? "reasoning" : "text"] += value;
+		onDelta?.(kind, value);
+	};
+	// Only a leading think block is special. Preserve literal tags in tool bodies and RTL.
+	const content = (chunk: string, final = false) => {
+		pending += chunk;
+		if (phase === "prefix") {
+			const prefix = pending.trimStart();
+			if (!final && "<think>".startsWith(prefix) && prefix !== "<think>") return;
+			phase = prefix.startsWith("<think>") ? "thinking" : "text";
+			if (phase === "thinking") pending = prefix.slice("<think>".length);
+		}
+		if (phase === "thinking") {
+			const close = "</think>";
+			const end = pending.indexOf(close);
+			if (end < 0) {
+				let keep = final ? 0 : Math.min(close.length - 1, pending.length);
+				while (keep && !pending.endsWith(close.slice(0, keep))) keep--;
+				emit("thinking", pending.slice(0, pending.length - keep));
+				pending = pending.slice(pending.length - keep);
+				return;
+			}
+			emit("thinking", pending.slice(0, end));
+			pending = pending.slice(end + close.length);
+			phase = "text";
+		}
+		emit("text", pending);
+		pending = "";
+	};
 	const type = response.headers.get("content-type") ?? "";
 	if (!type.includes("text/event-stream") || !response.body) {
 		const data = (await response.json()) as any;
 		const choice = data?.choices?.[0];
-		return {
-			text: typeof choice?.message?.content === "string" ? choice.message.content : "",
-			reasoning: choice?.message?.reasoning ?? choice?.message?.reasoning_content ?? "",
-			usage: data?.usage,
-			finish: choice?.finish_reason ?? null,
-		};
+		emit("thinking", choice?.message?.reasoning || choice?.message?.reasoning_content || "");
+		content(typeof choice?.message?.content === "string" ? choice.message.content : "", true);
+		reply.usage = data?.usage;
+		reply.finish = choice?.finish_reason ?? null;
+		return reply;
 	}
-	const reply: Reply = { text: "", reasoning: "", usage: undefined, finish: null };
 	const decoder = new TextDecoder();
 	let buffer = "";
 	const takeLine = (line: string) => {
@@ -187,15 +227,9 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 		}
 		const choice = data?.choices?.[0];
 		const delta = choice?.delta;
-		const thought = delta?.reasoning ?? delta?.reasoning_content;
-		if (typeof thought === "string" && thought) {
-			reply.reasoning += thought;
-			onDelta?.("thinking", thought);
-		}
-		if (typeof delta?.content === "string" && delta.content) {
-			reply.text += delta.content;
-			onDelta?.("text", delta.content);
-		}
+		const thought = delta?.reasoning || delta?.reasoning_content;
+		if (typeof thought === "string") emit("thinking", thought);
+		if (typeof delta?.content === "string") content(delta.content);
 		if (choice?.finish_reason) reply.finish = choice.finish_reason;
 		if (data?.usage) reply.usage = data.usage;
 	};
@@ -209,6 +243,7 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 		}
 	}
 	takeLine(buffer.trim());
+	content("", true);
 	return reply;
 }
 
@@ -250,6 +285,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			// empty (seen with Gemma 4 on Ollama). Text after @end is ignored by the parser instead.
 			const body: Record<string, unknown> = {
 				...options.server.extra,
+				...(replyTokenLimit(options.server) !== undefined ? { max_tokens: replyTokenLimit(options.server) } : {}),
 				model: options.server.model,
 				messages,
 				stream: true,

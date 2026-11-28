@@ -120,10 +120,11 @@ function eventsIn(file) {
 }
 
 function traceMetrics(folder) {
-	let calls = 0;
+	let calls = null;
 	let endedByTime = false;
 	const hints = [];
 	for (const file of traceFiles(folder).sort()) for (const event of eventsIn(file)) {
+		calls ??= 0;
 		if (event.type === "tool_call") calls++;
 		if (event.type === "run_end" && event.reason === "time") endedByTime = true;
 		// Requests contain the exact text actually sent, including tool-result hints.
@@ -151,8 +152,8 @@ function collectWorkflowTraces(project, destination) {
 	}
 }
 
-function runOptions(argv) {
-	const options = { selection: argv[0], max: Infinity, server: "local", model: "", workflow: "", seconds: 120, skills: "", runs: 1, givenTb: "" };
+function runOptions(argv, servers = config().servers) {
+	const options = { selection: argv[0], max: Infinity, server: "local", model: "", workflow: "", seconds: undefined, skills: "", runs: 1, givenTb: "" };
 	const keys = { "-n": "max", "-s": "server", "-m": "model", "-w": "workflow", "-t": "seconds", "-k": "skills", "-r": "runs", "-b": "givenTb" };
 	if (!options.selection) throw new Error("Give dev, heldout, all, or a file with problem names.");
 	for (let i = 1; i < argv.length; i += 2) {
@@ -160,6 +161,7 @@ function runOptions(argv) {
 		if (!key || !argv[i + 1] || argv[i + 1].startsWith("-")) throw new Error(`Invalid option ${argv[i]}.`);
 		options[key] = ["max", "seconds", "runs"].includes(key) ? Number(argv[i + 1]) : argv[i + 1];
 	}
+	options.seconds ??= servers[options.server]?.seconds ?? 120;
 	for (const key of ["max", "seconds", "runs"]) {
 		if (key === "max" && options.max === Infinity) continue;
 		if (!Number.isSafeInteger(options[key]) || options[key] < 1) throw new Error(`${key} must be a positive integer.`);
@@ -190,7 +192,8 @@ async function checkQuality(candidate, prompt, commands, print) {
 }
 
 async function run(argv) {
-	const options = runOptions(argv);
+	const cfg = config();
+	const options = runOptions(argv, cfg.servers);
 	const names = problemNames();
 	const split = ensureSplits(names);
 	const selected = (options.selection === "all" ? names : split[options.selection] ?? namesIn(path.resolve(options.selection))).slice(0, options.max);
@@ -199,7 +202,6 @@ async function run(argv) {
 		const testText = read(path.join(dataset, `${name}_test.sv`)).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
 		if (!/\bTopModule\s+(?:#\s*\([\s\S]*?\)\s*)?\w+\s*\(/.test(testText) || !/\bmodule\s+tb\b/.test(testText)) throw new Error(`Unexpected test interface for ${name}.`);
 	}
-	const cfg = config();
 	if (!cfg.servers[options.server]?.model) throw new Error(`Unknown server ${options.server}.`);
 	const model = options.model || cfg.servers[options.server].model;
 	const setup = (options.workflow ? `workflow ${path.basename(options.workflow, ".json")}` : "agent") + (options.skills ? ` +${options.skills}` : "") + (options.givenTb ? ` +tb:${path.basename(options.givenTb)}` : "");
@@ -220,7 +222,8 @@ async function run(argv) {
 			const givenTb = options.givenTb && path.join(path.resolve(options.givenTb), name, "tb_top.sv");
 			const withTb = Boolean(givenTb && fs.existsSync(givenTb));
 			if (withTb) { fs.mkdirSync(path.join(project, "tb")); fs.copyFileSync(givenTb, path.join(project, "tb/tb_top.sv")); }
-			const args = [options.workflow ? "src/cli-workflow.ts" : "src/cli.ts", "--folder", project, "--server", options.server, "--max-seconds", String(options.seconds), "--protect", withTb ? "spec.md,tb/tb_top.sv" : "spec.md", "--task", withTb ? task + givenTbTask : task];
+			const args = [options.workflow ? "src/cli-workflow.ts" : "src/cli.ts", "--folder", project, "--server", options.server, "--protect", withTb ? "spec.md,tb/tb_top.sv" : "spec.md", "--task", withTb ? task + givenTbTask : task];
+			if (!options.workflow || argv.includes("-t")) args.push("--max-seconds", String(options.seconds));
 			if (options.model) args.push("--model", options.model);
 			if (options.skills) args.push("--skills", options.skills);
 			if (options.workflow) args.push("--workflow", path.resolve(options.workflow), "--no-pause", "--var", "design=rtl/TopModule.sv", "--var", "tb=tb/tb_top.sv");
@@ -243,9 +246,9 @@ async function run(argv) {
 			row.qualityFindings = quality?.findings.length ?? 0;
 			save(path.join(folder, "result.json"), row);
 			rows.push(row);
-			const recorded = execute([process.execPath, "src/cli-result.ts", "--suite", row.suite, "--level", row.level, "--task", name, "--server", row.server, "--model", model, "--setup", setup, "--verdict", verdict, "--tool-calls", String(row.toolCalls), "--seconds", String(row.seconds), "--trace", traces], root);
+			const recorded = execute([process.execPath, "src/cli-result.ts", "--suite", row.suite, "--level", row.level, "--task", name, "--server", row.server, "--model", model, "--setup", setup, "--verdict", verdict, ...(row.toolCalls === null ? [] : ["--tool-calls", String(row.toolCalls)]), "--seconds", String(row.seconds), "--trace", traces], root);
 			if (recorded.status !== 0) throw new Error(`Could not record result: ${outputOf(recorded)}`);
-			console.log(`${name}${options.runs > 1 ? ` #${attempt}` : ""}: ${verdict}, ${row.toolCalls} tool calls, ${row.seconds.toFixed(1)} s`);
+			console.log(`${name}${options.runs > 1 ? ` #${attempt}` : ""}: ${verdict}, ${row.toolCalls ?? "unknown"} tool calls, ${row.seconds.toFixed(1)} s`);
 		} finally { fs.rmSync(project, { recursive: true, force: true }); }
 	}
 	const times = rows.map((row) => row.seconds).sort((a, b) => a - b);
@@ -265,10 +268,24 @@ function resultFiles(folder) {
 	});
 }
 
+export function loadResults(folder) {
+	return resultFiles(path.resolve(folder)).sort().map(file => {
+		const row = json(file);
+		if (row.toolCalls == null) row.toolCalls = traceMetrics(path.join(path.dirname(file), "traces")).calls;
+		return row;
+	});
+}
+
+export function timingMetrics(rows, sortedSeconds) {
+	const p95 = sortedSeconds[Math.ceil(0.95 * sortedSeconds.length) - 1];
+	const meanCalls = rows.every(row => Number.isFinite(row.toolCalls))
+		? rows.reduce((sum, row) => sum + row.toolCalls, 0) / rows.length : undefined;
+	return { p95, meanCalls };
+}
+
 export function compareRuns(harnessFolder, rawFolder) {
-	const load = (folder) => resultFiles(path.resolve(folder)).sort().map((file) => json(file));
-	const harness = load(harnessFolder);
-	const raw = load(rawFolder);
+	const harness = loadResults(harnessFolder);
+	const raw = loadResults(rawFolder);
 	if (!harness.length || !raw.length) throw new Error("Both comparison folders must contain results.");
 	const key = (row) => `${row.task}\t${row.attempt ?? 1}`;
 	const index = (rows) => {
@@ -296,7 +313,9 @@ export function compareRuns(harnessFolder, rawFolder) {
 		const mid = Math.floor(times.length / 2);
 		const median = times.length % 2 ? times[mid] : (times[mid - 1] + times[mid]) / 2;
 		const passed = rows.filter(row => row.verdict === "PASS").length;
-		lines.push(`${label}: passed ${passed} of ${rows.length} (${(100 * passed / rows.length).toFixed(1)}%). Median ${median.toFixed(1)} s.`);
+		const { p95, meanCalls } = timingMetrics(rows, times);
+		const calls = meanCalls === undefined ? "Mean tool calls omitted (missing counts)." : `Mean tool calls per problem: ${meanCalls.toFixed(1)}.`;
+		lines.push(`${label}: passed ${passed} of ${rows.length} (${(100 * passed / rows.length).toFixed(1)}%). Median ${median.toFixed(1)} s. P95 ${p95.toFixed(1)} s. ${calls}`);
 	}
 	const passedH = new Set(harness.filter(row => row.verdict === "PASS").map(row => row.task));
 	const passedR = new Set(raw.filter(row => row.verdict === "PASS").map(row => row.task));
@@ -425,6 +444,10 @@ async function selfTest() {
 			fs.writeFileSync(path.join(temp, "judge.log"), input.output ?? "");
 			assert.equal(parseVerdict({ compile: ok, simulate: ok, ...input, output: fs.readFileSync(path.join(temp, "judge.log"), "utf8") }), expected);
 		}
+		const profiles = { office: { seconds: 300 } };
+		assert.equal(runOptions(["dev"], profiles).seconds, 120);
+		assert.equal(runOptions(["dev", "-s", "office"], profiles).seconds, 300);
+		assert.equal(runOptions(["dev", "-t", "45", "-s", "office"], profiles).seconds, 45);
 		assert.throws(() => runOptions(["dev", "-n", "0"]), /positive integer/);
 		assert.throws(() => runOptions(["dev", "-r", "1.5"]), /positive integer/);
 		assert.throws(() => runOptions(["dev", "-t"]), /Invalid option/);

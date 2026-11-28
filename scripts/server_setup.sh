@@ -5,8 +5,9 @@
 set -euo pipefail
 
 # ---- Values to change ----
-MODEL_ID="SET-THE-LM-STUDIO-MODEL-ID"      # exact model ID LM Studio shows
-BASE_URL="http://127.0.0.1:1234/v1"         # LM Studio OpenAI-compatible URL
+SERVER="${SERVER:-office}"
+MODEL_ID="${MODEL_ID:-SET-THE-LM-STUDIO-MODEL-ID}"      # exact model ID LM Studio shows
+BASE_URL="${BASE_URL:-http://127.0.0.1:1234/v1}"         # LM Studio OpenAI-compatible URL
 IVERILOG="/usr/bin/iverilog"
 VVP="/usr/bin/vvp"
 # --------------------------
@@ -24,17 +25,16 @@ echo "== Installing dependencies"
 npm install --no-audit --no-fund
 
 echo "== Writing config.local.json"
-cat > config.local.json <<EOF
-{
-  "servers": {
-    "office": { "baseUrl": "$BASE_URL", "model": "$MODEL_ID" }
-  },
-  "commands": {
-    "compile": ["$IVERILOG", "-g2012", "-o", "{out}", "{files}"],
-    "simulate": ["$VVP", "{out}"]
-  }
-}
-EOF
+node --input-type=module - "$SERVER" "$BASE_URL" "$MODEL_ID" "$IVERILOG" "$VVP" <<'NODE'
+import fs from "node:fs";
+const [server, baseUrl, model, compile, simulate] = process.argv.slice(2);
+const file = "config.local.json";
+const local = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+local.servers ??= {};
+local.servers[server] = { ...local.servers[server], baseUrl, model };
+local.commands = { ...local.commands, compile: [compile, "-g2012", "-o", "{out}", "{files}"], simulate: [simulate, "{out}"] };
+fs.writeFileSync(file, JSON.stringify(local, null, "\t") + "\n");
+NODE
 
 echo "== Fetching VerilogEval (pinned)"
 [ -d external/verilog-eval/.git ] || git clone https://github.com/NVlabs/verilog-eval external/verilog-eval

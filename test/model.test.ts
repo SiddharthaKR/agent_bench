@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { checkCall, readReply, toChatMessages } from "../src/model.ts";
+import { parseReply } from "../src/protocol.ts";
+import { extractCode } from "../scripts/verilog_eval_raw.mjs";
 import type { ToolHelp } from "../src/types.ts";
 
 function sse(chunks: string[]): Response {
@@ -31,6 +33,23 @@ describe("readReply", () => {
 		expect(reply.reasoning).toBe("Read the spec first.");
 		expect(reply.finish).toBe("stop");
 		expect(reply.usage).toEqual({ prompt_tokens: 40, completion_tokens: 9, total_tokens: 49 });
+	});
+
+	it.each([
+		["gpt-oss", [delta({ reasoning_content: "Inspect spec.md." }), delta({ content: "@tool read_file\npath: spec.md\n@end" })]],
+		["Qwen", [" <th", "ink>Inspect spec.md.</th", "ink>\n@tool read_file\npath: spec.md\n@end"].map(content => delta({ content }))],
+	] as const)("parses the %s tool call after reasoning", async (_, chunks) => {
+		const reply = await readReply(sse([...chunks]));
+		expect(reply.reasoning).toBe("Inspect spec.md.");
+		expect(parseReply(reply.text)).toMatchObject({ kind: "call", notes: "", call: { name: "read_file", args: { path: "spec.md" } } });
+	});
+
+	it("extracts the Qwen raw answer after a draft in its think block", async () => {
+		const draft = "[BEGIN]\nmodule draft; endmodule\n[DONE]";
+		const answer = "[BEGIN]\nmodule TopModule; endmodule\n[DONE]";
+		const reply = await readReply(Response.json({ choices: [{ message: { content: "<think>" + draft + "</think>\n" + answer } }] }));
+		expect(reply.reasoning).toBe(draft);
+		expect(extractCode(reply.text)).toBe("module TopModule; endmodule\n");
 	});
 
 	it("handles an event split across network chunks and a missing final newline", async () => {

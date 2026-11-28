@@ -10,6 +10,7 @@ import type { CommandConfig } from "./types.ts";
 import type { QualityCommands } from "./shared/api.ts";
 
 export interface Config {
+	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
 	commands: CommandConfig & QualityCommands;
 }

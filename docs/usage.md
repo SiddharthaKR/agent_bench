@@ -1,6 +1,6 @@
-# Usage manual: scoring VerilogEval on the office server
+# Usage manual: scoring VerilogEval on a model server
 
-Run every command from the repository folder on the server (172.20.1.126), in a bash shell.
+Run every command from the repository folder on the scoring machine, in a bash shell.
 
 VerilogEval has 156 problems, split into two parts with no overlap:
 
@@ -11,6 +11,22 @@ VerilogEval has 156 problems, split into two parts with no overlap:
 | `all` | 156 | Both together |
 
 **Raw** means the model answers once with no harness. **Harness** means the model works with tools and checks. **Both** runs raw, then the harness, and prints a side-by-side comparison.
+
+## Choosing the model server
+
+| Server | Model | Default seconds per problem |
+|---|---|---:|
+| `office` | Gemma 4 26B on 172.20.1.126 | 300 |
+| `mac-gptoss` | gpt-oss-120b on the Mac Studio | 300 |
+| `mac-qwen` | Qwen 27B on the Mac Studio | 300 |
+
+Set the profile in the scoring shell, for example with `export SERVER=mac-gptoss`. For setup, supply the LM Studio OpenAI-compatible URL and the exact loaded model ID. Replace both placeholders below.
+
+```bash
+BASE_URL="http://SET-MAC-STUDIO-ADDRESS:1234/v1" MODEL_ID="SET-THE-LM-STUDIO-MODEL-ID" bash scripts/server_setup.sh
+```
+
+Setup writes `baseUrl` and `model` under `servers[SERVER]` in `config.local.json`. Repeat for the other profile, then select either with `SERVER=mac-qwen bash scripts/server_run.sh dev both` or the corresponding profile name. The lower-level scoring scripts accept `-s mac-qwen`.
 
 ## 1. Once per server: setup
 
@@ -56,7 +72,7 @@ bash scripts/server_run.sh dev both && bash scripts/server_run.sh heldout both
 | first word | `heldout` | `dev`, `heldout` or `all` |
 | second word | `both` | `raw`, `harness` or `both` |
 | `-r N` | 3 | Runs per problem. One run can swing by about 3 problems, so use 3 for dev |
-| `-t S` | 120 | Seconds per problem. Raise it (e.g. 300) if many results say `TIME` |
+| `-t S` | Server seconds, then 120 | Seconds per problem. Raise it (e.g. 300) if many results say `TIME` |
 | `-n N` | all | Only the first N problems, for a quick test |
 | `-w FILE` | none | Harness only: run a workflow file instead of the plain agent |
 
@@ -91,7 +107,7 @@ After the raw and the harness runs have finished:
 ```bash
 node scripts/deck_numbers.mjs
 ```
-It takes the newest raw and newest harness run and prints one line per slide 8 row: held-out and dev, raw and harness, with passed, compile errors, time-outs and median seconds. Type those numbers into the blank column of slide 8.
+It takes the newest raw and newest harness run and prints one line per slide 8 row: held-out and dev, raw and harness, with passed, compile errors, time-outs median and 95th-percentile seconds, and mean tool calls per problem when recorded. Type those numbers into the blank column of slide 8.
 
 For older runs, give the folders: `node scripts/deck_numbers.mjs <harness folder> <raw folder>`.
 

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../src/config.ts";
-import { readReply } from "../src/model.ts";
+import { readReply, replyTokenLimit } from "../src/model.ts";
 import { root, dataset, read, save, namesIn, problemNames, ensureSplits, runOptions, benchmarkRevision, judge, execute, outputOf } from "./verilog_eval_report.mjs";
 
 export const systemMessage = "\nYou are a Verilog RTL designer that only writes code using correct Verilog syntax.\n";
@@ -70,7 +70,7 @@ export function extractCode(text) {
 }
 
 export async function requestReply(server, prompt, seconds, folder) {
-	const body = { ...server.extra, model: server.model, messages: messagesFor(prompt), stream: true, stream_options: { include_usage: true } };
+	const body = { ...server.extra, max_tokens: replyTokenLimit(server), model: server.model, messages: messagesFor(prompt), stream: true, stream_options: { include_usage: true } };
 	if (server.temperature !== undefined) body.temperature = server.temperature;
 	const partial = { text: "", reasoning: "", finish: null };
 	const controller = new AbortController();
@@ -118,12 +118,12 @@ export async function checkReferences() {
 async function run(argv) {
 	if (argv[0] === "--check-references" && argv.length === 1) return checkReferences();
 	for (let i = 1; i < argv.length; i += 2) if (!["-n", "-s", "-m", "-r", "-t"].includes(argv[i])) throw new Error(`Invalid option ${argv[i]}.`);
-	const options = runOptions(argv);
+	const cfg = await loadConfig(root);
+	const options = runOptions(argv, cfg.servers);
 	const names = problemNames();
 	const split = ensureSplits(names);
 	const selected = (options.selection === "all" ? names : split[options.selection] ?? namesIn(path.resolve(options.selection))).slice(0, options.max);
 	if (!selected.length || new Set(selected).size !== selected.length || selected.some(name => !names.includes(name))) throw new Error("Selection contains no problems, duplicate names, or unknown names.");
-	const cfg = await loadConfig(root);
 	const entry = cfg.servers[options.server];
 	if (!entry?.model || !entry.baseUrl) throw new Error(`Unknown server ${options.server}.`);
 	const server = { ...entry, model: options.model || entry.model };

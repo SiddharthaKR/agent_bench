@@ -79,6 +79,15 @@ async function traceEvents(dir: string) {
 }
 
 describe("runAgent with a scripted model", () => {
+	it("keeps Qwen reasoning in the trace and replays only the tool call", async () => {
+		const model = fakeModel(["<think>Check the input file.</think>\n@tool read_file\npath: spec.md\n@end", "Done."]);
+		const result = await run(model);
+		expect(model.requests[0]).not.toHaveProperty("max_tokens");
+		expect(model.requests[1]!.messages).toContainEqual({ role: "assistant", content: "@tool read_file\npath: spec.md\n@end" });
+		expect(JSON.stringify(model.requests)).not.toContain("Check the input file.");
+		expect(await traceEvents(result.traceDir)).toContainEqual(expect.objectContaining({ type: "response", kind: "call", reasoning: "Check the input file." }));
+	});
+
 	it("uses the configured whole-file limit for compile advice", async () => {
 		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "Test", tools: ["compile"], smallFileLines: 2 }));
 		await writeFile(path.join(workspace, "a.v"), "module a;\nbad\nendmodule\n");
