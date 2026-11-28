@@ -18,8 +18,15 @@ export function usePanel(panel: keyof typeof panels) {
 
 export function Separator({ panel, width, resize }: ReturnType<typeof usePanel>) {
 	const drag = useRef<{ pos: number; size: number } | null>(null);
-	const horizontal = panel === "bottom";
-	const label = panel === "tree" ? "File tree width" : panel === "chat" ? "Agent panel width" : "Bottom panel height";
+	const horizontal = panel !== "tree" && panel !== "chat";
+	const label = {
+		tree: "File tree width",
+		chat: "Agent panel width",
+		bottom: "Bottom panel height",
+		commands: "Project commands height",
+		changes: "Changes height",
+		repoMap: "Repo map height",
+	}[panel];
 	return <div className={`work-separator ${horizontal ? "work-separator-horizontal" : ""}`}
 		role="separator" tabIndex={0} aria-orientation={horizontal ? "horizontal" : "vertical"}
 		aria-label={label}

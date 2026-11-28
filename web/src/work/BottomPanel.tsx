@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { PanelClose } from "./panel-visibility.tsx";
 import { listen } from "../api.ts";
 import type { FeedItem } from "./reduce.ts";
 import { parseProblems } from "./problems.ts";
@@ -16,6 +17,8 @@ import {
 export type BottomTab = "Terminal" | "Problems" | "Output";
 
 interface BottomPanelProps {
+	/** Hides the whole panel; the Work screen's "Show:" row brings it back. */
+	onClose?: () => void;
 	folder: string;
 	height: number;
 	open: boolean;
@@ -121,6 +124,7 @@ export function BottomPanel(props: BottomPanelProps) {
 					)}
 				</button>;
 			})}
+			{props.onClose && <><span className="work-bottom-spacer" /><PanelClose panel="terminal" onClose={props.onClose} /></>}
 		</div>
 		<div className="work-bottom-body" style={{ display: props.open ? "flex" : "none" }}>
 			{unavailableReason === null ? (

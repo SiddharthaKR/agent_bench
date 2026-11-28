@@ -297,3 +297,19 @@
 .work-pty-canvas { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .work-pty-fallback-note { padding: 4px 12px; border-bottom: 1px solid var(--line); }
 .work-message textarea.input { flex: 1; min-width: 0; resize: vertical; min-height: 36px; max-height: 160px; }
+
+/* Panel title bars, close buttons and resizing (sizes come from usePanel; panels may grow to the edge,
+   these limits only keep a thin strip of the neighbouring panel so its handle can still be grabbed). */
+.panel-close.btn { min-height: 22px; height: 22px; padding: 0 7px; font-size: 15px; line-height: 1; }
+.work-reopen { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; padding: 0 0 6px; }
+.work-bottom-spacer { flex: 1; }
+.work-conversation-head { flex-shrink: 0; }
+.work-files { max-width: calc(100% - 160px); }
+.work-conversation { max-width: calc(100% - 160px); }
+.work-bottom { max-height: calc(100% - 48px); }
+.work-project-commands, .work-changes, .work-repo-map { flex-shrink: 0; min-height: 60px; max-height: calc(100% - 140px); overflow: hidden; }
+.work-changes { max-height: calc(100% - 140px); }
+.work-project-commands > :not(.work-section-head), .work-changes-list, .work-repo-map-list { overflow: auto; min-height: 0; }
+.work-project-commands .work-cmd-list { flex: 1; }
+.work-repo-map-list, .work-changes-list { flex: 1; }
+.work-code { min-width: 80px; }

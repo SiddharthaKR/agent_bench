@@ -23,6 +23,7 @@ import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { RepoMapTree } from "./RepoMapTree.tsx";
+import { closedPanels, PanelClose, ReopenBar, usePanelsOpen } from "./panel-visibility.tsx";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
@@ -77,6 +78,10 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const treePanel = usePanel("tree");
 	const chatPanel = usePanel("chat");
 	const bottomPanel = usePanel("bottom");
+	const commandsPanel = usePanel("commands");
+	const changesPanel = usePanel("changes");
+	const repoMapPanel = usePanel("repoMap");
+	const { open: shown, setOpen: setShown } = usePanelsOpen();
 	const [bottomOpen, setBottomOpen] = useState(true);
 	const [bottomTab, setBottomTab] = useState<BottomTab>("Terminal");
 	const [filesOpen, setFilesOpen] = useState(false);
@@ -438,6 +443,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				<span>Files</span>
 			</button>
 		</div>
+		<ReopenBar closed={closedPanels(shown)} onOpen={(panel) => setShown(panel, true)} />
 		<div className="work-panels">
 			<section className={`card work-files ${filesOpen ? "work-files-open" : ""}`} style={{ "--panel-width": treePanel.width + "px" } as React.CSSProperties} aria-label="Project files">
 				<form className="work-folder-form" onSubmit={(event) => {
@@ -452,10 +458,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						return file.flush().then(() => { props.setFolder(chosen); if (chosen === props.folder) void loadTree(); });
 					}).catch(report);
 				}}>Browse…</button>}</form>
-				<div className="work-project-commands" aria-label="Project commands">
+				{shown.commands && <><div className="work-project-commands" aria-label="Project commands" style={{ height: commandsPanel.width }}>
 					<div className="work-section-head">
 						<span className="label">Project commands</span>
 						<button type="button" className="btn btn-ghost small" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add command</button>
+						<PanelClose panel="commands" onClose={() => setShown("commands", false)} />
 					</div>
 					{projectCommands?.error ? (
 						<p className="small tone-bad" role="alert">{projectCommands.error}</p>
@@ -528,13 +535,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						</div>
 					</form>}
 				</div>
+				<Separator {...commandsPanel} /></>}
 				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} /></RegisterMenu>}</div>
-				{gitStatus?.repo && <div className="work-changes" aria-label="Changes">
+				{gitStatus?.repo && shown.changes && <><Separator {...changesPanel} /><div className="work-changes" aria-label="Changes" style={{ height: changesPanel.width }}>
 					<div className="work-section-head">
 						<span className="label">Changes</span>
 						<span className="pill">{gitStatus.branch}</span>
 						<button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button>
+						<PanelClose panel="changes" onClose={() => setShown("changes", false)} />
 					</div>
 					{gitStatus.files.length === 0
 						? <span className="small muted">Working tree clean.</span>
@@ -547,18 +556,19 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								</button>
 							))}
 						</div>}
-				</div>}
-				<div className="work-repo-map" aria-label="Repo map">
+				</div></>}
+				{shown.repoMap && <><Separator {...repoMapPanel} /><div className="work-repo-map" aria-label="Repo map" style={{ height: repoMapPanel.width }}>
 					<div className="work-section-head">
 						<span className="label">Repo map</span>
 						<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? "Refresh" : "Build"}</button>
+						<PanelClose panel="repoMap" onClose={() => setShown("repoMap", false)} />
 					</div>
 					{repoMapError && <p className="small tone-bad">{repoMapError}</p>}
 					{repoMap && <div className="work-repo-map-list mono small">
 						<RepoMapTree entries={repoMap.entries} open={(path) => { void file.open(path); }} />
 						{repoMap.totalFiles > repoMap.shownFiles && <div className="muted">… {repoMap.totalFiles - repoMap.shownFiles} more files</div>}
 					</div>}
-				</div>
+				</div></>}
 				<div className="small muted work-padding">M marks files the agent changed.</div>
 			</section>
 			<div className="work-tree-sep"><Separator {...treePanel} /></div>
@@ -631,8 +641,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
 					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
 				</div>
-				{bottomOpen && <Separator {...bottomPanel} />}
-				<BottomPanel
+				{shown.terminal && bottomOpen && <Separator {...bottomPanel} />}
+				{shown.terminal && <BottomPanel
+					onClose={() => setShown("terminal", false)}
 					folder={props.folder}
 					height={bottomPanel.width}
 					open={bottomOpen}
@@ -652,10 +663,14 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					}}
 					onOpenFile={(p, line) => openAtLine(p, line)}
 					onError={report}
-				/>
+				/>}
 			</section>
-			<Separator {...chatPanel} />
-			<section className="card work-conversation" aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
+			{shown.chat && <Separator {...chatPanel} />}
+			{shown.chat && <section className="card work-conversation" aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
+				<div className="work-section-head work-conversation-head">
+					<span className="label">Agent chat</span>
+					<PanelClose panel="chat" onClose={() => setShown("chat", false)} />
+				</div>
 				<select className="input work-picker" aria-label="Session" value={active?.id ?? ""} onFocus={() => { void list().catch(report); }}
 					onChange={(event) => void manage(event.target.value)}>
 					{!active && <option value="">New session</option>}
@@ -764,7 +779,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						<button type="button" className="btn btn-ghost small" onClick={() => setTryPickerOpen(false)}>Cancel</button>
 					</div>}
 				</div>
-			</section>
+			</section>}
 		</div>
 		{starterMode && <StarterDialog
 			mode={starterMode}
