@@ -15,7 +15,7 @@ Rule from *Building Effective Agents*: the simplest thing that works; add a step
 
 ## Form
 
-A **web app first**: the Node server you already run, opened in any browser, on the laptop or on a Linux server. Later the same app is packaged as a **desktop app** (Electron), so both work from one code base.
+**A desktop app is the priority** (Siddhartha, 2026-11-28): Agent Bench opens as its own window from the Start menu or a desktop icon, like VS Code, not as a browser tab. It is built with Electron around the same code: the Node server runs inside the app and the window shows the same UI, so nothing is rewritten. It runs on Windows (this laptop) and Linux (the servers). The browser version keeps working from the same code for remote use, but the app comes first.
 
 ## Approach
 
