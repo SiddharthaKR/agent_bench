@@ -2,6 +2,8 @@
 
 Agent Bench is a light harness that lets local language models do hardware coding for FPGA, DPU and GPU projects. It runs agents and workflows through an OpenAI-compatible model server and records their tool calls. A browser app provides Work, Workflows, Trace, Agents and an optional Results screen for the owner's Lab tests.
 
+Newcomers: [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [How-tos](docs/HOWTO.md) · [Examples](examples/)
+
 ## Status
 
 Work in progress, developed on one Windows PC and meant to run on Linux. Current state, measured results and next steps are in [HANDOFF.md](HANDOFF.md); the history is in [PLAN.md](PLAN.md).

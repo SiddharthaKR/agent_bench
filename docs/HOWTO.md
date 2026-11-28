@@ -1,0 +1,111 @@
+# How-tos
+
+Each task below gives the exact files to edit and the test to add. Keep changes small and run `npx vitest run` (`npx.cmd vitest run` on Windows) after each edit.
+
+## Add a model server
+
+1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the packaged desktop app; `config.json` holds the shared defaults).
+2. Add an entry under `"servers"` with `baseUrl`, `model`, and optional `temperature`, `seconds`, `maxTokens`, `contextTokens`, and `extra`.
+3. Restart the server or open a new session; `createEngine` in [`src/engine.ts`](../src/engine.ts) reads `config.local.json` via `loadConfig` in [`src/config.ts`](../src/config.ts).
+4. **Test:** Add a case in [`test/model.test.ts`](../test/model.test.ts) if you add a new `ServerConfig` option or request field.
+
+## Add a project command and make it an agent tool
+
+1. Open `project.json` in your project folder (or create it from the UI's Project Commands panel).
+2. Add an entry under `"commands"` with `"run"` (and optional `"label"` and `"seconds"`), using a lowercase name matching `COMMAND_NAME_RE` (`^[a-z][a-z0-9_-]{0,31}$`).
+3. Add that command name to `"agentTools"` in `project.json` so [`src/project-tools.ts`](../src/project-tools.ts) (`buildProjectCommandTools`) exposes it as a zero-argument tool in sessions.
+4. For a reusable Vivado/HLS Tcl preset, add it to `PRESET_DEFINITIONS` in [`src/command-presets.ts`](../src/command-presets.ts).
+5. **Test:** Add a test in [`test/project-tools.test.ts`](../test/project-tools.test.ts) or [`test/project.test.ts`](../test/project.test.ts).
+
+## Add a built-in tool (`ToolSpec`)
+
+1. Create `src/tools/<name>.ts` exporting a `ToolSpec` object (`name`, `summary`, `args`, optional `body`, and `run(args, ctx)`), keeping paths inside `ctx.workspace` with `resolveInWorkspace` from [`src/tools/paths.ts`](../src/tools/paths.ts).
+2. Import the tool and add it to `ALL_TOOLS` in [`src/tools/index.ts`](../src/tools/index.ts).
+3. If the tool is read-only and safe in plan mode, add its name to `READ_ONLY_TOOLS` in [`src/session.ts`](../src/session.ts).
+4. Enable the tool by adding its name to `"tools"` in the relevant `agents/<id>/agent.json`.
+5. **Test:** Add unit tests in `test/<name>.test.ts` (see [`test/tools.test.ts`](../test/tools.test.ts) for examples using a fake `Exec`).
+
+## Add a skill or import one
+
+### Add a skill by hand
+
+1. Create `agents/<id>/skills/<skill-name>.md` (lowercase letters, digits, hyphens).
+2. Write short, concrete rules in Markdown.
+3. Optionally list `"<skill-name>"` in `agents/<id>/agent.json` under `"skills"` if you want it pre-selected, or let the agent load it via `use_skill`.
+4. **Test:** Add a check in [`test/skills.test.ts`](../test/skills.test.ts) if you change skill discovery or validation.
+
+### Import a skill
+
+1. Open the **Agents** screen in the UI, select an agent, and click **Import skill** (backed by `discoverSkillsFromPath`, `discoverSkillsFromGit`, and `importSkills` in [`src/skill-import.ts`](../src/skill-import.ts)).
+2. Provide a folder path, a `SKILL.md` file, or a git URL.
+3. Review the preview, resolve any name conflict (`replace` or `rename`), and import.
+4. **Test:** Add import edge cases in [`test/skill-import.test.ts`](../test/skill-import.test.ts).
+
+## Add an MCP server
+
+1. Open the **Agents** screen, select an agent, and add an MCP server from the form or paste a Claude (`mcpServers`) / VS Code (`servers`) JSON block (parsed by `parseMcpJson` in [`src/mcp.ts`](../src/mcp.ts)).
+2. Click **Test** (`testMcpConnection` in [`src/mcp.ts`](../src/mcp.ts)) to verify the stdio command and inspect its tools.
+3. Enable only the tools the agent needs so local models stay fast.
+4. Put any secret environment variables (`envKeys`) in `config.local.json` rather than `agent.json`.
+5. **Test:** Add config or session cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).
+
+## Add a workflow, and a new workflow step type through the plug-in hook
+
+### Add a workflow
+
+1. Create `workflows/<id>.json` (id matching `^[a-z0-9][a-z0-9_-]{0,63}$`) with `"id"`, `"name"`, `"task"`, optional `"vars"` and `"protect"`, and `"steps"` (`agent`, `command`, or `special`).
+2. Use `onFail` (`{ "goTo": "<step-id>", "maxRounds": N }`) for retry loops, or `"parallel": "<group>"` across different servers.
+3. Run it from the **Workflows** screen or with `npm run workflow -- <id> <folder> "<task>"`.
+4. **Test:** Add validation or execution cases in [`test/workflow.test.ts`](../test/workflow.test.ts).
+
+### Add a new workflow step type through the plug-in hook
+
+1. Add the step type string to `SpecialStep` in [`src/shared/api.ts`](../src/shared/api.ts) and allow it in `validateWorkflow` in [`src/workflow.ts`](../src/workflow.ts).
+2. Implement the step handler in your plug-in's `runSpecial(step, vars, signal)` function and pass it to `engine.createSpecialWorkflowRun(request, runSpecial)` (see [`src/engine.ts`](../src/engine.ts) and [`examples/eval/plugin.ts`](../examples/eval/plugin.ts)).
+3. **Test:** Add a `validateWorkflow` and `createWorkflowRun` test with a fake `runSpecial` in [`test/workflow.test.ts`](../test/workflow.test.ts).
+
+## Add a starter
+
+1. Add the new `StarterId` to [`src/starters/types.ts`](../src/starters/types.ts).
+2. Add a template builder function in [`src/starters/templates.ts`](../src/starters/templates.ts) returning `StarterFileEntry[]`.
+3. Add detection logic in [`src/starters/detect.ts`](../src/starters/detect.ts) if the starter should recognize existing folders.
+4. Register the `StarterInfo` entry in `STARTERS` and wire its builder in `planStarterFiles` in [`src/starters/index.ts`](../src/starters/index.ts).
+5. **Test:** Add plan, conflict, and apply tests in [`test/starters.test.ts`](../test/starters.test.ts) and UI logic tests in [`web/src/starters/starters.test.ts`](../web/src/starters/starters.test.ts).
+
+## Add a board/part preset
+
+1. Open [`src/starters/types.ts`](../src/starters/types.ts).
+2. Add `{ part: "<xilinx-part-string>", label: "<Board Name> (<part>)" }` to `BOARD_PRESETS` (`PART_PRESETS` updates automatically from `BOARD_PRESETS`).
+3. **Test:** Add or update a preset check in [`test/starters.test.ts`](../test/starters.test.ts) so the new part renders into generated Tcl and `project.json` files.
+
+## Add an example folder that can be deleted safely
+
+1. Create `examples/<name>/` with its own `README.md`, scripts, workflows, and tests.
+2. Keep core `src/` and `web/src/` free of direct imports from `examples/<name>/`.
+3. If the example needs server routes or extra workflows, expose a `register*` function in `examples/<name>/plugin.ts` and load it conditionally with `existsSync` in [`src/server/main.ts`](../src/server/main.ts) (the same pattern as `examples/eval/plugin.ts`).
+4. If the example adds a UI panel, register it via `import.meta.glob` in `web/src/` (the same pattern as [`web/src/eval-plugin.ts`](../web/src/eval-plugin.ts)).
+5. **Test:** Add tests under `examples/<name>/test/` and verify core tests still pass if the folder is absent (see [`test/eval-isolation.test.ts`](../test/eval-isolation.test.ts)).
+
+## Run the tests and build the desktop app
+
+### Run the tests
+
+1. Run the full test suite from the repo root:
+   - Linux/macOS: `npm test` (or `npx vitest run`)
+   - Windows PowerShell: `npx.cmd vitest run`
+2. Run TypeScript typechecking: `npm run typecheck`.
+
+### Build the desktop app (Linux AppImage on the server)
+
+1. On the Linux office server (AppImage cannot be built on Windows), ensure `python3`, `make`, and `g++` are installed for `node-pty`.
+2. Pull the latest code and install dependencies:
+   ```bash
+   git pull
+   npm install
+   npm run web:install
+   ```
+3. Build the web UI, server bundle, and Linux AppImage + `.deb`:
+   ```bash
+   npm run desktop:dist
+   ```
+4. Find the installer in `dist-desktop/`, mark it executable (`chmod +x "dist-desktop/Agent Bench-<version>.AppImage"`), and run it. Never commit `dist-desktop/`.
