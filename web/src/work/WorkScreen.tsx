@@ -24,6 +24,7 @@ import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { RepoMapTree } from "./RepoMapTree.tsx";
+import { SessionPicker } from "./SessionPicker.tsx";
 import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
@@ -359,24 +360,22 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		}).catch((error) => { if (version === generation.current) { setOpening(false); report(error); } });
 		return () => { ++generation.current; close.current?.(); };
 	}, [props.agent, props.server, props.folder, list, reset, select, report]);
-	const manage = async (action: string) => {
-		const id = session.current;
+	/** Rename or delete any saved session from its row in the session picker. */
+	const manageRow = async (action: "rename" | "delete", row: { id: string; title: string }) => {
 		const version = generation.current;
-		if (action === "new") { await select(""); return; }
-		if (action !== "rename" && action !== "delete") { await select(action); return; }
-		if (!id || !active) return;
+		const isOpen = row.id === session.current;
 		try {
 			if (action === "rename") {
-				const title = window.prompt("Session title", active.title)?.trim();
-				if (!title) return;
-				const updated = await sessionRequest<SessionInfo>("/" + id, "PUT", title);
-				if (version === generation.current) setActive(updated);
+				const title = window.prompt("Session title", row.title)?.trim();
+				if (!title || title === row.title) return;
+				const updated = await sessionRequest<SessionInfo>("/" + row.id, "PUT", title);
+				if (isOpen && version === generation.current) setActive(updated);
 			} else {
-				if (!window.confirm(`Delete the session "${active.title}"? Its chat history is removed; project files are not touched.`)) return;
-				await sessionRequest("/" + id, "DELETE");
-				if (version === generation.current) await select("");
+				if (!window.confirm(`Delete the session "${row.title}"? Its chat history is removed; project files are not touched.`)) return;
+				await sessionRequest("/" + row.id, "DELETE");
+				if (isOpen && version === generation.current) await select("");
 			}
-			if (version === generation.current || !session.current) await list();
+			await list();
 		} catch (error) { if (version === generation.current) report(error); }
 	};
 	const send = async (text: string) => {
@@ -677,13 +676,14 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					<PanelClose panel="chat" onClose={() => setShown("chat", false)} />
 				</div>
 				{shown.session && <Closable panel="session" onClose={() => setShown("session", false)}>
-				<select className="input work-picker" aria-label="Session" value={active?.id ?? ""} onFocus={() => { void list().catch(report); }}
-					onChange={(event) => void manage(event.target.value)}>
-					{!active && <option value="">New session</option>}
-					{choices.map((row) => <option key={row.id} value={row.id}>{row.title}</option>)}
-					<option value="new">+ New session</option>
-					{active && <><option value="rename">Rename this session…</option><option value="delete">Delete this session…</option></>}
-				</select>
+				<SessionPicker
+					sessions={active && !choices.some((row) => row.id === active.id) ? [active, ...choices] : choices}
+					activeId={active?.id}
+					onOpen={() => { void list().catch(report); }}
+					onSelect={(id) => void select(id)}
+					onRename={(row) => void manageRow("rename", row)}
+					onDelete={(row) => void manageRow("delete", row)}
+				/>
 				</Closable>}
 				{active && (active.agent !== props.agent || active.server !== props.server) && <div className="small muted">Session uses {active.agent} · {active.server}</div>}
 				{shown.figures && <Closable panel="figures" onClose={() => setShown("figures", false)}>
