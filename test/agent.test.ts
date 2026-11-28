@@ -370,8 +370,18 @@ describe("runAgent with a scripted model", () => {
 		// The model's own wrong text is replayed as it wrote it, followed by a clear error.
 		expect(second.at(-2)!.content).toContain("@tool write_file");
 		expect(second.at(-1)!.content).toContain('write_file needs a "path: ..." line.');
+		expect(second.at(-1)!.content).toContain("@tool write_file\npath: <value>\n---");
+		expect(second.at(-1)!.content).not.toContain("Write the call again in exactly this form");
 		expect(model.requests[2]!.messages.at(-1)!.content).toContain('There is no tool named "make_file"');
+		expect(model.requests[2]!.messages.at(-1)!.content).toContain("Write the call again in exactly this form");
 		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe("module a; endmodule\n");
+		const events = await traceEvents(result.traceDir);
+		const retries = events.filter((e) => e.type === "invalid_retry");
+		expect(retries).toHaveLength(2);
+		expect(retries[0]).toMatchObject({ type: "invalid_retry", parsed: false });
+		expect(retries[1]).toMatchObject({ type: "invalid_retry", parsed: true, tool: "write_file" });
+		expect(result.invalidRetries).toBe(2);
+		expect(result.invalidRetriesParsed).toBe(1);
 	});
 
 	it("accepts an empty --- on a tool without text, and never treats an empty reply as finished", async () => {
