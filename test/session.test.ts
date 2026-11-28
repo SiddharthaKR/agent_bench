@@ -428,3 +428,22 @@ it("leaves a stopped question closed when the session works again", async () => 
 	await done;
 	expect(session.events.find((event) => event.type === "question")).toMatchObject({ pending: false, answer: null });
 });
+
+it("replays saved events and gives the next turn the same message history", async () => {
+	const model = fakeModel(["First reply.", "Next reply."]);
+	const first = await open(model, false);
+	const finished = idleAfterWork(first);
+	first.send("First question");
+	await finished;
+	const snapshot = JSON.parse(JSON.stringify(first.snapshot()));
+	const reopened = await open(model, false);
+	reopened.restore(snapshot);
+	expect(reopened.events).toEqual(first.events);
+	expect(reopened.snapshot().messages).toEqual(snapshot.messages);
+	const next = idleAfterWork(reopened);
+	reopened.send("Continue");
+	await next;
+	expect(model.requests[1]!.messages.map((message) => message.content)).toEqual([
+		model.requests[0]!.messages[0]!.content, "First question", "First reply.", "Continue",
+	]);
+});

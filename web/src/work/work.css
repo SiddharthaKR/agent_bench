@@ -30,9 +30,9 @@
 	min-width: 0;
 	overflow: hidden;
 }
-.work-files { flex: 0 0 220px; }
+.work-files { flex: 0 0 var(--panel-width, 220px); }
 .work-code { flex: 2 1 0; }
-.work-conversation { flex: 0 0 380px; }
+.work-conversation { flex: 0 0 var(--panel-width, 380px); }
 .work-padding, .work-folder-form, .work-tabs, .work-edit-heading, .work-result, .work-compose { padding: 12px; }
 .work-folder-form { display: flex; flex-direction: column; gap: 8px; }
 .work-tree { overflow: auto; flex: 1; min-height: 0; padding: 0 8px; }
@@ -82,7 +82,16 @@
 .work-quick .btn { border-radius: 6px; white-space: normal; text-align: left; }
 .work-message { display: flex; flex-direction: column; gap: 8px; }
 .work-message .input { width: 100%; }
+.work-picker { margin: 6px 8px; min-width: 0; }
+.work-separator {
+	flex: 0 0 6px;
+	cursor: col-resize;
+	touch-action: none;
+	user-select: none;
+}
+.work-separator:hover, .work-separator:focus-visible { background: var(--muted); }
 @media (max-width: 999px) {
+	.work-separator { display: none; }
 	.work-screen { height: auto; min-height: 100%; }
 	.work-panels { flex-wrap: wrap; flex: none; }
 	.work-files { flex: 0 1 240px; max-height: 100vh; }

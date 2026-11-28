@@ -1,5 +1,9 @@
 import { AgentStoreError, createAgent, deleteAgent, listAgentDetails, readAgentDetail, saveAgent } from "../agent-store.ts";
 import type { AgentUpdate } from "../shared/agents.ts";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import type { ResumableSession, SessionSnapshot } from "../session.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, EvalRunHandle, Session, WorkflowRun } from "../shared/engine.ts";
@@ -51,7 +55,67 @@ function validWorkflowId(id: string): void {
 
 export function createAppServer(engine: Engine, options: ServerOptions = {}): Server {
 	const hosts = new Set([...localHosts, ...(options.allowedHosts ?? []).map((host) => host.toLowerCase())]);
-	const sessions = new Map<string, Session>();
+	type Info = CreateSessionRequest & { id: string; title: string; createdAt: string; updatedAt: string; titled: boolean };
+	type Live = { info: Info; session: Session; unsubscribe?: () => void };
+	const sessions = new Map<string, Live>();
+	const opening = new Map<string, Promise<Live>>();
+	const store = options.runsDirs?.[0] && path.resolve(options.runsDirs[0], "sessions");
+	function directory(id: string) {
+		if (!store || !/^[a-z0-9_-]+$/i.test(id)) throw new HttpError(404, "No such session.");
+		const dir = path.join(store, id);
+		for (const folder of [store, dir]) {
+			if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new HttpError(400, "Invalid session folder.");
+		}
+		return dir;
+	}
+	function readSaved<T>(id: string, name: string): T {
+		const file = path.join(directory(id), name);
+		if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new HttpError(404, "No such session.");
+		return JSON.parse(readFileSync(file, "utf8")) as T;
+	}
+	function save(id: string, name: string, value: unknown) {
+		if (!store) return;
+		const dir = directory(id);
+		const temp = path.join(dir, randomUUID() + ".tmp");
+		writeFileSync(temp, JSON.stringify(value), { flag: "wx" });
+		renameSync(temp, path.join(dir, name));
+	}
+	function touch(info: Info) {
+		info.updatedAt = new Date().toISOString();
+		save(info.id, "session.json", info);
+	}
+	function attach(info: Info, session: Session) {
+		const live: Live = { info, session };
+		const resumable = session as Partial<ResumableSession>;
+		if (store && resumable.snapshot) {
+			const checkpoint = () => {
+				save(info.id, "state.json", resumable.snapshot!());
+				touch(info);
+			};
+			checkpoint();
+			resumable.onHistoryChange = checkpoint;
+			const off = session.subscribe((event) => { if (event.type !== "stream") checkpoint(); });
+			live.unsubscribe = () => { off(); resumable.onHistoryChange = undefined; };
+		}
+		sessions.set(info.id, live);
+		return live;
+	}
+	async function openSession(id: string) {
+		const live = sessions.get(id);
+		if (live) return live;
+		const pending = opening.get(id);
+		if (pending) return pending;
+		const info = readSaved<Info>(id, "session.json");
+		if (info.id !== id) throw new HttpError(400, "Invalid saved session.");
+		const snapshot = readSaved<SessionSnapshot>(id, "state.json");
+		const promise = engine.createSession(info).then((session) => {
+			(session as ResumableSession).restore(snapshot);
+			return attach(info, session);
+		});
+		opening.set(id, promise);
+		try { return await promise; }
+		finally { opening.delete(id); }
+	}
 	const runs = new Map<string, WorkflowRun>();
 	const evalRuns = new Map<string, EvalRunHandle>();
 	async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -122,6 +186,17 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/sessions") {
+			if (request.method === "GET") {
+				const folder = path.resolve(stringField(query.get("folder"), "Folder"));
+				const infos = store && lstatSync(store, { throwIfNoEntry: false })?.isDirectory()
+					? readdirSync(store, { withFileTypes: true }).filter((entry) => entry.isDirectory()).flatMap((entry) => {
+						// A damaged or half-written session folder is skipped, so one bad folder never hides the others.
+						try { return [readSaved<Info>(entry.name, "session.json")]; } catch { return []; }
+					})
+					: [...sessions.values()].map((live) => live.info);
+				return sendJson(response, infos.filter((info) => path.relative(folder, info.folder) === "")
+					.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)));
+			}
 			method(request, "POST");
 			const body = record(await readJson(request));
 			stringField(body.agent, "Agent");
@@ -131,15 +206,41 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			let session: Session;
 			try { session = await engine.createSession(body as unknown as CreateSessionRequest); }
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
-			sessions.set(session.id, session);
+			const now = new Date().toISOString();
+			const info: Info = { ...body as unknown as CreateSessionRequest, id: session.id, title: "New session", createdAt: now, updatedAt: now, titled: false };
+			if (store) mkdirSync(directory(info.id), { recursive: true });
+			touch(info);
+			attach(info, session);
 			return sendJson(response, { id: session.id });
+		}
+		const savedRoute = /^\/api\/sessions\/([^/]+)$/.exec(pathname);
+		if (savedRoute) {
+			const id = savedRoute[1]!;
+			if (request.method === "GET") return sendJson(response, (await openSession(id)).info);
+			if (request.method !== "PUT" && request.method !== "DELETE") throw new HttpError(405, "Method not allowed.");
+			const body = await readJson(request, request.method === "DELETE");
+			if (opening.has(id)) await opening.get(id);
+			const live = sessions.get(id);
+			const info = live?.info ?? readSaved<Info>(id, "session.json");
+			if (info.id !== id) throw new HttpError(400, "Invalid saved session.");
+			if (request.method === "PUT") {
+				info.title = stringField(record(body).title, "Title").trim();
+				info.titled = true;
+				touch(info);
+				return sendJson(response, info);
+			}
+			if (live?.session.events.some((e) => e.type === "status" && e.state !== "idle")) throw new HttpError(409, "Stop this session before deleting it.");
+			if (store) rmSync(directory(id), { recursive: true });
+			live?.unsubscribe?.();
+			(live?.session as Partial<ResumableSession> | undefined)?.close?.();
+			sessions.delete(id);
+			return sendJson(response, { ok: true });
 		}
 		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
 			method(request, action === "events" ? "GET" : "POST");
-			const session = sessions.get(id!);
-			if (!session) throw new HttpError(404, "No such session.");
+			const { session, info } = await openSession(id!);
 			if (action === "events") return streamEvents(response, session);
 			if (action === "stop") {
 				await readJson(request, true);
@@ -148,9 +249,21 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			else {
 				const body = record(await readJson(request));
 				if (action === "answer" && !session.answer?.(stringField(body.questionId, "Question id"), stringField(body.text, "Text"))) throw new HttpError(409, "This question is no longer waiting for an answer.");
-				if (action === "message") session.send(stringField(body.text, "Text"));
+				if (action === "message") {
+					const text = stringField(body.text, "Text");
+					if (!info.titled) {
+						info.title = [...text.trim()].slice(0, 60).join("");
+						info.titled = true;
+						touch(info);
+					}
+					session.send(text);
+				}
 				if (action === "resolve") session.resolve(stringField(body.proposalId, "Proposal id"), booleanField(body.accept, "Accept"));
-				if (action === "ask-first") session.setAskFirst(booleanField(body.askFirst, "Ask first"));
+				if (action === "ask-first") {
+					info.askFirst = booleanField(body.askFirst, "Ask first");
+					session.setAskFirst(info.askFirst);
+					touch(info);
+				}
 			}
 			return sendJson(response, { ok: true });
 		}

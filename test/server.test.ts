@@ -361,3 +361,36 @@ it.each(["session", "run"])("routes and validates %s answers", async (kind) => {
 	target.answer = () => false;
 	await expectError(await json(url, "POST", { questionId: "q1", text: "Late" }), 409);
 });
+
+const savedUrl = "/api/sessions/session-1";
+async function startSaved(id = "session-1", project = folder) {
+	fake.engine.createSession.mockResolvedValueOnce({ ...fake.session, id });
+	await json("/api/sessions", "POST", { ...sessionRequest, folder: project });
+}
+it("lists this folder's sessions by latest update", async () => {
+	await startSaved();
+	await startSaved("session-2");
+	await startSaved("session-3", path.join(folder, "other"));
+	const list = await (await fetch(base + "/api/sessions?" + new URLSearchParams({ folder }))).json() as { id: string }[];
+	expect(list.map((entry: { id: string }) => entry.id)).toEqual(["session-2", "session-1"]);
+});
+it("titles a session from the first message and persists a rename", async () => {
+	await startSaved();
+	await json(savedUrl + "/message", "POST", { text: "a".repeat(75) });
+	expect(((await (await fetch(base + savedUrl)).json()) as { title: string }).title).toBe("a".repeat(60));
+	await json(savedUrl, "PUT", { title: "Review" });
+	const saved = JSON.parse(await fs.readFile(path.join(folder, "sessions", "session-1", "session.json"), "utf8"));
+	expect(saved.title).toBe("Review");
+	expect(fake.engine.createSession).toHaveBeenCalledTimes(1);
+});
+it("deletes only the chosen saved session directory", async () => {
+	await startSaved();
+	await startSaved("session-2");
+	await fs.writeFile(path.join(folder, "project.v"), "keep");
+	expect((await json(savedUrl, "DELETE")).status).toBe(200);
+	expect(await fs.readdir(path.join(folder, "sessions"))).toEqual(["session-2"]);
+	expect(await fs.readFile(path.join(folder, "project.v"), "utf8")).toBe("keep");
+});
+it("reports an unknown saved session", async () => {
+	await expectError(await fetch(base + savedUrl), 404, "No such session.");
+});

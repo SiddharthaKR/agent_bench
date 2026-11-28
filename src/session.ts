@@ -7,7 +7,7 @@ import { createQuestionHandler } from "./tools/ask_user.ts";
 import { createDeadline } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { Agent } from "@earendil-works/pi-agent-core";
+import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { hasUnsavedCode, invalidTool, loadAgent, SAVE_REMINDER, toAgentTool } from "./agent.ts";
 import { autofixVerilog } from "./tools/autofix.ts";
@@ -87,7 +87,20 @@ function targetOf(args: Record<string, unknown>): string {
 	return String(args.path ?? args.files ?? args.agent ?? "");
 }
 
-export async function createSession(options: SessionOptions): Promise<Session> {
+export interface SessionSnapshot {
+	events: readonly SessionEvent[];
+	messages: AgentMessage[];
+	counter: number;
+}
+
+export interface ResumableSession extends Session {
+	snapshot(): SessionSnapshot;
+	restore(saved: SessionSnapshot): void;
+	close(): void;
+	onHistoryChange?: () => void;
+}
+
+export async function createSession(options: SessionOptions): Promise<ResumableSession> {
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt } = await loadAgent(options.agentDir, {
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
@@ -247,7 +260,16 @@ export async function createSession(options: SessionOptions): Promise<Session> {
 			},
 		});
 
+		// A user message is visible before the agent drains its prompt or steering queue.
+		const queued: AgentMessage[] = [];
 		agent.subscribe((event) => {
+			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
+			if (event.type === "message_end" && event.message.role === "user") {
+				const text = event.message.content;
+				const content = typeof text === "string" ? text : text.filter((b) => b.type === "text").map((b) => b.text).join("");
+				const index = queued.findIndex((message) => message.role === "user" && message.content === content);
+				if (index >= 0) queued.splice(index, 1);
+			}
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const message = event.message as AssistantMessage;
 				modelCalls++;
@@ -337,8 +359,26 @@ export async function createSession(options: SessionOptions): Promise<Session> {
 
 		emit({ type: "status", state: "idle" });
 
-		return {
+		const session: ResumableSession = {
 			id: options.id,
+			snapshot() { return { events, messages: [...agent.state.messages, ...queued], counter }; },
+			restore(snapshot) {
+				agent.state.messages = snapshot.messages;
+				counter = snapshot.counter;
+				events.length = 0;
+				for (const event of snapshot.events) {
+					if (event.type === "status") emit({ ...event, state: "idle" });
+					else if (event.type === "question" && event.pending) emit({ ...event, pending: false });
+					else if (event.type === "proposal" && event.state === "pending") emit({ ...event, state: "rejected" });
+					else if (event.type === "step" && ["running", "waiting"].includes(event.status)) emit({ ...event, status: "error", result: "Session interrupted." });
+					else emit(event);
+					if (event.type === "usage") {
+						modelCalls = event.modelCalls;
+						outputTokens = event.outputTokens;
+					}
+				}
+			},
+			close() { void mcp?.close(); },
 			get events() {
 				return events;
 			},
@@ -349,6 +389,7 @@ export async function createSession(options: SessionOptions): Promise<Session> {
 			send(text) {
 				const trimmed = text.trim();
 				if (!trimmed) return;
+				if (!pendingQuestion) queued.push({ role: "user", content: trimmed, timestamp: Date.now() });
 				emit({ type: "user", id: nextId("u"), text: trimmed });
 				if (pendingQuestion) { finishAnswer(pendingQuestion.id, trimmed); return; }
 				// While the agent works, a message steers it: it is read after the current tool call.
@@ -372,6 +413,7 @@ export async function createSession(options: SessionOptions): Promise<Session> {
 				askFirst = value;
 			},
 		};
+		return session;
 	} catch (error) {
 		await mcp?.close();
 		throw error;
