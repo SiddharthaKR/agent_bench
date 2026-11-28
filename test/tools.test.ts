@@ -443,7 +443,7 @@ describe("compile", () => {
 	it("accepts an array of filenames and quoted legacy strings with spaces", async () => {
 		await put("counter top.v", "module top(input unused); endmodule\n");
 		const { ctx, calls } = fakeCtx([res(), res()]);
-		expect(await compile.run({ files: ["counter top.v", "tb/t.v"] }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
+		expect(await compile.run({ files: ["counter top.v", "tb/t.v"] as unknown as string }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
 		expect(calls[0]!.args).toEqual(["-Wall", "-o", ".build/sim.out", "counter top.v", "tb/t.v"]);
 		expect(await compile.run({ files: '"counter top.v" tb/t.v' }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
 		expect(calls[1]!.args).toEqual(["-Wall", "-o", ".build/sim.out", "counter top.v", "tb/t.v"]);
