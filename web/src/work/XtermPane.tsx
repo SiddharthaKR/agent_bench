@@ -1,0 +1,180 @@
+import { useEffect, useRef } from "react";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import "@xterm/xterm/css/xterm.css";
+import { listen } from "../api.ts";
+import { ptyStreamUrl, resizePty, sendPtyInput, type PtyEvent } from "./pty.ts";
+import { extractLastLines, mapTerminalShortcut, type TerminalShortcutAction } from "./pty-layout.ts";
+
+function readCssVar(name: string, fallback: string): string {
+	const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+	return value || fallback;
+}
+
+function readXtermTheme() {
+	return {
+		background: readCssVar("--bg", "#0F1115"),
+		foreground: readCssVar("--ink", "#D6DAE1"),
+		cursor: readCssVar("--tintink", "#9BC45A"),
+		selectionBackground: readCssVar("--tint", "#26331c"),
+		black: readCssVar("--bg", "#0F1115"),
+		red: readCssVar("--bad", "#f08a5d"),
+		green: readCssVar("--tintink", "#9BC45A"),
+		yellow: readCssVar("--warn", "#edb55a"),
+		blue: readCssVar("--ok", "#7cc7de"),
+		magenta: readCssVar("--badink", "#f2a47e"),
+		cyan: readCssVar("--ok", "#7cc7de"),
+		white: readCssVar("--ink", "#D6DAE1"),
+		brightBlack: readCssVar("--muted", "#8C93A1"),
+		brightWhite: readCssVar("--ink2", "#c4c4c4"),
+	};
+}
+
+export interface XtermPaneProps {
+	paneId: string;
+	shellId: string;
+	active: boolean;
+	visible: boolean;
+	onFocus: () => void;
+	onExit: (shellId: string) => void;
+	onShortcut: (action: Exclude<TerminalShortcutAction, "copy" | "paste">) => void;
+	registerSnapshot: (paneId: string, reader: (() => string) | null) => void;
+}
+
+export function XtermPane(props: XtermPaneProps) {
+	const containerRef = useRef<HTMLDivElement>(null);
+	const termRef = useRef<Terminal | null>(null);
+	const fitRef = useRef<FitAddon | null>(null);
+	const onFocusRef = useRef(props.onFocus);
+	onFocusRef.current = props.onFocus;
+	const onExitRef = useRef(props.onExit);
+	onExitRef.current = props.onExit;
+	const onShortcutRef = useRef(props.onShortcut);
+	onShortcutRef.current = props.onShortcut;
+
+	useEffect(() => {
+		const container = containerRef.current;
+		if (!container) return;
+
+		const term = new Terminal({
+			fontFamily: '"JetBrains Mono", monospace',
+			fontSize: 13,
+			cursorBlink: true,
+			theme: readXtermTheme(),
+		});
+		const fitAddon = new FitAddon();
+		term.loadAddon(fitAddon);
+		term.open(container);
+		termRef.current = term;
+		fitRef.current = fitAddon;
+
+		const syncSize = () => {
+			if (container.clientWidth === 0 || container.clientHeight === 0) return;
+			try {
+				fitAddon.fit();
+				if (term.cols >= 2 && term.rows >= 2) {
+					void resizePty(props.shellId, term.cols, term.rows).catch(() => {});
+				}
+			} catch { /* container may be hidden */ }
+		};
+		const raf = requestAnimationFrame(syncSize);
+
+		const resizeObserver = new ResizeObserver(() => {
+			requestAnimationFrame(syncSize);
+		});
+		resizeObserver.observe(container);
+
+		const themeObserver = new MutationObserver(() => {
+			term.options.theme = readXtermTheme();
+		});
+		themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+		term.attachCustomKeyEventHandler((event) => {
+			if (event.type !== "keydown") return true;
+			const action = mapTerminalShortcut(event);
+			if (!action) return true;
+			if (action === "copy") {
+				const sel = term.getSelection();
+				if (sel) void navigator.clipboard?.writeText(sel);
+				return false;
+			}
+			if (action === "paste") {
+				void navigator.clipboard?.readText().then((text) => {
+					if (text) void sendPtyInput(props.shellId, text).catch(() => {});
+				}).catch(() => {});
+				return false;
+			}
+			event.preventDefault();
+			onShortcutRef.current(action);
+			return false;
+		});
+
+		const dataSub = term.onData((data) => {
+			void sendPtyInput(props.shellId, data).catch(() => {});
+		});
+
+		const stopStream = listen<PtyEvent>(ptyStreamUrl(props.shellId), (event) => {
+			if (event.type === "data") {
+				term.write(event.data);
+			} else if (event.type === "exit") {
+				term.writeln(`\r\n[Exited with code ${event.code ?? "null"}]`);
+				onExitRef.current(props.shellId);
+			}
+		});
+
+		props.registerSnapshot(props.paneId, () => {
+			const buf = term.buffer.active;
+			const lines: string[] = [];
+			for (let i = 0; i < buf.length; i++) {
+				const line = buf.getLine(i);
+				if (line) lines.push(line.translateToString(true));
+			}
+			return extractLastLines(lines, 60);
+		});
+
+		return () => {
+			cancelAnimationFrame(raf);
+			props.registerSnapshot(props.paneId, null);
+			stopStream();
+			dataSub.dispose();
+			resizeObserver.disconnect();
+			themeObserver.disconnect();
+			term.dispose();
+			termRef.current = null;
+			fitRef.current = null;
+		};
+	}, [props.paneId, props.shellId, props.registerSnapshot]);
+
+	useEffect(() => {
+		if (!props.visible) return;
+		const raf = requestAnimationFrame(() => {
+			const container = containerRef.current;
+			if (!container || container.clientWidth === 0 || container.clientHeight === 0) return;
+			try {
+				fitRef.current?.fit();
+				const term = termRef.current;
+				if (term && term.cols >= 2 && term.rows >= 2) {
+					void resizePty(props.shellId, term.cols, term.rows).catch(() => {});
+				}
+			} catch { /* ignore */ }
+		});
+		return () => cancelAnimationFrame(raf);
+	}, [props.visible, props.shellId]);
+
+	useEffect(() => {
+		if (props.active && props.visible) termRef.current?.focus();
+	}, [props.active, props.visible]);
+
+	return <div
+		className={`work-pty-pane ${props.active ? "work-pty-pane-active" : ""}`}
+		onMouseDown={() => onFocusRef.current()}
+		onContextMenu={(event) => {
+			event.preventDefault();
+			void navigator.clipboard?.readText().then((text) => {
+				if (text) void sendPtyInput(props.shellId, text).catch(() => {});
+			}).catch(() => {});
+		}}
+	>
+		<div className="work-pty-canvas" ref={containerRef} />
+	</div>;
+}

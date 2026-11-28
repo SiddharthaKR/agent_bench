@@ -14,6 +14,6 @@ describe("panel widths", () => {
 	it("resets missing and invalid sizes to their defaults", () => {
 		expect(panels.panelWidth("tree", null)).toBe("220");
 		expect(panels.panelWidth("chat", "invalid")).toBe("380");
-		expect(panels.panelWidth("bottom", null)).toBe("200");
+		expect(panels.panelWidth("bottom", null)).toBe("280");
 	});
 });

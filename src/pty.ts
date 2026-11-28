@@ -1,0 +1,228 @@
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+import { killTree } from "./tools/exec.ts";
+
+export interface PtyProcess {
+	pid: number;
+	write(data: string): void;
+	resize(cols: number, rows: number): void;
+	kill(): void;
+	onData(listener: (data: string) => void): { dispose(): void };
+	onExit(listener: (event: { exitCode: number }) => void): { dispose(): void };
+}
+
+export type PtyFactory = (
+	file: string,
+	args: string[],
+	options: {
+		name?: string;
+		cols: number;
+		rows: number;
+		cwd: string;
+		env?: Record<string, string | undefined>;
+	},
+) => PtyProcess;
+
+export type PtyEvent =
+	| { type: "data"; data: string }
+	| { type: "exit"; code: number | null };
+
+export interface PtyInfo {
+	id: string;
+	folder: string;
+	title: string;
+	alive: boolean;
+}
+
+export class PtyError extends Error {
+	constructor(readonly status: number, message: string) {
+		super(message);
+	}
+}
+
+const MAX_SHELLS = 12;
+const MAX_BUFFER_CHARS = 256 * 1024;
+const MAX_INPUT_BYTES = 64 * 1024;
+
+export function clampPtySize(value: unknown, fallback: number): number {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+	return Math.max(2, Math.min(500, Math.round(value)));
+}
+
+function defaultShell(): { file: string; args: string[] } {
+	if (process.platform === "win32") return { file: "powershell.exe", args: [] };
+	return { file: process.env.SHELL || "bash", args: ["-l"] };
+}
+
+async function loadDefaultFactory(): Promise<PtyFactory> {
+	const mod = await import("node-pty");
+	const spawn = mod.spawn ?? mod.default?.spawn;
+	if (typeof spawn !== "function") throw new Error("node-pty did not export spawn.");
+	return (file, args, options) => spawn(file, args, options);
+}
+
+interface PtyEntry {
+	id: string;
+	folder: string;
+	title: string;
+	alive: boolean;
+	exitCode: number | null;
+	pty: PtyProcess;
+	source: {
+		readonly events: readonly PtyEvent[];
+		subscribe(listener: (event: PtyEvent) => void): () => void;
+	};
+}
+
+export interface PtyManager {
+	create(folder: string, cols?: unknown, rows?: unknown): Promise<{ id: string }>;
+	list(): PtyInfo[];
+	streamSource(id: string): PtyEntry["source"];
+	input(id: string, data: string): void;
+	resize(id: string, cols: unknown, rows: unknown): void;
+	kill(id: string): void;
+	killAll(): void;
+}
+
+export function createPtyManager(options: { ptyFactory?: PtyFactory } = {}): PtyManager {
+	const shells = new Map<string, PtyEntry>();
+	let cachedFactory: PtyFactory | null = options.ptyFactory ?? null;
+
+	async function resolveFactory(): Promise<PtyFactory> {
+		if (cachedFactory) return cachedFactory;
+		try {
+			cachedFactory = await loadDefaultFactory();
+			return cachedFactory;
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			throw new PtyError(501, `Real terminal unavailable: ${reason}`);
+		}
+	}
+
+	function getEntry(id: string): PtyEntry {
+		const entry = shells.get(id);
+		if (!entry) throw new PtyError(404, "No such terminal.");
+		return entry;
+	}
+
+	function stopProcess(pty: PtyProcess): void {
+		killTree({
+			pid: pty.pid,
+			kill: () => {
+				try { pty.kill(); return true; } catch { return false; }
+			},
+		});
+		try { pty.kill(); } catch { /* already exited */ }
+	}
+
+	return {
+		async create(folder: string, cols?: unknown, rows?: unknown): Promise<{ id: string }> {
+			const liveCount = [...shells.values()].filter((s) => s.alive).length;
+			if (liveCount >= MAX_SHELLS) {
+				throw new PtyError(429, `Too many open terminals (limit is ${MAX_SHELLS}).`);
+			}
+			const factory = await resolveFactory();
+			const shell = defaultShell();
+			const c = clampPtySize(cols, 80);
+			const r = clampPtySize(rows, 24);
+			let pty: PtyProcess;
+			try {
+				pty = factory(shell.file, shell.args, {
+					name: "xterm-256color",
+					cols: c,
+					rows: r,
+					cwd: folder,
+					env: { ...process.env, TERM: "xterm-256color" },
+				});
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error);
+				throw new PtyError(501, `Real terminal unavailable: ${reason}`);
+			}
+
+			const id = randomUUID();
+			let buffer = "";
+			const listeners = new Set<(event: PtyEvent) => void>();
+			const entry: PtyEntry = {
+				id,
+				folder,
+				title: path.basename(shell.file),
+				alive: true,
+				exitCode: null,
+				pty,
+				source: {
+					get events() {
+						const out: PtyEvent[] = [];
+						if (buffer.length > 0) out.push({ type: "data", data: buffer });
+						if (!entry.alive) out.push({ type: "exit", code: entry.exitCode });
+						return out;
+					},
+					subscribe(listener) {
+						listeners.add(listener);
+						return () => { listeners.delete(listener); };
+					},
+				},
+			};
+
+			pty.onData((data) => {
+				buffer = (buffer + data).slice(-MAX_BUFFER_CHARS);
+				for (const listener of listeners) listener({ type: "data", data });
+			});
+			pty.onExit((event) => {
+				if (!entry.alive) return;
+				entry.alive = false;
+				entry.exitCode = event.exitCode ?? null;
+				for (const listener of listeners) listener({ type: "exit", code: entry.exitCode });
+			});
+
+			shells.set(id, entry);
+			return { id };
+		},
+
+		list(): PtyInfo[] {
+			return [...shells.values()].map((s) => ({
+				id: s.id,
+				folder: s.folder,
+				title: s.title,
+				alive: s.alive,
+			}));
+		},
+
+		streamSource(id: string) {
+			return getEntry(id).source;
+		},
+
+		input(id: string, data: string): void {
+			const entry = getEntry(id);
+			if (Buffer.byteLength(data, "utf8") > MAX_INPUT_BYTES) {
+				throw new PtyError(413, "Terminal input is too large (max 64 KB).");
+			}
+			if (!entry.alive) return;
+			entry.pty.write(data);
+		},
+
+		resize(id: string, cols: unknown, rows: unknown): void {
+			const entry = getEntry(id);
+			if (!entry.alive) return;
+			entry.pty.resize(clampPtySize(cols, 80), clampPtySize(rows, 24));
+		},
+
+		kill(id: string): void {
+			const entry = getEntry(id);
+			shells.delete(id);
+			if (entry.alive) {
+				entry.alive = false;
+				stopProcess(entry.pty);
+			}
+		},
+
+		killAll(): void {
+			for (const entry of shells.values()) {
+				if (entry.alive) {
+					entry.alive = false;
+					stopProcess(entry.pty);
+				}
+			}
+			shells.clear();
+		},
+	};
+}

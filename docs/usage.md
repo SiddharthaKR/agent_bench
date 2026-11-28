@@ -137,7 +137,7 @@ npm install
 npm run desktop
 ```
 
-Build the Linux app on the office Linux server (the AppImage cannot be built on Windows):
+Build the Linux app on the office Linux server (the AppImage cannot be built on Windows). The Linux build needs `python3`, `make` and `g++` for `node-pty`'s native build if no prebuilt binary matches:
 ```bash
 git pull
 npm install

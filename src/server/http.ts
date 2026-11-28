@@ -14,6 +14,7 @@ import type { Engine, EvalRunHandle, Session, WorkflowRun } from "../shared/engi
 import type { CreateSessionRequest, RunWorkflowRequest, StartEvalRequest, Workflow } from "../shared/api.ts";
 import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic } from "./files.ts";
 import { killTree, spawnShell } from "../tools/exec.ts";
+import { createPtyManager, PtyError, type PtyFactory } from "../pty.ts";
 import { booleanField, HttpError, readJson, record, sendJson, stringField } from "./responses.ts";
 import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
@@ -30,6 +31,7 @@ export interface ServerOptions {
 	agentsDirs?: string[];
 	allowedHosts?: string[];
 	configLocalPath?: string;
+	ptyFactory?: PtyFactory;
 }
 
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -128,6 +130,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	const runs = new Map<string, WorkflowRun>();
 	const evalRuns = new Map<string, EvalRunHandle>();
 	const skillPreviews = new Map<string, SkillCandidate[]>();
+	const ptyManager = createPtyManager({ ptyFactory: options.ptyFactory });
 	type TerminalEvent = { type: "data"; stream: "stdout" | "stderr"; text: string } | { type: "exit"; code: number | null };
 	type TerminalRun = { events: TerminalEvent[]; subscribe: (fn: (event: TerminalEvent) => void) => () => void; stop: () => void };
 	// shortcut: finished terminal runs stay in memory until the server restarts; add cleanup if long-running servers grow too big.
@@ -400,6 +403,42 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			term.stop();
 			return sendJson(response, { ok: true });
 		}
+		if (pathname === "/api/pty") {
+			if (request.method === "GET") return sendJson(response, ptyManager.list());
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			try {
+				return sendJson(response, await ptyManager.create(folder, body.cols, body.rows));
+			} catch (error) {
+				if (error instanceof PtyError) throw new HttpError(error.status, error.message);
+				throw error;
+			}
+		}
+		const ptyRoute = /^\/api\/pty\/([^/]+)\/(stream|input|resize|kill)$/.exec(pathname);
+		if (ptyRoute) {
+			const [, id, action] = ptyRoute;
+			method(request, action === "stream" ? "GET" : "POST");
+			try {
+				if (action === "stream") return streamEvents(response, ptyManager.streamSource(id!));
+				if (action === "kill") {
+					await readJson(request, true);
+					ptyManager.kill(id!);
+					return sendJson(response, { ok: true });
+				}
+				const body = record(await readJson(request));
+				if (action === "input") {
+					if (typeof body.data !== "string") throw new HttpError(400, "Data must be a string.");
+					ptyManager.input(id!, body.data);
+					return sendJson(response, { ok: true });
+				}
+				ptyManager.resize(id!, body.cols, body.rows);
+				return sendJson(response, { ok: true });
+			} catch (error) {
+				if (error instanceof PtyError) throw new HttpError(error.status, error.message);
+				throw error;
+			}
+		}
 		if (pathname === "/api/file/raw") {
 			if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
 			const file = await readRawFile(await projectFolder(query.get("folder")), query.get("path"));
@@ -637,10 +676,12 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		method(request, "GET");
 		return serveStatic(response, pathname, options.webDir);
 	}
-	return createServer((request, response) => {
+	const server = createServer((request, response) => {
 		void route(request, response).catch((error: unknown) => {
 			if (response.headersSent) { response.destroy(); return; }
 			sendJson(response, { error: error instanceof Error ? error.message : String(error) }, error instanceof HttpError ? error.status : 500);
 		});
 	});
+	server.on("close", () => ptyManager.killAll());
+	return server;
 }

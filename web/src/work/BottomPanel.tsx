@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "../api.ts";
 import type { FeedItem } from "./reduce.ts";
 import { parseProblems } from "./problems.ts";
+import { TerminalTabs } from "./TerminalTabs.tsx";
 import {
 	appendTerminalLines,
 	historyStep,
@@ -24,6 +25,7 @@ interface BottomPanelProps {
 	commandTools?: string[];
 	externalRun?: { key: number; name: string; command: string } | null;
 	onCommandEvent?: (name: string, event: TerminalEvent) => void;
+	onSendToAgent: (quoted: string) => void;
 	onSelectTab: (tab: BottomTab) => void;
 	onOpenFile: (path: string, line: number) => void;
 	onError: (error: unknown) => void;
@@ -36,6 +38,7 @@ export function BottomPanel(props: BottomPanelProps) {
 	const [draft, setDraft] = useState("");
 	const [lines, setLines] = useState<TerminalLine[]>([]);
 	const [runningId, setRunningId] = useState<string | null>(null);
+	const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
 	const closeStream = useRef<(() => void) | null>(null);
 	const outRef = useRef<HTMLDivElement>(null);
 
@@ -119,8 +122,17 @@ export function BottomPanel(props: BottomPanelProps) {
 				</button>;
 			})}
 		</div>
-		{props.open && <div className="work-bottom-body">
-			{props.tab === "Terminal" && <div className="work-terminal">
+		<div className="work-bottom-body" style={{ display: props.open ? "flex" : "none" }}>
+			{unavailableReason === null ? (
+				<TerminalTabs
+					folder={props.folder}
+					visible={props.open && props.tab === "Terminal"}
+					onSendToAgent={props.onSendToAgent}
+					onUnavailable={(reason) => setUnavailableReason(reason)}
+					onError={props.onError}
+				/>
+			) : props.tab === "Terminal" && <div className="work-terminal">
+				<div className="small muted work-pty-fallback-note">{unavailableReason}</div>
 				<div className="work-terminal-output mono" ref={outRef}>
 					{lines.length === 0 ? <div className="muted">Run a command in {props.folder}</div> : lines.map((line, i) => (
 						<div key={i} className={line.stream === "stderr" ? "tone-bad" : line.stream === "info" ? "muted" : ""}>{line.text || " "}</div>
@@ -145,7 +157,7 @@ export function BottomPanel(props: BottomPanelProps) {
 					{runningId && <button type="button" className="btn btn-danger" onClick={() => void stopTerminal(runningId).catch(props.onError)}>Stop</button>}
 				</form>
 			</div>}
-			{props.tab === "Problems" && <div className="work-problems">
+			{props.open && props.tab === "Problems" && <div className="work-problems">
 				{problems.length === 0 ? <p className="muted work-padding">No problems reported.</p> : problems.map((p, i) => (
 					<button key={i} type="button" className="btn btn-ghost work-problem-row" disabled={!p.file} onClick={() => { if (p.file) props.onOpenFile(p.file, p.line || 1); }}>
 						<span className={p.severity === "error" ? "tone-bad" : "tone-warn"}>{p.severity}</span>
@@ -155,9 +167,9 @@ export function BottomPanel(props: BottomPanelProps) {
 					</button>
 				))}
 			</div>}
-			{props.tab === "Output" && <div className="work-bottom-output mono">
+			{props.open && props.tab === "Output" && <div className="work-bottom-output mono">
 				{props.stream ? <pre className="work-block">{props.stream}</pre> : <p className="muted work-padding">No live output yet.</p>}
 			</div>}
-		</div>}
+		</div>
 	</section>;
 }

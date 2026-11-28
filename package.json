@@ -26,6 +26,7 @@
 		"@earendil-works/pi-agent-core": "1.4.0",
 		"@earendil-works/pi-ai": "1.4.0",
 		"@modelcontextprotocol/sdk": "^1.32.2",
+		"node-pty": "^1.1.0",
 		"typebox": "^1.0.0"
 	},
 	"devDependencies": {
@@ -39,6 +40,10 @@
 	"build": {
 		"appId": "com.agentbench.app",
 		"productName": "Agent Bench",
+		"npmRebuild": true,
+		"asarUnpack": [
+			"node_modules/node-pty/**"
+		],
 		"directories": {
 			"output": "dist-desktop",
 			"buildResources": "desktop"
@@ -51,10 +56,22 @@
 			"package.json"
 		],
 		"extraResources": [
-			{ "from": "agents", "to": "agents" },
-			{ "from": "workflows", "to": "workflows" },
-			{ "from": "config.json", "to": "config.json" },
-			{ "from": "web/dist", "to": "web/dist" }
+			{
+				"from": "agents",
+				"to": "agents"
+			},
+			{
+				"from": "workflows",
+				"to": "workflows"
+			},
+			{
+				"from": "config.json",
+				"to": "config.json"
+			},
+			{
+				"from": "web/dist",
+				"to": "web/dist"
+			}
 		],
 		"win": {
 			"target": "nsis",
@@ -67,7 +84,10 @@
 			"shortcutName": "Agent Bench"
 		},
 		"linux": {
-			"target": ["AppImage", "deb"],
+			"target": [
+				"AppImage",
+				"deb"
+			],
 			"icon": "desktop/icon.png",
 			"category": "Development"
 		}

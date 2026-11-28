@@ -15,5 +15,6 @@ await build({
 	format: "esm",
 	target: "node22",
 	packages: "external",
+	external: ["node-pty"],
 	outfile: path.join(root, "desktop", "server-bundle.mjs"),
 });

@@ -123,7 +123,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const modeRef = useRef<SessionMode>(mode);
 	modeRef.current = mode;
 	const [message, setMessage] = useState("");
-	const messageInput = useRef<HTMLInputElement>(null);
+	const messageInput = useRef<HTMLTextAreaElement>(null);
 	const [sending, setSending] = useState(false);
 	const [resolving, setResolving] = useState(false);
 	const [compacting, setCompacting] = useState(false);
@@ -565,6 +565,10 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					commandTools={projectCommands?.agentTools}
 					externalRun={externalRun}
 					onCommandEvent={handleCommandEvent}
+					onSendToAgent={(quoted) => {
+						setMessage((prev) => prev.trim() ? `${prev}\n${quoted}` : quoted);
+						setTimeout(() => messageInput.current?.focus(), 0);
+					}}
 					onSelectTab={(next) => {
 						if (bottomOpen && bottomTab === next) setBottomOpen(false);
 						else { setBottomTab(next); setBottomOpen(true); }
@@ -655,7 +659,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					{state.status === "working" && <div role="status">Agent is working…</div>}
 				</div>
 				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
-					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><input ref={messageInput} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button><button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
+					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button><button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
 				</div>
 			</section>
 		</div>
