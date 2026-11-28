@@ -86,7 +86,7 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 - The model servers and settings stay as they are (`config.json` and `config.local.json`).
 - The browser version keeps working from the same build.
 
-### Phase 3: Skills, MCP and agents, easily imported (being built)
+### Phase 3: Skills, MCP and agents, easily imported (done, commit d5a6062)
 
 - **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
 - **MCP:** add a server from a form or a pasted JSON (the same format as Claude Code and VS Code), test the connection, and pick which tools the agent may use (few tools keep local models fast).
@@ -97,7 +97,7 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
   - It goes live only if the dev or project task score does not drop.
   - Unused skills are listed for you to remove; none are removed automatically.
 
-### Phase 4: Your toolchains
+### Phase 4: Your toolchains (being built; office servers use Vivado and Vitis only, no Yosys)
 
 - **Your own tools for the agent, without code:**
   - A command tool: a name, a one-line description, and a command such as `yosys -p "synth; stat" {files}` or a Vivado batch script, defined in `project.json`. The agent can call it, gets the output trimmed with a hint, and it shows as a step in the feed.
@@ -159,7 +159,6 @@ Codex does the building from a short brief per step. Claude checks every result 
 
 ## Open questions (one at a time, before each phase)
 
-- Phase 4: which DPU and GPU tools and versions you use (Vitis AI? Vivado version? CUDA version?).
 - Phase 5: the exact tasks in PyRPL and the ZCU208 base design, and where your PyRPL copy lives.
 - The Mac Studio address and model IDs (you fill them in on the server).
 
