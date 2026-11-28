@@ -57,6 +57,8 @@ export interface ToolContext {
 	exec: Exec;
 	commands: CommandConfig;
 	signal?: AbortSignal;
+	/** Maximum character length for .agentbench/NOTES.md. */
+	notesLimit?: number;
 }
 
 export interface Question {

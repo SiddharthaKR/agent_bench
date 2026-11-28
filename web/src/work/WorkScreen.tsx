@@ -23,11 +23,13 @@ import { rememberedSession } from "./preferences.ts";
 import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
+import { NotesDialog } from "./NotesDialog.tsx";
+import { buildChatNotesSource } from "./notes.ts";
 import { RepoMapTree } from "./RepoMapTree.tsx";
-import { ContextChips, selectionKey, withContext, type ChatContext } from "./context-chips.tsx";
+import { ContextChips, prepareMessageWithSessionChips, selectionKey, type ChatContext, type ChatSessionRef } from "./context-chips.tsx";
 import { SessionPicker } from "./SessionPicker.tsx";
 import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
-import { compactSession, createSessionWithMode, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
+import { compactSession, createSessionWithMode, fetchSessionSummary, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
 	commandResultOnData,
@@ -136,6 +138,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [addCmdBusy, setAddCmdBusy] = useState(false);
 	const [addCmdError, setAddCmdError] = useState("");
 	const [starterMode, setStarterMode] = useState<"setup" | "new-project" | null>(null);
+	const [notesSource, setNotesSource] = useState<string | null>(null);
 	const [repoMap, setRepoMap] = useState<RepoMapResponse | null>(null);
 	const [repoMapBusy, setRepoMapBusy] = useState(false);
 	const [repoMapError, setRepoMapError] = useState("");
@@ -156,6 +159,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	// Chips above the chat box: the open file and the selection go with each message unless removed (×).
 	const [removedFile, setRemovedFile] = useState("");
 	const [removedSelection, setRemovedSelection] = useState("");
+	const [sessionChips, setSessionChips] = useState<ChatSessionRef[]>([]);
+	const sessionChipsRef = useRef(sessionChips);
+	sessionChipsRef.current = sessionChips;
 	const chatContext = useRef<ChatContext>({});
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
@@ -201,6 +207,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		setSending(false);
 		setResolving(false);
 		setMessage("");
+		setSessionChips([]);
 		setMetrics(initialFigures());
 		onTraceFolder?.("");
 		pinned.current = true;
@@ -389,6 +396,29 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			await list();
 		} catch (error) { if (version === generation.current) report(error); }
 	};
+	const continueFrom = async (row: { id: string; title: string }) => {
+		if (opening) return;
+		const version = generation.current;
+		setOpening(true);
+		try {
+			const result = await createSessionWithMode({
+				agent: props.agent,
+				folder: props.folder,
+				server: props.server,
+				askFirst: askRef.current,
+				mode: modeRef.current,
+				loadNotes: props.settings.loadNotes,
+				notesLimit: props.settings.notesLimit,
+				...(branchRef.current ? { branch: true } : {}),
+				continueFrom: row.id,
+			});
+			if (version !== generation.current) return;
+			await list();
+			await select(result.id);
+		} catch (error) {
+			if (version === generation.current) { setOpening(false); report(error); }
+		}
+	};
 	const send = async (text: string) => {
 		if (!text.trim() || opening) return;
 		const version = generation.current;
@@ -400,7 +430,16 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					const initialAsk = askRef.current;
 					const initialMode = modeRef.current;
 					const initialBranch = branchRef.current;
-					const result = await createSessionWithMode({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk, mode: initialMode, ...(initialBranch ? { branch: true } : {}) });
+					const result = await createSessionWithMode({
+						agent: props.agent,
+						folder: props.folder,
+						server: props.server,
+						askFirst: initialAsk,
+						mode: initialMode,
+						loadNotes: props.settings.loadNotes,
+						notesLimit: props.settings.notesLimit,
+						...(initialBranch ? { branch: true } : {}),
+					});
 					if (version !== generation.current) return null;
 					session.current = result.id;
 					lastSession(props.folder, result.id);
@@ -413,7 +452,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				id = await creating.current;
 			}
 			if (!id || version !== generation.current) return;
-			await api.sendMessage(id, withContext(text, chatContext.current));
+			const payload = await prepareMessageWithSessionChips(
+				text,
+				chatContext.current,
+				sessionChipsRef.current,
+				fetchSessionSummary,
+				() => setSessionChips([]),
+			);
+			if (version !== generation.current) return;
+			await api.sendMessage(id, payload);
 			if (version === generation.current) {
 				setMessage((draft) => draft === text ? "" : draft);
 				const rows = await list();
@@ -706,6 +753,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					activeId={active?.id}
 					onOpen={() => { void list().catch(report); }}
 					onSelect={(id) => void select(id)}
+					onContinue={(row) => void continueFrom(row)}
 					onRename={(row) => void manageRow("rename", row)}
 					onDelete={(row) => void manageRow("delete", row)}
 				/>
@@ -782,16 +830,27 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								onOpenFile={(p) => openAtLine(p)}
 								onProposeSkill={session.current ? (walkthroughId, t) => proposeSessionSkill(session.current!, walkthroughId, t) : undefined}
 								onSaveLearnedSkill={async (draft) => { await saveSessionLearnedSkill(active?.agent ?? props.agent, draft); }}
+								onAddToNotes={(text) => setNotesSource(text)}
 								answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }}
 							/>;
 						});
 					})()}
 					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
 				</div>
-				<div className="work-compose"><ContextChips file={chatContext.current.file} selection={chatContext.current.selection} onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")} onRemoveSelection={() => setRemovedSelection(selectionKey(selection))} />					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
+				<div className="work-compose"><ContextChips
+					file={chatContext.current.file}
+					selection={chatContext.current.selection}
+					sessions={sessionChips}
+					availableSessions={choices}
+					onOpenSessions={() => { void list().catch(report); }}
+					onAddSession={(row) => setSessionChips((prev) => prev.some((s) => s.id === row.id) ? prev : [...prev, row])}
+					onRemoveSession={(id) => setSessionChips((prev) => prev.filter((s) => s.id !== id))}
+					onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")}
+					onRemoveSelection={() => setRemovedSelection(selectionKey(selection))}
+				/>					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
 						setTryServers(defaultTryServers(props.config.servers, props.server));
 						setTryPickerOpen((v) => !v);
-					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button>{message && <button type="button" className="btn btn-ghost work-clear-draft" aria-label="Clear message" title="Clear message (for example text sent from the terminal)" onClick={() => { setMessage(""); messageInput.current?.focus(); }}>× Clear</button>}</div></form>
+					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button><button type="button" className="btn btn-ghost small" disabled={!state.items.some((i) => i.type === "user" || i.type === "agent")} onClick={() => setNotesSource(buildChatNotesSource(state.items, state.files))}>Save chat to notes</button>{message && <button type="button" className="btn btn-ghost work-clear-draft" aria-label="Clear message" title="Clear message (for example text sent from the terminal)" onClick={() => { setMessage(""); messageInput.current?.focus(); }}>× Clear</button>}</div></form>
 					{tryPickerOpen && canTryOnBoth(props.config.servers) && <div className="work-try-picker">
 						<select className="input small" aria-label="Server A" value={tryServers[0]} onChange={(e) => setTryServers([e.target.value, tryServers[1]])}>
 							{props.config.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
@@ -817,6 +876,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				</div>
 			</section>}
 		</div>
+		{notesSource !== null && <NotesDialog
+			folder={props.folder}
+			server={active?.server ?? props.server}
+			source={notesSource}
+			limit={props.settings.notesLimit}
+			onRaiseLimit={(next) => props.onChangeSettings?.({ notesLimit: next })}
+			onClose={() => setNotesSource(null)}
+			onSaved={() => { void loadTree(); }}
+		/>}
 		{starterMode && <StarterDialog
 			mode={starterMode}
 			initialFolder={props.folder}

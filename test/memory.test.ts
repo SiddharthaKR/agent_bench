@@ -181,4 +181,65 @@ describe("project memory", () => {
 		expect(saved).toBe("Decided to use pipelining.");
 		expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "update_notes", status: "ok" }));
 	});
+
+	it("omits Project notes from system prompt when loadNotes is false", async () => {
+		await mkdir(path.join(workspace, ".agentbench"), { recursive: true });
+		await writeFile(path.join(workspace, ".agentbench", "NOTES.md"), "Remembered decision.");
+
+		const model = fakeModel(["Done."]);
+		const session = await createSession({
+			id: "mem-off",
+			agentDir,
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: testCommands,
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			loadNotes: false,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+		});
+		const done = idleAfterWork(session);
+		session.send("Hi");
+		await done;
+
+		const system = model.requests[0]!.messages.find((m) => m.role === "system")?.content ?? "";
+		expect(system).not.toContain("## Project notes");
+		expect(system).not.toContain("Remembered decision.");
+	});
+
+	it("reads notes and allows update_notes up to notesLimit", async () => {
+		const longNote = "N".repeat(5000);
+		await mkdir(path.join(workspace, ".agentbench"), { recursive: true });
+		await writeFile(path.join(workspace, ".agentbench", "NOTES.md"), longNote);
+
+		const newNote = "U".repeat(5000);
+		const model = fakeModel([
+			`@tool update_notes\n---\n${newNote}\n@end`,
+			"Updated.",
+		]);
+		const session = await createSession({
+			id: "mem-limit",
+			agentDir,
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: testCommands,
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			notesLimit: 8000,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+		});
+		const done = idleAfterWork(session);
+		session.send("Update notes");
+		await done;
+
+		const system = model.requests[0]!.messages.find((m) => m.role === "system")?.content ?? "";
+		expect(system).toContain(longNote);
+		expect(system).not.toContain("truncated to");
+		expect(system).toContain("at most 8000 characters");
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "update_notes", status: "ok" }));
+		const saved = await readFile(path.join(workspace, ".agentbench", "NOTES.md"), "utf8");
+		expect(saved).toBe(newNote);
+	});
 });

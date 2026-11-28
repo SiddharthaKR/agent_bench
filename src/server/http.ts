@@ -29,6 +29,8 @@ import { installPreset, templates } from "../command-presets.ts";
 import { loadProjectConfig, projectTemplateJson, upsertProjectCommand } from "../project.ts";
 import { buildRepoMap } from "../repo-map.ts";
 import { applyStarter, detectStarter, isStarterId, listStarters } from "../starters/index.ts";
+import { archiveNotes, readNotes, writeNotes } from "../notes.ts";
+import { formatSessionTranscript } from "../context.ts";
 
 export interface RouteContext {
 	request: IncomingMessage;
@@ -151,6 +153,35 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		opening.set(id, promise);
 		try { return await promise; }
 		finally { opening.delete(id); }
+	}
+	async function getSessionSummary(id: string): Promise<{ title: string; summary: string }> {
+		const live = sessions.get(id);
+		const info = live?.info ?? readSaved<Info>(id, "session.json");
+		if (info.id !== id) throw new HttpError(400, "Invalid saved session.");
+		if (store) {
+			try {
+				const cached = readSaved<{ updatedAt: string; summary: string }>(id, "summary.json");
+				if (cached.updatedAt === info.updatedAt && typeof cached.summary === "string") {
+					return { title: info.title, summary: cached.summary };
+				}
+			} catch {
+				// No cached summary yet.
+			}
+		}
+		const events = live?.session.events ?? readSaved<SessionSnapshot>(id, "state.json").events;
+		const transcript = formatSessionTranscript(events);
+		if (!transcript.trim()) {
+			return { title: info.title, summary: "No conversation yet." };
+		}
+		if (!engine.summarizeSession) throw new HttpError(501, "Session summary is not available.");
+		let summary: string;
+		try {
+			summary = await engine.summarizeSession(info.server, transcript);
+		} catch (error) {
+			throw new HttpError(502, error instanceof Error ? error.message : String(error));
+		}
+		save(id, "summary.json", { updatedAt: info.updatedAt, summary });
+		return { title: info.title, summary };
 	}
 	const runsDir = options.runsDirs?.[0] ? path.resolve(options.runsDirs[0]) : undefined;
 	const runs = new Map<string, WorkflowRun>();
@@ -661,6 +692,49 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			await writeText(await projectFolder(body.folder), body.path, body.text, options.configLocalPath);
 			return sendJson(response, { ok: true });
 		}
+		if (pathname === "/api/notes") {
+			if (request.method === "GET") {
+				const folder = await projectFolder(query.get("folder"));
+				return sendJson(response, { text: await readNotes(folder) });
+			}
+			method(request, "PUT");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			if (typeof body.text !== "string") throw new HttpError(400, "Text must be a string.");
+			if (typeof body.limit !== "number" || !Number.isInteger(body.limit) || body.limit < 1) {
+				throw new HttpError(400, "Limit must be a positive integer.");
+			}
+			try {
+				await writeNotes(folder, body.text, body.limit);
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+			return sendJson(response, { ok: true });
+		}
+		if (pathname === "/api/notes/archive") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			try {
+				return sendJson(response, await archiveNotes(folder));
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+		}
+		if (pathname === "/api/notes/draft") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			await projectFolder(body.folder);
+			const serverId = stringField(body.server, "Server");
+			const source = stringField(body.source, "Source");
+			if (!engine.draftNotes) throw new HttpError(501, "Note drafting is not available.");
+			try {
+				const draft = await engine.draftNotes(serverId, source);
+				return sendJson(response, { draft });
+			} catch (error) {
+				throw new HttpError(502, error instanceof Error ? error.message : String(error));
+			}
+		}
 		if (pathname === "/api/sessions") {
 			if (request.method === "GET") {
 				const folder = path.resolve(stringField(query.get("folder"), "Folder"));
@@ -680,13 +754,30 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			stringField(body.server, "Server");
 			booleanField(body.askFirst, "Ask first");
 			if (body.branch !== undefined && typeof body.branch !== "boolean") throw new HttpError(400, "Branch must be true or false.");
+			if (body.loadNotes !== undefined && typeof body.loadNotes !== "boolean") throw new HttpError(400, "Load notes must be true or false.");
+			if (body.notesLimit !== undefined && (typeof body.notesLimit !== "number" || !Number.isInteger(body.notesLimit) || body.notesLimit < 1)) throw new HttpError(400, "Notes limit must be a positive integer.");
 			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
 			const mode = body.mode === "plan" ? "plan" : "act";
+			let continueFromContext: { title: string; summary: string } | undefined;
+			let initialTitle = "New session";
+			let initialTitled = false;
+			if (body.continueFrom !== undefined) {
+				const sourceId = stringField(body.continueFrom, "Continue from");
+				const source = await getSessionSummary(sourceId);
+				continueFromContext = source;
+				initialTitle = `${source.title} (cont.)`;
+				initialTitled = true;
+			}
 			let session: Session;
-			try { session = await engine.createSession(body as unknown as CreateSessionRequest); }
+			try {
+				session = await engine.createSession({
+					...(body as unknown as CreateSessionRequest),
+					...(continueFromContext ? { continueFromContext } : {}),
+				} as CreateSessionRequest);
+			}
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
 			const now = new Date().toISOString();
-			const info: Info = { ...body as unknown as CreateSessionRequest, mode, id: session.id, title: "New session", createdAt: now, updatedAt: now, titled: false };
+			const info: Info = { ...body as unknown as CreateSessionRequest, mode, id: session.id, title: initialTitle, createdAt: now, updatedAt: now, titled: initialTitled };
 			if (store) mkdirSync(directory(info.id), { recursive: true });
 			touch(info);
 			attach(info, session);
@@ -714,6 +805,12 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			(live?.session as Partial<ResumableSession> | undefined)?.close?.();
 			sessions.delete(id);
 			return sendJson(response, { ok: true });
+		}
+		const summaryRoute = /^\/api\/sessions\/([^/]+)\/summary$/.exec(pathname);
+		if (summaryRoute) {
+			method(request, "GET");
+			const { summary } = await getSessionSummary(summaryRoute[1]!);
+			return sendJson(response, { summary });
 		}
 		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore|restore-preview|propose-skill)$/.exec(pathname);
 		if (sessionRoute) {

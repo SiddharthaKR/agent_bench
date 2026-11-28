@@ -24,6 +24,7 @@ export interface ScreenProps {
 	setFolder: (folder: string) => void;
 	/** The user's choices from the gear menu. */
 	settings: Settings;
+	onChangeSettings?: (patch: Partial<Settings>) => void;
 }
 type View = "work" | "workflows" | "trace" | "agents" | "results" | "calc";
 
@@ -177,7 +178,7 @@ export function App() {
 				{config && <>
 				{/* Screens stay mounted so a running session or workflow survives a tab switch. */}
 				<div hidden={view !== "work"} style={{ height: "100%" }}>
-					<WorkScreen {...props} onTraceFolder={setTraceFolder} />
+					<WorkScreen {...props} onChangeSettings={changeSettings} onTraceFolder={setTraceFolder} />
 				</div>
 				<div hidden={view !== "workflows"} style={{ height: "100%" }}>
 					<WorkflowsScreen {...props} />

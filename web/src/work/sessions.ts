@@ -44,6 +44,10 @@ export async function compactSession(id: string): Promise<{ ok: true }> {
 	return sessionRequest<{ ok: true }>(`/${encodeURIComponent(id)}/compact`, "POST");
 }
 
+export async function fetchSessionSummary(id: string): Promise<{ summary: string }> {
+	return sessionRequest<{ summary: string }>(`/${encodeURIComponent(id)}/summary`);
+}
+
 export async function createSessionWithMode(
 	request: CreateSessionRequest & { mode: SessionMode; branch?: boolean },
 ): Promise<CreateSessionResponse> {

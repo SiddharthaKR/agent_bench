@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { ServerConfig } from "./model.ts";
-import { toChatMessages } from "./model.ts";
+import { readReply, toChatMessages, type ServerConfig } from "./model.ts";
+import type { SessionEvent } from "./shared/api.ts";
 
 export const DEFAULT_CONTEXT_TOKENS = 32768;
 /** Characters per token. Code measured about 3.3 on Gemma 4 E4B, where 4 undercounted it and the summary overflowed; 3 errs on the safe side. */
@@ -8,6 +8,9 @@ export const CHARS_PER_TOKEN = 3;
 
 export const COMPACT_PROMPT =
 	"Summarize the earlier conversation in at most 300 words. Start with \"Summary of earlier work:\" and use these four headings: goal, decisions, files changed, open problems.";
+
+export const SESSION_SUMMARY_PROMPT =
+	"Summarize the earlier session in at most 1500 characters. Use these four headings: what was asked, what was decided, which files changed, and the final result.";
 
 export interface TrimOptions {
 	keepRecent?: number;
@@ -160,6 +163,49 @@ export function createSummarizer(server: ServerConfig, fetchFn: typeof fetch = f
 		if (!text) throw new Error("Summary response was empty.");
 		return text;
 	};
+}
+
+export function formatSessionTranscript(events: readonly SessionEvent[], maxChars = 24000): string {
+	const lines: string[] = [];
+	const changed = new Set<string>();
+	for (const event of events) {
+		if (event.type === "user" && event.text.trim()) lines.push(`User: ${event.text.trim()}`);
+		else if (event.type === "agent" && event.text.trim()) lines.push(`Agent: ${event.text.trim()}`);
+		else if (event.type === "file") changed.add(event.path);
+	}
+	if (changed.size > 0) lines.push(`Changed files: ${[...changed].join(", ")}`);
+	const full = lines.join("\n\n");
+	return full.length <= maxChars ? full : full.slice(-maxChars);
+}
+
+export async function summarizeSessionTranscript(
+	server: ServerConfig,
+	transcript: string,
+	fetchFn: typeof fetch = fetch,
+): Promise<string> {
+	const response = await fetchFn(`${server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+		method: "POST",
+		signal: AbortSignal.timeout((server.seconds ?? 120) * 1000),
+		headers: {
+			"content-type": "application/json",
+			...(server.apiKey ? { authorization: `Bearer ${server.apiKey}` } : {}),
+		},
+		body: JSON.stringify({
+			...server.extra,
+			model: server.model,
+			stream: false,
+			...(server.temperature !== undefined ? { temperature: server.temperature } : {}),
+			messages: [
+				{ role: "system", content: SESSION_SUMMARY_PROMPT },
+				{ role: "user", content: transcript },
+			],
+		}),
+	});
+	if (!response.ok) throw new Error(`Model server answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
+	const reply = await readReply(response);
+	const text = reply.text.trim();
+	if (!text) throw new Error("Summary response was empty.");
+	return text;
 }
 
 export async function compactContext(messages: AgentMessage[], options: CompactOptions): Promise<CompactResult> {
