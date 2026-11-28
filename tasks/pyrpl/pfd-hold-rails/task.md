@@ -1,0 +1,1 @@
+At the signed counter limits the phase detector drifts back one count even with both inputs idle. Hold the rail until an opposite edge arrives. Simultaneous edges must cancel. Edit rtl/red_pitaya_pfd_block.v.

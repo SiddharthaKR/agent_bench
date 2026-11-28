@@ -1,0 +1,1 @@
+Add a SYMMETRIC parameter, default 0. When enabled, clip both signs at the positive full-scale magnitude. Assert overflow for values below the new negative limit, including the old negative rail. Edit rtl/red_pitaya_saturate.v.

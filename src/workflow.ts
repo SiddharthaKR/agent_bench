@@ -33,6 +33,7 @@ export interface WorkflowDeps {
 	/** Absolute project folder used by commands. */
 	workspace: string;
 	exec: Exec;
+	checkProblem?: () => Promise<{ ok: boolean; text: string }>;
 	/** Runs an agent with fresh context and reports one line per tool call. */
 	/** VerilogEval runs only: carries out judge and raw steps. Without it those steps fail. */
 	runSpecial?(step: JudgeStep | RawStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
@@ -104,14 +105,25 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			problems.push(`Step "${(step as { id: string }).id}" has an unknown type.`);
 		}
 		if (step.onFail) {
-			if (!seen.has(step.onFail.goTo)) problems.push(`Step "${step.id}" must go back to itself or an earlier step.`);
+			if (!seen.has(step.onFail.goTo) && !hasRepairStep(step, workflow.steps)) problems.push(`Step "${step.id}" must go back to itself or an earlier step.`);
 			if (step.onFail.maxRounds < 1) problems.push(`Step "${step.id}" needs at least one round.`);
 		}
 	}
 	return problems;
 }
 
+function hasRepairStep(step: WorkflowStep, steps: WorkflowStep[]): boolean {
+	const next = steps[steps.indexOf(step) + 1];
+	return step.type === "command" && step.command.length === 1 && step.command[0] === "problem-check" &&
+		!step.parallel && next?.type === "agent" && !next.parallel && next.id === step.onFail?.goTo;
+}
+
 async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+	if (step.command.length === 1 && step.command[0] === "problem-check") {
+		if (deps.checkProblem) return deps.checkProblem();
+		if (deps.runSpecial) return deps.runSpecial({ id: step.id, type: "judge", name: step.name }, vars, signal);
+		return { ok: false, text: "A problem runner is required." };
+	}
 	const [program = "", ...args] = step.command.map((part) => fillPlaceholders(part, vars));
 	const seconds = step.timeoutSec ?? 120;
 	const output = await deps.exec(program, args, { cwd: deps.workspace, timeoutMs: seconds * 1000, signal });
@@ -310,6 +322,17 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (!active(owner)) return;
 				if (res.kept) {
 					index++;
+					continue;
+				}
+				if (hasRepairStep(step, workflow.steps)) {
+					if (res.outcome.ok) {
+						const repair = workflow.steps[index + 1]!;
+						state.steps[index + 1] = {stepId:repair.id,status:"skipped",round:state.round,text:"First answer passed.",ms:0};
+						index += 2;
+					} else {
+						failure = {name:step.name,text:res.outcome.text,round:state.round};
+						index++;
+					}
 					continue;
 				}
 				if (res.outcome.ok || res.special) {

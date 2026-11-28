@@ -1,0 +1,1 @@
+Add a positive integer DECIMATION parameter to red_pitaya_prng_lehmer, default 1. Following reset, advance the generator on every DECIMATION-th rising edge and hold between updates. Reset restarts the cadence. Edit rtl/red_pitaya_prng.v.

@@ -1,0 +1,1 @@
+Give red_pitaya_prng_xor a synchronous load_i and three STATEBITS-wide inputs seed1_i, seed2_i, seed3_i. On load, replace all three states. Active-low reset has priority, and releasing load resumes the existing sequence. Edit rtl/red_pitaya_prng.v.
