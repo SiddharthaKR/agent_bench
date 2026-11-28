@@ -128,9 +128,6 @@ h1 {
 	font-weight: 500;
 	white-space: nowrap;
 }
-.btn:hover:not(:disabled) {
-	border-color: var(--dash);
-}
 .btn-primary {
 	background: var(--acc);
 	border-color: var(--acc);
@@ -293,3 +290,10 @@ textarea.input {
 .btn.small, .btn-sm { min-height: 22px; padding: 0 8px; font-size: 12px; }
 /* Suggestion chips: quiet text pills, not full buttons. */
 .btn-chip { min-height: 22px; padding: 0 10px; border-radius: 11px; font-size: 12px; font-weight: 400; color: var(--ink2); border-color: var(--line); }
+/* Hover: a soft background change, no outline (border colour stays put). */
+.btn { transition: background-color 120ms, color 120ms; }
+.btn:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, var(--card)); }
+.btn-ghost:hover:not(:disabled), .btn-chip:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); }
+.btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--acc) 82%, white); }
+.btn-danger:hover:not(:disabled) { background: var(--badb); }
+.btn[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--tint) 80%, var(--ink)); }
