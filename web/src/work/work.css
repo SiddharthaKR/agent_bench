@@ -377,3 +377,8 @@
 /* Sticky folder rows (VS Code "sticky scroll"): top and z-index are set per depth in WorkScreen's Tree. */
 .work-tree-row.work-tree-sticky { position: sticky; background: var(--card); }
 .work-tree-row.work-tree-sticky:hover:not(:disabled) { background: color-mix(in srgb, var(--ink) 9%, var(--card)); }
+
+/* Notes dialog and agent answer action. */
+.work-agent-actions { display: flex; gap: 4px; }
+.notes-backdrop { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.notes-dialog { width: min(560px, 100%); max-height: 90vh; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }

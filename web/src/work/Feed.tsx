@@ -19,6 +19,7 @@ interface FeedProps {
 	onOpenFile?: (path: string) => void;
 	onProposeSkill?: (walkthroughId: string, turn: number) => Promise<LearnedSkillDraft>;
 	onSaveLearnedSkill?: (draft: LearnedSkillDraft) => Promise<void>;
+	onAddToNotes?: (text: string) => void;
 	/** Setting "Show model thinking": false hides the model's thinking everywhere in the feed. */
 	showThinking?: boolean;
 }
@@ -38,6 +39,7 @@ export function Feed({
 	onOpenFile,
 	onProposeSkill,
 	onSaveLearnedSkill,
+	onAddToNotes,
 	showThinking = true,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
@@ -158,6 +160,9 @@ export function Feed({
 		return <div className="work-agent-wrap">
 			{showThinking && item.thinking && <details className="work-thinking"><summary>Thinking</summary><div className="work-thinking-text">{item.thinking}</div></details>}
 			<div className="work-agent">{item.text}</div>
+			{onAddToNotes && item.text.trim() && <div className="work-agent-actions">
+				<button type="button" className="btn btn-ghost small" onClick={() => onAddToNotes(item.text)}>+ Notes</button>
+			</div>}
 			{showPlanActions && <div className="work-plan-actions">
 				<button type="button" className="btn btn-primary" onClick={() => void onApprovePlan?.()}>Approve and act</button>
 				<button type="button" className="btn" onClick={() => onRevisePlan?.()}>Revise</button>
