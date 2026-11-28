@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { lineDiff } from "./diff.ts";
+import type { DiffLine } from "./shared/api.ts";
 
 export const MAX_CHECKPOINT_BYTES = 5 * 1024 * 1024;
 
@@ -8,6 +11,22 @@ export interface CheckpointFileEntry {
 	existed: boolean;
 	backup?: string;
 	notRestorable?: boolean;
+	/** SHA-256 hex digest of the file after the turn finished, or null if absent. */
+	afterHash?: string | null;
+}
+
+export type RestoreFileAction = "restore" | "delete" | "conflict" | "not_restorable";
+
+export interface RestorePreviewItem {
+	path: string;
+	action: RestoreFileAction;
+	reason?: "modified" | "unknown";
+	diff?: DiffLine[];
+}
+
+export interface RestorePreview {
+	turn: number;
+	files: RestorePreviewItem[];
 }
 
 export interface CheckpointManifest {
@@ -121,44 +140,151 @@ export async function listCheckpoints(dir: string): Promise<CheckpointSummary[]>
 	}));
 }
 
+function resolveWorkspaceFile(workspace: string, relPath: string): string | null {
+	const resolvedWorkspace = path.resolve(workspace);
+	const abs = path.resolve(resolvedWorkspace, relPath);
+	const rel = path.relative(resolvedWorkspace, abs);
+	if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+	return abs;
+}
+
+async function readIfFile(absPath: string): Promise<Buffer | null> {
+	const info = await stat(absPath).catch(() => null);
+	if (!info || !info.isFile()) return null;
+	return readFile(absPath).catch(() => null);
+}
+
+async function hashFile(absPath: string): Promise<string | null> {
+	const buf = await readIfFile(absPath);
+	if (!buf) return null;
+	return createHash("sha256").update(buf).digest("hex");
+}
+
+/** Records the post-turn content hash for every file touched in this turn. */
+export async function finalizeTurnCheckpoint(dir: string, turn: number, workspace: string): Promise<void> {
+	const manifest = await readManifest(dir, turn);
+	if (!manifest || manifest.files.length === 0) return;
+	let changed = false;
+	for (const entry of manifest.files) {
+		if (entry.notRestorable) continue;
+		const abs = resolveWorkspaceFile(workspace, entry.path);
+		if (!abs) continue;
+		entry.afterHash = await hashFile(abs);
+		changed = true;
+	}
+	if (changed) await writeManifest(dir, manifest);
+}
+
 export async function readCheckpoint(dir: string, turn: number): Promise<CheckpointManifest | null> {
 	return readManifest(dir, turn);
 }
 
-/** Restores every file changed from targetTurn onward, newest turn first. */
+interface PlannedFile {
+	path: string;
+	abs: string;
+	latest: CheckpointFileEntry;
+	targetTurn: number;
+	target: CheckpointFileEntry;
+}
+
+async function collectPlannedFiles(dir: string, workspace: string, targetTurn: number): Promise<PlannedFile[]> {
+	const manifests = (await readAllManifests(dir))
+		.filter((m) => m.turn >= targetTurn)
+		.sort((a, b) => b.turn - a.turn);
+	const byPath = new Map<string, PlannedFile>();
+	for (const manifest of manifests) {
+		for (const entry of manifest.files) {
+			const abs = resolveWorkspaceFile(workspace, entry.path);
+			if (!abs) continue;
+			const existing = byPath.get(entry.path);
+			if (!existing) {
+				byPath.set(entry.path, { path: entry.path, abs, latest: entry, targetTurn: manifest.turn, target: entry });
+			} else {
+				// Manifests are newest-first, so later entries overwrite target with the oldest turn >= targetTurn.
+				existing.targetTurn = manifest.turn;
+				existing.target = entry;
+			}
+		}
+	}
+	return [...byPath.values()];
+}
+
+async function classifyPlannedFile(
+	dir: string,
+	plan: PlannedFile,
+	includeDiff: boolean,
+): Promise<RestorePreviewItem> {
+	if (plan.target.notRestorable || plan.latest.notRestorable) {
+		return { path: plan.path, action: "not_restorable" };
+	}
+	const currentBuf = await readIfFile(plan.abs);
+	const currentHash = currentBuf ? createHash("sha256").update(currentBuf).digest("hex") : null;
+	const expectedAfter = plan.latest.afterHash;
+
+	if (expectedAfter === undefined || currentHash !== expectedAfter) {
+		const reason = expectedAfter === undefined ? "unknown" : "modified";
+		if (!includeDiff) return { path: plan.path, action: "conflict", reason };
+		const targetBuf = plan.target.existed && plan.target.backup
+			? await readFile(path.join(dir, String(plan.targetTurn), plan.target.backup)).catch(() => null)
+			: null;
+		const currentText = currentBuf ? currentBuf.toString("utf8") : "";
+		const targetText = targetBuf ? targetBuf.toString("utf8") : "";
+		const diff = (currentText.includes("\0") || targetText.includes("\0"))
+			? undefined
+			: lineDiff(currentText, targetText);
+		return { path: plan.path, action: "conflict", reason, ...(diff ? { diff } : {}) };
+	}
+
+	return { path: plan.path, action: plan.target.existed ? "restore" : "delete" };
+}
+
+/** Previews which files will be restored, deleted, or conflict with later edits. */
+export async function previewRestoreToTurn(
+	dir: string,
+	workspace: string,
+	targetTurn: number,
+): Promise<RestorePreview> {
+	const plans = await collectPlannedFiles(dir, workspace, targetTurn);
+	const files: RestorePreviewItem[] = [];
+	for (const plan of plans) {
+		files.push(await classifyPlannedFile(dir, plan, true));
+	}
+	return { turn: targetTurn, files };
+}
+
+/** Restores every file changed from targetTurn onward, keeping conflicted files by default. */
 export async function restoreFilesToTurn(
 	dir: string,
 	workspace: string,
 	targetTurn: number,
-): Promise<{ restored: string[]; notRestorable: string[] }> {
-	const manifests = (await readAllManifests(dir))
-		.filter((m) => m.turn >= targetTurn)
-		.sort((a, b) => b.turn - a.turn);
+	options?: { overwriteConflicts?: readonly string[] },
+): Promise<{ restored: string[]; skipped: string[]; notRestorable: string[] }> {
+	const plans = await collectPlannedFiles(dir, workspace, targetTurn);
+	const overwrite = new Set(options?.overwriteConflicts ?? []);
 	const restored: string[] = [];
+	const skipped: string[] = [];
 	const notRestorable: string[] = [];
-	const resolvedWorkspace = path.resolve(workspace);
 
-	for (const manifest of manifests) {
-		for (const entry of manifest.files) {
-			if (entry.notRestorable) {
-				if (!notRestorable.includes(entry.path)) notRestorable.push(entry.path);
-				continue;
-			}
-			const abs = path.resolve(resolvedWorkspace, entry.path);
-			const rel = path.relative(resolvedWorkspace, abs);
-			if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
-
-			if (!entry.existed) {
-				await rm(abs, { force: true });
-			} else if (entry.backup) {
-				const buf = await readFile(path.join(dir, String(manifest.turn), entry.backup));
-				await mkdir(path.dirname(abs), { recursive: true });
-				await writeFile(abs, buf);
-			}
-			if (!restored.includes(entry.path)) restored.push(entry.path);
+	for (const plan of plans) {
+		const item = await classifyPlannedFile(dir, plan, false);
+		if (item.action === "not_restorable") {
+			notRestorable.push(plan.path);
+			continue;
 		}
+		if (item.action === "conflict" && !overwrite.has(plan.path)) {
+			skipped.push(plan.path);
+			continue;
+		}
+		if (!plan.target.existed) {
+			await rm(plan.abs, { force: true });
+		} else if (plan.target.backup) {
+			const buf = await readFile(path.join(dir, String(plan.targetTurn), plan.target.backup));
+			await mkdir(path.dirname(plan.abs), { recursive: true });
+			await writeFile(plan.abs, buf);
+		}
+		restored.push(plan.path);
 	}
-	return { restored, notRestorable };
+	return { restored, skipped, notRestorable };
 }
 
 /** Removes checkpoint directories for turns >= fromTurn (used after chat restore). */

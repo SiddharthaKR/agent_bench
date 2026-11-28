@@ -1,5 +1,5 @@
 import type { CreateSessionRequest, CreateSessionResponse } from "../../../src/shared/api.ts";
-import type { CheckpointInfo, RestoreTarget, SessionMode } from "./safety.ts";
+import type { CheckpointInfo, RestorePreview, RestoreTarget, SessionMode } from "./safety.ts";
 
 export interface SessionInfo {
 	id: string;
@@ -58,13 +58,18 @@ export async function listCheckpoints(id: string): Promise<CheckpointInfo[]> {
 	return sessionRequest<CheckpointInfo[]>(`/${encodeURIComponent(id)}/checkpoints`);
 }
 
+export async function previewRestore(id: string, turn: number): Promise<RestorePreview> {
+	return sessionRequest<RestorePreview>(`/${encodeURIComponent(id)}/restore-preview?turn=${encodeURIComponent(String(turn))}`);
+}
+
 export async function restoreCheckpoint(
 	id: string,
 	turn: number,
 	target: RestoreTarget,
-): Promise<{ ok: true; restored: string[]; notRestorable: string[] }> {
-	return sessionPost<{ ok: true; restored: string[]; notRestorable: string[] }>(
+	overwriteConflicts?: string[],
+): Promise<{ ok: true; restored: string[]; skipped?: string[]; notRestorable: string[] }> {
+	return sessionPost<{ ok: true; restored: string[]; skipped?: string[]; notRestorable: string[] }>(
 		`/${encodeURIComponent(id)}/restore`,
-		{ turn, target },
+		{ turn, target, ...(overwriteConflicts && overwriteConflicts.length > 0 ? { overwriteConflicts } : {}) },
 	);
 }

@@ -4,6 +4,7 @@ import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
 import { api, listen, sessionEventsUrl } from "../api.ts";
 import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
 import { Editor } from "./Editor.tsx";
+import { appendSelectionDraft, type EditorSelection } from "./editor-selection.ts";
 import { WaveView } from "./WaveView.tsx";
 import { RegisterMenu } from "./RegisterMenu.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
@@ -24,7 +25,7 @@ import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { RepoMapTree } from "./RepoMapTree.tsx";
 import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
-import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
+import { compactSession, createSessionWithMode, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
 	commandResultOnData,
@@ -143,6 +144,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [tryPickerOpen, setTryPickerOpen] = useState(false);
 	const [tryServers, setTryServers] = useState<[string, string]>(() => defaultTryServers(props.config.servers, props.server));
 	const [tryBothId, setTryBothId] = useState<string | null>(null);
+	const [selection, setSelection] = useState<EditorSelection | null>(null);
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
 	const messageInput = useRef<HTMLTextAreaElement>(null);
@@ -632,9 +634,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 										<span>{line.text || " "}</span>
 									</div>
 								)) : <p className="muted work-padding">No diff against HEAD.</p>}</div></>
-						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
+						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span><button type="button" className="btn small" disabled={!selection || selection.path !== file.document.path} onClick={() => {
+							if (!selection) return;
+							const rel = { ...selection, path: relativeToFolder(props.folder, selection.path) };
+							setMessage((prev) => appendSelectionDraft(prev, rel, dirty));
+							setShown("chat", true);
+							setTimeout(() => messageInput.current?.focus(), 0);
+						}}>Ask about selection</button></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
-					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
+					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} onSelectionChange={setSelection} /></> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
 				</div>
 				{shown.terminal && bottomOpen && <Separator {...bottomPanel} />}
 				{shown.terminal && <BottomPanel
@@ -724,10 +732,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								idle={state.status === "idle"}
 								turn={turn}
 								loadCheckpoints={session.current ? () => listCheckpoints(session.current!) : undefined}
-								onRestore={session.current ? async (targetTurn: number, target: RestoreTarget) => {
+								previewRestore={session.current ? (targetTurn: number) => previewRestore(session.current!, targetTurn) : undefined}
+								onRestore={session.current ? async (targetTurn: number, target: RestoreTarget, overwriteConflicts?: string[]) => {
 									const id = session.current;
 									if (!id) return;
-									await restoreCheckpoint(id, targetTurn, target);
+									await restoreCheckpoint(id, targetTurn, target, overwriteConflicts);
 									if (target === "chat" || target === "both") {
 										const version = generation.current;
 										close.current?.();

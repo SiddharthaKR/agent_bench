@@ -5,6 +5,7 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { StreamLanguage } from "@codemirror/language";
 import { verilog } from "@codemirror/legacy-modes/mode/verilog";
 import { python } from "@codemirror/legacy-modes/mode/python";
+import { extractSelection, type EditorSelection } from "./editor-selection.ts";
 
 interface EditorProps {
 	path: string;
@@ -12,6 +13,7 @@ interface EditorProps {
 	jump?: { line: number; key: number } | null;
 	onChange: (text: string) => void;
 	onSave: () => void;
+	onSelectionChange?: (selection: EditorSelection | null) => void;
 }
 
 export function Editor(props: EditorProps) {
@@ -31,6 +33,10 @@ export function Editor(props: EditorProps) {
 				keymap.of([{ key: "Mod-s", run: () => { callbacks.current.onSave(); return true; } }, ...defaultKeymap, ...historyKeymap]),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
+					if (update.selectionSet || update.docChanged) {
+						const { from, to } = update.state.selection.main;
+						callbacks.current.onSelectionChange?.(extractSelection(props.path, update.state.doc, from, to));
+					}
 				}),
 				EditorView.theme({
 					"&": { height: "100%", backgroundColor: "var(--card)", color: "var(--ink)" },
@@ -45,6 +51,7 @@ export function Editor(props: EditorProps) {
 			] }),
 		});
 		view.current = editor;
+		callbacks.current.onSelectionChange?.(null);
 		return () => { editor.destroy(); view.current = null; };
 	}, [props.path]);
 	useEffect(() => {

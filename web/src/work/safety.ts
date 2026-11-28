@@ -1,5 +1,27 @@
+import type { DiffLine } from "../../../src/shared/api.ts";
+
 export type SessionMode = "act" | "plan";
 export type RestoreTarget = "files" | "chat" | "both";
+export type RestoreFileAction = "restore" | "delete" | "conflict" | "not_restorable";
+
+export interface RestorePreviewItem {
+	path: string;
+	action: RestoreFileAction;
+	reason?: "modified" | "unknown";
+	diff?: DiffLine[];
+}
+
+export interface RestorePreview {
+	turn: number;
+	files: RestorePreviewItem[];
+}
+
+export interface RestorePreviewSummary {
+	restore: RestorePreviewItem[];
+	delete: RestorePreviewItem[];
+	conflict: RestorePreviewItem[];
+	notRestorable: RestorePreviewItem[];
+}
 
 export interface CheckpointFile {
 	path: string;
@@ -43,6 +65,18 @@ export function filesAffectedFromTurn(
 		}
 	}
 	return { restorable, notRestorable };
+}
+
+/** Groups restore preview items by action for display in the confirmation UI. */
+export function summarizeRestorePreview(preview: RestorePreview): RestorePreviewSummary {
+	const summary: RestorePreviewSummary = { restore: [], delete: [], conflict: [], notRestorable: [] };
+	for (const file of preview.files) {
+		if (file.action === "restore") summary.restore.push(file);
+		else if (file.action === "delete") summary.delete.push(file);
+		else if (file.action === "conflict") summary.conflict.push(file);
+		else summary.notRestorable.push(file);
+	}
+	return summary;
 }
 
 export async function approvePlan(
