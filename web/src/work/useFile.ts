@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
-import { activateTab, closeTab, emptyTabs, isDirty, leavingUnsaved, openTab, type TabDoc, type TabState } from "./tabs.ts";
+import { activateTab, closeTab, emptyTabs, isDirty, isImagePath, leavingUnsaved, openTab, type TabDoc, type TabState } from "./tabs.ts";
 
 export function useFile(folder: string, report: (error: unknown) => void) {
 	const [state, setState] = useState<TabState>(emptyTabs);
@@ -56,6 +56,11 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 			publish((prev) => activateTab(prev, path));
 			return;
 		}
+		if (isImagePath(path)) {
+			const doc: TabDoc = { path, text: "", saved: "", conflict: false, kind: "image", revision: 0 };
+			publish((prev) => openTab(prev, doc));
+			return;
+		}
 		const version = ++request.current;
 		try {
 			const result = await api.readFile(folder, path);
@@ -77,6 +82,13 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 	const changed = useCallback(async (path: string) => {
 		const doc = current.current.tabs.find((t) => t.path === path);
 		if (!doc) return;
+		if (doc.kind === "image") {
+			publish((prev) => ({
+				...prev,
+				tabs: prev.tabs.map((t) => t.path === path ? { ...t, revision: (t.revision ?? 0) + 1 } : t),
+			}));
+			return;
+		}
 		if (isDirty(doc)) {
 			publish((prev) => ({
 				...prev,
@@ -102,6 +114,13 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 	const reload = useCallback(async () => {
 		const doc = current.current.tabs.find((t) => t.path === current.current.active);
 		if (!doc) return;
+		if (doc.kind === "image") {
+			publish((prev) => ({
+				...prev,
+				tabs: prev.tabs.map((t) => t.path === doc.path ? { ...t, revision: (t.revision ?? 0) + 1 } : t),
+			}));
+			return;
+		}
 		const version = ++request.current;
 		try {
 			await queue.current;

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentInfo, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
+import type { AgentInfo, ServerInfo, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
 import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
 
 interface Props {
@@ -7,6 +7,7 @@ interface Props {
 	index: number;
 	steps: WorkflowStep[];
 	agents: AgentInfo[];
+	servers: ServerInfo[];
 	result?: StepRun;
 	line?: string;
 	open: boolean;
@@ -45,6 +46,7 @@ export function StepCard(props: Props) {
 		</button>
 		<div className="wf-step-body">
 			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.pause ? " · pauses for me after" : ""}</div>
+			{(result?.server || result?.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
 			{result?.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
 			{result?.status === "running" && props.line && <div className="small muted wf-live">{props.line}</div>}
 			{props.canResume && <button type="button" className="btn" disabled={props.busy} onClick={props.resume}>Run from this step</button>}
@@ -57,6 +59,11 @@ export function StepCard(props: Props) {
 						{props.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} ({agent.id})</option>)}
 					</select></label>
 					<div className="wf-wide label">Settings for this step</div>
+					<label>Server<select className="input" value={step.server ?? ""} onChange={(event) => { const { server: _, ...rest } = step; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
+						<option value="">(run's server)</option>
+						{step.server && !props.servers.some((s) => s.id === step.server) && <option value={step.server}>{step.server}</option>}
+						{props.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
+					</select></label>
 					<label>Model<input className="input" placeholder="server default" value={step.model ?? ""} onChange={(event) => change(setAgentSetting(step, "model", event.target.value))} /></label>
 					<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={step.temperature ?? ""} onChange={(event) => change(setAgentSetting(step, "temperature", event.target.value))} /></label>
 					<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={step.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(step, "maxTurns", event.target.value))} /></label>
@@ -64,6 +71,11 @@ export function StepCard(props: Props) {
 					<label className="wf-wide">Task<textarea className="input" rows={3} value={step.task} onChange={(event) => change({ ...step, task: event.target.value })} /></label>
 				</> : step.type === "judge" ? <>
 					<label>File to judge<input className="input mono" placeholder="{design}" value={step.file ?? ""} onChange={(event) => { const { file: _, ...rest } = step; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>
+					<label>Server<select className="input" value={step.server ?? ""} onChange={(event) => { const { server: _, ...rest } = step; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
+						<option value="">(run's server)</option>
+						{step.server && !props.servers.some((s) => s.id === step.server) && <option value={step.server}>{step.server}</option>}
+						{props.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
+					</select></label>
 					<div className="small muted wf-wide">Runs the problem's hidden test in a folder the agents never see. Only in a VerilogEval run.</div>
 				</> : step.type === "raw" ? <>
 					<label>Write the answer to<input className="input mono" placeholder="{design}" value={step.file ?? ""} onChange={(event) => { const { file: _, ...rest } = step; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>

@@ -143,6 +143,7 @@ export interface AgentStep extends StepBase {
 	/** May contain {task} and {name} placeholders for workflow variables. */
 	task: string;
 	/** Settings for this step only. Each one falls back to the agent's or the server's own value. */
+	server?: string;
 	model?: string;
 	temperature?: number;
 	/** Most tool calls this step may make. */
@@ -170,6 +171,7 @@ export interface JudgeStep extends StepBase {
 	type: "judge";
 	/** Design file to judge. Default {design}. */
 	file?: string;
+	server?: string;
 }
 
 /** VerilogEval only: one plain request with the benchmark's raw prompt; no tools, no retries. */
@@ -231,7 +233,7 @@ export interface Workflow {
 }
 
 export type RunStatus = "idle" | "running" | "waiting" | "paused" | "done" | "failed" | "stopped";
-export type StepRunStatus = "waiting" | "running" | "passed" | "failed" | "kept";
+export type StepRunStatus = "waiting" | "running" | "passed" | "failed" | "kept" | "skipped";
 
 export interface StepRun {
 	stepId: string;
@@ -241,10 +243,14 @@ export interface StepRun {
 	/** Short result: the agent's last message, or the end of the command output. */
 	text: string;
 	ms: number;
+	server?: string;
+	model?: string;
 }
 
 export interface WorkflowRunState {
 	status: RunStatus;
+	/** 1-based step number when a partial run stops at `toStep`. */
+	stoppedAtStep?: number;
 	round: number;
 	/** Id of the step that is running or comes next; null when finished. */
 	current: string | null;
@@ -269,6 +275,10 @@ export interface RunWorkflowRequest {
 	server: string;
 	model?: string;
 	task: string;
+	/** Optional first step (id or 1-based index). Steps before it are skipped. */
+	fromStep?: string | number;
+	/** Optional last step (id or 1-based index). Steps after it do not run. */
+	toStep?: string | number;
 }
 
 export interface RunWorkflowResponse {

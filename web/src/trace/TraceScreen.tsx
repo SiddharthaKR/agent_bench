@@ -98,7 +98,7 @@ export function TraceScreen(_props: ScreenProps) {
 		<section className="trace-screen">
 			<header className="trace-header">
 				<h1>Trace</h1>
-				<span className="muted trace-agent">{info && `${info.agent} · ${info.model}`}</span>
+				<span className="muted trace-agent">{info && [info.agent, info.server, info.model].filter(Boolean).join(" · ")}</span>
 				<label className="check"><input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />Errors only</label>
 				<label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />Follow the latest run</label>
 				<button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Reload</button>

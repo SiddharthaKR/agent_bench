@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activateTab, closeTab, emptyTabs, leavingUnsaved, openTab } from "./tabs.ts";
+import { activateTab, closeTab, emptyTabs, isDirty, isImagePath, leavingUnsaved, openTab } from "./tabs.ts";
 
 describe("editor tabs", () => {
 	it("opens, activates without duplicating, and closes to a neighbor", () => {
@@ -54,5 +54,23 @@ describe("switching away from a tab", () => {
 		expect(leavingUnsaved(state, "a.v")).toBeNull();
 		expect(leavingUnsaved({ ...state, active: "b.v" }, "a.v")).toBeNull();
 		expect(leavingUnsaved({ ...state, tabs: [{ ...state.tabs[0]!, conflict: true }, state.tabs[1]!] }, "b.v")).toBeNull();
+	});
+});
+
+describe("image preview tabs", () => {
+	it("recognizes supported image extensions case-insensitively", () => {
+		for (const p of ["plot.png", "dir/photo.JPG", "a.jpeg", "anim.gif", "pic.webp", "wave.SVG"]) {
+			expect(isImagePath(p)).toBe(true);
+		}
+		for (const p of ["rtl.v", "notes.md", "plot.png.txt", "noext", ".svg.bak"]) {
+			expect(isImagePath(p)).toBe(false);
+		}
+	});
+
+	it("never reports preview tabs as dirty or unsaved when leaving", () => {
+		const preview = { path: "plot.png", text: "modified", saved: "", conflict: false, kind: "image" as const };
+		expect(isDirty(preview)).toBe(false);
+		const state = openTab(emptyTabs(), preview);
+		expect(leavingUnsaved(state, "other.v")).toBeNull();
 	});
 });

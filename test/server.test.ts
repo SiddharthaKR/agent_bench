@@ -191,6 +191,32 @@ describe("local HTTP server", () => {
 		await expectError(await json("/api/file", "PUT", { folder, path: "../escape", text: "bad" }), 400);
 	});
 
+	it("serves raw image bytes with content types, SVG security headers, and refuses traversal or >20 MB", async () => {
+		const rawUrl = (file: string) => `/api/file/raw?${new URLSearchParams({ folder, path: file })}`;
+		const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+		await fs.writeFile(path.join(folder, "plot.png"), pngBytes);
+		await fs.writeFile(path.join(folder, "diagram.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+		const pngRes = await fetch(base + rawUrl("plot.png"));
+		expect(pngRes.status).toBe(200);
+		expect(pngRes.headers.get("content-type")).toBe("image/png");
+		expect(Buffer.from(await pngRes.arrayBuffer())).toEqual(pngBytes);
+
+		const svgRes = await fetch(base + rawUrl("diagram.svg"));
+		expect(svgRes.status).toBe(200);
+		expect(svgRes.headers.get("content-type")).toBe("image/svg+xml");
+		expect(svgRes.headers.get("content-security-policy")).toBe("default-src 'none'; style-src 'unsafe-inline'");
+		expect(svgRes.headers.get("x-content-type-options")).toBe("nosniff");
+		// An open preview compares this to notice a script or workflow rewriting the image.
+		expect(Number.isNaN(Date.parse(svgRes.headers.get("last-modified") ?? ""))).toBe(false);
+
+		await expectError(await fetch(base + rawUrl("../escape.png")), 400);
+		await expectError(await fetch(base + rawUrl("missing.png")), 404);
+
+		const big = await fs.open(path.join(folder, "huge.png"), "w");
+		try { await big.truncate(20 * 1024 * 1024 + 1); } finally { await big.close(); }
+		await expectError(await fetch(base + rawUrl("huge.png")), 400);
+	});
+
 	it("creates sessions and validates required fields before calling the engine", async () => {
 		for (const invalid of [null, {}, { ...sessionRequest, agent: " " }, { ...sessionRequest, folder: "" }, { ...sessionRequest, server: 1 }, { ...sessionRequest, askFirst: "yes" }]) {
 			await expectError(await json("/api/sessions", "POST", invalid), 400);
@@ -234,6 +260,10 @@ describe("local HTTP server", () => {
 		expect(fake.run.start).toHaveBeenCalledOnce();
 		expect(await (await json("/api/runs/run-1/resume", "POST", { fromStepId: "compile" })).json()).toEqual({ ok: true });
 		expect(fake.run.resume).toHaveBeenCalledWith("compile");
+		await expectError(await json("/api/runs", "POST", { ...runRequest, fromStep: true }), 400);
+		await expectError(await json("/api/runs", "POST", { ...runRequest, toStep: {} }), 400);
+		fake.engine.createWorkflowRun.mockRejectedValueOnce(new Error('Unknown start step "missing".'));
+		await expectError(await json("/api/runs", "POST", { ...runRequest, fromStep: "missing" }), 400, 'Unknown start step "missing".');
 		expect(await (await json("/api/runs/run-1/stop", "POST")).json()).toEqual({ ok: true });
 		expect(fake.run.stop).toHaveBeenCalledOnce();
 		for (const action of ["resume", "stop", "events"]) {

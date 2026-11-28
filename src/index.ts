@@ -70,20 +70,26 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 		onQuestion: options.onQuestion,
 		workspace,
 		exec,
+		knownServers: Object.keys(config.servers),
 		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {
 			if (!/^[A-Za-z0-9_-]+$/.test(step.agent)) throw new Error("Invalid agent name.");
+			const stepServerId = step.server ?? serverId;
+			const baseServer = step.server ? config.servers[step.server] : server;
+			if (!baseServer) throw new Error(`No model server named "${stepServerId}" in config.json.`);
+			const resolvedModel = step.model ?? (step.server ? baseServer.model : options.model ?? baseServer.model);
 			const result = await runAgent({
 				questionBudget,
 				agentDir: path.join(root, "agents", step.agent), workspace, task,
-				server: { ...server, model: step.model ?? options.model ?? server.model, temperature: step.temperature ?? server.temperature, extra: { ...server.extra, ...step.extra } },
+				server: { ...baseServer, model: resolvedModel, temperature: step.temperature ?? baseServer.temperature, extra: { ...baseServer.extra, ...step.extra } },
+				serverName: stepServerId,
 				commands: config.commands, runsDir: path.join(root, "runs"), exec,
-				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? options.maxSeconds, fetchFn: options.fetchFn,
+				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? (step.server ? baseServer.seconds : undefined) ?? options.maxSeconds, fetchFn: options.fetchFn,
 				protect: step.protect,
 				overrides: { maxTurns: step.maxTurns, tools: step.tools },
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");
-			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined };
+			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: stepServerId, model: resolvedModel };
 		},
 	});
 	return { workflow, run };

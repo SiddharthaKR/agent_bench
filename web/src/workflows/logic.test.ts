@@ -32,8 +32,10 @@ describe("workflow helpers", () => {
 	});
 	it("describes the current position and terminal states", () => {
 		expect(runStatus({ status: "running", current: "b", round: 2, steps: [], log: [] }, [{ id: "a" }, { id: "b" }])).toEqual({ text: "Running step 2 of 2, round 2", tone: "warn" });
+		expect(runStatus({ status: "stopped", stoppedAtStep: 2, current: null, round: 1, steps: [], log: [] }, [{ id: "a" }, { id: "b" }])).toEqual({ text: "Stopped at step 2", tone: "ok" });
 		expect(runStatus(undefined, [])).toEqual({ text: "Ready", tone: "" });
 		expect(stepStatus("kept")).toEqual({ text: "Kept", tone: "tone-ok" });
+		expect(stepStatus("skipped")).toEqual({ text: "Skipped", tone: "muted" });
 	});
 	it("keeps the last completed command across round resets and clears stale progress", () => {
 		const workflow = { id: "w", name: "Test", task: "", vars: {}, steps: [{ id: "a", name: "Check", type: "command" as const, command: ["check"] }] };

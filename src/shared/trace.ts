@@ -3,6 +3,7 @@ export interface TraceInfo {
 	unanswered?: number;
 	id: string;
 	agent: string;
+	server?: string;
 	model: string;
 	task: string;
 	startedAt: string;

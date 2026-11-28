@@ -35,7 +35,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 			hasSummary = true;
 		}
 	} catch { /* A running trace has no summary. */ }
-	const info: TraceInfo = { id, agent: string(summary.agent), model: string(summary.model), task: string(summary.task), startedAt, ended: hasSummary, modelCalls: 0, toolErrors: 0 };
+	const info: TraceInfo = { id, agent: string(summary.agent), ...(typeof summary.server === "string" && summary.server ? { server: summary.server } : {}), model: string(summary.model), task: string(summary.task), startedAt, ended: hasSummary, modelCalls: 0, toolErrors: 0 };
 	if (typeof summary.questions === "number") info.questions = number(summary.questions);
 	if (typeof summary.unanswered === "number") info.unanswered = number(summary.unanswered);
 	if (typeof summary.reason === "string") info.reason = summary.reason;
@@ -70,6 +70,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 			switch (event.type) {
 				case "run_start":
 					info.agent = string(event.agent) || info.agent;
+					if (string(event.server)) info.server = string(event.server);
 					info.model = string(event.model) || info.model;
 					info.task = string(event.task) || info.task;
 					break;

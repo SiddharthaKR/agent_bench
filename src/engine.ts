@@ -14,7 +14,7 @@ import type { AgentInfo, Workflow } from "./shared/api.ts";
 import type { Engine } from "./shared/engine.ts";
 import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
-import { createWorkflowRun, prepareWorkflowSkills } from "./workflow.ts";
+import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { createEvalRun, evalProblems } from "./eval-run.ts";
 
@@ -47,11 +47,11 @@ export function createEngine(options: EngineOptions): Engine {
 	const configLocalPath = path.join(dataDir, "config.local.json");
 	const readConfig = () => loadConfig(options.root, configLocalPath);
 
-	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; commands: CommandConfig }> => {
+	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig }> => {
 		const config = await readConfig();
 		const server = config.servers[id];
 		if (!server) throw new Error(`No model server named "${id}" in config.json.`);
-		return { server: model ? { ...server, model } : server, commands: config.commands };
+		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands };
 	};
 
 	const checkFolder = async (folder: string): Promise<string> => {
@@ -139,41 +139,53 @@ export function createEngine(options: EngineOptions): Engine {
 		},
 
 		async createEvalRun(request) {
-			const { server, commands } = await pickServer(request.server);
+			const { server, servers, commands } = await pickServer(request.server);
 			const workflow = (await this.listWorkflows()).find((item) => item.id === request.workflowId);
 			if (!workflow) throw new Error(`There is no workflow named "${request.workflowId}".`);
 			const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf);
 			return createEvalRun(randomUUID(), prepared, request.problems, request.repeats ?? 1, {
 				runsDir, server, serverId: request.server, commands,
-				makeRun: async (workspace, wired, task, runSpecial) => workflowRun(wired, task, workspace, server, commands, runSpecial),
+				makeRun: async (workspace, wired, task, runSpecial) => workflowRun(wired, task, workspace, request.server, server, servers, commands, runSpecial),
 			});
 		},
 
 		async createWorkflowRun(request) {
-			const { server, commands } = await pickServer(request.server, request.model);
+			const { server, servers, commands } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
-			return workflowRun(workflow, request.task, workspace, server, commands);
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep });
 		},
 	};
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, server: ServerConfig, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"]) {
+	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions) {
 			return createWorkflowRun(randomUUID(), workflow, task, {
 				// A VerilogEval run has nobody to answer questions.
 				interactiveQuestions: !runSpecial,
 				workspace,
 				exec,
+				knownServers: Object.keys(servers),
 				runSpecial,
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {
+					const serverId = step.server ?? defaultServerId;
+					const baseServer = step.server ? servers[step.server] : defaultServer;
+					if (!baseServer) throw new Error(`No model server named "${serverId}" in config.json.`);
+					const resolvedModel = step.model ?? (step.server ? baseServer.model : defaultServer.model);
+					const stepServer: ServerConfig = {
+						...baseServer,
+						model: resolvedModel,
+						temperature: step.temperature ?? baseServer.temperature,
+						extra: { ...baseServer.extra, ...step.extra },
+					};
 					const result = await runAgent({
 						questionBudget,
 						agentDir: await agentDirOf(step.agent),
 						skills: step.skills,
 						workspace,
 						task,
-						server: { ...server, model: step.model ?? server.model, temperature: step.temperature ?? server.temperature, extra: { ...server.extra, ...step.extra } },
-						maxSeconds: step.maxSeconds ?? options.maxSeconds,
+						server: stepServer,
+						serverName: serverId,
+						maxSeconds: step.maxSeconds ?? (step.server ? baseServer.seconds : undefined) ?? options.maxSeconds,
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
 						commands,
@@ -184,8 +196,8 @@ export function createEngine(options: EngineOptions): Engine {
 						onQuestion,
 						signal,
 					});
-					return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined };
+					return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: serverId, model: resolvedModel };
 				},
-			});
+			}, runOptions);
 	}
 }

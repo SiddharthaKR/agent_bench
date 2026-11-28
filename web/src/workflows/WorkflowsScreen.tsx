@@ -26,6 +26,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [runs, setRuns] = useState<Record<string, RunView>>({});
 	const [open, setOpen] = useState<Record<string, boolean>>({});
 	const [variableRows, setVariableRows] = useState<Record<string, [string, string][]>>({});
+	const [startFrom, setStartFrom] = useState<Record<string, string>>({});
+	const [stopAfter, setStopAfter] = useState<Record<string, string>>({});
 	const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saves = useRef(new Map<string, Promise<void>>());
 	const deleting = useRef(new Set<string>());
@@ -166,10 +168,21 @@ export function WorkflowsScreen(props: ScreenProps) {
 	function start() {
 		if (!workflow) return;
 		const currentWorkflow = workflow;
+		const chosenFrom = startFrom[currentWorkflow.id];
+		const chosenTo = stopAfter[currentWorkflow.id];
+		const fromStep = chosenFrom && currentWorkflow.steps.some((s) => s.id === chosenFrom) && chosenFrom !== currentWorkflow.steps[0]?.id ? chosenFrom : undefined;
+		const toStep = chosenTo && currentWorkflow.steps.some((s) => s.id === chosenTo) && chosenTo !== currentWorkflow.steps.at(-1)?.id ? chosenTo : undefined;
 		void action(workflow.id, async () => {
 			await stopOtherRun();
 			if (!mounted.current) return;
-			const { id } = await api.startRun({ workflow: currentWorkflow, folder: props.folder, server: props.server, task: currentWorkflow.task });
+			const { id } = await api.startRun({
+				workflow: currentWorkflow,
+				folder: props.folder,
+				server: props.server,
+				task: currentWorkflow.task,
+				...(fromStep ? { fromStep } : {}),
+				...(toStep ? { toStep } : {}),
+			});
 			const initial: RunView = { id, workflow: currentWorkflow, folder: props.folder, lines: {} };
 			connect(initial);
 		});
@@ -205,6 +218,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const paused = state?.status === "paused";
 	const mainText = running ? "Stop" : paused ? "Continue" : state && state.status !== "idle" ? "Run again" : "Run workflow";
 	const rows = variableRows[selected] ?? [];
+	const selectedFrom = workflow && startFrom[workflow.id] && workflow.steps.some((s) => s.id === startFrom[workflow.id]) ? startFrom[workflow.id]! : (workflow?.steps[0]?.id ?? "");
+	const selectedTo = workflow && stopAfter[workflow.id] && workflow.steps.some((s) => s.id === stopAfter[workflow.id]) ? stopAfter[workflow.id]! : (workflow?.steps.at(-1)?.id ?? "");
 
 	return <div className="wf-screen">
 		<header className="wf-row"><h1>Workflows</h1><span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
@@ -212,7 +227,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span>{workflows.map((item) => <button type="button" className="btn wf-choice" key={item.id} aria-label={item.name || "Unnamed workflow"} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.name || "Unnamed workflow"}</button>)}<button type="button" className="btn btn-dashed" disabled={loading || busy} onClick={createWorkflow}>New workflow</button></div>{workflow && <span className={`pill ${saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{!workflow && <p className="muted">{loading ? "Loading workflows…" : "No workflows yet."}</p>}
 			{workflow && <>
-				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label><div className="wf-actions"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
+				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label>{workflow.steps.length > 0 && <><label>Start from<select className="input" disabled={busy || running} value={selectedFrom} onChange={(event) => setStartFrom((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label><label>Stop after<select className="input" disabled={busy || running} value={selectedTo} onChange={(event) => setStopAfter((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label></>}<div className="wf-actions"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
 				{[errors[selected], saveErrors[selected], errors[""]].filter(Boolean).map((error, index) => <div key={index} role="alert" className="tone-bad">{error}</div>)}
 				<div className="wf-variables"><span className="label">Variables</span>{rows.map(([name, value], index) => <div className="wf-variable" key={index}><label>Name<input className="input" disabled={busy} value={name} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [event.target.value, value] : row))} /></label><label>Value<input className="input" disabled={busy} value={value} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [name, event.target.value] : row))} /></label><button type="button" className="btn btn-ghost" disabled={busy} aria-label={`Remove variable ${name || index + 1}`} onClick={() => updateVariables(rows.filter((_, n) => n !== index))}>Remove</button></div>)}<div><button type="button" className="btn" disabled={busy} onClick={() => updateVariables([...rows, ["", ""]])}>Add variable</button></div><div className="small muted">Use {"{name}"} in tasks and commands. {"{task}"} is the task for this run.</div></div>
 				<div><button type="button" className="btn btn-ghost" disabled={busy} onClick={deleteWorkflow}>Delete workflow</button></div>
@@ -233,7 +248,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			<div className="wf-columns">
 				<div className="wf-steps">
 					{workflow.steps.length === 0 && <p className="muted">This workflow has no steps yet. Add a step to begin.</p>}
-					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} result={state?.steps.find((result) => result.stepId === step.id)} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) cards.current.set(step.id, element); else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
+					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) cards.current.set(step.id, element); else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
 						const steps = [...workflow.steps];
 						const other = steps[index + direction];
 						if (!other) return;

@@ -12,7 +12,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, EvalRunHandle, Session, WorkflowRun } from "../shared/engine.ts";
 import type { CreateSessionRequest, RunWorkflowRequest, StartEvalRequest, Workflow } from "../shared/api.ts";
-import { projectFolder, readTree, readText, searchFiles, writeText, serveStatic } from "./files.ts";
+import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic } from "./files.ts";
 import { killTree, spawnShell } from "../tools/exec.ts";
 import { booleanField, HttpError, readJson, record, sendJson, stringField } from "./responses.ts";
 import { streamEvents } from "./sse.ts";
@@ -400,6 +400,21 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			term.stop();
 			return sendJson(response, { ok: true });
 		}
+		if (pathname === "/api/file/raw") {
+			if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
+			const file = await readRawFile(await projectFolder(query.get("folder")), query.get("path"));
+			const headers: Record<string, string> = {
+				"content-type": file.contentType,
+				"content-length": String(file.size),
+				"x-content-type-options": "nosniff",
+				"cache-control": "no-store",
+				"last-modified": file.modified.toUTCString(),
+			};
+			if (file.isSvg) headers["content-security-policy"] = "default-src 'none'; style-src 'unsafe-inline'";
+			response.writeHead(200, headers);
+			response.end(request.method === "HEAD" ? undefined : file.bytes);
+			return;
+		}
 		if (pathname === "/api/file") {
 			if (request.method === "GET") {
 				return sendJson(response, await readText(await projectFolder(query.get("folder")), query.get("path")));
@@ -582,6 +597,12 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		if (pathname === "/api/runs") {
 			method(request, "POST");
 			const body = record(await readJson(request));
+			for (const [field, label] of [["fromStep", "fromStep"], ["toStep", "toStep"]] as const) {
+				const value = body[field];
+				if (value !== undefined && typeof value !== "string" && typeof value !== "number") {
+					throw new HttpError(400, `${label} must be a step id or 1-based index.`);
+				}
+			}
 			let run: WorkflowRun;
 			// A wrong folder or server name is the caller's mistake, not a server fault.
 			try { run = await engine.createWorkflowRun(body as unknown as RunWorkflowRequest); }

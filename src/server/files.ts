@@ -49,6 +49,42 @@ export function filePath(folder: string, value: unknown): { abs: string; rel: st
 	return result;
 }
 
+const rawImageTypes: Record<string, string> = {
+	".png": "image/png",
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif": "image/gif",
+	".webp": "image/webp",
+	".svg": "image/svg+xml",
+};
+
+const MAX_RAW_FILE_BYTES = 20 * 1024 * 1024;
+
+export async function readRawFile(folder: string, value: unknown): Promise<{ bytes: Buffer; contentType: string; isSvg: boolean; size: number; modified: Date }> {
+	const target = filePath(folder, value);
+	try {
+		const handle = await fs.open(target.abs, "r");
+		try {
+			const stat = await handle.stat();
+			if (!stat.isFile()) throw new HttpError(400, `${String(value)} is not a file.`);
+			if (stat.size > MAX_RAW_FILE_BYTES) throw new HttpError(400, "File is larger than 20 MB.");
+			const bytes = await handle.readFile();
+			if (bytes.length > MAX_RAW_FILE_BYTES) throw new HttpError(400, "File is larger than 20 MB.");
+			const ext = path.extname(target.abs).toLowerCase();
+			return {
+				bytes,
+				contentType: rawImageTypes[ext] ?? "application/octet-stream",
+				isSvg: ext === ".svg",
+				size: bytes.length,
+				modified: stat.mtime,
+			};
+		} finally { await handle.close(); }
+	} catch (error) {
+		if (isMissing(error)) throw new HttpError(404, `File not found: ${String(value)}`);
+		throw error;
+	}
+}
+
 export async function readText(folder: string, value: unknown): Promise<{ text: string }> {
 	const target = filePath(folder, value);
 	const notText = () => new HttpError(400, `${String(value)} is not a text file the editor can open.`);

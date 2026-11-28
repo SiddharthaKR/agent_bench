@@ -84,8 +84,8 @@ export function countRuns(steps: readonly WorkflowStep[], results: readonly Step
 }
 
 export function stepStatus(status: StepRunStatus = "waiting"): { text: string; tone: string } {
-	const words = { waiting: "Waiting", running: "Running", passed: "Passed", kept: "Kept", failed: "Failed" };
-	return { text: words[status], tone: status === "running" ? "tone-warn" : status === "failed" ? "tone-bad" : status === "waiting" ? "muted" : "tone-ok" };
+	const words = { waiting: "Waiting", running: "Running", passed: "Passed", kept: "Kept", skipped: "Skipped", failed: "Failed" };
+	return { text: words[status], tone: status === "running" ? "tone-warn" : status === "failed" ? "tone-bad" : status === "waiting" || status === "skipped" ? "muted" : "tone-ok" };
 }
 
 export function runStatus(state: WorkflowRunState | undefined, steps: readonly { id: string }[]): { text: string; tone: string } {
@@ -96,7 +96,7 @@ export function runStatus(state: WorkflowRunState | undefined, steps: readonly {
 		case "paused": return { text: `Paused before step ${n}`, tone: "tint" };
 		case "done": return { text: `Finished in ${state.round} round(s)`, tone: "ok" };
 		case "failed": return { text: "Stopped, a step failed", tone: "bad" };
-		case "stopped": return { text: "Stopped by you", tone: "bad" };
+		case "stopped": return state.stoppedAtStep ? { text: `Stopped at step ${state.stoppedAtStep}`, tone: "ok" } : { text: "Stopped by you", tone: "bad" };
 		default: return { text: "Ready", tone: "" };
 	}
 }

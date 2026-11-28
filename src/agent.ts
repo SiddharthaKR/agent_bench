@@ -55,6 +55,8 @@ export interface RunOptions {
 	workspace: string;
 	task: string;
 	server: ServerConfig;
+	/** Config key of the server, recorded in traces. */
+	serverName?: string;
 	commands: CommandConfig;
 	/** Folder where run traces are written. */
 	runsDir: string;
@@ -236,7 +238,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			type: "run_start",
 			agent: agentFile.name,
 			model: options.server.model,
-			server: options.server.baseUrl,
+			server: options.serverName ?? options.server.baseUrl,
 			workspace: ctx.workspace,
 			task: options.task,
 			tools: specs.map((spec) => spec.name),
@@ -374,7 +376,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			traceDir: trace.dir,
 		};
 		trace.write({ type: "run_end", ...result });
-		trace.close({ ...result, agent: agentFile.name, model: options.server.model, task: options.task });
+		trace.close({ ...result, agent: agentFile.name, model: options.server.model, ...(options.serverName ? { server: options.serverName } : {}), task: options.task });
 		return result;
 	} finally { await mcp?.close(); }
 }

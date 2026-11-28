@@ -3,6 +3,15 @@ export interface TabDoc {
 	text: string;
 	saved: string;
 	conflict: boolean;
+	kind?: "text" | "image";
+	revision?: number;
+}
+
+export const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"] as const;
+
+export function isImagePath(filePath: string): boolean {
+	const lower = filePath.toLowerCase();
+	return IMAGE_EXTENSIONS.some((ext) => lower.endsWith(ext));
 }
 
 export interface TabState {
@@ -17,7 +26,7 @@ export function emptyTabs(): TabState {
 }
 
 export function isDirty(tab: TabDoc): boolean {
-	return tab.text !== tab.saved;
+	return tab.kind !== "image" && tab.text !== tab.saved;
 }
 
 export function activateTab(state: TabState, path: string): TabState {

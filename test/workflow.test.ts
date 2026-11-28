@@ -363,3 +363,111 @@ it("preserves the new question when a waiting workflow is stopped and resumed im
 	await new Promise((resolve) => setTimeout(resolve, 0));
 	expect(run.state.status).toBe("done");
 });
+
+describe("partial workflow runs", () => {
+	const s1: WorkflowStep = { id: "s1", name: "Step 1", type: "command", command: ["cmd1"] };
+	const s2: WorkflowStep = { id: "s2", name: "Step 2", type: "command", command: ["cmd2"] };
+	const s3: WorkflowStep = { id: "s3", name: "Step 3", type: "command", command: ["cmd3"] };
+	const three = (steps: WorkflowStep[] = [s1, s2, s3]): Workflow => ({ id: "part", name: "Part", task: "", vars: {}, steps });
+
+	it("skips steps before fromStep (by id or 1-based index) and stops at toStep with stoppedAtStep", async () => {
+		const ran: string[] = [];
+		const d = deps({ exec: vi.fn(async (prog) => { ran.push(prog); return result(); }) });
+		const runById = createWorkflowRun("r1", three(), "", d, { fromStep: "s2", toStep: "s2" });
+		await settle(runById, () => runById.start());
+		expect(ran).toEqual(["cmd2"]);
+		expect(runById.state.steps.map((s) => s.status)).toEqual(["skipped", "passed", "waiting"]);
+		expect(runById.state.status).toBe("stopped");
+		expect(runById.state.stoppedAtStep).toBe(2);
+		expect(runById.state.log.join("\n")).toContain("Stopped at step 2");
+
+		ran.length = 0;
+		const runByIndex = createWorkflowRun("r2", three(), "", d, { fromStep: 2, toStep: 3 });
+		await settle(runByIndex, () => runByIndex.start());
+		expect(ran).toEqual(["cmd2", "cmd3"]);
+		expect(runByIndex.state.steps.map((s) => s.status)).toEqual(["skipped", "passed", "passed"]);
+		expect(runByIndex.state.status).toBe("done");
+	});
+
+	it("runs an onFail loop inside the range and allows jumping before fromStep", async () => {
+		const ran: string[] = [];
+		let failOnce = true;
+		const d = deps({
+			exec: vi.fn(async (prog) => {
+				ran.push(prog);
+				if (prog === "cmd2" && failOnce) { failOnce = false; return result({ stdout: "FAIL" }); }
+				return result();
+			}),
+		});
+		const w = three([s1, { ...s2, onFail: { goTo: "s1", maxRounds: 2 } }, s3]);
+		const run = createWorkflowRun("r3", w, "", d, { fromStep: 2, toStep: 2 });
+		await settle(run, () => run.start());
+		expect(ran).toEqual(["cmd2", "cmd1", "cmd2"]);
+		expect(run.state.status).toBe("stopped");
+		expect(run.state.stoppedAtStep).toBe(2);
+	});
+
+	it("rejects invalid fromStep or toStep values", () => {
+		for (const bad of [{ fromStep: "missing" }, { toStep: "missing" }, { fromStep: 0 }, { toStep: 4 }, { fromStep: 3, toStep: 1 }]) {
+			expect(() => createWorkflowRun("r", three(), "", deps(), bad)).toThrow();
+		}
+	});
+});
+
+describe("per-step model server", () => {
+	it("calls the step's configured server (with its seconds, maxTokens, contextTokens) and falls back to the run's server when unset", async () => {
+		const root = await mkdtemp(join(tmpdir(), "workflow-server-"));
+		try {
+			await mkdir(join(root, "agents", "fpga"), { recursive: true });
+			await writeFile(join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"] }));
+			await writeFile(join(root, "agents", "fpga", "prompt.md"), "Work.");
+			await writeFile(join(root, "config.json"), JSON.stringify({
+				servers: {
+					local: { baseUrl: "http://run-server/v1", model: "run-model", maxTokens: 111, contextTokens: 4096 },
+					fast: { baseUrl: "http://step-server/v1", model: "step-model", maxTokens: 222, contextTokens: 8192, seconds: 60 },
+				},
+				commands: { compile: [], simulate: [] },
+			}));
+			const calls: { url: string; body: Record<string, unknown> }[] = [];
+			const fetchFn: typeof fetch = async (url, init) => {
+				calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+				return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done" }, finish_reason: "stop" }] }));
+			};
+			const w = workflow([
+				{ id: "s1", name: "With server", type: "agent", agent: "fpga", server: "fast", task: "First" },
+				{ id: "s2", name: "Default server", type: "agent", agent: "fpga", task: "Second" },
+			]);
+			const e = createEngine({ root, defaultFolder: root, fetchFn });
+			const run = await e.createWorkflowRun({ workflow: w, folder: root, task: "Go", server: "local" });
+			await settle(run, () => run.start());
+			expect(run.state.status).toBe("done");
+			expect(calls).toHaveLength(2);
+			expect(calls[0]!.url).toContain("http://step-server/v1");
+			expect(calls[0]!.body).toMatchObject({ model: "step-model", max_tokens: 222 });
+			expect(calls[1]!.url).toContain("http://run-server/v1");
+			expect(calls[1]!.body).toMatchObject({ model: "run-model", max_tokens: 111 });
+			expect(run.state.steps[0]).toMatchObject({ server: "fast", model: "step-model" });
+			expect(run.state.steps[1]).toMatchObject({ server: "local", model: "run-model" });
+
+			const runsDir = join(root, "runs");
+			const traceDirs = await (await import("node:fs/promises")).readdir(runsDir);
+			expect(traceDirs.length).toBeGreaterThanOrEqual(2);
+			const summaries = await Promise.all(traceDirs.map(async (d) => JSON.parse(await readFile(join(runsDir, d, "summary.json"), "utf8"))));
+			expect(summaries.map((s) => s.server).sort()).toEqual(["fast", "local"]);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
+	it("reports an unknown server in validateWorkflow before the run starts", () => {
+		const w = workflow([
+			{ id: "s1", name: "Bad agent", type: "agent", agent: "fpga", server: "missing", task: "Work" },
+			{ id: "s2", name: "Bad judge", type: "judge", server: "also-missing" },
+		]);
+		const problems = validateWorkflow(w, ["local", "fast"]);
+		expect(problems).toHaveLength(2);
+		expect(problems[0]).toContain("missing");
+		expect(problems[1]).toContain("also-missing");
+		expect(validateWorkflow(workflow([{ ...agent, server: "fast" }]), ["local", "fast"])).toEqual([]);
+	});
+});

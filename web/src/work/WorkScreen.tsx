@@ -4,6 +4,7 @@ import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
 import { api, listen, sessionEventsUrl } from "../api.ts";
 import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
 import { Editor } from "./Editor.tsx";
+import { ImagePreview } from "./ImagePreview.tsx";
 import { Feed } from "./Feed.tsx";
 import { proposeSessionSkill, saveSessionLearnedSkill } from "./skill-learn.ts";
 import { initialState, reduce } from "./reduce.ts";
@@ -547,7 +548,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						</div>)}</div>
 				</section>}
 				<div className="work-code-body">
-					{file.document ? <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
+					{file.document ? file.document.kind === "image"
+						? <ImagePreview folder={props.folder} path={file.document.path} revision={file.document.revision ?? 0} onReload={() => void file.reload()} />
+						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
 					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <p className="muted work-padding">Open a file from the list.</p>}
 				</div>
