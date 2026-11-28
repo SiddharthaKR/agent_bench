@@ -12,9 +12,10 @@ RUN npm ci --omit=dev
 
 COPY config.json tsconfig.json ./
 COPY src ./src
+COPY web/src/work/problems.ts ./web/src/work/problems.ts
 COPY agents/fpga ./agents/fpga
-COPY scripts/bench/cvdp_agent/run.mjs ./scripts/bench/cvdp_agent/run.mjs
+COPY examples/eval/scripts/bench/cvdp_agent/run.mjs ./examples/eval/scripts/bench/cvdp_agent/run.mjs
 
 RUN mkdir -p /code && chmod 777 /code
 
-ENTRYPOINT ["node", "/app/scripts/bench/cvdp_agent/run.mjs"]
+ENTRYPOINT ["node", "/app/examples/eval/scripts/bench/cvdp_agent/run.mjs"]
