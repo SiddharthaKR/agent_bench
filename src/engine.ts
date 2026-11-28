@@ -18,6 +18,7 @@ import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } fro
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
+import { summarizeSessionTranscript } from "./context.ts";
 
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
@@ -109,18 +110,20 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		async createSession(request) {
 			const { server, servers, commands } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
+			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
 			return createSession({
-				id: (request as { id?: string }).id ?? randomUUID(),
+				id: reqExtra.id ?? randomUUID(),
 				agentDir: await agentDirOf(request.agent),
 				workspace,
 				server,
 				commands,
 				runsDir,
 				askFirst: request.askFirst,
-				mode: (request as { mode?: "act" | "plan" }).mode,
+				mode: reqExtra.mode,
 				branch: request.branch,
 				loadNotes: request.loadNotes,
 				notesLimit: request.notesLimit,
+				continueFrom: reqExtra.continueFromContext,
 				protect: request.protect,
 				exec,
 				fetchFn: options.fetchFn,
@@ -237,6 +240,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		async draftNotes(serverId, source) {
 			const { server } = await pickServer(serverId);
 			return draftNotes({ server, source, fetchFn: options.fetchFn });
+		},
+
+		async summarizeSession(serverId, transcript) {
+			const { server } = await pickServer(serverId);
+			return summarizeSessionTranscript(server, transcript, options.fetchFn);
 		},
 	};
 

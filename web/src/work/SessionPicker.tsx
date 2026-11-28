@@ -5,7 +5,7 @@ import type { SessionInfo } from "./sessions.ts";
 
 type Row = Pick<SessionInfo, "id" | "title">;
 
-export function SessionPicker({ sessions, activeId, initiallyOpen = false, onOpen, onSelect, onRename, onDelete }: {
+export function SessionPicker({ sessions, activeId, initiallyOpen = false, onOpen, onSelect, onContinue, onRename, onDelete }: {
 	sessions: Row[];
 	activeId: string | undefined;
 	/** For tests: render the list already open. */
@@ -14,6 +14,7 @@ export function SessionPicker({ sessions, activeId, initiallyOpen = false, onOpe
 	onOpen: () => void;
 	/** "" starts a new session. */
 	onSelect: (id: string) => void;
+	onContinue?: (row: Row) => void;
 	onRename: (row: Row) => void;
 	onDelete: (row: Row) => void;
 }) {
@@ -43,6 +44,7 @@ export function SessionPicker({ sessions, activeId, initiallyOpen = false, onOpe
 			<button type="button" className="session-row session-new" onClick={() => choose("")}>+ New session</button>
 			{sessions.map((row) => <div key={row.id} className="session-row" role="option" aria-selected={row.id === activeId}>
 				<button type="button" className="session-row-title" title={row.title} onClick={() => choose(row.id)}>{row.title}</button>
+				{onContinue && <button type="button" className="session-row-action" aria-label={`Continue from ${row.title}`} title="Continue from this session" onClick={() => { setOpen(false); onContinue(row); }}>↪</button>}
 				<button type="button" className="session-row-action" aria-label={`Rename ${row.title}`} title="Rename" onClick={() => { setOpen(false); onRename(row); }}>✎</button>
 				<button type="button" className="session-row-action session-row-delete" aria-label={`Delete ${row.title}`} title="Delete" onClick={() => { setOpen(false); onDelete(row); }}>🗑</button>
 			</div>)}

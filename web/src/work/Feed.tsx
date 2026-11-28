@@ -214,7 +214,12 @@ export function Feed({
 			</form>}
 		</div>;
 	}
-	if (item.type === "note") return <div className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</div>;
+	if (item.type === "note") {
+		if (item.details) {
+			return <details className="work-thinking"><summary className="small muted">{item.text}</summary><div className="work-thinking-text">{item.details}</div></details>;
+		}
+		return <div className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</div>;
+	}
 	const status = item.status === "running" ? "running…" : item.status === "waiting" ? "waiting for you" : item.status;
 	const tone = item.status === "ok" ? "tone-ok" : ["running", "waiting"].includes(item.status) ? "tone-warn" : "tone-bad";
 	return <div className="work-step">

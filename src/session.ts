@@ -52,6 +52,7 @@ export interface SessionOptions {
 	branch?: boolean;
 	loadNotes?: boolean;
 	notesLimit?: number;
+	continueFrom?: { title: string; summary: string };
 	exec?: Exec;
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
@@ -245,6 +246,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			? null
 			: await readMemoryFile(path.join(options.workspace, NOTES_PATH), notesLimit);
 		if (projectNotes) systemPrompt += `\n\n## Project notes\n${projectNotes}`;
+		if (options.continueFrom) {
+			systemPrompt += `\n\n## Earlier session: ${options.continueFrom.title}\n${options.continueFrom.summary}`;
+		}
 		const actSpecs = [...specs];
 		const planSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
 		const actSystemPrompt = systemPrompt;
@@ -312,7 +316,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			}
 		};
 		const nextId = (prefix: string) => `${prefix}${++counter}`;
-		const note = (text: string, tone: "info" | "bad" = "info") => emit({ type: "note", id: nextId("n"), text, tone });
+		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
+		if (options.continueFrom) {
+			note(`Continuing from ${options.continueFrom.title}`, "info", options.continueFrom.summary);
+		}
 		for (const text of skillNotes) {
 			trace.write({ type: "note", text });
 			note(text, "bad");

@@ -96,7 +96,7 @@ export type SessionEvent =
 	/** The agent's message to the user. */
 	| { type: "agent"; id: string; text: string; /** What the model thought before this answer, if it said. */ thinking?: string }
 	/** A line from the app itself: stopped, error, loop guard. */
-	| { type: "note"; id: string; text: string; tone: "info" | "bad" }
+	| { type: "note"; id: string; text: string; tone: "info" | "bad"; details?: string }
 	/** A file in the project changed (by the agent). */
 	| { type: "file"; path: string }
 	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number };
@@ -111,6 +111,7 @@ export interface CreateSessionRequest {
 	branch?: boolean;
 	loadNotes?: boolean;
 	notesLimit?: number;
+	continueFrom?: string;
 }
 
 export interface CreateSessionResponse {

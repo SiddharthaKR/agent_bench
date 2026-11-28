@@ -392,6 +392,29 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			await list();
 		} catch (error) { if (version === generation.current) report(error); }
 	};
+	const continueFrom = async (row: { id: string; title: string }) => {
+		if (opening) return;
+		const version = generation.current;
+		setOpening(true);
+		try {
+			const result = await createSessionWithMode({
+				agent: props.agent,
+				folder: props.folder,
+				server: props.server,
+				askFirst: askRef.current,
+				mode: modeRef.current,
+				loadNotes: props.settings.loadNotes,
+				notesLimit: props.settings.notesLimit,
+				...(branchRef.current ? { branch: true } : {}),
+				continueFrom: row.id,
+			});
+			if (version !== generation.current) return;
+			await list();
+			await select(result.id);
+		} catch (error) {
+			if (version === generation.current) { setOpening(false); report(error); }
+		}
+	};
 	const send = async (text: string) => {
 		if (!text.trim() || opening) return;
 		const version = generation.current;
@@ -718,6 +741,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					activeId={active?.id}
 					onOpen={() => { void list().catch(report); }}
 					onSelect={(id) => void select(id)}
+					onContinue={(row) => void continueFrom(row)}
 					onRename={(row) => void manageRow("rename", row)}
 					onDelete={(row) => void manageRow("delete", row)}
 				/>

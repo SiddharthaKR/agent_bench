@@ -50,4 +50,5 @@ export interface Engine {
 	deleteWorkflow(id: string): Promise<void>;
 	createWorkflowRun(request: RunWorkflowRequest): Promise<WorkflowRun>;
 	draftNotes?(server: string, source: string): Promise<string>;
+	summarizeSession?(server: string, transcript: string): Promise<string>;
 }
