@@ -87,6 +87,7 @@ The problem: a local model has a small context. Today the harness keeps the firs
   - nvcc / CUDA (GPU)
   - npm test (Agent Bench)
 - Problems panel: errors from these tools are parsed and clickable, and sent to the agent with the existing hints.
+- **Repo map** (from Aider): a short, token-budgeted list of files with their modules and ports, from tree-sitter (Verilog/SV, C/C++, Python, Tcl), so the model finds the right file in big Vivado and PyRPL repos.
 
 ### Phase 5: Better harness loops (measured)
 
