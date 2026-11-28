@@ -5,13 +5,14 @@ import { saveMcpEnv } from "./config.ts";
 import { isValidSkillName } from "./skill-import.ts";
 import { loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
+import { RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
 
 /** Tools the session builds itself (not in ALL_TOOLS) that an agent can still switch on. */
 const SESSION_TOOLS: { name: string; summary: string }[] = [
 	{ name: "repo_map", summary: "Show a compact map of project files, modules, ports, and functions." },
 	{ name: "run_workflow", summary: "Run a saved workflow on this project and wait for its result." },
 ];
-const LISTED_TOOLS = [...ALL_TOOLS, ...SESSION_TOOLS];
+const LISTED_TOOLS = [...ALL_TOOLS, ...SESSION_TOOLS, ...RESEARCH_TOOL_LIST];
 import type { AgentDetail, AgentUpdate, McpServerInfo } from "./shared/agents.ts";
 
 export interface McpServerUpdate extends McpServerInfo {

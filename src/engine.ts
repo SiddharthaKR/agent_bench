@@ -281,6 +281,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
 						commands,
+						connectors: (await readConfig()).connectors,
 						runsDir,
 						exec,
 						fetchFn: options.fetchFn,

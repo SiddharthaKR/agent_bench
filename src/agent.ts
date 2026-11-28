@@ -23,7 +23,9 @@ import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { pickTools, realExec } from "./tools/index.ts";
+import { buildResearchTools, RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
 import { createTrace } from "./trace.ts";
+import type { ConnectorsConfig } from "./config.ts";
 import { resolveMcpServersEnv } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
 import type { McpServer } from "./mcp.ts";
@@ -69,6 +71,7 @@ export interface RunOptions {
 	depth?: number;
 	overrides?: { maxTurns?: number; tools?: string[] };
 	configLocalPath?: string;
+	connectors?: ConnectorsConfig;
 }
 
 export interface LoadAgentOptions {
@@ -76,6 +79,8 @@ export interface LoadAgentOptions {
 	depth?: number;
 	overrides?: RunOptions["overrides"];
 	runSubagent?: SubagentRunner;
+	connectors?: ConnectorsConfig;
+	fetchFn?: typeof fetch;
 }
 
 export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time";
@@ -211,7 +216,12 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	// A step's tool list may name use_skill and ask_agent to keep them; without a list both are on.
 	const keepSkills = selected === undefined || selected.includes("use_skill");
 	const keepAgents = selected === undefined || selected.includes("ask_agent");
-	const specs = pickTools((selected ?? agentFile.tools).filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !(name === "ask_user" && (options.depth ?? 0) > 0)));
+	const researchNames = new Set(RESEARCH_TOOL_LIST.map((tool) => tool.name));
+	const requestedTools = selected ?? agentFile.tools;
+	const specs = pickTools(requestedTools.filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !researchNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)));
+	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
+		if (requestedTools.includes(tool.name)) specs.push(tool);
+	}
 	// The agent's skills list decides what is always on or offered; a run may preload any skill in the folder.
 	const skillNotes: string[] = [];
 	const allSkills = await loadSkills(agentDir, undefined, (note) => skillNotes.push(note));
@@ -236,6 +246,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		skills: options.skills,
 		overrides: options.overrides,
 		runSubagent: (...args) => runSubagent(...args),
+		connectors: options.connectors,
+		fetchFn: options.fetchFn,
 	});
 	const resolvedMcp = agentFile.mcp?.some((server) => server.enabled)
 		? await resolveMcpServersEnv(agentFile.mcp, path.basename(options.agentDir), options.configLocalPath)

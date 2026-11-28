@@ -1,0 +1,6 @@
+{
+	"name": "Web research",
+	"tools": ["web_search", "web_fetch"],
+	"maxTurns": 15,
+	"maxSeconds": 120
+}

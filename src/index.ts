@@ -82,7 +82,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				agentDir: path.join(root, "agents", step.agent), workspace, task,
 				server: { ...baseServer, model: resolvedModel, temperature: step.temperature ?? baseServer.temperature, extra: { ...baseServer.extra, ...step.extra } },
 				serverName: stepServerId,
-				commands: config.commands, runsDir: path.join(root, "runs"), exec,
+				commands: config.commands, connectors: config.connectors, runsDir: path.join(root, "runs"), exec,
 				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? (step.server ? baseServer.seconds : undefined) ?? options.maxSeconds, fetchFn: options.fetchFn,
 				protect: step.protect,
 				overrides: { maxTurns: step.maxTurns, tools: step.tools },
