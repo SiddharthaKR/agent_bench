@@ -14,11 +14,9 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 	reportRef.current = report;
 
 	const publish = useCallback((next: TabState | ((prev: TabState) => TabState)) => {
-		setState((prev) => {
-			const resolved = typeof next === "function" ? next(prev) : next;
-			current.current = resolved;
-			return resolved;
-		});
+		const resolved = typeof next === "function" ? next(current.current) : next;
+		current.current = resolved;
+		setState(resolved);
 	}, []);
 
 	const document = state.tabs.find((t) => t.path === state.active) ?? null;
@@ -27,9 +25,9 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		const doc = targetPath
 			? current.current.tabs.find((t) => t.path === targetPath)
 			: current.current.tabs.find((t) => t.path === current.current.active);
-		const targetFolder = folderRef.current;
+		const targetFolder = doc?.folder;
 		const operation = queue.current.then(async () => {
-			if (!doc || !isDirty(doc)) return;
+			if (!doc || targetFolder === undefined || !isDirty(doc)) return;
 			await api.writeFile(targetFolder, doc.path, doc.text);
 			if (folderRef.current !== targetFolder) return;
 			publish((prev) => ({
@@ -43,7 +41,8 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 
 	const flush = useCallback(async () => {
 		const dirty = current.current.tabs.filter(isDirty);
-		for (const tab of dirty) await saveTab(tab.path);
+		await Promise.all(dirty.map(tab => saveTab(tab.path)));
+		await queue.current;
 	}, [saveTab]);
 
 	const saveLeaving = useCallback((next: string) => {
@@ -59,7 +58,7 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 			saveLeaving(path);
 			const focus = match[2] ? Number(match[2]) : undefined;
 			publish(prev => {
-				const next = openTab(prev,{path,kind:"wave",text:"",saved:"",conflict:false,focus});
+				const next = openTab(prev,{folder,path,kind:"wave",text:"",saved:"",conflict:false,focus});
 				return focus === undefined ? next : {...next,tabs:next.tabs.map(t=>t.path===path ? {...t,focus,revision:(t.revision ?? 0)+1} : t)};
 			});
 			return;
@@ -70,15 +69,15 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 			return;
 		}
 		if (isImagePath(path)) {
-			const doc: TabDoc = { path, text: "", saved: "", conflict: false, kind: "image", revision: 0 };
+			const doc: TabDoc = { folder, path, text: "", saved: "", conflict: false, kind: "image", revision: 0 };
 			publish((prev) => openTab(prev, doc));
 			return;
 		}
 		const version = ++request.current;
 		try {
 			const result = await api.readFile(folder, path);
-			if (version !== request.current) return;
-			const doc: TabDoc = { path, text: result.text, saved: result.text, conflict: false };
+			if (version !== request.current || folder !== folderRef.current) return;
+			const doc: TabDoc = { folder, path, text: result.text, saved: result.text, conflict: false };
 			publish((prev) => openTab(prev, doc));
 		} catch (error) { reportRef.current(error); }
 	}, [folder, publish, saveLeaving]);
@@ -88,9 +87,9 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		saveLeaving(tabPath);
 		const version = ++request.current;
 		try {
-			const result = await fetchGitDiff(folderRef.current, filePath);
-			if (version !== request.current) return;
-			const doc: TabDoc = { path: tabPath, diffTarget: result.path, text: result.diff, saved: result.diff, conflict: false, kind: "diff" };
+			const result = await fetchGitDiff(folder, filePath);
+			if (version !== request.current || folder !== folderRef.current) return;
+			const doc: TabDoc = { folder, path: tabPath, diffTarget: result.path, text: result.diff, saved: result.diff, conflict: false, kind: "diff" };
 			publish((prev) => {
 				if (prev.tabs.some((t) => t.path === tabPath)) {
 					return { tabs: prev.tabs.map((t) => t.path === tabPath ? doc : t), active: tabPath };
@@ -98,7 +97,7 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 				return openTab(prev, doc);
 			});
 		} catch (error) { reportRef.current(error); }
-	}, [publish, saveLeaving]);
+	}, [folder, publish, saveLeaving]);
 
 	const activate = useCallback((path: string) => {
 		saveLeaving(path);

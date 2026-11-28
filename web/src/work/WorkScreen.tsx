@@ -158,6 +158,16 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		dispatch({ type: "note", id: `local-${crypto.randomUUID()}`, text: error instanceof Error ? error.message : String(error), tone: "bad" });
 	}, []);
 	const file = useFile(props.folder, report);
+	useEffect(() => {
+		const onOpenFolder = (event: Event) => {
+			const next = (event as CustomEvent<string>).detail;
+			if (typeof next === "string" && next) {
+				void file.flush().then(() => props.setFolder(next)).catch(report);
+			}
+		};
+		window.addEventListener("agent-bench:open-folder", onOpenFolder);
+		return () => window.removeEventListener("agent-bench:open-folder", onOpenFolder);
+	}, [file.flush, props.setFolder, report]);
 	const fileRef = useRef(file);
 	fileRef.current = file;
 	const reset = useCallback(() => {
