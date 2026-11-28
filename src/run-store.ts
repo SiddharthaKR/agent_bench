@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { RunStatus, Workflow, WorkflowRunState } from "./shared/api.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
@@ -46,6 +46,7 @@ export function createThrottledSaver(options: {
 	const intervalMs = options.intervalMs ?? 1000;
 	const now = options.now ?? Date.now;
 	let lastWrite = 0;
+	let failed = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	const runWrite = () => {
@@ -53,19 +54,31 @@ export function createThrottledSaver(options: {
 			clearTimeout(timer);
 			timer = undefined;
 		}
-		lastWrite = now();
-		options.write();
+		try {
+			options.write();
+			lastWrite = now();
+			failed = false;
+		} catch (error) {
+			failed = true;
+			throw error;
+		}
 	};
 
 	return {
 		schedule() {
 			const elapsed = now() - lastWrite;
-			if (lastWrite === 0 || elapsed >= intervalMs) {
+			if (lastWrite === 0 || failed || elapsed >= intervalMs) {
 				runWrite();
 				return;
 			}
 			if (timer === undefined) {
-				timer = setTimeout(runWrite, Math.max(0, intervalMs - elapsed));
+				timer = setTimeout(() => {
+					try {
+						runWrite();
+					} catch (error) {
+						console.error("Failed to save run state:", error);
+					}
+				}, Math.max(0, intervalMs - elapsed));
 				timer.unref?.();
 			}
 		},
@@ -89,16 +102,21 @@ export function writeJsonAtomic(
 	const dir = path.dirname(filePath);
 	mkdirSync(dir, { recursive: true });
 	const temp = path.join(dir, `${randomUUID()}.tmp`);
-	writeFileSync(temp, JSON.stringify(value), { flag: "wx" });
-	const rename = hooks?.rename ?? renameSync;
-	for (let attempt = 0; ; attempt++) {
-		try {
-			rename(temp, filePath);
-			return;
-		} catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			if (hooks?.rename || attempt >= 4 || (code !== "EPERM" && code !== "EBUSY")) throw error;
+	try {
+		writeFileSync(temp, JSON.stringify(value), { flag: "wx" });
+		const rename = hooks?.rename ?? renameSync;
+		for (let attempt = 0; ; attempt++) {
+			try {
+				rename(temp, filePath);
+				return;
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (hooks?.rename || attempt >= 4 || (code !== "EPERM" && code !== "EBUSY")) throw error;
+			}
 		}
+	} catch (error) {
+		rmSync(temp, { force: true });
+		throw error;
 	}
 }
 
