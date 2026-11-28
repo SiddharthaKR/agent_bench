@@ -5,6 +5,13 @@ import { saveMcpEnv } from "./config.ts";
 import { isValidSkillName } from "./skill-import.ts";
 import { loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
+
+/** Tools the session builds itself (not in ALL_TOOLS) that an agent can still switch on. */
+const SESSION_TOOLS: { name: string; summary: string }[] = [
+	{ name: "repo_map", summary: "Show a compact map of project files, modules, ports, and functions." },
+	{ name: "run_workflow", summary: "Run a saved workflow on this project and wait for its result." },
+];
+const LISTED_TOOLS = [...ALL_TOOLS, ...SESSION_TOOLS];
 import type { AgentDetail, AgentUpdate, McpServerInfo } from "./shared/agents.ts";
 
 export interface McpServerUpdate extends McpServerInfo {
@@ -64,7 +71,7 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string): Promis
 	const raw = JSON.parse(await readFile(path.join(folder, "agent.json"), "utf8")) as Record<string, unknown>;
 	return {
 		id, name: file.name, prompt: await readFile(path.join(folder, "prompt.md"), "utf8"),
-		tools: ALL_TOOLS.map((tool) => ({ name: tool.name, summary: tool.summary, enabled: file.tools.includes(tool.name) })),
+		tools: LISTED_TOOLS.map((tool) => ({ name: tool.name, summary: tool.summary, enabled: file.tools.includes(tool.name) })),
 		skills: (await loadSkills(folder)).map(({ name, description, always }) => ({ name, description, always, enabled: !file.skills || file.skills.includes(name) })),
 		subagents: (await entries(agentsDirs)).filter((entry) => entry.id !== id).map((entry) => ({ id: entry.id, name: String(entry.file.name), enabled: Array.isArray(raw.subagents) && raw.subagents.includes(entry.id) })),
 		mcp: (file.mcp ?? []).map(({ name, command, args, enabled, tools, envKeys }) => ({
@@ -105,7 +112,7 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 			if (typeof server.enabled !== "boolean") invalid("MCP server enabled must be a boolean.");
 		}
 	}
-	for (const name of update.tools) if (!ALL_TOOLS.some((tool) => tool.name === name)) invalid(`No such tool: ${name}.`);
+	for (const name of update.tools) if (!LISTED_TOOLS.some((tool) => tool.name === name)) invalid(`No such tool: ${name}.`);
 	const skills = await loadSkills(source);
 	for (const name of update.skills) if (!skills.some((skill) => skill.name === name)) invalid(`No such skill: ${name}.`);
 	const agents = await entries(agentsDirs);

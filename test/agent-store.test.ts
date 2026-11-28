@@ -93,3 +93,15 @@ it("keeps unknown JSON keys even when an update carries extra properties", async
 	await saveAgent(dir, "one", { ...update(), custom: "Replace" } as AgentUpdate);
 	expect(JSON.parse(await readFile(file, "utf8"))).toMatchObject({ prompt: "Legacy metadata", custom: "Keep" });
 });
+it("lists repo_map and run_workflow as tools and keeps them when the agent is saved", async () => {
+	await createAgent(dir, "one", "One");
+	const file = path.join(dir, "one", "agent.json");
+	const raw = JSON.parse(await readFile(file, "utf8"));
+	await writeFile(file, JSON.stringify({ ...raw, tools: ["read_file", "repo_map", "run_workflow"] }));
+	const detail = await readAgentDetail(dir, "one");
+	const enabled = detail.tools.filter((tool) => tool.enabled).map((tool) => tool.name);
+	expect(enabled).toEqual(expect.arrayContaining(["read_file", "repo_map", "run_workflow"]));
+	expect(detail.tools.find((tool) => tool.name === "repo_map")?.summary).toBeTruthy();
+	await saveAgent(dir, "one", { ...update(), tools: enabled });
+	expect(JSON.parse(await readFile(file, "utf8")).tools).toEqual(expect.arrayContaining(["repo_map", "run_workflow"]));
+});
