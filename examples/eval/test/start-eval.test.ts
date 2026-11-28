@@ -22,7 +22,7 @@ it("starts an eval with a server defined only in the data directory", async () =
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({ server: "fixture", workflowId: "verilog-raw", problems: ["sample"] }),
 			});
-			const result = await response.json();
+			const result = await response.json() as { id?: string };
 			expect(response.status, JSON.stringify(result)).toBe(200);
 			expect(result.id).toEqual(expect.any(String));
 		} finally {
