@@ -69,6 +69,7 @@ export interface ProjectCommandItem {
 }
 
 export interface ProjectCommandsState {
+	templates?: {name:string;run:string;label:string}[];
 	exists: boolean;
 	commands: ProjectCommandItem[];
 	agentTools: string[];
@@ -103,7 +104,7 @@ export function createProjectTemplate(folder: string): Promise<ProjectCommandsSt
 
 export function addProjectCommand(
 	folder: string,
-	cmd: { name: string; run: string; label?: string; seconds?: number; agentTool?: boolean },
+	cmd: { preset?:string; name: string; run: string; label?: string; seconds?: number; agentTool?: boolean },
 ): Promise<ProjectCommandsState> {
 	return callJson<ProjectCommandsState>("/api/project-commands", {
 		method: "POST",

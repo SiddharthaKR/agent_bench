@@ -1,0 +1,150 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`generates all four example register map snapshots > h 1`] = `
+"#pragma once
+#include <stdint.h>
+#define CONV_CTRL_BASE 0x80000000u
+
+#define CONV_CTRL_CTRL_OFFSET 0x0u
+#define CONV_CTRL_CTRL_START_SHIFT 0
+#define CONV_CTRL_CTRL_START_MASK UINT32_C(0x1)
+#define CONV_CTRL_CTRL_MODE_SHIFT 1
+#define CONV_CTRL_CTRL_MODE_MASK UINT32_C(0xe)
+
+#define CONV_CTRL_STATUS_OFFSET 0x4u
+#define CONV_CTRL_STATUS_BUSY_SHIFT 0
+#define CONV_CTRL_STATUS_BUSY_MASK UINT32_C(0x1)
+"
+`;
+
+exports[`generates all four example register map snapshots > md 1`] = `
+"# conv_ctrl
+
+Base 0x80000000, 32-bit registers.
+
+| Offset | Register | Access | Field | Bits | Reset | Description |
+|---|---|---|---|---|---|---|
+| 0x0 | ctrl | rw | start | 0 | 0 | Start one frame |
+| 0x0 | ctrl | rw | mode | 3:1 | 0 |  |
+| 0x4 | status | ro | busy | 0 | 0 |  |
+"
+`;
+
+exports[`generates all four example register map snapshots > py 1`] = `
+"class conv_ctrlRegs:
+    def __init__(self, base=0x80000000):
+        from pynq import MMIO
+        self.mmio = MMIO(base, 8)
+
+    def read_ctrl(self):
+        return self.mmio.read(0x0, 4)
+
+    def write_ctrl(self, value):
+        self.mmio.write(0x0, value)
+
+    @property
+    def ctrl_start(self):
+        return (self.read_ctrl() & 0x1) >> 0
+
+    @ctrl_start.setter
+    def ctrl_start(self, value):
+        if not 0 <= value < 2:
+            raise ValueError('Field value out of range')
+        self.write_ctrl((self.read_ctrl() & ~0x1) | (value << 0))
+
+    @property
+    def ctrl_mode(self):
+        return (self.read_ctrl() & 0xe) >> 1
+
+    @ctrl_mode.setter
+    def ctrl_mode(self, value):
+        if not 0 <= value < 8:
+            raise ValueError('Field value out of range')
+        self.write_ctrl((self.read_ctrl() & ~0xe) | (value << 1))
+
+    def read_status(self):
+        return self.mmio.read(0x4, 4)
+
+    @property
+    def status_busy(self):
+        return (self.read_status() & 0x1) >> 0
+"
+`;
+
+exports[`generates all four example register map snapshots > sv 1`] = `
+"module conv_ctrl_regs (
+  input wire aclk, aresetn,
+  input wire [31:0] s_axi_awaddr,
+  input wire s_axi_awvalid,
+  output wire s_axi_awready,
+  input wire [31:0] s_axi_wdata,
+  input wire [3:0] s_axi_wstrb,
+  input wire s_axi_wvalid,
+  output wire s_axi_wready,
+  output reg [1:0] s_axi_bresp,
+  output reg s_axi_bvalid,
+  input wire s_axi_bready,
+  input wire [31:0] s_axi_araddr,
+  input wire s_axi_arvalid,
+  output wire s_axi_arready,
+  output reg [31:0] s_axi_rdata,
+  output reg [1:0] s_axi_rresp,
+  output reg s_axi_rvalid,
+  input wire s_axi_rready,
+  output reg ctrl_start,
+  output reg [2:0] ctrl_mode,
+  input wire status_busy
+);
+reg aw_full, w_full;
+reg [31:0] aw;
+reg [31:0] wd;
+reg [3:0] ws;
+wire [31:0] mask;
+for (genvar byte_i=0; byte_i<4; byte_i=byte_i+1) assign mask[byte_i*8+:8] = {8{ws[byte_i]}};
+assign s_axi_awready = aresetn && !aw_full && !s_axi_bvalid;
+assign s_axi_wready = aresetn && !w_full && !s_axi_bvalid;
+assign s_axi_arready = aresetn && !s_axi_rvalid;
+always @(posedge aclk) begin
+  if (!aresetn) begin
+    aw_full <= 0;
+    w_full <= 0;
+    s_axi_bvalid <= 0;
+    s_axi_rvalid <= 0;
+    s_axi_rdata <= 0;
+    s_axi_rresp <= 0;
+    s_axi_bresp <= 0;
+    ctrl_start <= 1'h0;
+    ctrl_mode <= 3'h0;
+  end else begin
+    if (s_axi_bready) s_axi_bvalid <= 0;
+    if (s_axi_rready) s_axi_rvalid <= 0;
+    if (s_axi_awready && s_axi_awvalid) begin aw <= s_axi_awaddr; aw_full <= 1; end
+    if (s_axi_wready && s_axi_wvalid) begin wd <= s_axi_wdata; ws <= s_axi_wstrb; w_full <= 1; end
+    if (aw_full && w_full) begin
+      aw_full <= 0; w_full <= 0; s_axi_bvalid <= 1; s_axi_bresp <= 0;
+      case (aw)
+        32'h80000000: begin
+          ctrl_start <= (ctrl_start & ~mask[0:0]) | (wd[0:0] & mask[0:0]);
+          ctrl_mode <= (ctrl_mode & ~mask[3:1]) | (wd[3:1] & mask[3:1]);
+        end
+        default: s_axi_bresp <= 2'b10;
+      endcase
+    end
+    if (s_axi_arready && s_axi_arvalid) begin
+      s_axi_rvalid <= 1; s_axi_rdata <= 0; s_axi_rresp <= 0;
+      case (s_axi_araddr)
+        32'h80000000: begin
+          s_axi_rdata[0:0] <= ctrl_start;
+          s_axi_rdata[3:1] <= ctrl_mode;
+        end
+        32'h80000004: begin
+          s_axi_rdata[0:0] <= status_busy;
+        end
+        default: s_axi_rresp <= 2'b10;
+      endcase
+    end
+  end
+end
+endmodule
+"
+`;

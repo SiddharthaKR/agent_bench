@@ -32,7 +32,7 @@ function stripVerilogComments(source: string): string {
 	return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
 }
 
-function parseVerilogPorts(portList: string): string[] {
+export function parseVerilogPorts(portList: string): string[] {
 	const ports: string[] = [];
 	let depth = 0;
 	let current = "";

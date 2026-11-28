@@ -597,6 +597,11 @@ describe("pickTools", () => {
 			"ask_user",
 			"tb_skeleton",
 			"tb_checks",
+			"wave_signals",
+			"wave_window",
+			"wave_find",
+			"wave_diff",
+			"regmap_generate",
 		]);
 	});
 	it("throws on an unknown name", () => {

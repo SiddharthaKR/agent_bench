@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
-import { designHeaders } from "./interface.ts";
+import { benchHeaders, writeDumpScript } from "../tbgen.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 
@@ -9,31 +9,35 @@ export const tbSkeleton: ToolSpec = {
 	name: "tb_skeleton",
 	summary: "Create a Verilog testbench with clock, reset and check helpers.",
 	args: [
-		{ name: "design", type: "string", required: true, help: "design file to read" },
-		{ name: "path", type: "string", required: true, help: "new testbench file to create" },
+		{ name: "design", type: "string", required: false, help: "design file to read" },
+		{ name: "path", type: "string", required: false, help: "new testbench file to create" },
+		{ name: "file", type: "string", required: false, help: "module source for a named waveform bench" },
+		{ name: "out", type: "string", required: false, help: "output file, defaults to tb_<module>.sv" },
 		{ name: "module", type: "string", required: false, help: "module name when the design has several modules" },
 	],
 	async run(args, ctx) {
-		const design = resolveInWorkspace(ctx.workspace, String(args.design ?? ""));
-		const target = resolveInWorkspace(ctx.workspace, String(args.path ?? ""));
+		const design = resolveInWorkspace(ctx.workspace, String(args.file ?? args.design ?? ""));
+		const named = args.file !== undefined || args.out !== undefined;
+		const target = resolveInWorkspace(ctx.workspace, String(args.out ?? args.path ?? (args.module ? "tb_" + args.module + ".sv" : "")));
 		if (!design.ok) return { ok: false, text: design.text };
 		if (!target.ok) return { ok: false, text: target.text };
-		const refusal = protectedRefusal("write_file", args, ctx);
+		const refusal = protectedRefusal("write_file", { path: target.rel }, ctx) ?? protectedRefusal("write_file", { path: path.join(path.dirname(target.rel), "dump_vcd.tcl") }, ctx);
 		if (refusal) return { ok: false, text: refusal };
 		try {
 			try {
 				await fs.lstat(target.abs);
 				return { ok: false, text: `${target.rel} already exists; edit the existing file instead.` };
 			} catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-			const modules = designHeaders(await fs.readFile(design.abs, "utf8"));
+			const modules = benchHeaders(await fs.readFile(design.abs, "utf8"));
 			const header = args.module ? modules?.find(module => module.name === args.module) : modules?.length === 1 ? modules[0] : undefined;
 			if (!header) return { ok: false, text: "Could not select a readable module header. Give module when the design has several modules." };
-			if (header.name === "tb") return { ok: false, text: "The design module is named tb; use a different design module name." };
+			if (!named && header.name === "tb") return { ok: false, text: "The design module is named tb; use a different design module name." };
 			const inputs = header.ports.filter(port => port.direction === "input");
 			const clock = inputs.find(port => /^(?:clk|clock)|(?:clk|clock)$|^(?:clk|clock)_i$/i.test(port.name));
-			const reset = inputs.find(port => /^(?:rst|reset)(?:n|_n)?(?:_i)?$/i.test(port.name));
-			const low = reset && /^(?:rst|reset)_?n/i.test(reset.name);
-			const lines = ["`timescale 1ns/1ps", "module tb;"];
+			const reset = inputs.find(port => /^(?:aresetn|(?:rst|reset)(?:n|_n)?(?:_i)?)$/i.test(port.name));
+			const low = reset && /^(?:a?reset|rst)_?n/i.test(reset.name);
+			const bench = named ? "tb_" + header.name : "tb";
+			const lines = ["`timescale 1ns/1ps", "module " + bench + ";", "\tinitial begin", '\t\t$dumpfile("dump.vcd");', "\t\t$dumpvars(0, " + bench + ");", "\tend", "\t// TODO: add stimulus and checks below."];
 			const needed = new Set(header.ports.flatMap(port => port.range.match(/[a-zA-Z_][\w$]*/g) ?? []));
 			const parameters = header.parameters.map(value => ({ value, name: /([a-zA-Z_][\w$]*)\s*=/.exec(value)?.[1] ?? "" }));
 			let previous = -1;
@@ -69,6 +73,7 @@ export const tbSkeleton: ToolSpec = {
 			lines.push("\t\t// ---- CHECKS END ----", "", "\t\tif (checks == 0) $display(\"FAIL no checks ran\");", "\t\tif (errs == 0 && checks > 0) $display(\"ALL TESTS PASSED\");", "\t\telse $display(\"%0d TESTS FAILED\", errs);", "\t\t$finish;", "\tend", "", "\tinitial begin", "\t\t#2000000;", "\t\t$display(\"FAIL timeout\");", "\t\t$finish;", "\tend", "endmodule", "");
 			await fs.mkdir(path.dirname(target.abs), { recursive: true });
 			await fs.writeFile(target.abs, lines.join("\n"), { encoding: "utf8", flag: "wx" });
+			await writeDumpScript(target.abs);
 			return { ok: true, text: `Created ${target.rel}. Now add stimulus and checks with tb_checks (it fills the section at lines ${start}-${end}). Helpers: tick; waits one clock, check(\"name\", got, wanted); compares signed values, check_hex(\"name\", got, wanted); compares bus values.` };
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "EEXIST") return { ok: false, text: `${target.rel} already exists; edit the existing file instead.` };

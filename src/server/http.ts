@@ -19,6 +19,10 @@ import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
 import type { TraceInfo } from "../shared/trace.ts";
 import { readResults } from "../results.ts";
+import { wavePage } from "../wave/tools.ts";
+import { regmapTool } from "../regmap/generate.ts";
+import { realExec } from "../tools/exec.ts";
+import { installPreset, templates } from "../command-presets.ts";
 import { loadProjectConfig, projectTemplateJson, upsertProjectCommand } from "../project.ts";
 import { buildRepoMap } from "../repo-map.ts";
 
@@ -337,11 +341,25 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			method(request, "GET");
 			return sendJson(response, await searchFiles(await projectFolder(query.get("folder")), stringField(query.get("q"), "Query"), query.get("regex") === "true"));
 		}
+		if (pathname === "/api/wave") {
+			method(request, "GET");
+			const folder = await projectFolder(query.get("folder"));
+			try { return sendJson(response, await wavePage(folder, query)); }
+			catch (error) { throw new HttpError(400, (error as Error).message); }
+		}
+		if (pathname === "/api/regmap") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const workspace = await projectFolder(body.folder);
+			const result = await regmapTool.run({ spec: stringField(body.path, "Path"), out_dir: typeof body.out_dir === "string" ? body.out_dir : "regmap_out" }, { workspace, exec: realExec, commands: { compile: [], simulate: [] } });
+			if (!result.ok) throw new HttpError(400, result.text);
+			return sendJson(response, result);
+		}
 		if (pathname === "/api/project-commands") {
 			if (request.method === "GET") {
 				const folder = await projectFolder(query.get("folder"));
 				const loaded = await loadProjectConfig(folder);
-				return sendJson(response, { exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
+				return sendJson(response, { templates, exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
 			}
 			method(request, "POST");
 			const body = record(await readJson(request));
@@ -365,6 +383,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 						seconds: typeof body.seconds === "number" ? body.seconds : undefined,
 						agentTool: typeof body.agentTool === "boolean" ? body.agentTool : undefined,
 					});
+					if (body.preset) await installPreset(folder, stringField(body.preset, "Preset"));
 					writeFileSync(file, next, "utf8");
 				} catch (error) {
 					throw new HttpError(400, error instanceof Error ? error.message : String(error));
@@ -373,7 +392,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				throw new HttpError(400, "Action must be template or add.");
 			}
 			const loaded = await loadProjectConfig(folder);
-			return sendJson(response, { exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
+			return sendJson(response, { templates, exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
 		}
 		if (pathname === "/api/repo-map") {
 			method(request, "GET");

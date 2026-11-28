@@ -8,10 +8,13 @@ import { writeFile } from "./write_file.ts";
 import { tbSkeleton } from "./tb_skeleton.ts";
 import { tbChecks } from "./tb_checks.ts";
 
+import { waveTools } from "../wave/tools.ts";
+import { regmapTool } from "../regmap/generate.ts";
+
 export { realExec } from "./exec.ts";
 export { resolveInWorkspace } from "./paths.ts";
 
-export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, compile, runSim, askUser, tbSkeleton, tbChecks];
+export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, compile, runSim, askUser, tbSkeleton, tbChecks, ...waveTools, regmapTool];
 
 export function pickTools(names: string[]): ToolSpec[] {
 	return names.map((name) => {

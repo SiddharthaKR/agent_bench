@@ -57,7 +57,7 @@ export interface SessionOptions {
 /** Tools that change a file. Their calls can wait for the user. */
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
 const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
-const READ_ONLY_TOOLS = new Set(["read_file", "ask_user", "use_skill", "repo_map"]);
+const READ_ONLY_TOOLS = new Set(["read_file", "ask_user", "use_skill", "repo_map", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
 const MEMORY_CAP = 6000;
 
 async function readMemoryFile(filePath: string): Promise<string | null> {

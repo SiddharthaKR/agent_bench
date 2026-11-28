@@ -159,6 +159,7 @@ export function Feed({
 			<span className={tone} title={status} aria-label={status} role="img">{item.status === "ok" ? "✓" : item.status === "running" ? "●" : item.status === "waiting" ? "◷" : "×"}</span>
 			<span className="mono work-tool">{item.tool}</span><span className="work-target" title={item.target}>{item.target}</span>
 		</button>
+		{item.tool === "wave_find" && item.status === "ok" && /^.+\.vcd#t=[\d.]+(?:\r?\n|$)/i.test(item.result) && <button className="btn small" onClick={()=>onOpenFile?.(item.result.split(/\r?\n/)[0]!)}>Open at {item.result.split("#t=")[1]?.split(/\s/)[0]}</button>}
 		{["error", "rejected", "blocked"].includes(item.status) && item.result && <div className="small tone-bad">{item.result.split(/\r?\n/)[0]}</div>}
 		{expanded && <div className="work-step-detail">
 			<div className="label">What the model thought</div><div className="work-block">{item.thinking || "Nothing recorded."}</div>

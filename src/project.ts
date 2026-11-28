@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { templates } from "./command-presets.ts";
 import path from "node:path";
 
 export const COMMAND_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
@@ -112,6 +113,7 @@ export async function loadProjectConfig(folder: string): Promise<{ exists: boole
 
 export function projectTemplateJson(): string {
 	return `${JSON.stringify({
+		templates,
 		_comment: "Example commands: Vivado sim, synth and timing, Vitis HLS, a Python plot script and a DOCA (meson/ninja) build. Edit the paths. Names in agentTools are commands the agent may run itself.",
 		commands: {
 			sim: {

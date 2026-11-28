@@ -51,6 +51,18 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 	}, [saveTab]);
 
 	const open = useCallback(async (path: string) => {
+		const match = /^(.*\.vcd)(?:#t=(\d+(?:\.\d+)?))?$/i.exec(path);
+		if (match) {
+			++request.current;
+			path = match[1]!;
+			saveLeaving(path);
+			const focus = match[2] ? Number(match[2]) : undefined;
+			publish(prev => {
+				const next = openTab(prev,{path,kind:"wave",text:"",saved:"",conflict:false,focus});
+				return focus === undefined ? next : {...next,tabs:next.tabs.map(t=>t.path===path ? {...t,focus,revision:(t.revision ?? 0)+1} : t)};
+			});
+			return;
+		}
 		saveLeaving(path);
 		if (current.current.tabs.some((t) => t.path === path)) {
 			publish((prev) => activateTab(prev, path));
@@ -82,7 +94,7 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 	const changed = useCallback(async (path: string) => {
 		const doc = current.current.tabs.find((t) => t.path === path);
 		if (!doc) return;
-		if (doc.kind === "image") {
+		if (doc.kind === "image" || doc.kind === "wave") {
 			publish((prev) => ({
 				...prev,
 				tabs: prev.tabs.map((t) => t.path === path ? { ...t, revision: (t.revision ?? 0) + 1 } : t),
@@ -114,7 +126,7 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 	const reload = useCallback(async () => {
 		const doc = current.current.tabs.find((t) => t.path === current.current.active);
 		if (!doc) return;
-		if (doc.kind === "image") {
+		if (doc.kind === "image" || doc.kind === "wave") {
 			publish((prev) => ({
 				...prev,
 				tabs: prev.tabs.map((t) => t.path === doc.path ? { ...t, revision: (t.revision ?? 0) + 1 } : t),

@@ -8,7 +8,12 @@
 		"run_sim",
 		"tb_skeleton",
 		"tb_checks",
-		"repo_map"
+		"repo_map",
+		"wave_signals",
+		"wave_window",
+		"wave_find",
+		"wave_diff",
+		"regmap_generate"
 	],
 	"maxTurns": 40,
 	"subagents": [
