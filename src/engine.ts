@@ -46,7 +46,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			? [path.join(options.root, "agents")]
 			: [path.join(dataDir, "agents"), path.join(options.root, "agents")]
 	);
-	const workflowsDir = path.join(options.root, "workflows");
+	const userWorkflowsDir = path.join(dataDir, "workflows");
+	const shippedWorkflowsDir = path.join(options.root, "workflows");
+	const workflowDirs = path.resolve(dataDir) === path.resolve(options.root)
+		? [shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])]
+		: [userWorkflowsDir, shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])];
 	const runsDir = path.join(dataDir, "runs");
 	const exec = options.exec ?? realExec;
 
@@ -122,7 +126,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						return { ok: false, text: `Unknown workflow "${req.workflow}".` };
 					}
 					let workflow: Workflow | undefined;
-					for (const dir of [path.join(workspace, "workflows"), workflowsDir]) {
+					for (const dir of [path.join(workspace, "workflows"), ...workflowDirs]) {
 						try {
 							workflow = JSON.parse(await readFile(path.join(dir, `${req.workflow}.json`), "utf8")) as Workflow;
 							break;
@@ -187,27 +191,28 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async listWorkflows() {
-			const out: Workflow[] = [];
-			for (const dir of [workflowsDir, ...(options.extraWorkflowDirs ?? [])]) {
+			const byId = new Map<string, Workflow>();
+			for (const dir of workflowDirs) {
 				for (const name of await readdir(dir).catch(() => [])) {
 					if (!name.endsWith(".json")) continue;
 					try {
-						out.push(JSON.parse(await readFile(path.join(dir, name), "utf8")) as Workflow);
+						const workflow = JSON.parse(await readFile(path.join(dir, name), "utf8")) as Workflow;
+						if (!byId.has(workflow.id)) byId.set(workflow.id, workflow);
 					} catch {
 						// An unreadable file is skipped; the others still load.
 					}
 				}
 			}
-			return out.sort((a, b) => a.name.localeCompare(b.name));
+			return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 		},
 
 		async saveWorkflow(workflow) {
-			await mkdir(workflowsDir, { recursive: true });
-			await writeFile(path.join(workflowsDir, `${workflow.id}.json`), `${JSON.stringify(workflow, null, "\t")}\n`);
+			await mkdir(userWorkflowsDir, { recursive: true });
+			await writeFile(path.join(userWorkflowsDir, `${workflow.id}.json`), `${JSON.stringify(workflow, null, "\t")}\n`);
 		},
 
 		async deleteWorkflow(id) {
-			await rm(path.join(workflowsDir, `${id}.json`), { force: true });
+			await rm(path.join(userWorkflowsDir, `${id}.json`), { force: true });
 		},
 
 		async createSpecialWorkflowRun(request, runSpecial) {

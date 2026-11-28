@@ -1,4 +1,5 @@
 export interface TabDoc {
+	folder?: string;
 	path: string;
 	text: string;
 	saved: string;

@@ -374,7 +374,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		}
 		if (pathname === "/api/tree") {
 			method(request, "GET");
-			return sendJson(response, await readTree(await projectFolder(query.get("folder"))));
+			return sendJson(response, await readTree(await projectFolder(query.get("folder")), options.configLocalPath));
 		}
 		if (pathname === "/api/git/status") {
 			method(request, "GET");
@@ -461,7 +461,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		}
 		if (pathname === "/api/search") {
 			method(request, "GET");
-			return sendJson(response, await searchFiles(await projectFolder(query.get("folder")), stringField(query.get("q"), "Query"), query.get("regex") === "true"));
+			return sendJson(response, await searchFiles(await projectFolder(query.get("folder")), stringField(query.get("q"), "Query"), query.get("regex") === "true", options.configLocalPath));
 		}
 		if (pathname === "/api/wave") {
 			method(request, "GET");
@@ -608,7 +608,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		}
 		if (pathname === "/api/file/raw") {
 			if (request.method !== "GET" && request.method !== "HEAD") throw new HttpError(405, "Method not allowed.");
-			const file = await readRawFile(await projectFolder(query.get("folder")), query.get("path"));
+			const file = await readRawFile(await projectFolder(query.get("folder")), query.get("path"), options.configLocalPath);
 			const headers: Record<string, string> = {
 				"content-type": file.contentType,
 				"content-length": String(file.size),
@@ -623,11 +623,11 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		}
 		if (pathname === "/api/file") {
 			if (request.method === "GET") {
-				return sendJson(response, await readText(await projectFolder(query.get("folder")), query.get("path")));
+				return sendJson(response, await readText(await projectFolder(query.get("folder")), query.get("path"), options.configLocalPath));
 			}
 			method(request, "PUT");
 			const body = record(await readJson(request));
-			await writeText(await projectFolder(body.folder), body.path, body.text);
+			await writeText(await projectFolder(body.folder), body.path, body.text, options.configLocalPath);
 			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/sessions") {

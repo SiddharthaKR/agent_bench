@@ -90,17 +90,6 @@ export function App() {
 		document.title = projectName ? `Agent Bench — ${projectName}` : "Agent Bench";
 	}, [projectName]);
 
-	useEffect(() => {
-		const onOpenFolder = (event: Event) => {
-			const next = (event as CustomEvent<string>).detail;
-			if (typeof next === "string" && next) {
-				setFolderState(next);
-				store("ab.folder", next);
-			}
-		};
-		window.addEventListener("agent-bench:open-folder", onOpenFolder);
-		return () => window.removeEventListener("agent-bench:open-folder", onOpenFolder);
-	}, []);
 	const current = available.servers.find((s) => s.id === serverId);
 	const props: ScreenProps = {
 		config: available,
