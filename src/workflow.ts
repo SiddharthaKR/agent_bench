@@ -143,6 +143,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 export interface WorkflowRunOptions {
 	fromStep?: string | number;
 	toStep?: string | number;
+	restore?: WorkflowRunState;
 }
 
 function resolveStepRef(steps: readonly WorkflowStep[], ref: string | number, label: string): number {
@@ -179,10 +180,23 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	workflow = structuredClone(workflow);
 	const range = resolveStepRange(workflow.steps, options?.fromStep, options?.toStep);
 	const vars = { ...workflow.vars, task };
-	const state: WorkflowRunState = { status: "idle", round: 0, current: null, steps: [], log: [] };
+	const state: WorkflowRunState = options?.restore
+		? {
+			...structuredClone(options.restore),
+			status: options.restore.status === "running" || options.restore.status === "waiting" ? "stopped" : options.restore.status,
+		}
+		: { status: "idle", round: 0, current: null, steps: [], log: [] };
 	const events: WorkflowEvent[] = [];
 	const listeners = new Set<(event: WorkflowEvent) => void>();
 	const passed = new Map<string, number>();
+	if (options?.restore) {
+		for (const step of state.steps) {
+			if (step.status === "passed" || step.status === "kept") passed.set(step.stepId, step.round);
+		}
+		if (!state.current) {
+			state.current = state.steps.find((s) => s.status === "running" || s.status === "waiting")?.stepId ?? null;
+		}
+	}
 	const lastAgent = new Map<number, string>();
 	const attempts: string[] = [];
 	const agentRuns = new Map<string, number>();

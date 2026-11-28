@@ -88,15 +88,20 @@ export function stepStatus(status: StepRunStatus = "waiting"): { text: string; t
 	return { text: words[status], tone: status === "running" ? "tone-warn" : status === "failed" ? "tone-bad" : status === "waiting" || status === "skipped" ? "muted" : "tone-ok" };
 }
 
+export function canResumePastRun(status: string): boolean {
+	return status === "interrupted" || status === "paused";
+}
+
 export function runStatus(state: WorkflowRunState | undefined, steps: readonly { id: string }[]): { text: string; tone: string } {
 	const n = Math.max(1, steps.findIndex((step) => step.id === state?.current) + 1);
-	switch (state?.status) {
+	switch (state?.status as string | undefined) {
 		case "waiting": return { text: "Waiting for you", tone: "tint" };
-		case "running": return { text: `Running step ${n} of ${steps.length}, round ${state.round}`, tone: "warn" };
+		case "running": return { text: `Running step ${n} of ${steps.length}, round ${state?.round ?? 1}`, tone: "warn" };
 		case "paused": return { text: `Paused before step ${n}`, tone: "tint" };
-		case "done": return { text: `Finished in ${state.round} round(s)`, tone: "ok" };
+		case "interrupted": return { text: "Interrupted", tone: "warn" };
+		case "done": return { text: `Finished in ${state?.round ?? 1} round(s)`, tone: "ok" };
 		case "failed": return { text: "Stopped, a step failed", tone: "bad" };
-		case "stopped": return state.stoppedAtStep ? { text: `Stopped at step ${state.stoppedAtStep}`, tone: "ok" } : { text: "Stopped by you", tone: "bad" };
+		case "stopped": return state?.stoppedAtStep ? { text: `Stopped at step ${state.stoppedAtStep}`, tone: "ok" } : { text: "Stopped by you", tone: "bad" };
 		default: return { text: "Ready", tone: "" };
 	}
 }

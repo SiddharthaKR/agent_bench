@@ -4,9 +4,10 @@ import { parseMcpJson, testMcpConnection } from "../mcp.ts";
 import { discoverSkillsFromGit, discoverSkillsFromPath, importSkills, type SkillCandidate } from "../skill-import.ts";
 import { saveLearnedSkill } from "../skill-learn.ts";
 import type { AgentUpdate } from "../shared/agents.ts";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { attachEvalRunSaver, attachWorkflowRunSaver, listSavedEvalRuns, listSavedWorkflowRuns, readSavedEvalRun, readSavedWorkflowRun, safeStoreDir, writeJsonAtomic } from "../run-store.ts";
 import type { ResumableSession, SessionSnapshot } from "../session.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -93,10 +94,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	}
 	function save(id: string, name: string, value: unknown) {
 		if (!store) return;
-		const dir = directory(id);
-		const temp = path.join(dir, randomUUID() + ".tmp");
-		writeFileSync(temp, JSON.stringify(value), { flag: "wx" });
-		renameSync(temp, path.join(dir, name));
+		writeJsonAtomic(path.join(directory(id), name), value);
 	}
 	function touch(info: Info) {
 		info.updatedAt = new Date().toISOString();
@@ -134,8 +132,11 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		try { return await promise; }
 		finally { opening.delete(id); }
 	}
+	const runsDir = options.runsDirs?.[0] ? path.resolve(options.runsDirs[0]) : undefined;
 	const runs = new Map<string, WorkflowRun>();
+	const runMeta = new Map<string, { startedAt: string; getEndedAt: () => string | undefined; unsubscribe: () => void }>();
 	const evalRuns = new Map<string, EvalRunHandle>();
+	const evalMeta = new Map<string, { startedAt: string; getState: () => import("../shared/api.ts").EvalRunState | undefined; getEndedAt: () => string | undefined; unsubscribe: () => void }>();
 	const tryBothRuns = new Map<string, TryBothRun>();
 	const skillPreviews = new Map<string, SkillCandidate[]>();
 	const ptyManager = createPtyManager({ ptyFactory: options.ptyFactory });
@@ -744,6 +745,16 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
 		}
 		if (pathname === "/api/verilog-eval/runs") {
+			if (request.method === "GET") {
+				if (!runsDir) return sendJson(response, []);
+				const live = new Map(
+					[...evalRuns.entries()].map(([id]) => {
+						const meta = evalMeta.get(id);
+						return [id, { state: meta?.getState(), startedAt: meta?.startedAt ?? new Date().toISOString(), endedAt: meta?.getEndedAt() }];
+					}),
+				);
+				return sendJson(response, listSavedEvalRuns(runsDir, live));
+			}
 			method(request, "POST");
 			if (!engine.createEvalRun) throw new HttpError(400, "VerilogEval is not available in this app.");
 			const body = record(await readJson(request));
@@ -755,8 +766,43 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			try { run = await engine.createEvalRun(evalRequest); }
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
 			evalRuns.set(run.id, run);
+			if (runsDir) {
+				const workflows = await engine.listWorkflows().catch(() => []);
+				const wf = workflows.find((w) => w.id === evalRequest.workflowId);
+				const saver = attachEvalRunSaver(runsDir, {
+					workflowId: evalRequest.workflowId,
+					workflowName: wf?.name || evalRequest.workflowId,
+					server: evalRequest.server,
+					repeats: evalRequest.repeats ?? 1,
+				}, run);
+				evalMeta.set(run.id, saver);
+			}
 			run.start();
 			return sendJson(response, { id: run.id });
+		}
+		const evalSavedRoute = /^\/api\/verilog-eval\/runs\/([^/]+)$/.exec(pathname);
+		if (evalSavedRoute) {
+			const id = evalSavedRoute[1]!;
+			if (request.method === "GET") {
+				const meta = evalMeta.get(id);
+				const live = evalRuns.has(id) ? { state: meta?.getState(), startedAt: meta?.startedAt ?? new Date().toISOString(), endedAt: meta?.getEndedAt() } : undefined;
+				const saved = runsDir ? readSavedEvalRun(runsDir, id, live) : null;
+				if (!saved) throw new HttpError(404, "No such run.");
+				return sendJson(response, saved);
+			}
+			method(request, "DELETE");
+			await readJson(request, true);
+			const meta = evalMeta.get(id);
+			if (evalRuns.has(id) && meta?.getState()?.status === "running") throw new HttpError(409, "Stop this run before deleting it.");
+			const dir = runsDir ? safeStoreDir(path.join(runsDir, "eval-runs"), id) : null;
+			if (!dir || !lstatSync(path.join(dir, "run.json"), { throwIfNoEntry: false })?.isFile()) {
+				if (!evalRuns.has(id)) throw new HttpError(404, "No such run.");
+			}
+			if (dir) rmSync(dir, { recursive: true, force: true });
+			meta?.unsubscribe();
+			evalMeta.delete(id);
+			evalRuns.delete(id);
+			return sendJson(response, { ok: true });
 		}
 		const evalRoute = /^\/api\/verilog-eval\/runs\/([^/]+)\/(events|stop)$/.exec(pathname);
 		if (evalRoute) {
@@ -770,6 +816,16 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/runs") {
+			if (request.method === "GET") {
+				if (!runsDir) return sendJson(response, []);
+				const live = new Map(
+					[...runs.entries()].map(([id, run]) => {
+						const meta = runMeta.get(id);
+						return [id, { state: run.state, startedAt: meta?.startedAt ?? new Date().toISOString(), endedAt: meta?.getEndedAt() }];
+					}),
+				);
+				return sendJson(response, listSavedWorkflowRuns(runsDir, live));
+			}
 			method(request, "POST");
 			const body = record(await readJson(request));
 			for (const [field, label] of [["fromStep", "fromStep"], ["toStep", "toStep"]] as const) {
@@ -779,18 +835,100 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				}
 			}
 			let run: WorkflowRun;
+			const req = body as unknown as RunWorkflowRequest;
 			// A wrong folder or server name is the caller's mistake, not a server fault.
-			try { run = await engine.createWorkflowRun(body as unknown as RunWorkflowRequest); }
+			try { run = await engine.createWorkflowRun(req); }
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
 			runs.set(run.id, run);
+			if (runsDir) {
+				const saver = attachWorkflowRunSaver(runsDir, {
+					workflow: req.workflow,
+					task: req.task,
+					folder: path.resolve(req.folder),
+					server: req.server,
+					model: req.model,
+					fromStep: req.fromStep,
+					toStep: req.toStep,
+				}, run);
+				runMeta.set(run.id, saver);
+			}
 			run.start();
 			return sendJson(response, { id: run.id });
+		}
+		const savedRunRoute = /^\/api\/runs\/([^/]+)$/.exec(pathname);
+		if (savedRunRoute) {
+			const id = savedRunRoute[1]!;
+			if (request.method === "GET") {
+				const liveRun = runs.get(id);
+				const meta = runMeta.get(id);
+				const live = liveRun ? { state: liveRun.state, startedAt: meta?.startedAt ?? new Date().toISOString(), endedAt: meta?.getEndedAt() } : undefined;
+				const saved = runsDir ? readSavedWorkflowRun(runsDir, id, live) : null;
+				if (!saved) {
+					if (!liveRun) throw new HttpError(404, "No such run.");
+					return sendJson(response, { id: liveRun.id, state: liveRun.state, live: true });
+				}
+				return sendJson(response, saved);
+			}
+			method(request, "DELETE");
+			await readJson(request, true);
+			const liveRun = runs.get(id);
+			if (liveRun && (liveRun.state.status === "running" || liveRun.state.status === "waiting")) {
+				throw new HttpError(409, "Stop this run before deleting it.");
+			}
+			const dir = runsDir ? safeStoreDir(path.join(runsDir, "workflow-runs"), id) : null;
+			if (!dir || !lstatSync(path.join(dir, "run.json"), { throwIfNoEntry: false })?.isFile()) {
+				if (!liveRun) throw new HttpError(404, "No such run.");
+			}
+			if (dir) rmSync(dir, { recursive: true, force: true });
+			runMeta.get(id)?.unsubscribe();
+			runMeta.delete(id);
+			runs.delete(id);
+			return sendJson(response, { ok: true });
 		}
 		const runRoute = /^\/api\/runs\/([^/]+)\/(events|resume|stop|answer)$/.exec(pathname);
 		if (runRoute) {
 			const [, id, action] = runRoute;
 			method(request, action === "events" ? "GET" : "POST");
-			const run = runs.get(id!);
+			let run = runs.get(id!);
+			if (!run && action === "resume" && runsDir) {
+				const saved = readSavedWorkflowRun(runsDir, id!);
+				if (saved) {
+					if (!["interrupted", "paused", "failed", "stopped"].includes(saved.state.status)) {
+						throw new HttpError(409, "This run has already finished.");
+					}
+					const restoreState = {
+						...saved.state,
+						status: saved.state.status === "interrupted" ? "stopped" as const : saved.state.status,
+					};
+					try {
+						run = await engine.createWorkflowRun({
+							workflow: saved.workflow,
+							folder: saved.folder,
+							server: saved.server,
+							model: saved.model,
+							task: saved.task,
+							fromStep: saved.fromStep,
+							toStep: saved.toStep,
+							id: saved.id,
+							restore: restoreState,
+						} as RunWorkflowRequest);
+					} catch (error) {
+						throw new HttpError(400, error instanceof Error ? error.message : String(error));
+					}
+					runs.set(run.id, run);
+					const saver = attachWorkflowRunSaver(runsDir, {
+						workflow: saved.workflow,
+						task: saved.task,
+						folder: saved.folder,
+						server: saved.server,
+						model: saved.model,
+						fromStep: saved.fromStep,
+						toStep: saved.toStep,
+						startedAt: saved.startedAt,
+					}, run);
+					runMeta.set(run.id, saver);
+				}
+			}
 			if (!run) throw new HttpError(404, "No such run.");
 			if (action === "events") return streamEvents(response, run);
 			if (action === "stop") {
@@ -818,6 +956,10 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			sendJson(response, { error: error instanceof Error ? error.message : String(error) }, error instanceof HttpError ? error.status : 500);
 		});
 	});
-	server.on("close", () => ptyManager.killAll());
+	server.on("close", () => {
+		ptyManager.killAll();
+		for (const meta of runMeta.values()) meta.unsubscribe();
+		for (const meta of evalMeta.values()) meta.unsubscribe();
+	});
 	return server;
 }

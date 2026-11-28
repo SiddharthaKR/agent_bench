@@ -275,6 +275,7 @@ describe("local HTTP server", () => {
 		await json(`/api/${kind}`, "POST", kind === "sessions" ? sessionRequest : runRequest);
 		const target = kind === "sessions" ? fake.session : fake.run;
 		const listeners = kind === "sessions" ? fake.sessionListeners : fake.runListeners;
+		const baseline = listeners.size;
 		const response = await fetch(base + `/api/${kind}/${target.id}/events`);
 		expect(response.headers.get("content-type")).toBe("text/event-stream");
 		expect(response.headers.get("cache-control")).toBe("no-cache");
@@ -303,7 +304,7 @@ describe("local HTTP server", () => {
 			expect(await nextEvent()).toEqual(event);
 		}
 		await reader.cancel();
-		await vi.waitFor(() => expect(listeners.size).toBe(0), { timeout: 5_000 });
+		await vi.waitFor(() => expect(listeners.size).toBe(baseline), { timeout: 5_000 });
 	}, 15_000);
 
 	it("blocks foreign origins and hosts and accepts local origins", async () => {
