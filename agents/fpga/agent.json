@@ -20,7 +20,8 @@
 		"wave_window",
 		"wave_find",
 		"wave_diff",
-		"regmap_generate"
+		"regmap_generate",
+		"run_workflow"
 	],
 	"maxTurns": 40,
 	"subagents": [

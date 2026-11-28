@@ -1,3 +1,4 @@
+import type { EvalProblemState } from "../../../src/shared/api.ts";
 import type { ResultRow } from "../../../src/shared/results.ts";
 
 export interface ResultFilters { suite: string; level: string; model: string; }
@@ -34,4 +35,15 @@ export function formatSeconds(seconds: number | null): string {
 	if (seconds === null) return "—";
 	const whole = Math.round(seconds);
 	return whole < 60 ? `${whole}s` : `${Math.floor(whole / 60)}m ${whole % 60}s`;
+}
+
+export function unfinishedEvalProblems(problems: readonly EvalProblemState[]): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const item of problems) {
+		if (item.status === "done" || seen.has(item.problem)) continue;
+		seen.add(item.problem);
+		out.push(item.problem);
+	}
+	return out;
 }

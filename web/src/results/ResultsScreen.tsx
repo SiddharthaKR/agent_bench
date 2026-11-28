@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { EvalEvent } from "../../../src/shared/api.ts";
 import type { ResultRow } from "../../../src/shared/results.ts";
-import { api } from "../api.ts";
-import { filterOptions, filterResults, formatSeconds, summarizeResults } from "./logic.ts";
+import { api, evalEventsUrl, listen } from "../api.ts";
+import { evalRunsApi, type SavedEvalDetail, type SavedEvalSummary } from "./eval-runs-api.ts";
+import { filterOptions, filterResults, formatSeconds, summarizeResults, unfinishedEvalProblems } from "./logic.ts";
 import type { ResultFilters } from "./logic.ts";
 import "./results.css";
 
@@ -11,18 +13,91 @@ export function ResultsScreen() {
 	const [revision, setRevision] = useState(0);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
+	const [evalRuns, setEvalRuns] = useState<SavedEvalSummary[]>([]);
+	const [openedEval, setOpenedEval] = useState<SavedEvalDetail | undefined>();
+	const [evalBusy, setEvalBusy] = useState(false);
+	const closeEvalStream = useRef<(() => void) | undefined>(undefined);
+
+	const loadEvalRuns = () => {
+		void evalRunsApi.list().then((items) => setEvalRuns(items), () => {});
+	};
+
 	useEffect(() => {
 		let active = true;
 		setLoading(true);
+		loadEvalRuns();
 		api.results().then((next) => {
 			if (active) { setRows(next); setError(""); }
 		}, (reason: unknown) => {
 			if (active) setError(reason instanceof Error ? reason.message : "Could not load results.");
 		}).finally(() => { if (active) setLoading(false); });
-		return () => { active = false; };
+		return () => { active = false; closeEvalStream.current?.(); };
 	}, [revision]);
+
+	async function openEvalRun(id: string) {
+		setEvalBusy(true);
+		try {
+			const detail = await evalRunsApi.get(id);
+			setOpenedEval(detail);
+		} catch (reason) {
+			setError(reason instanceof Error ? reason.message : "Could not open eval run.");
+		} finally {
+			setEvalBusy(false);
+		}
+	}
+
+	async function deleteEvalRun(id: string) {
+		setEvalBusy(true);
+		try {
+			await evalRunsApi.remove(id);
+			if (openedEval?.id === id) setOpenedEval(undefined);
+			loadEvalRuns();
+		} catch (reason) {
+			setError(reason instanceof Error ? reason.message : "Could not delete eval run.");
+		} finally {
+			setEvalBusy(false);
+		}
+	}
+
+	async function rerunUnfinished(detail: SavedEvalDetail) {
+		const unfinished = unfinishedEvalProblems(detail.state.problems);
+		if (!unfinished.length) return;
+		setEvalBusy(true);
+		setError("");
+		try {
+			closeEvalStream.current?.();
+			const { id } = await evalRunsApi.start({
+				workflowId: detail.workflowId,
+				server: detail.server,
+				problems: unfinished,
+				repeats: 1,
+			});
+			loadEvalRuns();
+			closeEvalStream.current = listen<EvalEvent>(evalEventsUrl(id), (event) => {
+				if (event.type === "eval") {
+					setOpenedEval({
+						id,
+						workflowId: detail.workflowId,
+						workflowName: detail.workflowName,
+						server: detail.server,
+						model: detail.model,
+						repeats: 1,
+						state: event.state,
+						startedAt: new Date().toISOString(),
+						live: event.state.status === "running",
+					});
+					if (event.state.status !== "running") loadEvalRuns();
+				}
+			});
+		} catch (reason) {
+			setError(reason instanceof Error ? reason.message : "Could not start eval run.");
+		} finally {
+			setEvalBusy(false);
+		}
+	}
 	const filtered = filterResults(rows, filters);
 	const summaries = summarizeResults(filtered);
+	const unfinished = openedEval ? unfinishedEvalProblems(openedEval.state.problems) : [];
 	return (
 		<section className="results-screen">
 			<header className="results-header">
@@ -39,6 +114,70 @@ export function ResultsScreen() {
 				))}
 			</header>
 			{error && <p className="tone-bad" role="alert">{error}</p>}
+			<section className="card results-runs">
+				<h2>Past VerilogEval runs</h2>
+				{evalRuns.length === 0 ? <p className="muted">No saved VerilogEval runs yet.</p> : (
+					<div className="results-scroll">
+						<div className="results-grid" role="table" aria-label="Past VerilogEval runs">
+							<div className="results-row results-columns small muted" role="row">
+								{["Started", "Workflow", "Server", "Status", "Done", "Passed", "Time", "Actions"].map((label) => <div key={label} role="columnheader">{label}</div>)}
+							</div>
+							{evalRuns.map((run) => (
+								<div className="results-row" role="row" key={run.id}>
+									<div role="cell">{new Date(run.startedAt).toLocaleString()}</div>
+									<div role="cell">{run.workflowName}</div>
+									<div className="mono" role="cell">{run.server}</div>
+									<div className={run.status === "done" ? "tone-ok" : run.status === "failed" ? "tone-bad" : "muted"} role="cell">{run.status}</div>
+									<div role="cell">{run.doneCount} / {run.totalCount}</div>
+									<div role="cell">{run.passCount}</div>
+									<div role="cell">{formatSeconds(run.seconds)}</div>
+									<div role="cell">
+										<button type="button" className="btn btn-ghost" disabled={evalBusy} onClick={() => void openEvalRun(run.id)}>Open</button>
+										{run.status !== "running" && <button type="button" className="btn btn-ghost" disabled={evalBusy} onClick={() => void deleteEvalRun(run.id)}>Delete</button>}
+									</div>
+								</div>
+							))}
+						</div>
+					</div>
+				)}
+				{openedEval && (
+					<div className="card" style={{ marginTop: "1rem" }}>
+						<div className="results-header">
+							<h3>{openedEval.workflowName} · {openedEval.state.status}</h3>
+							{unfinished.length > 0 && openedEval.state.status !== "running" && (
+								<button type="button" className="btn btn-primary" disabled={evalBusy} onClick={() => void rerunUnfinished(openedEval)}>
+									Run the unfinished ones again ({unfinished.length})
+								</button>
+							)}
+							<button type="button" className="btn btn-ghost" onClick={() => setOpenedEval(undefined)}>Close</button>
+						</div>
+						{unfinished.length > 0 && openedEval.state.status !== "running" && (
+							<p className="small muted">Unfinished: {unfinished.join(", ")}</p>
+						)}
+						<div className="results-scroll">
+							<div className="results-grid" role="table" aria-label="Saved VerilogEval problems">
+								<div className="results-row results-columns small muted" role="row">
+									<div role="columnheader">Problem</div>
+									<div role="columnheader">Status</div>
+									{openedEval.state.judges.map((j) => <div role="columnheader" key={j.id}>{j.name}</div>)}
+									<div role="columnheader">Time</div>
+								</div>
+								{openedEval.state.problems.map((p) => (
+									<div className="results-row" role="row" key={p.key}>
+										<div className="mono small" role="cell">{p.key}</div>
+										<div role="cell">{p.status}</div>
+										{openedEval.state.judges.map((j) => {
+											const v = p.verdicts[j.id];
+											return <div key={j.id} className={v === "PASS" ? "tone-ok" : v ? "tone-bad" : "muted"} role="cell">{v ?? "—"}</div>;
+										})}
+										<div role="cell">{formatSeconds(p.seconds)}</div>
+									</div>
+								))}
+							</div>
+						</div>
+					</div>
+				)}
+			</section>
 			{loading && <p className="muted" role="status">Loading results…</p>}
 			{!loading && !error && rows.length === 0 ? <p className="muted">No scored runs yet. Runs of scripts/eval_local.sh and scripts/h_task.sh are listed here.</p> : <>
 				<div className="results-summaries">

@@ -273,6 +273,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 		};
 
 		void (async () => {
+			if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
 			const messages = toChatMessages(context.messages);
 			const n = ++requestNo;
 			const chars = messages.reduce((sum, m) => sum + m.content.length, 0);

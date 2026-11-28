@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { Workflow, WorkflowEvent } from "../../../src/shared/api.ts";
 import { api, listen, runEventsUrl } from "../api.ts";
-import { applyRunEvent, countRuns, nextId, removeStep, runStatus } from "./logic.ts";
+import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStatus } from "./logic.ts";
 import type { RunView } from "./logic.ts";
+import { runsApi, type SavedRunDetail, type SavedRunSummary } from "./runs-api.ts";
 import { StepCard } from "./StepCard.tsx";
 import { EvalPanel } from "./EvalPanel.tsx";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
@@ -28,6 +29,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [variableRows, setVariableRows] = useState<Record<string, [string, string][]>>({});
 	const [startFrom, setStartFrom] = useState<Record<string, string>>({});
 	const [stopAfter, setStopAfter] = useState<Record<string, string>>({});
+	const [pastRuns, setPastRuns] = useState<SavedRunSummary[]>([]);
+	const [openedPastRun, setOpenedPastRun] = useState<SavedRunDetail | undefined>();
 	const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saves = useRef(new Map<string, Promise<void>>());
 	const deleting = useRef(new Set<string>());
@@ -77,9 +80,14 @@ export function WorkflowsScreen(props: ScreenProps) {
 		scheduleSave(next);
 	}
 
+	const refreshPastRuns = () => {
+		void runsApi.list().then((items) => { if (mounted.current) setPastRuns(items); }, () => {});
+	};
+
 	useEffect(() => {
 		mounted.current = true;
 		let cancelled = false;
+		refreshPastRuns();
 		void api.workflows().then((items) => {
 			if (cancelled) return;
 			replaceWorkflows(items);
@@ -183,8 +191,38 @@ export function WorkflowsScreen(props: ScreenProps) {
 				...(fromStep ? { fromStep } : {}),
 				...(toStep ? { toStep } : {}),
 			});
+			setOpenedPastRun(undefined);
 			const initial: RunView = { id, workflow: currentWorkflow, folder: props.folder, lines: {} };
 			connect(initial);
+			refreshPastRuns();
+		});
+	}
+
+	async function openPastRun(id: string) {
+		await action("", async () => {
+			const detail = await runsApi.get(id);
+			if (mounted.current) setOpenedPastRun(detail);
+		});
+	}
+
+	async function deletePastRun(id: string) {
+		await action("", async () => {
+			await runsApi.remove(id);
+			if (!mounted.current) return;
+			if (openedPastRun?.id === id) setOpenedPastRun(undefined);
+			refreshPastRuns();
+		});
+	}
+
+	function resumePastRun(detail: SavedRunDetail, stepId?: string) {
+		void action(detail.workflow.id, async () => {
+			await stopOtherRun(detail.id);
+			if (!mounted.current) return;
+			await api.resumeRun(detail.id, stepId);
+			setOpenedPastRun(undefined);
+			setSelected(detail.workflow.id);
+			connect({ id: detail.id, workflow: detail.workflow, folder: detail.folder, lines: {} });
+			refreshPastRuns();
 		});
 	}
 
@@ -234,6 +272,71 @@ export function WorkflowsScreen(props: ScreenProps) {
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
 		</section>
+		<section className="card wf-workflow">
+			<div className="wf-row wf-between"><span className="label">Past runs</span><button type="button" className="btn btn-ghost" disabled={busy} onClick={refreshPastRuns}>Refresh</button></div>
+			{pastRuns.length === 0 ? <p className="muted">No saved runs yet.</p> : (
+				<div className="wf-eval-table" role="table" aria-label="Past runs">
+					<div className="wf-eval-row wf-eval-head" role="row"><span role="columnheader">Workflow</span><span role="columnheader">Task</span><span role="columnheader">Status</span><span role="columnheader">Started</span><span role="columnheader">Seconds</span><span role="columnheader">Actions</span></div>
+					{pastRuns.map((item) => (
+						<div className="wf-eval-row" role="row" key={item.id}>
+							<span className="small">{item.workflowName}</span>
+							<span className="small muted">{item.taskLine || "—"}</span>
+							<span className={`small ${item.status === "done" ? "tone-ok" : item.status === "failed" ? "tone-bad" : item.status === "interrupted" || item.status === "paused" ? "tone-warn" : "muted"}`}>{item.status}</span>
+							<span className="small muted">{new Date(item.startedAt).toLocaleString()}</span>
+							<span className="small muted">{Math.round(item.seconds)}s</span>
+							<span className="wf-row">
+								<button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void openPastRun(item.id)}>Open</button>
+								{item.status !== "running" && item.status !== "waiting" && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void deletePastRun(item.id)}>Delete</button>}
+							</span>
+						</div>
+					))}
+				</div>
+			)}
+		</section>
+		{openedPastRun && (
+			<section className="card wf-workflow" aria-label="Past run details">
+				<div className="wf-row wf-between">
+					<div className="wf-row">
+						<span className="label">Past run (read-only): {openedPastRun.workflow.name}</span>
+						<span className={`pill ${runStatus(openedPastRun.state as unknown as typeof state, openedPastRun.workflow.steps).tone}`}>{runStatus(openedPastRun.state as unknown as typeof state, openedPastRun.workflow.steps).text}</span>
+					</div>
+					<div className="wf-row">
+						{canResumePastRun(openedPastRun.state.status) && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => resumePastRun(openedPastRun)}>Resume</button>}
+						<button type="button" className="btn btn-ghost" onClick={() => setOpenedPastRun(undefined)}>Close</button>
+					</div>
+				</div>
+				<div className="small muted">Task: {openedPastRun.task || "—"} · Folder: {openedPastRun.folder}</div>
+				<WorkflowGraph steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={() => {}} />
+				<div className="wf-columns">
+					<div className="wf-steps">
+						{openedPastRun.workflow.steps.map((step, index) => (
+							<StepCard
+								key={`past/${openedPastRun.id}/${step.id}`}
+								step={step}
+								index={index}
+								steps={openedPastRun.workflow.steps}
+								agents={props.config.agents}
+								servers={props.config.servers}
+								result={openedPastRun.state.steps.find((r) => r.stepId === step.id)}
+								open={true}
+								canResume={false}
+								busy={true}
+								register={() => {}}
+								toggle={() => {}}
+								change={() => {}}
+								move={() => {}}
+								remove={() => {}}
+								resume={() => {}}
+							/>
+						))}
+					</div>
+					<aside className="wf-panel">
+						<div className="wf-counts">{[["Round", openedPastRun.state.round], ["Agent steps run", countRuns(openedPastRun.workflow.steps, openedPastRun.state.steps).agent], ["Command steps run", countRuns(openedPastRun.workflow.steps, openedPastRun.state.steps).command]].map(([label, value]) => <div className="card wf-stat" key={label}><span className="small muted">{label}</span><strong>{value}</strong></div>)}</div>
+						<section className="card wf-panel-card"><span className="label">Rounds</span>{openedPastRun.state.log.length ? <div className="wf-log">{openedPastRun.state.log.map((line, index) => <div key={index}>{line}</div>)}</div> : <p className="muted">No log entries.</p>}</section>
+					</aside>
+				</div>
+			</section>
+		)}
 		{workflow && <EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {

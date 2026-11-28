@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { WorkflowStep } from "../../../src/shared/api.ts";
-import { commandToText, parseCommand, nextId, removeStep, countRuns, runStatus, stepStatus, applyRunEvent, pickProblems, evalTotals, changeStepType, stepKind, stepDetail } from "./logic.ts";
+import { commandToText, parseCommand, nextId, removeStep, countRuns, runStatus, stepStatus, applyRunEvent, pickProblems, evalTotals, changeStepType, stepKind, stepDetail, canResumePastRun } from "./logic.ts";
 
 describe("workflow helpers", () => {
 	it("preserves quoted, empty and escaped command arguments", () => {
@@ -67,5 +67,13 @@ describe("VerilogEval helpers", () => {
 		expect(step).toEqual({ id: "s", name: "S", pause: undefined, once: undefined, type: "judge" });
 		expect(stepKind(step)).toBe("VerilogEval judge");
 		expect(stepDetail(step)).toBe("{design}");
+	});
+	it("allows resuming past runs only when interrupted or paused", () => {
+		expect(canResumePastRun("interrupted")).toBe(true);
+		expect(canResumePastRun("paused")).toBe(true);
+		expect(canResumePastRun("done")).toBe(false);
+		expect(canResumePastRun("failed")).toBe(false);
+		expect(canResumePastRun("stopped")).toBe(false);
+		expect(runStatus({ status: "interrupted" as unknown as "stopped", current: "a", round: 1, steps: [], log: [] }, [{ id: "a" }])).toEqual({ text: "Interrupted", tone: "warn" });
 	});
 });

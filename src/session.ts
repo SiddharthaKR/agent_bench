@@ -28,7 +28,7 @@ import { MAX_NOTES_CHARS, NOTES_PATH, updateNotes } from "./tools/update_notes.t
 import { createTrace } from "./trace.ts";
 import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
-import type { CommandConfig, Exec, ToolContext } from "./types.ts";
+import type { CommandConfig, Exec, ToolContext, ToolSpec } from "./types.ts";
 import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
@@ -54,6 +54,7 @@ export interface SessionOptions {
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
 	configLocalPath?: string;
+	runWorkflow?: (request: { workflow: string; task: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
 }
 
 /** Tools that change a file. Their calls can wait for the user. */
@@ -197,6 +198,26 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const repoMapSpec = createRepoMapTool(() => recentFiles);
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, repoMapSpec]));
 			specs.push(repoMapSpec);
+		}
+		if (agentFile.tools.includes("run_workflow") && options.runWorkflow && !specs.some((spec) => spec.name === "run_workflow")) {
+			const runWfSpec: ToolSpec = {
+				name: "run_workflow",
+				summary: "Run a saved workflow on this project and wait for its result.",
+				args: [
+					{ name: "workflow", type: "string", required: true, help: "Saved workflow id" },
+					{ name: "task", type: "string", required: true, help: "Task text for {task}" },
+					{ name: "fromStep", type: "string", required: false, help: "Optional step id or 1-based index to start from" },
+					{ name: "toStep", type: "string", required: false, help: "Optional step id or 1-based index to stop after" },
+				],
+				run: async (args, toolCtx) => options.runWorkflow!({
+					workflow: String(args.workflow ?? ""),
+					task: String(args.task ?? ""),
+					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
+					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
+				}, toolCtx.signal),
+			};
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
+			specs.push(runWfSpec);
 		}
 		const project = await loadProjectConfig(options.workspace);
 		const existingNames = new Set([INVALID_CALL, ...specs.map((spec) => spec.name)]);

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { ResultRow } from "../../../src/shared/results.ts";
-import { filterResults, summarizeResults, formatSeconds, filterOptions } from "./logic.ts";
+import { filterResults, summarizeResults, formatSeconds, filterOptions, unfinishedEvalProblems } from "./logic.ts";
 
 const base: ResultRow = { when: "2026-11-15T00:00:00Z", suite: "H", level: "easy", server: "local", model: "m", setup: "agent", pass: true, verdict: "PASS", toolCalls: null, seconds: null, trace: null };
 const rows = [base, { ...base, pass: false }, { ...base, setup: "workflow", model: "m2" }, { ...base, suite: "gain", level: "medium" }];
@@ -20,4 +20,12 @@ it("formats missing, short and multi-minute times", () => {
 	expect(formatSeconds(0)).toBe("0s");
 	expect(formatSeconds(72)).toBe("1m 12s");
 	expect(formatSeconds(120)).toBe("2m 0s");
+});
+it("extracts exact unfinished problem ids in order without duplicates", () => {
+	expect(unfinishedEvalProblems([
+		{ key: "p1 #1", problem: "p1", attempt: 1, status: "done", verdicts: {}, seconds: 5 },
+		{ key: "p2 #1", problem: "p2", attempt: 1, status: "running", verdicts: {}, seconds: 0 },
+		{ key: "p2 #2", problem: "p2", attempt: 2, status: "waiting", verdicts: {}, seconds: 0 },
+		{ key: "p3 #1", problem: "p3", attempt: 1, status: "stopped", verdicts: {}, seconds: 1 },
+	])).toEqual(["p2", "p3"]);
 });

@@ -17,6 +17,7 @@ import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { createEvalRun, evalProblems } from "./eval-run.ts";
+import { attachWorkflowRunSaver } from "./run-store.ts";
 
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
@@ -95,11 +96,12 @@ export function createEngine(options: EngineOptions): Engine {
 		},
 
 		async createSession(request) {
-			const { server, commands } = await pickServer(request.server, request.model);
+			const { server, servers, commands } = await pickServer(request.server, request.model);
+			const workspace = await checkFolder(request.folder);
 			return createSession({
 				id: (request as { id?: string }).id ?? randomUUID(),
 				agentDir: await agentDirOf(request.agent),
-				workspace: await checkFolder(request.folder),
+				workspace,
 				server,
 				commands,
 				runsDir,
@@ -110,6 +112,72 @@ export function createEngine(options: EngineOptions): Engine {
 				exec,
 				fetchFn: options.fetchFn,
 				configLocalPath,
+				runWorkflow: async (req, signal) => {
+					if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
+						return { ok: false, text: `Unknown workflow "${req.workflow}".` };
+					}
+					let workflow: Workflow | undefined;
+					for (const dir of [path.join(workspace, "workflows"), workflowsDir]) {
+						try {
+							workflow = JSON.parse(await readFile(path.join(dir, `${req.workflow}.json`), "utf8")) as Workflow;
+							break;
+						} catch {
+							// Try next location.
+						}
+					}
+					if (!workflow) return { ok: false, text: `Unknown workflow "${req.workflow}".` };
+					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf);
+					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
+						fromStep: req.fromStep,
+						toStep: req.toStep,
+					});
+					const saver = attachWorkflowRunSaver(runsDir, {
+						workflow: prepared,
+						task: req.task,
+						folder: workspace,
+						server: request.server,
+						model: server.model,
+						fromStep: req.fromStep,
+						toStep: req.toStep,
+					}, run);
+					const onAbort = () => run.stop();
+					signal?.addEventListener("abort", onAbort, { once: true });
+					try {
+						const finalState = await new Promise<import("./shared/api.ts").WorkflowRunState>((resolve) => {
+							const check = (state: import("./shared/api.ts").WorkflowRunState) => {
+								if (["done", "failed", "stopped", "paused"].includes(state.status)) {
+									off();
+									resolve(state);
+								}
+							};
+							const off = run.subscribe((event) => {
+								if (event.type === "state") check(event.state);
+							});
+							run.start();
+							check(run.state);
+						});
+						const lines = [`Status: ${finalState.status} (round ${finalState.round})`];
+						let firstFailure: { name: string; text: string } | undefined;
+						for (const stepRun of finalState.steps) {
+							const step = prepared.steps.find((s) => s.id === stepRun.stepId);
+							const name = step?.name ?? stepRun.stepId;
+							const firstLine = (stepRun.text.split(/\r?\n/).find((l) => l.trim()) ?? "").trim().slice(0, 140);
+							lines.push(`- ${name} (${stepRun.status}): ${firstLine || "—"}`);
+							if (!firstFailure && stepRun.status === "failed" && stepRun.text.trim()) {
+								firstFailure = { name, text: stepRun.text };
+							}
+						}
+						if (firstFailure) {
+							const capped = firstFailure.text.split(/\r?\n/).slice(0, 40).join("\n");
+							lines.push("", `First failure (${firstFailure.name}):`, capped);
+						}
+						const ok = finalState.status === "done" || (finalState.status === "stopped" && finalState.stoppedAtStep !== undefined);
+						return { ok, text: lines.join("\n") };
+					} finally {
+						signal?.removeEventListener("abort", onAbort);
+						saver.unsubscribe();
+					}
+				},
 			});
 		},
 
@@ -154,12 +222,13 @@ export function createEngine(options: EngineOptions): Engine {
 			const { server, servers, commands } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
-			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep });
+			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id);
 		},
 	};
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions) {
-			return createWorkflowRun(randomUUID(), workflow, task, {
+	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string) {
+			return createWorkflowRun(runId ?? randomUUID(), workflow, task, {
 				// A VerilogEval run has nobody to answer questions.
 				interactiveQuestions: !runSpecial,
 				workspace,
