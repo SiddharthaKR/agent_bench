@@ -1,0 +1,61 @@
+{
+	"id": "zcu208-asg-scope",
+	"name": "ZCU208 ASG and scope update",
+	"description": "Edit the design, simulate playback and capture, validate the block design, and check 250 MHz OOC synthesis timing.",
+	"task": "Describe the playback, capture, or block design change.",
+	"vars": {},
+	"steps": [
+		{
+			"id": "edit",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Edit ASG and scope",
+			"skills": [
+				"zcu208-asg-scope",
+				"vivado-batch"
+			],
+			"task": "{task}\n\nRead SPEC.md and project.json. Preserve the register and buffer contracts. On retry, use the failed check output to correct the design.",
+			"maxSeconds": 300
+		},
+		{
+			"id": "xsim_asg",
+			"type": "command",
+			"name": "Simulate tb_asg",
+			"projectCommand": "xsim_asg",
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "xsim_scope",
+			"type": "command",
+			"name": "Simulate tb_scope",
+			"projectCommand": "xsim_scope",
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "validate_bd",
+			"type": "command",
+			"name": "Validate rf_pyrpl",
+			"projectCommand": "validate_bd",
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "ooc_timing",
+			"type": "command",
+			"name": "Check top synthesis timing at 250 MHz",
+			"projectCommand": "ooc_timing",
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		}
+	]
+}
