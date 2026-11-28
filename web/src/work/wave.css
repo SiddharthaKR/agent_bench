@@ -12,3 +12,8 @@
 .wave-value path,.wave-value rect,.wave-unknown rect { stroke:currentColor; fill:none; }
 .wave-cursor { stroke:#bd841a; stroke-dasharray:4 2; }
 
+.wave-values { width:100%; border-collapse:collapse; margin-top:.5rem; font:12px monospace; }
+.wave-values th, .wave-values td { text-align:left; padding:.2rem .4rem; border-bottom:1px solid color-mix(in srgb, currentColor 16%, transparent); }
+.wave-values td:last-child { display:flex; gap:.3rem; }
+.wave-value-cell { overflow-wrap:anywhere; }
+.wave-q { width:6rem; }

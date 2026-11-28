@@ -1,6 +1,7 @@
 // Interactive SVG waveform viewer for the Work screen's Wave tab; fetches paged VCD changes from /api/wave.
 import { useEffect, useMemo, useState, type MouseEvent, type WheelEvent } from "react";
 import { boxes, timeX, type Sample } from "./wave-layout.ts";
+import { defaultRadix, formatWaveValue, radixChoices, valueAt, type Radix } from "./wave-radix.ts";
 import "./wave.css";
 
 interface Signal {
@@ -140,6 +141,7 @@ function WaveSvg({
 	cursor,
 	onMove,
 	onSelectCursor,
+	show,
 }: {
 	activeSignals: Signal[];
 	series: Map<string, Sample[]>;
@@ -148,6 +150,8 @@ function WaveSvg({
 	cursor: number | undefined;
 	onMove: (center: number, span: number) => void;
 	onSelectCursor: (time: number) => void;
+	/** Formats a value in the signal's chosen radix. */
+	show: (signal: Signal, bits: string) => string;
 }) {
 	const span = range.to - range.from;
 	const center = range.from + span / 2;
@@ -191,7 +195,7 @@ function WaveSvg({
 					<g key={signal.name}>
 						<text x={2} y={y}>
 							{signal.name}
-							{cursorSample ? " = " + cursorSample.value : ""}
+							{cursorSample ? " = " + show(signal, cursorSample.value) : ""}
 						</text>
 						{boxes(samples, range.from, lastTime).map((box, boxIndex) => {
 							const x1 = toX(box.start);
@@ -208,7 +212,7 @@ function WaveSvg({
 											<rect x={x1} y={top} width={x2 - x1} height={18} />
 											{x2 - x1 > 12 && (
 												<svg x={x1} y={top} width={x2 - x1} height={18}>
-													<text x={3} y={14}>{box.value}</text>
+													<text x={3} y={14}>{show(signal, box.value)}</text>
 												</svg>
 											)}
 										</>
@@ -224,7 +228,65 @@ function WaveSvg({
 	);
 }
 
-/** Display a VCD file with signal filtering, pan/zoom controls, and a clickable time cursor. */
+/** How one signal is shown: its radix, and the Q format when the radix is fixed point. */
+interface SignalFormat {
+	radix: Radix;
+	q: string;
+}
+
+function formatFor(signal: Signal, formats: Record<string, SignalFormat>): SignalFormat {
+	return formats[signal.name] ?? { radix: defaultRadix(signal.width), q: `Q1.${Math.max(0, signal.width - 1)}` };
+}
+
+/** Each shown signal's value at the cursor, with a radix picker (and Q format for fixed point). */
+function CursorValues({
+	signals,
+	series,
+	cursor,
+	formats,
+	onFormat,
+	show,
+}: {
+	signals: Signal[];
+	series: Map<string, Sample[]>;
+	cursor: number | undefined;
+	formats: Record<string, SignalFormat>;
+	onFormat: (name: string, format: SignalFormat) => void;
+	show: (signal: Signal, bits: string) => string;
+}) {
+	if (signals.length === 0) return null;
+	return (
+		<table className="wave-values" aria-label="Values at cursor">
+			<thead>
+				<tr><th>Signal</th><th>{cursor === undefined ? "Value (click the waves to set the cursor)" : `Value at ${cursor}`}</th><th>Radix</th></tr>
+			</thead>
+			<tbody>
+				{signals.map(signal => {
+					const format = formatFor(signal, formats);
+					const bits = cursor === undefined ? undefined : valueAt(series.get(signal.id) ?? [], cursor);
+					return (
+						<tr key={signal.name}>
+							<td>{signal.name}{signal.width > 1 ? ` [${signal.width - 1}:0]` : ""}</td>
+							<td className="wave-value-cell">{bits === undefined ? "—" : show(signal, bits)}</td>
+							<td>
+								<select className="input" aria-label={`Radix for ${signal.name}`} value={format.radix} disabled={signal.width === 1}
+									onChange={event => onFormat(signal.name, { ...format, radix: event.target.value as Radix })}>
+									{radixChoices(signal.width).map(radix => <option key={radix} value={radix}>{radix}</option>)}
+								</select>
+								{format.radix === "fixed" && (
+									<input className="input wave-q" aria-label={`Q format for ${signal.name}`} value={format.q} placeholder="Q1.15"
+										onChange={event => onFormat(signal.name, { ...format, q: event.target.value })} />
+								)}
+							</td>
+						</tr>
+					);
+				})}
+			</tbody>
+		</table>
+	);
+}
+
+/** Display a VCD file with signal filtering, pan/zoom controls, a clickable time cursor, and values in a chosen radix. */
 export function WaveView({ folder, path, focus }: { folder: string; path: string; focus?: number }) {
 	const [meta, setMeta] = useState<Page>();
 	const [page, setPage] = useState<Page>();
@@ -233,6 +295,11 @@ export function WaveView({ folder, path, focus }: { folder: string; path: string
 	const [range, setRange] = useState<TimeRange>({ from: 0, to: 1 });
 	const [cursor, setCursor] = useState<number>();
 	const [error, setError] = useState("");
+	const [formats, setFormats] = useState<Record<string, SignalFormat>>({});
+	const show = (signal: Signal, bits: string) => {
+		const { radix, q } = formatFor(signal, formats);
+		return formatWaveValue(bits, signal.width, radix, q);
+	};
 
 	useEffect(() => {
 		const abort = new AbortController();
@@ -308,6 +375,15 @@ export function WaveView({ folder, path, focus }: { folder: string; path: string
 						cursor={cursor}
 						onMove={move}
 						onSelectCursor={setCursor}
+						show={show}
+					/>
+					<CursorValues
+						signals={activeSignals}
+						series={series}
+						cursor={cursor !== undefined && cursor <= lastTime ? cursor : undefined}
+						formats={formats}
+						onFormat={(name, format) => setFormats(prev => ({ ...prev, [name]: format }))}
+						show={show}
 					/>
 				</div>
 			</div>
