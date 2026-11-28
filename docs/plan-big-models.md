@@ -121,6 +121,23 @@ Asked for by Siddhartha on 2026-11-28:
 - **Run part of a workflow:** "Start from step" and "Stop after step N", so a run can redo only the sim and plot, or stop before a slow step. Earlier steps' files are reused as they are on disk.
 - **A model server per agent step:** each agent step can pick its server (for example `mac-gptoss` for writing RTL and `office` Gemma 26B for the testbench), on top of today's per-step model, temperature, tools and time limit.
 - Already possible, no change: a workflow of only command steps runs with no AI at all.
+- **Agent can start a workflow (maybe):** a `run_workflow` tool, so a chat can say "run sim-plot and fix what fails".
+
+### Phase 4c: Tool library for everyday FPGA work (after 4b)
+
+Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You switch each one on per project, or import your own. Each one is a `project.json` command template with `{placeholders}` (top module, part, tcl file), so the user sees exactly what runs. Vivado and Vitis come first; nothing needs Yosys.
+- **Simulation:** xvlog/xelab/xsim compile and run, rerun one testbench, a waveform dump (`.wdb`/VCD), Icarus and Verilator where installed.
+- **Vivado project and block design:** open or create the project from tcl; `write_project_tcl` and `write_bd_tcl` to keep the BD as text in git; `validate_bd_design`; generate output products and the HDL wrapper; upgrade IP (`report_ip_status`, `upgrade_ip`); list BD cells, ports and the address map.
+- **Build:** synth, impl, bitstream and XSA export (`write_hw_platform`), out-of-context synth of one module, reports (utilization, timing summary, clock interaction, DRC, methodology, power), parsed into Problems.
+- **Constraints:** XDC checks (`report_clocks`, `check_timing`, unmatched constraints).
+- **Vitis HLS:** csim, csynth, cosim, export IP; latency and resource summary from the report.
+- **Board and runtime (ZCU208, RFSoC-PYNQ, PyRPL):** copy the bitstream and `.hwh` to the board over ssh/scp, run a PYNQ overlay or PyRPL script remotely, program over JTAG (`hw_server`, `program_hw_devices`), read ILA/VIO data.
+- **Data and plots:** Python scripts that plot sim CSV, compare with a golden model, or show an FFT/spectrum for RF data, shown with the 4b image preview.
+- **DPU (DOCA):** `meson setup build`, `ninja -C build`, run the built app.
+- **Housekeeping:** clean Vivado output (`.Xil`, `*.runs`, `*.cache`), tail the newest `vivado.log`, git diff of the BD tcl.
+- **Import your own:** from a tcl or Python script, a folder of scripts, or another project's `project.json`, with the same preview-then-import step as skills. Imported tools are project-only unless marked global.
+- Each tool says whether the agent may run it (short checks) or it stays a button (long builds, anything that touches the board).
+- Tests first: every template is valid and fills its placeholders, import keeps names unique, board tools are never agent tools by default.
 
 ### Phase 5: Better harness loops (measured)
 
