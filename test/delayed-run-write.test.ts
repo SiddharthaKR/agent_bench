@@ -26,3 +26,23 @@ it("removes the unpublished file after a rename error", () => {
 	expect(() => writeJsonAtomic(path.join(root, "run.json"), {}, { rename() { throw Error("busy"); } })).toThrow("busy");
 	expect(readdirSync(root)).toEqual([]);
 });
+
+it("waits and retries when Windows briefly locks run.json (EPERM/EBUSY), then saves", async () => {
+	const { mkdtempSync, readFileSync, renameSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const dir = mkdtempSync(path.join(tmpdir(), "ab-lock-"));
+	const target = path.join(dir, "run.json");
+	let calls = 0;
+	const started = Date.now();
+	writeJsonAtomic(target, { ok: true }, {
+		rename(from, to) {
+			calls += 1;
+			if (calls <= 2) throw Object.assign(new Error("locked"), { code: calls === 1 ? "EPERM" : "EBUSY" });
+			renameSync(from, to);
+		},
+	});
+	expect(calls).toBe(3);
+	expect(JSON.parse(readFileSync(target, "utf8"))).toEqual({ ok: true });
+	// It paused between tries instead of retrying instantly.
+	expect(Date.now() - started).toBeGreaterThanOrEqual(20);
+});

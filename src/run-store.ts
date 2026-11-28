@@ -110,8 +110,11 @@ export function writeJsonAtomic(
 				rename(temp, filePath);
 				return;
 			} catch (error) {
+				// On Windows a reader or a virus scanner can hold run.json for a moment. Wait a little longer
+				// each time (10, 20, ... 70 ms, about 0.3 s in all) before giving up.
 				const code = (error as NodeJS.ErrnoException).code;
-				if (hooks?.rename || attempt >= 4 || (code !== "EPERM" && code !== "EBUSY")) throw error;
+				if (attempt >= 7 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
+				Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10 * (attempt + 1));
 			}
 		}
 	} catch (error) {

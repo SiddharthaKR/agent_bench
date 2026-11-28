@@ -44,6 +44,6 @@ it.each([
 		child.kill();
 		pid ??= await readFile(pidFile, "utf8").then(Number, () => undefined);
 		if (pid !== undefined) try { process.kill(pid); } catch { /* Already exited. */ }
-		await rm(root, { recursive: true, force: true });
+		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // Windows may still hold the folder briefly after the MCP child exits.
 	}
 }, 45_000);
