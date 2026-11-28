@@ -13,11 +13,113 @@ import type { QualityCommands } from "./shared/api.ts";
 
 export type McpEnvStore = Record<string, Record<string, Record<string, string>>>;
 
+export interface SearxngConfig {
+	enabled: boolean;
+	url?: string;
+}
+
+export interface WebFetchConfig {
+	enabled: boolean;
+	maxChars?: number;
+	allowLocal?: boolean;
+}
+
+export interface KnowledgeSourceConfig {
+	name: string;
+	enabled: boolean;
+	kind: "search";
+	url: string;
+	method?: "POST" | "GET";
+	headers?: Record<string, string>;
+	queryField?: string;
+	topKField?: string;
+	resultsPath?: string;
+	textField?: string;
+	sourceField?: string;
+	answerPath?: string;
+}
+
+export interface LearnHarnessConfig {
+	enabled: boolean;
+	url?: string;
+	headers?: Record<string, string>;
+}
+
+export interface ConnectorsConfig {
+	searxng?: SearxngConfig;
+	webFetch?: WebFetchConfig;
+	knowledge?: KnowledgeSourceConfig[];
+	learnHarness?: LearnHarnessConfig;
+}
+
 export interface Config {
 	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
 	commands: CommandConfig & QualityCommands;
 	mcpEnv?: McpEnvStore;
+	connectors?: ConnectorsConfig;
+}
+
+function mergeKnowledgeSources(
+	shared: readonly KnowledgeSourceConfig[] = [],
+	local: readonly Partial<KnowledgeSourceConfig>[] = [],
+): KnowledgeSourceConfig[] {
+	const merged = shared.map((entry) => ({ ...entry, enabled: entry.enabled ?? false }));
+	for (const item of local) {
+		if (!item.name) continue;
+		const index = merged.findIndex((existing) => existing.name === item.name);
+		if (index >= 0) {
+			const prev = merged[index]!;
+			merged[index] = {
+				...prev,
+				...item,
+				headers: item.headers || prev.headers ? { ...prev.headers, ...item.headers } : undefined,
+				enabled: item.enabled ?? prev.enabled ?? false,
+			};
+		} else {
+			merged.push({ ...item, enabled: item.enabled ?? false } as KnowledgeSourceConfig);
+		}
+	}
+	return merged;
+}
+
+function mergeConnectors(shared?: ConnectorsConfig, local?: ConnectorsConfig): ConnectorsConfig {
+	const searxng: SearxngConfig = { enabled: false, ...shared?.searxng, ...local?.searxng };
+	const webFetch: WebFetchConfig = { enabled: false, ...shared?.webFetch, ...local?.webFetch };
+	const learnHarnessHeaders = shared?.learnHarness?.headers || local?.learnHarness?.headers
+		? { ...shared?.learnHarness?.headers, ...local?.learnHarness?.headers }
+		: undefined;
+	const learnHarness: LearnHarnessConfig = {
+		enabled: false,
+		...shared?.learnHarness,
+		...local?.learnHarness,
+		...(learnHarnessHeaders ? { headers: learnHarnessHeaders } : {}),
+	};
+	return {
+		searxng,
+		webFetch,
+		knowledge: mergeKnowledgeSources(shared?.knowledge, local?.knowledge),
+		learnHarness,
+	};
+}
+
+/** Resolves `"$ENV:NAME"` header values from environment variables. */
+export function resolveConnectorHeaders(
+	headers?: Record<string, string>,
+	env: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const [key, value] of Object.entries(headers ?? {})) {
+		if (value.startsWith("$ENV:")) {
+			const name = value.slice(5).trim();
+			const resolved = env[name];
+			if (!resolved) throw new Error(`Missing environment variable ${name} for connector header "${key}".`);
+			out[key] = resolved;
+		} else {
+			out[key] = value;
+		}
+	}
+	return out;
 }
 
 async function readLocalConfig(filePath: string): Promise<Partial<Config>> {
@@ -35,7 +137,12 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 	const local = await readLocalConfig(configLocal ?? path.join(root, "config.local.json"));
 	const servers: Record<string, ServerConfig> = { ...shared.servers };
 	for (const [id, server] of Object.entries(local.servers ?? {})) servers[id] = { ...servers[id], ...server };
-	return { servers, commands: { ...shared.commands, ...local.commands }, ...(local.mcpEnv ? { mcpEnv: local.mcpEnv } : {}) };
+	return {
+		servers,
+		commands: { ...shared.commands, ...local.commands },
+		...(local.mcpEnv ? { mcpEnv: local.mcpEnv } : {}),
+		connectors: mergeConnectors(shared.connectors, local.connectors),
+	};
 }
 
 export async function readAgentMcpEnv(configLocalPath: string, agentId: string): Promise<Record<string, Record<string, string>>> {
