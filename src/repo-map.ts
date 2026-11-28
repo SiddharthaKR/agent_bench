@@ -197,7 +197,37 @@ export function clearRepoMapCache(folder?: string): void {
 	else fileCache.clear();
 }
 
-export async function buildRepoMap(folder: string, options: { recentFiles?: readonly string[] } = {}): Promise<RepoMapResult> {
+const SUMMARY_EXTS = new Set([".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".tcl", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".cu", ".cuh", ".py"]);
+const MAX_USE_SITES_PER_FILE = 3;
+const MAX_USE_SITE_CHARS = 100;
+
+async function readTextIfSmall(filePath: string): Promise<string | undefined> {
+	try {
+		const info = await stat(filePath);
+		if (info.size > MAX_FILE_BYTES) return undefined;
+		const bytes = await readFile(filePath);
+		if (bytes.includes(0)) return undefined;
+		return bytes.toString("utf8");
+	} catch {
+		return undefined;
+	}
+}
+
+function findUseSites(source: string, queryLower: string): string[] {
+	const hits: string[] = [];
+	const lines = source.split(/\r?\n/);
+	for (let i = 0; i < lines.length && hits.length < MAX_USE_SITES_PER_FILE; i++) {
+		const raw = lines[i]!;
+		if (!raw.toLowerCase().includes(queryLower)) continue;
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
+		const clipped = trimmed.length > MAX_USE_SITE_CHARS ? `${trimmed.slice(0, MAX_USE_SITE_CHARS - 1)}…` : trimmed;
+		hits.push(`  L${i + 1}: ${clipped}`);
+	}
+	return hits;
+}
+
+export async function buildRepoMap(folder: string, options: { recentFiles?: readonly string[]; query?: string } = {}): Promise<RepoMapResult> {
 	const root = path.resolve(folder);
 	let cache = fileCache.get(root);
 	if (!cache) {
@@ -236,14 +266,57 @@ export async function buildRepoMap(folder: string, options: { recentFiles?: read
 		if (!recentOrder.has(norm)) recentOrder.set(norm, idx);
 	});
 
-	discovered.sort((a, b) => {
+	const query = (options.query ?? "").trim().toLowerCase();
+
+	const compareDefault = (a: { rel: string }, b: { rel: string }) => {
 		const ra = recentOrder.get(a.rel);
 		const rb = recentOrder.get(b.rel);
 		if (ra !== undefined && rb !== undefined) return ra - rb;
 		if (ra !== undefined) return -1;
 		if (rb !== undefined) return 1;
 		return a.rel.localeCompare(b.rel, undefined, { sensitivity: "base" });
-	});
+	};
+
+	const getCachedSummary = async (item: { rel: string; mtimeMs: number }, needText: boolean): Promise<{ summary: string; text?: string }> => {
+		let cached = cache.get(item.rel);
+		let text: string | undefined;
+		const ext = path.extname(item.rel).toLowerCase();
+		if (!cached || cached.mtimeMs !== item.mtimeMs) {
+			let summary = "";
+			if (SUMMARY_EXTS.has(ext)) {
+				text = await readTextIfSmall(path.join(root, item.rel));
+				if (text !== undefined) summary = summarizeByExt(item.rel, text);
+			}
+			cached = { mtimeMs: item.mtimeMs, summary };
+			cache.set(item.rel, cached);
+		} else if (needText) {
+			text = await readTextIfSmall(path.join(root, item.rel));
+		}
+		return { summary: cached.summary, text };
+	};
+
+	const useSitesByRel = new Map<string, string[]>();
+	if (query) {
+		const scoreByRel = new Map<string, number>();
+		for (const item of discovered) {
+			const { summary, text } = await getCachedSummary(item, true);
+			const pathMatch = item.rel.toLowerCase().includes(query);
+			const declMatch = summary.toLowerCase().includes(query);
+			const sites = text !== undefined ? findUseSites(text, query) : [];
+			if (sites.length > 0) useSitesByRel.set(item.rel, sites);
+			// Rank: 0 = path+decl, 1 = path, 2 = decl, 3 = use site only, 4 = other
+			const score = pathMatch && declMatch ? 0 : pathMatch ? 1 : declMatch ? 2 : sites.length > 0 ? 3 : 4;
+			scoreByRel.set(item.rel, score);
+		}
+		discovered.sort((a, b) => {
+			const sa = scoreByRel.get(a.rel)!;
+			const sb = scoreByRel.get(b.rel)!;
+			if (sa !== sb) return sa - sb;
+			return compareDefault(a, b);
+		});
+	} else {
+		discovered.sort(compareDefault);
+	}
 
 	const entries: RepoMapEntry[] = [];
 	const lines: string[] = [];
@@ -252,25 +325,8 @@ export async function buildRepoMap(folder: string, options: { recentFiles?: read
 
 	for (let i = 0; i < discovered.length; i++) {
 		const item = discovered[i]!;
-		let cached = cache.get(item.rel);
-		if (!cached || cached.mtimeMs !== item.mtimeMs) {
-			let summary = "";
-			const ext = path.extname(item.rel).toLowerCase();
-			if ([".v", ".sv", ".vh", ".svh", ".vhd", ".vhdl", ".tcl", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".cu", ".cuh", ".py"].includes(ext)) {
-				try {
-					const info = await stat(path.join(root, item.rel));
-					if (info.size <= MAX_FILE_BYTES) {
-						const bytes = await readFile(path.join(root, item.rel));
-						if (!bytes.includes(0)) summary = summarizeByExt(item.rel, bytes.toString("utf8"));
-					}
-				} catch {
-					// Skip unreadable file.
-				}
-			}
-			cached = { mtimeMs: item.mtimeMs, summary };
-			cache.set(item.rel, cached);
-		}
-		const line = cached.summary ? `${item.rel}: ${cached.summary}` : item.rel;
+		const { summary } = await getCachedSummary(item, false);
+		const line = summary ? `${item.rel}: ${summary}` : item.rel;
 		const addedChars = (lines.length > 0 ? 1 : 0) + line.length;
 		const remainingAfter = discovered.length - (i + 1);
 		const needsFooter = remainingAfter > 0 ? reserveFooter : 0;
@@ -280,8 +336,18 @@ export async function buildRepoMap(folder: string, options: { recentFiles?: read
 			break;
 		}
 		lines.push(line);
-		entries.push({ path: item.rel, summary: cached.summary });
+		entries.push({ path: item.rel, summary });
 		usedChars += addedChars;
+
+		const sites = useSitesByRel.get(item.rel);
+		if (sites) {
+			for (const siteLine of sites) {
+				const siteChars = 1 + siteLine.length;
+				if (usedChars + siteChars + needsFooter > MAX_REPO_MAP_CHARS) break;
+				lines.push(siteLine);
+				usedChars += siteChars;
+			}
+		}
 	}
 
 	return {
@@ -296,9 +362,12 @@ export function createRepoMapTool(getRecentFiles: () => readonly string[]): Tool
 	return {
 		name: "repo_map",
 		summary: "Show a compact map of project files, modules, ports, and functions.",
-		args: [],
-		async run(_args, ctx) {
-			const map = await buildRepoMap(ctx.workspace, { recentFiles: getRecentFiles() });
+		args: [
+			{ name: "query", required: false, type: "string", help: "Optional symbol or filename to rank matching files and show use sites." },
+		],
+		async run(args, ctx) {
+			const query = typeof args.query === "string" ? args.query : undefined;
+			const map = await buildRepoMap(ctx.workspace, { recentFiles: getRecentFiles(), query });
 			return { ok: true, text: map.text || "(empty folder)" };
 		},
 	};
