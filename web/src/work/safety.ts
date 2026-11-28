@@ -19,7 +19,7 @@ export interface WalkthroughItem {
 	id: string;
 	branch?: string;
 	files: { path: string; added: number; removed: number }[];
-	checks: { tool: string; target: string; passed: boolean; error?: string }[];
+	checks: { tool: string; target: string; passed: boolean; error?: string; ranBeforeLastEdit?: boolean; editedAfter?: string }[];
 	modelCalls: number;
 	toolCalls: number;
 	seconds: number;

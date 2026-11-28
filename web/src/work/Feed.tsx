@@ -121,8 +121,9 @@ export function Feed({
 				</div>)}
 			</div>}
 			{item.checks.length > 0 && <div className="work-walkthrough-checks">
-				{item.checks.map((c, idx) => <div key={`${c.tool}:${idx}`} className={`small ${c.passed ? "tone-ok" : "tone-warn"}`}>
+				{item.checks.map((c, idx) => <div key={`${c.tool}:${idx}`} className={`small ${c.passed && !c.ranBeforeLastEdit ? "tone-ok" : "tone-warn"}`}>
 					<span>{c.passed ? "✓" : "×"} {c.tool}{c.target ? ` (${c.target})` : ""}</span>
+					{c.ranBeforeLastEdit && <> <span className="pill warn">ran before last edit{c.editedAfter ? `: ${c.editedAfter}` : ""}</span></>}
 					{!c.passed && c.error && <div className="mono">{c.error}</div>}
 				</div>)}
 			</div>}
