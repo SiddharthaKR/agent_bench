@@ -52,11 +52,6 @@ Brief: `briefs/big-models-phase1.md`.
   - Each session is saved to disk, so it survives a restart and can be resumed.
   - Today there is one session at a time, kept only in memory.
 - **Resizable panels:** drag the edges of the file tree, the agent panel (chat) and the bottom panel. Sizes are remembered.
-- **Follow-up, saved workflow and VerilogEval runs:**
-  - Today a workflow run's state (which step, each step's status, the live view) and a VerilogEval run's live list live only in server memory (`src/server/http.ts` maps `runs` and `evalRuns`), so a restart loses them. Step traces and VerilogEval results are already on disk.
-  - Save each run the way 2c saves sessions, reusing its code.
-  - The Workflows screen lists past runs and reopens them read-only.
-
 ### Phase 2d: Context and memory for local models
 
 The problem: a local model has a small context. Today the harness keeps the first message and the last 6 messages whole, and shortens older tool output to 3 lines. There is no budget in tokens, no summary and no memory across sessions. Ideas from *Building Effective Agents* (sections 2.4, 6, 9 and 13.3), each measured before it stays:
@@ -107,6 +102,12 @@ The problem: a local model has a small context. Today the harness keeps the firs
 
   Tasks are changes or new features you would really make there. Each is checked by a simulation, a Vivado batch build or a script.
 - Later: notes per project, and lint in the loop.
+
+### Last stage: saved workflow and VerilogEval runs
+
+- Today a workflow run's state (which step, each step's status, the live view) and a VerilogEval run's live list live only in server memory (`src/server/http.ts` maps `runs` and `evalRuns`), so a restart loses them. Step traces and VerilogEval results are already on disk.
+- Save each run the way 2c saves sessions, reusing its code.
+- The Workflows screen lists past runs and reopens them read-only.
 
 ## Order
 
