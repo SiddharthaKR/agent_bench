@@ -762,11 +762,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					})()}
 					{state.status === "working" && <div role="status">Agent is working…</div>}
 				</div>
-				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
+				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn btn-chip" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
 					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
 						setTryServers(defaultTryServers(props.config.servers, props.server));
 						setTryPickerOpen((v) => !v);
-					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
+					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button>{message && <button type="button" className="btn btn-ghost work-clear-draft" aria-label="Clear message" title="Clear message (for example text sent from the terminal)" onClick={() => { setMessage(""); messageInput.current?.focus(); }}>× Clear</button>}</div></form>
 					{tryPickerOpen && canTryOnBoth(props.config.servers) && <div className="work-try-picker">
 						<select className="input small" aria-label="Server A" value={tryServers[0]} onChange={(e) => setTryServers([e.target.value, tryServers[1]])}>
 							{props.config.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}

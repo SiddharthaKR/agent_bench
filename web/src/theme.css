@@ -117,12 +117,13 @@ h1 {
 	font-size: 13px;
 }
 
-/* Controls: 36px tall, 6px radius */
+/* Controls: compact like VS Code: 26px tall, 4px radius, 13px text. */
 .btn {
-	min-height: 36px;
-	padding: 0 14px;
+	min-height: 26px;
+	padding: 0 10px;
 	border: 1px solid var(--line2);
-	border-radius: 6px;
+	border-radius: 4px;
+	font-size: 13px;
 	background: var(--card);
 	font-weight: 500;
 	white-space: nowrap;
@@ -154,15 +155,15 @@ h1 {
 	color: var(--tintink);
 }
 .input {
-	min-height: 36px;
+	min-height: 26px;
 	min-width: 0;
 	padding: 0 10px;
 	border: 1px solid var(--line2);
-	border-radius: 6px;
+	border-radius: 4px;
 	background: var(--card);
 }
 textarea.input {
-	padding: 8px 10px;
+	padding: 6px 8px;
 }
 .field {
 	display: flex;
@@ -175,7 +176,7 @@ textarea.input {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	min-height: 36px;
+	min-height: 26px;
 	font-size: 13px;
 }
 .check input {
@@ -289,3 +290,6 @@ textarea.input {
 @media (prefers-reduced-motion: reduce) {
 	*, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.btn.small, .btn-sm { min-height: 22px; padding: 0 8px; font-size: 12px; }
+/* Suggestion chips: quiet text pills, not full buttons. */
+.btn-chip { min-height: 22px; padding: 0 10px; border-radius: 11px; font-size: 12px; font-weight: 400; color: var(--ink2); border-color: var(--line); }

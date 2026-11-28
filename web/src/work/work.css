@@ -296,7 +296,7 @@
 .work-pty-pane-active { border-color: var(--acc); }
 .work-pty-canvas { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .work-pty-fallback-note { padding: 4px 12px; border-bottom: 1px solid var(--line); }
-.work-message textarea.input { flex: 1; min-width: 0; resize: vertical; min-height: 36px; max-height: 160px; }
+.work-message textarea.input { flex: 1; min-width: 0; resize: vertical; min-height: 52px; max-height: 160px; }
 
 /* Panel title bars, close buttons and resizing (sizes come from usePanel; panels may grow to the edge,
    these limits only keep a thin strip of the neighbouring panel so its handle can still be grabbed). */
@@ -342,3 +342,4 @@
 .section-chevron { width: 14px; font-size: 14px; line-height: 1; color: var(--ink2); }
 .section-header > .panel-close.btn { margin-left: auto; flex-shrink: 0; }
 .work-conversation-head { padding: 0 0 4px; }
+.work-clear-draft.btn { margin-left: auto; color: var(--muted); }
