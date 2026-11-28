@@ -6,7 +6,9 @@ import type {
 	FailureBreakdown,
 	FailureCategory,
 	FailureType,
+	LevelName,
 	ModeName,
+	PairedComparisonRow,
 	ReportData,
 	SuiteName,
 	SummaryRow,
@@ -366,11 +368,159 @@ export function summarizeReport(records: TaskRecord[]): ReportData {
 				.map(([category, count]) => ({ category, count })),
 		}));
 
+	const paired = pairVerdicts(
+		records.filter((r) => r.mode === "raw"),
+		records.filter((r) => r.mode === "harness"),
+	);
+
 	return {
 		generatedAt: new Date().toISOString(),
 		records,
 		summary,
 		deltas,
+		paired,
 		topCategories,
 	};
+}
+
+function isSkippedVerdict(verdict: string): boolean {
+	return /^(skip|skipped)$/i.test(verdict.trim());
+}
+
+/** Pair verdicts between two runs by suite, split (level), server, model, task and attempt. */
+export function pairVerdicts(
+	baselineRecords: TaskRecord[],
+	candidateRecords: TaskRecord[],
+): PairedComparisonRow[] {
+	interface GroupBucket {
+		suite: SuiteName;
+		level: LevelName;
+		server: string;
+		model: string;
+		baseMap: Map<string, TaskRecord[]>;
+		candMap: Map<string, TaskRecord[]>;
+	}
+
+	const groups = new Map<string, GroupBucket>();
+	const getBucket = (r: TaskRecord): GroupBucket => {
+		const gk = `${r.suite}\t${r.level}\t${r.server}\t${r.model}`;
+		let b = groups.get(gk);
+		if (!b) {
+			b = {
+				suite: r.suite,
+				level: r.level,
+				server: r.server,
+				model: r.model,
+				baseMap: new Map(),
+				candMap: new Map(),
+			};
+			groups.set(gk, b);
+		}
+		return b;
+	};
+
+	const pushToMap = (map: Map<string, TaskRecord[]>, r: TaskRecord) => {
+		const tk = `${r.task}\t${r.attempt}`;
+		const list = map.get(tk);
+		if (list) list.push(r);
+		else map.set(tk, [r]);
+	};
+
+	for (const r of baselineRecords) pushToMap(getBucket(r).baseMap, r);
+	for (const r of candidateRecords) pushToMap(getBucket(r).candMap, r);
+
+	const rows: PairedComparisonRow[] = [];
+	for (const [, g] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+		const heldout = g.level === "held-out";
+		let bothPassed = 0;
+		let bothFailed = 0;
+		let wins = 0;
+		let losses = 0;
+		let unmatchedBaseline = 0;
+		let unmatchedCandidate = 0;
+		let skipped = 0;
+		const winTasks: string[] = [];
+		const lossTasks: string[] = [];
+		const unmatchedTasks: string[] = [];
+		const skippedTasks: string[] = [];
+
+		const keys = [...new Set([...g.baseMap.keys(), ...g.candMap.keys()])].sort();
+		for (const tk of keys) {
+			const baseList = g.baseMap.get(tk) ?? [];
+			const candList = g.candMap.get(tk) ?? [];
+			const pairedCount = Math.min(baseList.length, candList.length);
+
+			for (let i = 0; i < pairedCount; i++) {
+				const base = baseList[i]!;
+				const cand = candList[i]!;
+				const label = `${base.task}#${base.attempt}`;
+				if (isSkippedVerdict(base.verdict) || isSkippedVerdict(cand.verdict)) {
+					skipped++;
+					if (!heldout) skippedTasks.push(label);
+					continue;
+				}
+				if (base.pass && cand.pass) {
+					bothPassed++;
+				} else if (!base.pass && !cand.pass) {
+					bothFailed++;
+				} else if (!base.pass && cand.pass) {
+					wins++;
+					if (!heldout) winTasks.push(label);
+				} else {
+					losses++;
+					if (!heldout) lossTasks.push(label);
+				}
+			}
+
+			for (let i = pairedCount; i < baseList.length; i++) {
+				const base = baseList[i]!;
+				const label = `${base.task}#${base.attempt}`;
+				if (isSkippedVerdict(base.verdict)) {
+					skipped++;
+					if (!heldout) skippedTasks.push(label);
+				} else {
+					unmatchedBaseline++;
+					if (!heldout) unmatchedTasks.push(`${base.mode}:${label}`);
+				}
+			}
+
+			for (let i = pairedCount; i < candList.length; i++) {
+				const cand = candList[i]!;
+				const label = `${cand.task}#${cand.attempt}`;
+				if (isSkippedVerdict(cand.verdict)) {
+					skipped++;
+					if (!heldout) skippedTasks.push(label);
+				} else {
+					unmatchedCandidate++;
+					if (!heldout) unmatchedTasks.push(`${cand.mode}:${label}`);
+				}
+			}
+		}
+
+		const pairedTotal = bothPassed + bothFailed + wins + losses;
+		const row: PairedComparisonRow = {
+			suite: g.suite,
+			level: g.level,
+			server: g.server,
+			model: g.model,
+			bothPassed,
+			bothFailed,
+			wins,
+			losses,
+			pairedTotal,
+			netDelta: wins - losses,
+			unmatchedBaseline,
+			unmatchedCandidate,
+			skipped,
+		};
+		if (!heldout) {
+			if (winTasks.length) row.winTasks = winTasks;
+			if (lossTasks.length) row.lossTasks = lossTasks;
+			if (unmatchedTasks.length) row.unmatchedTasks = unmatchedTasks;
+			if (skippedTasks.length) row.skippedTasks = skippedTasks;
+		}
+		rows.push(row);
+	}
+
+	return rows;
 }

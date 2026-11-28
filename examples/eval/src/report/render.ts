@@ -146,6 +146,30 @@ export function renderHtmlReport(data: ReportData, options: RenderOptions = {}):
 </tr>`;
 	}).join("\n");
 
+	const pairedRowsHtml = (data.paired ?? []).map((p) => {
+		const netSign = p.netDelta > 0 ? "+" : "";
+		const netCls = p.netDelta > 0 ? "pass-text" : p.netDelta < 0 ? "fail-text" : "";
+		const hideLists = p.level === "held-out" || noHeldout;
+		const unmatchedTitle = !hideLists && p.unmatchedTasks?.length ? ` title="${escapeHtml(p.unmatchedTasks.join(", "))}"` : "";
+		const skippedTitle = !hideLists && p.skippedTasks?.length ? ` title="${escapeHtml(p.skippedTasks.join(", "))}"` : "";
+		const winsTitle = !hideLists && p.winTasks?.length ? ` title="${escapeHtml(p.winTasks.join(", "))}"` : "";
+		const lossTitle = !hideLists && p.lossTasks?.length ? ` title="${escapeHtml(p.lossTasks.join(", "))}"` : "";
+		return `<tr>
+	<td>${escapeHtml(p.suite)}</td>
+	<td>${escapeHtml(p.level)}</td>
+	<td>${escapeHtml(p.server)}</td>
+	<td>${escapeHtml(p.model)}</td>
+	<td class="num">${p.pairedTotal}</td>
+	<td class="num">${p.bothPassed}</td>
+	<td class="num">${p.bothFailed}</td>
+	<td class="num pass-text"${winsTitle}>+${p.wins}</td>
+	<td class="num fail-text"${lossTitle}>-${p.losses}</td>
+	<td class="num ${netCls}"><strong>${netSign}${p.netDelta}</strong></td>
+	<td class="num"${unmatchedTitle}>${p.unmatchedBaseline} raw / ${p.unmatchedCandidate} harness</td>
+	<td class="num"${skippedTitle}>${p.skipped}</td>
+</tr>`;
+	}).join("\n");
+
 	const topCatHtml = data.topCategories.map((c) => {
 		const top = c.counts.slice(0, 6).map((x) => `${escapeHtml(x.category)} (${x.count})`).join(", ");
 		return `<tr><td>${escapeHtml(c.suite)}</td><td>${escapeHtml(c.mode)}</td><td class="num">${c.totalFailures}</td><td>${top || "None"}</td></tr>`;
@@ -277,6 +301,14 @@ ${data.deltas.length ? `<h2>Raw vs Harness</h2>
 <table>
 <thead><tr><th>Suite</th><th>Server</th><th class="num">Raw</th><th class="num">Harness</th><th class="num">Delta</th><th class="num">1st-try Δ</th><th class="num">Time ×</th><th class="num">Tok/pass ×</th></tr></thead>
 <tbody>${deltaRowsHtml}</tbody>
+</table>
+</div>` : ""}
+
+${(data.paired?.length ?? 0) > 0 ? `<h2>Paired wins &amp; losses (Raw → Harness)</h2>
+<div class="table-wrap">
+<table>
+<thead><tr><th>Suite</th><th>Split</th><th>Server</th><th>Model</th><th class="num">Paired</th><th class="num">Both pass</th><th class="num">Both fail</th><th class="num">Wins</th><th class="num">Losses</th><th class="num">Net Δ</th><th class="num">Unmatched</th><th class="num">Skipped</th></tr></thead>
+<tbody>${pairedRowsHtml}</tbody>
 </table>
 </div>` : ""}
 

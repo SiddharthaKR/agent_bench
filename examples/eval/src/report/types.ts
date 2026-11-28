@@ -131,6 +131,26 @@ export interface DeltaRow {
 	tokPerPassRatio?: number;
 }
 
+export interface PairedComparisonRow {
+	suite: SuiteName;
+	level: LevelName;
+	server: string;
+	model: string;
+	bothPassed: number;
+	bothFailed: number;
+	wins: number;
+	losses: number;
+	pairedTotal: number;
+	netDelta: number;
+	unmatchedBaseline: number;
+	unmatchedCandidate: number;
+	skipped: number;
+	winTasks?: string[];
+	lossTasks?: string[];
+	unmatchedTasks?: string[];
+	skippedTasks?: string[];
+}
+
 export interface CategorySummaryRow {
 	suite: SuiteName;
 	mode: ModeName;
@@ -143,6 +163,7 @@ export interface ReportData {
 	records: TaskRecord[];
 	summary: SummaryRow[];
 	deltas: DeltaRow[];
+	paired: PairedComparisonRow[];
 	topCategories: CategorySummaryRow[];
 }
 
