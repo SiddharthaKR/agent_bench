@@ -62,7 +62,7 @@ export function createEvalRouteHandler(options: {
 			};
 
 			const engine = options.getEngine();
-			const config = await loadConfig(options.root, options.dataDir);
+			const config = await loadConfig(options.root, path.join(options.dataDir, "config.local.json"));
 			const server = config.servers[evalRequest.server];
 			if (!server) throw new HttpError(400, `No model server named "${evalRequest.server}" in config.json.`);
 			const workflows = await engine.listWorkflows();

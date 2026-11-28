@@ -95,7 +95,7 @@ NODE
 	quality=skipped
 	quality_findings=0
 	if [[ -f "$temp/$design" ]]; then
-		node --input-type=module - "$(native "$temp/$design")" "$(native "$root/evals/$suite/spec.md")" >"$temp/quality.log" 2>&1 <<'NODE'
+		node --input-type=module - "$(native "$temp/$design")" "$(native "$eval_root/evals/$suite/spec.md")" >"$temp/quality.log" 2>&1 <<'NODE'
 import { loadConfig } from "./src/config.ts";
 import { qualityReport } from "./src/tools/quality.ts";
 const config = await loadConfig(process.cwd());
@@ -105,6 +105,7 @@ NODE
 		if [[ "$?" == 0 ]]; then
 			read -r _ quality quality_findings <<< "$(grep '^RESULT ' "$temp/quality.log" | tail -1)"
 		else
+			quality=fail
 			cat "$temp/quality.log" >&2
 		fi
 	fi
@@ -115,8 +116,8 @@ NODE
 	[[ -z "$trace" ]] || metrics+=(--trace "$trace")
 	node --input-type=module - "$quality" "$quality_findings" --suite "$suite" --level "$level" --server "$server" --model "$record_model" --setup "$setup" --verdict "$status" --tool-calls "$calls" --seconds "$elapsed" "${metrics[@]}" <<'NODE'
 import path from "node:path";
-import { parseResultArgs } from "./src/cli-result.ts";
-import { appendResult } from "./src/results.ts";
+import { parseResultArgs } from "./examples/eval/src/cli-result.ts";
+import { appendResult } from "./examples/eval/src/results.ts";
 const [quality, count, ...args] = process.argv.slice(2);
 await appendResult(path.join(process.cwd(), "runs"), { ...parseResultArgs(args), quality, qualityFindings: Number(count) });
 NODE

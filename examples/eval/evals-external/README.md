@@ -9,8 +9,8 @@ Cloned on 2026-11-15 at commit c498220d0a52248f8e3fdffe279075215bde2da6 (156 pro
 ```bash
 git clone https://github.com/NVlabs/verilog-eval external/verilog-eval
 git -C external/verilog-eval checkout c498220d0a52248f8e3fdffe279075215bde2da6
-node scripts/verilog_eval_report.mjs --write-split
-node scripts/verilog_eval_report.mjs --check-references
+node examples/eval/scripts/verilog_eval_report.mjs --write-split
+node examples/eval/scripts/verilog_eval_report.mjs --check-references
 ```
 
 The benchmark's [licence](https://github.com/NVlabs/verilog-eval/blob/main/LICENSE) is MIT, copyright 2023–2024 NVIDIA Research Projects, with an additional MIT notice for OpenAI human-eval code. Preserve those notices with any redistribution. Benchmark contents are not vendored here; the clone is ignored. Each scoring run records the actual clone HEAD in `manifest.json` without invoking Git.
@@ -28,11 +28,11 @@ The first runner invocation fills empty lists from the clone; `--write-split` do
 Requires Bash, Node 24, installed project dependencies, and Icarus/vvp. Node's native TypeScript support runs the existing CLIs. Compiler and simulator command arrays come from `config.json`, overridden by `config.local.json`, as in `eval_local.sh`.
 
 ```bash
-bash scripts/verilog_eval.sh dev -n 2 -s local-fast -t 90
-bash scripts/verilog_eval.sh heldout -s local-fast -r 1
-bash scripts/verilog_eval.sh all -n 10 -s local-fast -m model-id -w workflows/example.json -t 120 -k skill-a,skill-b -r 2
-bash scripts/verilog_eval.sh path/to/problem-names.txt -s local-fast
-node scripts/verilog_eval_report.mjs runs/verilog-eval/<timestamp>
+bash examples/eval/scripts/verilog_eval.sh dev -n 2 -s local-fast -t 90
+bash examples/eval/scripts/verilog_eval.sh heldout -s local-fast -r 1
+bash examples/eval/scripts/verilog_eval.sh all -n 10 -s local-fast -m model-id -w workflows/example.json -t 120 -k skill-a,skill-b -r 2
+bash examples/eval/scripts/verilog_eval.sh path/to/problem-names.txt -s local-fast
+node examples/eval/scripts/verilog_eval_report.mjs runs/verilog-eval/<timestamp>
 ```
 
 The workflow path and skill names above are placeholders; use installed workflows and skills. `-n` limits distinct problems before repetitions; `-r` repeats each problem independently. Defaults: server `local`, 120 seconds per problem, one repetition. The task text is fixed by the brief. Workflows use `--no-pause`, `design=rtl/TopModule.sv`, and `tb=tb/tb_top.sv`. The whole agent/workflow process tree has an outer wall-clock deadline; workflow step limits alone would not bound the complete problem.
@@ -45,13 +45,13 @@ The report refuses any folder containing non-dev or unverified problems unless e
 
 ## Validation in this sandbox
 
-`node scripts/verilog_eval_report.mjs --self-test` tests split/verdict parsing using synthetic fixture files, option validation, process deadline enforcement, three real Icarus judge cases (correct, wrong, empty), the optional recorder task field, heldout refusal, and report length for 40 failures. Tests live in the allowed `.mjs` file because the brief permits no additional test files. These fixtures contain no benchmark material.
+`node examples/eval/scripts/verilog_eval_report.mjs --self-test` tests split/verdict parsing using synthetic fixture files, option validation, process deadline enforcement, three real Icarus judge cases (correct, wrong, empty), the optional recorder task field, heldout refusal, and report length for 40 failures. Tests live in the allowed `.mjs` file because the brief permits no additional test files. These fixtures contain no benchmark material.
 
-The initial harness validation was performed before the dataset was available. With the pinned clone now present, `node scripts/verilog_eval_raw.mjs --check-references` passes the first three references through marker, fenced and plain extraction and the shared Icarus judge (nine checks). Reference candidates rename only `RefModule` to `TopModule`; benchmark files stay unchanged. Logs are retained under `runs/verilog-eval-raw/reference-check-<timestamp>/`.
+The initial harness validation was performed before the dataset was available. With the pinned clone now present, `node examples/eval/scripts/verilog_eval_raw.mjs --check-references` passes the first three references through marker, fenced and plain extraction and the shared Icarus judge (nine checks). Reference candidates rename only `RefModule` to `TopModule`; benchmark files stay unchanged. Logs are retained under `runs/verilog-eval-raw/reference-check-<timestamp>/`.
 
 ## Raw model baseline and comparison
 
-See [the saved PC and office server procedure](../docs/verilog-eval.md) for ordered commands. `bash scripts/verilog_eval_raw.sh <dev|heldout|all|problem-list-file> [-n max] [-s server] [-m model] [-r runs] [-t seconds]` makes exactly one streamed chat request per attempt, with no agent prompt, tools, skills, hints, compile feedback or retries. Defaults match the harness runner: `local`, one repetition, 120 seconds. It uses `src/config.ts`'s loader for the same per-server shallow merge of `config.json` and `config.local.json`, and `src/model.ts`'s reply reader for streaming; it never invokes the agent. Temperature and `extra` are taken from that server entry, with the same request precedence as the harness.
+See [the saved PC and office server procedure](../../../docs/verilog-eval.md) for ordered commands. `bash examples/eval/scripts/verilog_eval_raw.sh <dev|heldout|all|problem-list-file> [-n max] [-s server] [-m model] [-r runs] [-t seconds]` makes exactly one streamed chat request per attempt, with no agent prompt, tools, skills, hints, compile feedback or retries. Defaults match the harness runner: `local`, one repetition, 120 seconds. It uses `src/config.ts`'s loader for the same per-server shallow merge of `config.json` and `config.local.json`, and `src/model.ts`'s reply reader for streaming; it never invokes the agent. Temperature and `extra` are taken from that server entry, with the same request precedence as the harness.
 
 The prompt and extraction were read, not executed, from `external/verilog-eval/scripts/sv-generate` at commit `c498220d0a52248f8e3fdffe279075215bde2da6`:
 
@@ -63,7 +63,7 @@ Sampling settings follow this project's server entry, rather than upstream's tem
 
 Each attempt saves its exact request, full reply text and structured reply (reasoning, usage and finish when available), extracted `TopModule.sv` when present, `result.json`, and `judge/` logs in `runs/verilog-eval-raw/<timestamp>/<problem>/`, with `run-N/` for repetitions. Partial streamed text and reasoning survive timeouts. The shared exported `judge()` supplies exactly the harness compiler/simulator commands and flags. Raw verdicts are `PASS`, `MISMATCH`, `COMPILE_ERROR`, `NO_CODE`, `TIME`, and `JUDGE_ERROR`. The existing recorder receives suite `verilog-eval`, the actual split level, setup `raw`, and the problem as `task`. Seconds include generation and judging. Both runners end with their output folder.
 
-`node scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>` pairs problem and attempt, prints verdicts and seconds, totals and median seconds, then the three problem pass lists. With repetitions, lists mean at least one pass for that problem, while totals count attempts. Missing attempts appear as dashes. One note names differing problem coverage, model IDs or server IDs. No `--all` guard applies to comparison, and it reads no failure logs.
+`node examples/eval/scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>` pairs problem and attempt, prints verdicts and seconds, totals and median seconds, then the three problem pass lists. With repetitions, lists mean at least one pass for that problem, while totals count attempts. Missing attempts appear as dashes. One note names differing problem coverage, model IDs or server IDs. No `--all` guard applies to comparison, and it reads no failure logs.
 
 `npx.cmd vitest run test/verilog-eval-raw.test.mjs` covers extraction, comparison/list/mismatch fixtures, a real local HTTP streamed request with exact messages and server fields, and a stalled stream's deadline, partial reply and absence of retries. The two-dev smoke run on 2026-11-15 used `local-fast`: `Prob004_vector2` PASS (4.7 s), `Prob008_m2014_q4h` PASS (0.8 s), 2/2 passed. The endpoint answered HTTP 200; no active connections to port 11434 were present before starting. Results: `runs/verilog-eval-raw/2026-11-15T12-50-59-624Z-6412/`. No further model scoring was run for Task Y.
 

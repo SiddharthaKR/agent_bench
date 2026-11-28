@@ -55,85 +55,85 @@ git -C external/verilog-eval checkout c498220d0a52248f8e3fdffe279075215bde2da6
 2. Write the split. This PC:
 
 ```bash
-node scripts/verilog_eval_report.mjs --write-split
+node examples/eval/scripts/verilog_eval_report.mjs --write-split
 ```
 
 Office server:
 
 ```bash
-node scripts/verilog_eval_report.mjs --write-split
+node examples/eval/scripts/verilog_eval_report.mjs --write-split
 ```
 
 3. Raw dev run. This PC:
 
 ```bash
-bash scripts/verilog_eval_raw.sh dev -s local-fast
+bash examples/eval/scripts/verilog_eval_raw.sh dev -s local-fast
 ```
 
 Office server:
 
 ```bash
-bash scripts/verilog_eval_raw.sh dev -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval_raw.sh dev -s office -m "<model id>"
 ```
 
 4. Harness dev run. This PC:
 
 ```bash
-bash scripts/verilog_eval.sh dev -s local-fast
+bash examples/eval/scripts/verilog_eval.sh dev -s local-fast
 ```
 
 Office server:
 
 ```bash
-bash scripts/verilog_eval.sh dev -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval.sh dev -s office -m "<model id>"
 ```
 
 5. Compare dev folders. This PC:
 
 ```bash
-node scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
+node examples/eval/scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
 ```
 
 Office server:
 
 ```bash
-node scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
+node examples/eval/scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
 ```
 
 6. Raw held-out run. This PC:
 
 ```bash
-bash scripts/verilog_eval_raw.sh heldout -s local-fast
+bash examples/eval/scripts/verilog_eval_raw.sh heldout -s local-fast
 ```
 
 Office server:
 
 ```bash
-bash scripts/verilog_eval_raw.sh heldout -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval_raw.sh heldout -s office -m "<model id>"
 ```
 
 7. Harness held-out run. This PC:
 
 ```bash
-bash scripts/verilog_eval.sh heldout -s local-fast
+bash examples/eval/scripts/verilog_eval.sh heldout -s local-fast
 ```
 
 Office server:
 
 ```bash
-bash scripts/verilog_eval.sh heldout -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval.sh heldout -s office -m "<model id>"
 ```
 
 8. Compare held-out folders. This PC:
 
 ```bash
-node scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
+node examples/eval/scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
 ```
 
 Office server:
 
 ```bash
-node scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
+node examples/eval/scripts/verilog_eval_report.mjs --compare "<harness folder>" "<raw folder>"
 ```
 
-Both runners accept `-n` (problem limit), `-r` (independent repetitions, default 1), `-t` (seconds per reply/run, default 120), `-s` (server, default `local`) and `-m` (model override). Selection can also be `all` or a file of problem names. Check extraction plus judging without model calls with `node scripts/verilog_eval_raw.mjs --check-references`.
+Both runners accept `-n` (problem limit), `-r` (independent repetitions, default 1), `-t` (seconds per reply/run, default 120), `-s` (server, default `local`) and `-m` (model override). Selection can also be `all` or a file of problem names. Check extraction plus judging without model calls with `node examples/eval/scripts/verilog_eval_raw.mjs --check-references`.

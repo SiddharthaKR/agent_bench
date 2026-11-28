@@ -15,7 +15,6 @@ import {
 	renderHtmlReport,
 	renderTasksCsv,
 	escapeHtml,
-	generateReport,
 } from "../src/report/index.ts";
 import type { TaskRecord } from "../src/report/types.ts";
 

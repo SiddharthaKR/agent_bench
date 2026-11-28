@@ -28,7 +28,7 @@ import { MAX_NOTES_CHARS, NOTES_PATH, updateNotes } from "./tools/update_notes.t
 import { createTrace } from "./trace.ts";
 import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
-import type { CommandConfig, Exec, ToolContext, ToolSpec } from "./types.ts";
+import type { CommandConfig, Exec, ToolSpec } from "./types.ts";
 import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
