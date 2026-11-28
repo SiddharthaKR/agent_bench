@@ -708,7 +708,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						setTryBothId(null);
 						if (kept) { void loadTree(); void loadGitStatus(); }
 					}} /> : file.document ? file.document.kind === "wave"
-						? <WaveView key={props.folder + file.document.path + (file.document.revision ?? 0)} folder={props.folder} path={file.document.path} focus={file.document.focus} />
+						? <WaveView key={props.folder + file.document.path + (file.document.revision ?? 0)} folder={props.folder} path={file.document.path} focus={file.document.focus} gtkwaveButton={props.settings.gtkwaveButton} />
 						: file.document.kind === "image"
 						? <ImagePreview folder={props.folder} path={file.document.path} revision={file.document.revision ?? 0} onReload={() => void file.reload()} />
 						: file.document.kind === "diff"

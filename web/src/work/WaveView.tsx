@@ -287,7 +287,7 @@ function CursorValues({
 }
 
 /** Display a VCD file with signal filtering, pan/zoom controls, a clickable time cursor, and values in a chosen radix. */
-export function WaveView({ folder, path, focus }: { folder: string; path: string; focus?: number }) {
+export function WaveView({ folder, path, focus, gtkwaveButton = true }: { folder: string; path: string; focus?: number; gtkwaveButton?: boolean }) {
 	const [meta, setMeta] = useState<Page>();
 	const [page, setPage] = useState<Page>();
 	const [selected, setSelected] = useState<string[]>([]);
@@ -295,6 +295,7 @@ export function WaveView({ folder, path, focus }: { folder: string; path: string
 	const [range, setRange] = useState<TimeRange>({ from: 0, to: 1 });
 	const [cursor, setCursor] = useState<number>();
 	const [error, setError] = useState("");
+	const [gtkwaveAvailable, setGtkwaveAvailable] = useState(false);
 	const [formats, setFormats] = useState<Record<string, SignalFormat>>({});
 	const show = (signal: Signal, bits: string) => {
 		const { radix, q } = formatFor(signal, formats);
@@ -313,6 +314,16 @@ export function WaveView({ folder, path, focus }: { folder: string; path: string
 			});
 		return () => abort.abort();
 	}, [folder, path]);
+
+	useEffect(() => {
+		if (!gtkwaveButton) return;
+		const abort = new AbortController();
+		fetch("/api/gtkwave", { signal: abort.signal })
+			.then(res => res.ok ? res.json() as Promise<{ available?: boolean }> : { available: false })
+			.then(data => setGtkwaveAvailable(Boolean(data.available)))
+			.catch(() => {});
+		return () => abort.abort();
+	}, [gtkwaveButton]);
 
 	const duration = Math.max(1, meta?.duration ?? 1);
 	useEffect(() => {
@@ -348,12 +359,32 @@ export function WaveView({ folder, path, focus }: { folder: string; path: string
 		setSelected(prev => (checked ? [...prev, name] : prev.filter(item => item !== name)));
 	}
 
+	async function openInGtkWave(): Promise<void> {
+		setError("");
+		try {
+			const res = await fetch("/api/gtkwave", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ folder, path }),
+			});
+			if (!res.ok) {
+				const data = await res.json().catch(() => ({})) as { error?: string };
+				setError(data.error ?? "Failed to open GTKWave.");
+			}
+		} catch (err) {
+			setError(String(err));
+		}
+	}
+
 	return (
 		<section className="wave-view" aria-label="Wave">
 			<header className="work-edit-heading">
 				<strong>Wave</strong>
 				<span className="work-path">{path}</span>
 				{meta && <span className="pill">{meta.timescale} / tick</span>}
+				{gtkwaveButton && gtkwaveAvailable && (
+					<button type="button" className="btn small" onClick={() => { void openInGtkWave(); }}>Open in GTKWave</button>
+				)}
 			</header>
 			{error && <p role="alert" className="tone-bad">{error}</p>}
 			<div className="wave-body">
