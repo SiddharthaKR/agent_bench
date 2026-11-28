@@ -86,6 +86,19 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 4. If the example adds a UI panel, register it via `import.meta.glob` in `web/src/` (the same pattern as [`web/src/eval-plugin.ts`](../web/src/eval-plugin.ts)).
 5. **Test:** Add tests under `examples/<name>/test/` and verify core tests still pass if the folder is absent (see [`test/eval-isolation.test.ts`](../test/eval-isolation.test.ts)).
 
+## Add a user setting (gear menu)
+
+1. Add the field and its default to `Settings` and `DEFAULT_SETTINGS` in [`web/src/settings.tsx`](../web/src/settings.tsx); read it in `parseSettings` so old saved settings keep working.
+2. Add its switch to `SettingsMenu` in the same file, with a one-line `title` that says what it does.
+3. Use it in a screen through `props.settings` (every screen gets it via `ScreenProps` in [`web/src/App.tsx`](../web/src/App.tsx)).
+4. **Test:** extend [`web/src/settings.test.ts`](../web/src/settings.test.ts) (default, parsing, the menu shows it).
+
+## Turn the beginner guides off for a setup
+
+1. Set `AGENT_BENCH_GUIDES=off` (also `0`, `false`, `no`) in the environment of the user that starts the app, for example `setx AGENT_BENCH_GUIDES off` on Windows, then restart the app.
+2. This hides the first-use tour, its **Guide** button and the **Workflow tutorial** for everyone on that setup (`guidesEnabled` in [`src/config.ts`](../src/config.ts)); a user can also turn them off for themselves in Settings.
+3. **Test:** [`test/guides-switch.test.ts`](../test/guides-switch.test.ts).
+
 ## Run the tests and build the desktop app
 
 ### Run the tests

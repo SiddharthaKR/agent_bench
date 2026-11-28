@@ -211,16 +211,30 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 - **Full-quality server settings** (213b7eb): 3600 s, 32K tokens, high reasoning on the Mac; 1800 s on the A100.
 - **Newcomer docs** (ac0b393): `docs/ARCHITECTURE.md`, `docs/GLOSSARY.md`, `docs/HOWTO.md`.
 
-## Order
+### Added on 2026-11-28 and 29 (done, on `big-models`, not pushed)
 
-1. Phase 1: done.
-2. Phase 2a, shell and Work screen layout with live figures: being built (`briefs/editor-2a-shell.md`).
-3. Phase 2b: terminal and problems panel, editor tabs, find in files, hunk-level accept and reject.
-4. Phases 3 and 4 after that, in either order.
-5. Phase 5 alongside, as soon as server numbers for the big models exist.
-6. Newcomer docs (`ARCHITECTURE.md`, glossary, how-tos) with each phase.
+- **Independent code check** (Codex, `docs/rounds/2026-11-28-codex-check.md`): all 22 findings fixed and merged (fix/a, fix/b, fix/c). Among them: the quality gate passing failed compiles, eval start returning 500, the project boundary escaping through junctions, lost MCP saves, Windows process stop, and `Error count: 0` failing a step.
+- **Top 10 improvement ideas** (`docs/rounds/2026-11-28-codex-ideas.md`), all merged: paired wins/losses per model, stale-check marks, the exact tool call on errors, repo-map query, ask about selection, checkpoint restore preview, named project commands in workflows, timing-path comparison, block-design address review, HLS II check.
+- **General agent** (679007f): a plain assistant, the default for new users, with read/edit and a new `run_shell` tool (it asks first when "Ask me before edits" is on).
+- **Replies are never dropped quietly** (68c0044): tool calls sent in the server's own `tool_calls` field are run; a lost call is retried; a reply cut at the token limit is shown; thinking is shown live and folded.
+- **Work screen, VS Code style**: compact buttons and colour hover, blue accent, folding section headers with ×, one "Show closed panel" dropdown, resizing to the edge, maximize for the terminal panel, sticky folder rows, the repo map as a folder tree, a visible text cursor, open-file and selection chips, rename/delete on each session row, "Send to agent" sends the selection, Speed keeps the last value, preset prompts removed.
+- **Settings** (gear at the bottom of the left bar): show thinking, send file/selection, sticky folders, beginner guides, theme.
+- **Guides**: the first-use tour, `docs/GUIDE.md`, `docs/WORKFLOW-GUIDE.md`, and the in-app **Workflow tutorial**, which builds a counter → simulate → fix workflow (checked with a real Gemma run). `AGENT_BENCH_GUIDES=off` hides them for a setup.
+- **Fixes found while testing**: a blank page from an eval plug-in import cycle, agent saves dropping `repo_map`/`run_workflow`, a skill save dropping unsaved edits, the Windows lock on `run.json`, and the VerilogEval panel shown under every workflow.
+- **Markdown renderer** (0a4f406): our own and safe (no raw HTML); not wired in yet.
 
-Codex does the building from a short brief per step. Claude checks every result (types, tests, build, a live run in the browser) and commits each change on its own, with a message that says why, what changed and how it was checked.
+## Next (planned, in order)
+
+1. **Being built now (agy):**
+   - Project notes: "+ Notes" on an answer and "Save chat to notes" (the model drafts, you edit); a limit of 4000/8000/16000; trim, start new notes (archive) or raise the limit; gear settings "Load project notes in new sessions" (on) and "Notes limit".
+   - "Continue from" a session (the new session gets a short summary of the old one) and session chips (a summary sent once with the next message).
+   - Research, all off by default: a **Web research** agent (SearXNG `web_search`, as in the learning harness, and `web_fetch`) and an **Office knowledge research** agent (`knowledge_search` over an n8n graph-RAG webhook, the enterprise RAG once its API contract is known, and the learning harness knowledge). Both run as sub-agents in their own context and return a short answer with sources.
+2. **Markdown**: render chat answers (gear switch "Render Markdown", on by default) and a VS Code style **Preview** for `.md` files.
+3. **Tool and MCP library**: MCP servers and connectors defined once (`config.local.json`); the Agents screen picks tools and MCP servers from that list ("+ Add tool", "+ Add MCP", "New MCP server…"); per-agent MCP definitions keep working.
+4. **Enterprise RAG**: fill in the connector fields from the API contract; test against the real service.
+5. **Server checks** (below), then push `big-models` when the owner says so.
+
+Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)
 

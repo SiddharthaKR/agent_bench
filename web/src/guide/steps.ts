@@ -16,13 +16,14 @@ export function shouldShowTour(saved: string | null): boolean {
 }
 
 export const GUIDE_STEPS: GuideStep[] = [
-	{ title: "Pick a model server and agent", body: "At the top, Model server chooses which model answers (set in config.json). Agent chooses the instructions and tools it works with. The status shows Connected when the app server is up." },
+	{ title: "Pick a model server and agent", body: "At the top, Model server chooses which model answers (set in config.json). Agent chooses the instructions and tools: General is a plain assistant, FPGA agent knows HDL work. Connected means the app server is up." },
 	{ title: "Open your project", body: "In Work, open a project folder. Set up this project (or New project) runs a starter: Vivado, block design, HLS, Vitis or an existing Git HDL repo. It writes project.json with build, sim and lint commands the agent can use.", view: "work" },
-	{ title: "Ask the agent", body: "Type a task in the Work chat. The agent reads files, runs project commands and edits code. Each change is checkpointed, so you can step back. Plan mode makes it propose a plan before acting.", view: "work" },
+	{ title: "Ask the agent", body: "Type a task in the Work chat. The open file and any selected lines go with it (chips above the box; × leaves them out). Each change is checkpointed, so you can step back. Plan mode proposes a plan first.", view: "work" },
 	{ title: "Use the terminal", body: "The bottom panel has a real terminal. Add tabs and split panes like tmux. Problems from Vivado, XSIM, HLS and Python are listed so you can jump to the line.", view: "work" },
 	{ title: "Run a workflow", body: "Workflows chain agent and command steps (for example feature, build, check timing). Run one here, or let the agent start one with run_workflow. Saved runs keep each result.", view: "workflows" },
 	{ title: "See what happened", body: "Trace shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.", view: "trace" },
 	{ title: "Change agents and skills", body: "Agents lets you edit an agent's instructions, skills and MCP servers, or import a skill.", view: "agents" },
 	{ title: "Calculators", body: "Fixed/float and hex conversion, float bit patterns, CORDIC, CRC and MMCM. The agent can use the same calculators as tools.", view: "calc" },
+	{ title: "Settings", body: "The gear at the bottom of the left bar: show or hide the model's thinking, send the open file and selection, sticky folder rows, these guides, and the light or dark theme." },
 	{ title: "Open this guide again", body: "Press Guide at the top any time. The full guide is docs/GUIDE.md." },
 ];

@@ -1,34 +1,39 @@
 # Agent Bench: first-use guide
 
-This guide repeats the tour the app shows the first time it opens. Press **Guide** at the top of the app to see the tour again. Its text lives in `web/src/guide/steps.ts`; a test checks that every step title below matches, so edit both together.
+This guide repeats the tour the app shows the first time it opens. Press **Guide** at the top of the app to see the tour again. Its text lives in `web/src/guide/steps.ts`; a test checks that every step title below matches, so edit both together. To hide the guides for a whole setup, start the app with `AGENT_BENCH_GUIDES=off`, or switch **Beginner guides** off in Settings.
 
 To start the app: `npm run app` (browser, http://localhost:4600) or the desktop app.
 
 ## 1. Pick a model server and agent
-At the top, **Model server** chooses which model answers. Servers are set in `config.json` (your own overrides go in `config.local.json`). **Agent** chooses the instructions and tools it works with. The status shows **Connected** when the app server is up.
+At the top, **Model server** chooses which model answers. Servers are set in `config.json` (your own overrides go in `config.local.json`). **Agent** chooses the instructions and tools: **General** is a plain assistant (read, edit, run a shell command), **FPGA agent** knows HDL work. The status shows **Connected** when the app server is up.
 
 ## 2. Open your project
 In **Work**, open a project folder. **Set up this project** (or **New project**) runs a starter: a new or existing Vivado project, a block design kept in Tcl, an HLS kernel, a Vitis app, or an existing Git HDL repo. It writes `project.json` with build, sim and lint commands that the agent can use as tools. See `docs/HOWTO.md` to add your own.
 
+The left column has folding sections like VS Code (▾/▸ on the header, × to close); closed parts come back from **Show closed panel**. Drag any edge to resize a panel.
+
 ## 3. Ask the agent
-Type a task in the Work chat. The agent reads files, runs project commands and edits code. Each change is checkpointed, so you can step back to an earlier state. Plan mode makes the agent propose a plan before it acts.
+Type a task in the Work chat. The open file goes with your message as its path, and any lines you selected go as text; they show as chips above the box, and × leaves one out. Each change is checkpointed, so you can step back to an earlier state. Plan mode makes the agent propose a plan before it acts. The session list (top of the chat) has rename and delete on each row.
 
 ## 4. Use the terminal
-The bottom panel has a real terminal. Add tabs and split panes like tmux. Errors from Vivado, XSIM, HLS and Python appear in Problems, so you can jump to the line.
+The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send to agent** puts the selected text (or the last 60 lines) into the message box. Errors from Vivado, XSIM, HLS and Python appear in Problems, so you can jump to the line.
 
 ## 5. Run a workflow
-**Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Run one from this screen, or let the agent start one with its `run_workflow` tool. Saved runs keep each result.
+**Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Run one from this screen, or let the agent start one with its `run_workflow` tool. Saved runs keep each result. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
 
 ## 6. See what happened
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
 
 ## 7. Change agents and skills
-**Agents** lets you edit an agent's instructions, skills and MCP servers, or **Import skill**.
+**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**), skills (**+ New skill**, **Import skill**) and MCP servers.
 
 ## 8. Calculators
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.
 
-## 9. Open this guide again
+## 9. Settings
+The gear at the bottom of the left bar: **Show model thinking**, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, and the **Theme** (dark or light). Your choices are saved for you.
+
+## 10. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
 
 ## More
@@ -36,4 +41,5 @@ Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
 - `docs/GLOSSARY.md`: the words used in the app.
 - `docs/WORKFLOW-GUIDE.md`: create a workflow, step by step, with a worked example.
 - `docs/HOWTO.md`: add models, commands, tools, skills, workflows and starters.
+- `docs/plan-big-models.md`: what was built and what comes next.
 - `examples/`: samples (evaluation, ZCU208, PyRPL) that can be deleted safely.

@@ -6,7 +6,9 @@ Newcomers: [First-use guide](docs/GUIDE.md) · [Create a workflow](docs/WORKFLOW
 
 ## Status
 
-Work in progress, developed on one Windows PC and meant to run on Linux. Current state, measured results and next steps are in [HANDOFF.md](HANDOFF.md); the history is in [PLAN.md](PLAN.md).
+Work in progress, developed on one Windows PC and meant to run on Linux. Current state, measured results and next steps are in [HANDOFF.md](HANDOFF.md); what was built and the plan ahead are in [docs/plan-big-models.md](docs/plan-big-models.md); the older history is in [PLAN.md](PLAN.md).
+
+What it offers today: a VS Code style Work screen (files, editor, real terminal, agent chat with the open file and selection as context), agents (a plain **General** assistant by default, and FPGA, testbench and verifier agents), workflows with a beginner **Workflow tutorial**, traces, calculators, a Settings menu, and a desktop app. Coming next: project notes and "Continue from" a session, web and office-knowledge research agents (off by default), Markdown answers and previews, and a shared tool and MCP library.
 
 Measured on 2026-11-15 with a small local model (Gemma 4 E4B on Ollama, thinking off), VerilogEval specification-to-RTL, one run each:
 

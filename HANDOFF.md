@@ -1,5 +1,15 @@
 # Handoff: where the work stands and what comes next
 
+## Branch `big-models`, 2026-11-29: read this first
+
+- **State:** every planned phase is built and merged on `big-models` (local, not pushed; push only when the owner says so). The full suite passes (about 1000 tests) and every UI change was tried in the app; the local Gemma model was used for live checks.
+- **What changed on 2026-11-28 and 29, and what comes next:** `docs/plan-big-models.md`, sections "Added on 2026-11-28 and 29" and "Next (planned, in order)".
+- **Being built in worktrees (agy), to be reviewed and merged:** `../Harness-mem` (`feat/memory`: project notes, "Continue from", session chips) and `../Harness-research` (`feat/research`: web and office knowledge research agents, all off by default). Briefs: `briefs/memory-notes-sessions.md`, `briefs/research-connectors.md`.
+- **Then:** wire in the Markdown renderer (`web/src/markdown.tsx`) for chat answers and a `.md` preview, then the tool and MCP library.
+- **Only the owner can do:** server checks on .187 (Mac) and .126 (A100), the Linux AppImage, CVDP with Docker, the enterprise RAG API contract, SearXNG/n8n addresses.
+- **Keep:** `exp/Z2` and `exp/F2` worktrees (built, not yet scored; see the autoresearch section below). Merged builder worktrees (`Harness-fix/*`, `Harness-idea/*`) can be removed once the owner agrees.
+- **Lessons:** browser checks that delete or rename must act only on throwaway items picked by id (an untracked workflow was deleted by a text match and restored from a copy).
+
 ## Autoresearch series nov22 with Gemma 4 12B (2026-11-22 to 11-23): read this first
 
 - Report: `docs/rounds/2026-11-23-autoresearch.md` (results, lessons, plan). Ideas and status: `docs/rounds/ideas.md`. Method: `briefs/autoresearch.md`.

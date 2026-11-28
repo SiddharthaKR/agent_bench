@@ -35,6 +35,7 @@ flowchart LR
 ### Agent loop and model wire protocol
 
 - **What it does:** Loads an agent's `agent.json` and `prompt.md`, builds the system prompt, wires tools and `LoopGuard`, and runs the loop on `@earendil-works/pi-agent-core`. Instead of sending JSON tool schemas, `src/model.ts` describes tools in the system prompt and parses `@tool ... @end` blocks from the model's text reply (`src/protocol.ts`).
+- **No reply is dropped quietly:** some models (Gemma on Ollama) send a call in the server's own `tool_calls` field; `readReply` turns it into an `@tool` block (`nativeCallText`). If the server says `tool_calls` but no call arrives, the model is asked again. An answer cut at the token limit adds a note in the chat. The model's thinking travels with each answer (`thinking` on the `agent` event).
 - **Main files:** [`src/agent.ts`](../src/agent.ts), [`src/model.ts`](../src/model.ts), [`src/protocol.ts`](../src/protocol.ts), [`src/guard.ts`](../src/guard.ts).
 - **Read first:** `runAgent` in `src/agent.ts`, then `toChatMessages` and `createStreamFn` in `src/model.ts`.
 
@@ -114,6 +115,15 @@ Deleting `examples/eval/` never breaks the core app because it connects only thr
 2. **Server routes and workflow folders:** `src/server/main.ts` checks if `examples/eval/plugin.ts` exists and calls `registerEval(...)`, which appends to `extraWorkflowDirs` and `extraRoutes` (`RouteHandler[]` passed to `createAppServer` in `src/server/http.ts`).
 3. **Web UI plug-in:** `web/src/eval-plugin.ts` uses `import.meta.glob("../../examples/eval/web/plugin.tsx", { eager: true })` at build time. When `examples/eval/` is present, `examples/eval/web/plugin.tsx` calls `registerEval({ ResultsScreen, EvalPanel })`; when absent, `getEvalPlugin()` returns `null` and the build still succeeds.
 
+### Web app conveniences (2026-11-28 and 29)
+
+- **Settings menu:** the gear at the bottom of the left bar. `web/src/settings.tsx` (`useSettings`, `SettingsMenu`) holds show thinking, send file/selection, sticky folders, beginner guides and theme, saved in browser storage `ab.settings`. Every screen gets them as `props.settings` (`ScreenProps` in `web/src/App.tsx`).
+- **Beginner guides:** the first-use tour (`web/src/guide/`) and the Workflow tutorial (`web/src/workflows/tutorial.ts`, `TutorialTour.tsx`). `AGENT_BENCH_GUIDES=off` hides both for a whole setup (`guidesEnabled` in `src/config.ts`, sent as `guides` in `/api/config`).
+- **Chat context chips:** `web/src/work/context-chips.tsx`: the open file goes as its path, a selection as text (`withContext`).
+- **Work screen panels:** `web/src/work/panel-visibility.tsx` (folding headers, close, "Show closed panel"), `web/src/work/panels.ts` (sizes, no small maximum), `SessionPicker.tsx` (rename/delete per session), `RepoMapTree.tsx` (repo map as folders).
+- **General agent and `run_shell`:** `agents/general/`, `src/tools/run_shell.ts`; with "Ask me before edits" on, each command waits as a `run_shell: <command>` card (`src/session.ts`). The default agent is chosen by `web/src/agent-choice.ts`.
+- **Markdown:** `web/src/markdown.tsx`, our own renderer that builds React elements only (no raw HTML); being wired into chat answers and a `.md` preview.
+
 ## Where data lives
 
 | Data | Dev / CLI (`npm run app`) | Packaged desktop app |
@@ -129,3 +139,5 @@ Deleting `examples/eval/` never breaks the core app because it connects only thr
 | Eval runs & scored results (`examples/eval/`) | `runs/eval-runs/`, `runs/verilog-eval-app/`, `runs/results.jsonl` | `<userData>/runs/...` |
 | Desktop user data folder (`<userData>`) | — | `~/.config/Agent Bench` (Linux), `%APPDATA%\Agent Bench` (Windows) |
 | Per-project settings & notes | `<project>/project.json`, `<project>/AGENTS.md`, `<project>/.agentbench/NOTES.md` | Same (inside the open project folder) |
+| Your UI settings (gear menu), panel sizes, open/closed panels | Browser storage: `ab.settings`, `ab.panel.*`, `ab.open.*`, `ab.fold.*` | The desktop app's browser profile in `<userData>` |
+| Beginner guides on/off for a whole setup | Environment variable `AGENT_BENCH_GUIDES=off` | Same |
