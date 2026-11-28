@@ -36,7 +36,9 @@ export function Editor(props: EditorProps) {
 					"&": { height: "100%", backgroundColor: "var(--card)", color: "var(--ink)" },
 					".cm-scroller": { overflow: "auto", fontFamily: "var(--mono)" },
 					".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--muted)", borderColor: "var(--line)" },
-					".cm-cursor": { borderLeftColor: "var(--ink)" },
+					// CodeMirror's default caret is black, which vanished on the dark theme.
+					".cm-content": { caretColor: "var(--tintink)" },
+					".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--tintink)" },
 					".cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-content ::selection": { backgroundColor: "var(--tint)" },
 					"&.cm-focused": { outline: "none" },
 				}),
