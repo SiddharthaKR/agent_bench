@@ -22,7 +22,7 @@ export interface QualityReport {
 
 const FAIL_CODES = new Set(["LATCH", "MULTIDRIVEN", "BLKSEQ", "COMBDLY", "WIDTH", "UNDRIVEN", "CASEINCOMPLETE"]);
 
-export async function qualityReport(files: string[], options: { spec?: string; commands?: QualityCommands & Partial<CommandConfig>; exec?: Exec; cwd?: string; print?: (text: string) => void } = {}): Promise<QualityReport> {
+export async function qualityReport(files: string[], options: { spec?: string; commands?: QualityCommands & Partial<CommandConfig>; configRoot?: string; exec?: Exec; cwd?: string; print?: (text: string) => void } = {}): Promise<QualityReport> {
 	if (!files.length) throw new Error("Give at least one RTL file.");
 	const cwd = options.cwd ?? process.cwd();
 	const findings: QualityFinding[] = [];
@@ -34,7 +34,7 @@ export async function qualityReport(files: string[], options: { spec?: string; c
 	}
 	const ran: string[] = [];
 	const exec = options.exec ?? realExec;
-	const commands = options.commands ?? (await loadConfig(fileURLToPath(new URL("../../", import.meta.url)))).commands;
+	const commands = options.commands ?? (await loadConfig(options.configRoot ?? fileURLToPath(new URL("../../", import.meta.url)))).commands;
 	const temporary = await mkdtemp(path.join(os.tmpdir(), "rtl-quality-"));
 	try {
 		const icarus = commands.compile?.length ? [...commands.compile] : ["iverilog", "-g2012", "-o", "{out}", "{files}"];

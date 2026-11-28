@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFile, readdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -97,13 +97,14 @@ describe("quality report", () => {
 	it("uses repository configuration when no command override is supplied", async () => {
 		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-repo-"));
 		try {
+			await writeFile(path.join(cwd, "config.json"), await readFile("config.json", "utf8"));
 			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); assign y=a; endmodule");
 			const calls: string[] = [];
 			const exec: Exec = async command => {
 				calls.push(command);
 				return { code: null, stdout: "", stderr: "", timedOut: false, notFound: true };
 			};
-			await qualityReport(["m.v"], { cwd, exec, print: () => {} });
+			await qualityReport(["m.v"], { cwd, configRoot: cwd, exec, print: () => {} });
 			expect(calls).toContain("verilator");
 			expect(calls).toContain("yosys");
 		} finally { await rm(cwd, { recursive: true, force: true }); }
