@@ -60,6 +60,8 @@ export interface SessionOptions {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
+	askRemote?: boolean;
+	hosts?: Record<string, HostConfig>;
 	continueFrom?: { title: string; summary: string };
 	exec?: Exec;
 	fetchFn?: typeof fetch;
@@ -278,7 +280,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => mode === "plan" ? planSystemPrompt : actSystemPrompt;
-		const ctx: ProtectedContext & { smallFileLines?: number; vivadoLogDigest?: boolean } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, notesLimit, vivadoLogDigest: options.vivadoLogDigest };
+		const hostManager = new HostManager(path.resolve(options.workspace));
+		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number; hostCallApproved?: boolean } = {
+			smallFileLines: agentFile.smallFileLines,
+			protect: options.protect,
+			workspace: path.resolve(options.workspace),
+			exec: options.exec ?? realExec,
+			commands: options.commands,
+			notesLimit,
+			vivadoLogDigest: options.vivadoLogDigest,
+			hosts: options.hosts,
+			askRemote: options.askRemote,
+			hostManager,
+		};
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
@@ -467,6 +481,41 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (refusal) {
 					refused.set(toolCall.id, "blocked");
 					return { block: true, reason: refusal };
+				}
+				if (toolCall.name === "host_run" || toolCall.name === "host_start") {
+					const hostName = String(typed.host ?? "").trim();
+					const cmd = String(typed.cmd ?? "").trim();
+					const verdict = classifyHostCommand(cmd, ctx.hosts?.[hostName], { askRemote: ctx.askRemote });
+					if (verdict.decision === "deny") {
+						refused.set(toolCall.id, "blocked");
+						return { block: true, reason: verdict.reason ?? "Command is refused." };
+					}
+					if (verdict.decision === "ask") {
+						const proposal: Extract<SessionEvent, { type: "proposal" }> = {
+							type: "proposal",
+							id: toolCall.id,
+							path: `${toolCall.name} (${hostName}): ${cmd}`,
+							isNew: true,
+							diff: lineDiff("", cmd),
+							state: "pending",
+						};
+						proposals.set(toolCall.id, proposal);
+						emit(proposal);
+						const step = steps.get(toolCall.id);
+						if (step) emit({ ...step, status: "waiting" });
+						emit({ type: "status", state: "waiting" });
+						const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
+						waiting.delete(toolCall.id);
+						emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
+						if (busy) emit({ type: "status", state: "working" });
+						if (!accepted) {
+							refused.set(toolCall.id, "rejected");
+							return { block: true, reason: "The user rejected this command. Do not repeat it. Ask what they want, or make a different change." };
+						}
+						ctx.hostCallApproved = true;
+						if (step) emit({ ...step, status: "running" });
+					}
+					return undefined;
 				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
 				// "Ask me before edits" on, wait for the user like an edit does.

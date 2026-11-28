@@ -66,12 +66,19 @@ export type AgentMcpEntry =
 	| McpServer
 	| { use: string; enabled: boolean; tools?: string[] };
 
+export interface HostConfig {
+	ssh?: string;
+	role?: string;
+	allow?: string[];
+}
+
 export interface Config {
 	vivado?: { root?: string };
 	gtkwave?: string;
 	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
 	commands: CommandConfig & QualityCommands;
+	hosts?: Record<string, HostConfig>;
 	mcpEnv?: McpEnvStore;
 	mcpServers?: McpLibraryServer[];
 	connectors?: ConnectorsConfig;
@@ -197,16 +204,40 @@ export function sanitizeMcpLibrary(servers: readonly McpLibraryServer[] = []): M
 	});
 }
 
+function mergeHosts(
+	shared: Record<string, HostConfig> = {},
+	local: Record<string, HostConfig> = {},
+): Record<string, HostConfig> | undefined {
+	const merged: Record<string, HostConfig> = {};
+	for (const source of [shared, local]) {
+		for (const [name, entry] of Object.entries(source)) {
+			if (!entry || typeof entry !== "object") continue;
+			if (Object.hasOwn(entry, "password")) {
+				throw new Error(`Host "${name}" must not store a password; use an alias in ~/.ssh/config.`);
+			}
+			const prev = merged[name] ?? {};
+			merged[name] = {
+				...prev,
+				...entry,
+				...((entry.allow ?? prev.allow) ? { allow: entry.allow ?? prev.allow } : {}),
+			};
+		}
+	}
+	return Object.keys(merged).length > 0 ? merged : undefined;
+}
+
 export async function loadConfig(root: string, configLocal?: string): Promise<Config> {
 	const shared = JSON.parse(await readFile(path.join(root, "config.json"), "utf8")) as Config;
 	const local = await readLocalConfig(configLocal ?? path.join(root, "config.local.json"));
 	const servers: Record<string, ServerConfig> = { ...shared.servers };
 	for (const [id, server] of Object.entries(local.servers ?? {})) servers[id] = { ...servers[id], ...server };
+	const hosts = mergeHosts(shared.hosts, local.hosts);
 	return {
 		servers,
 		gtkwave: local.gtkwave ?? shared.gtkwave,
 		commands: { ...shared.commands, ...local.commands },
 		vivado: { ...shared.vivado, ...local.vivado },
+		...(hosts ? { hosts } : {}),
 		...(local.mcpEnv ? { mcpEnv: local.mcpEnv } : {}),
 		mcpServers: mergeMcpServers(shared.mcpServers, local.mcpServers),
 		connectors: mergeConnectors(shared.connectors, local.connectors),

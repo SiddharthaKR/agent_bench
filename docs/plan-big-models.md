@@ -234,6 +234,13 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 4. **Enterprise RAG**: fill in the connector fields from the API contract; test against the real service.
 5. **Server checks** (below), then push `big-models` when the owner says so.
 
+6. **Escalate to a bigger model** (asked for on 2026-11-29; build after network phase N1). A small model does the task; after N failed checks in one agent run, the same run moves to a bigger model with the trace so far and continues. Idea from PLAN_V5 S8 in the earlier ZCU208 harness (never measured there).
+   - Gear switch in the Harness group, off by default; per agent or step: an ordered list of fallback servers/models.
+   - A model that is not loaded or not reachable is skipped with one log line; an empty list means no escalation.
+   - The trace and the results card show which model finished the task.
+   - Open questions (one at a time, before the brief): what counts as a failed check (compile, simulation, lint, any project check), the default N (proposed 2), whether the bigger model keeps the full history or gets a short summary, and whether it may hand back to the small model after it passes.
+   - Measure on the Mac Studio (VerilogEval dev, time does not matter there): big alone, small alone, small then big after N failures, and big with speculative decoding (a small draft model from the same family, set up in LM Studio, no harness change).
+
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)
