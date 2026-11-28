@@ -174,6 +174,15 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
 - Each tool says whether the agent may run it (short checks) or it stays a button (long builds, anything that touches the board).
 - Tests first: every template is valid and fills its placeholders, import keeps names unique, board tools are never agent tools by default.
 
+### Phase 4d: Git option and parallel agents across two servers (after 4c)
+
+Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-120b, Qwen 27B) and an A100 on .126 (Gemma 4 26B). Each can run its own agent at full speed, so parallel work now pays off across servers. It does not pay off on one server.
+- **Git, when the folder is a repo:** a Changes view (`git diff` against HEAD); an optional session branch with one commit per turn (the walkthrough is the message); an optional isolated session in a git worktree, for code-only repos only and never by default for Vivado folders.
+- **Parallel across servers:** "try on both". The same task runs as two sessions, one per server, each in its own worktree (or a copy of the sources for non-git folders, without Vivado output). Both run the same project checks (sim/lint). The user sees both diffs and check results side by side and keeps one.
+- **Parallel workflow steps:** steps marked `parallel` with different servers (e.g. RTL on .187, testbench on .126 from the same spec) run at the same time. A join step then runs the checks.
+- Never two agents on the same server at once (they would only slow each other down).
+- Tests first: worktree create and clean-up, the keep-one merge, parallel steps really overlapping in time with fake servers, and the same-server guard.
+
 ### Phase 5: Better harness loops (measured)
 
 - **Cheap-first workflow:** answer once, check it, and start the agent loop only on failure. Kept only if it beats raw and the plain harness on dev and held-out, per model.
