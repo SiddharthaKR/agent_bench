@@ -117,8 +117,12 @@ describe("RTLLM verdict parsing", () => {
 });
 
 describe("RTLLM reference verification with Icarus", () => {
-	const cloneRoot = path.resolve(process.cwd(), "..", "Harness", "external", "rtllm");
+	const cloneRoot = path.resolve(process.cwd(), "external", "rtllm");
 	const knownBadPath = path.resolve(process.cwd(), "examples", "eval", "scripts", "bench", "rtllm-known-bad.json");
+
+	it("uses the dataset in this checkout", () => {
+		expect(path.relative(process.cwd(), cloneRoot)).toBe(path.join("external", "rtllm"));
+	});
 
 	it.skipIf(!hasIverilog() || !fs.existsSync(cloneRoot))(
 		"passes every verified_*.v reference against its testbench (excluding known-bad)",
