@@ -53,7 +53,7 @@ function serializePerFile(filePath: string, task: () => Promise<void>): Promise<
 	writeQueues.set(key, current);
 	void current.finally(() => {
 		if (writeQueues.get(key) === current) writeQueues.delete(key);
-	});
+	}).catch(() => {});
 	return current;
 }
 
