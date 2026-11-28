@@ -106,7 +106,9 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 
 - A `project.json` per project: build, sim, lint and synth commands, used as one-click buttons and by the agent's checks. Examples for:
   - Icarus, Verilator, Yosys and Vivado batch (FPGA)
-  - Vitis HLS / DPU flow
+  - Vitis HLS
+  - DPU = NVIDIA DOCA (BlueField): basic commands only for now, `meson setup build` then `ninja -C build`, and running the built app
+  - Python scripts (any check script; a non-zero exit code means failed)
   - nvcc / CUDA (GPU)
   - npm test (Agent Bench)
 - Problems panel: errors from these tools are parsed and clickable, and sent to the agent with the existing hints.
