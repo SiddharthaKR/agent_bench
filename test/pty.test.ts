@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Session, WorkflowRun } from "../src/shared/engine.ts";
 import { createAppServer } from "../src/server/http.ts";
-import type { PtyFactory, PtyProcess } from "../src/pty.ts";
+import { createPtyManager, PtyError, type PtyFactory, type PtyProcess } from "../src/pty.ts";
 
 function fakeEngine(): Engine {
 	const session: Session = {
@@ -301,4 +301,27 @@ describe("real node-pty smoke test", () => {
 			await fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 		}
 	}, 20_000);
+
+	it("enforces the 12-terminal limit across concurrent creates and releases slots on failure", async () => {
+		const { factory } = makeFakePtyFactory();
+		const manager = createPtyManager({ ptyFactory: factory });
+		const results = await Promise.allSettled(Array.from({ length: 13 }, () => manager.create(process.cwd())));
+		const fulfilled = results.filter((r) => r.status === "fulfilled");
+		const rejected = results.filter((r) => r.status === "rejected");
+		expect(fulfilled).toHaveLength(12);
+		expect(rejected).toHaveLength(1);
+		expect((rejected[0] as PromiseRejectedResult).reason).toBeInstanceOf(PtyError);
+
+		let shouldFail = true;
+		const flakyManager = createPtyManager({
+			ptyFactory: (file, args, options) => {
+				if (shouldFail) throw new Error("spawn failed");
+				return factory(file, args, options);
+			},
+		});
+		await expect(flakyManager.create(process.cwd())).rejects.toThrow(/unavailable/i);
+		shouldFail = false;
+		const afterFail = await Promise.all(Array.from({ length: 12 }, () => flakyManager.create(process.cwd())));
+		expect(afterFail).toHaveLength(12);
+	});
 });
