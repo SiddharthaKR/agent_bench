@@ -42,4 +42,4 @@ Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
 - `docs/WORKFLOW-GUIDE.md`: create a workflow, step by step, with a worked example.
 - `docs/HOWTO.md`: add models, commands, tools, skills, workflows and starters.
 - `docs/plan-big-models.md`: what was built and what comes next.
-- `examples/`: samples (evaluation, ZCU208, PyRPL) that can be deleted safely.
+- `examples/`: optional evaluation, ZCU208 base design, ZCU208 ASG/scope and PyRPL samples.
