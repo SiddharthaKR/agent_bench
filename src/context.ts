@@ -3,6 +3,8 @@ import type { ServerConfig } from "./model.ts";
 import { toChatMessages } from "./model.ts";
 
 export const DEFAULT_CONTEXT_TOKENS = 32768;
+/** Characters per token. Code measured about 3.3 on Gemma 4 E4B, where 4 undercounted it and the summary overflowed; 3 errs on the safe side. */
+export const CHARS_PER_TOKEN = 3;
 
 export const COMPACT_PROMPT =
 	"Summarize the earlier conversation in at most 300 words. Start with \"Summary of earlier work:\" and use these four headings: goal, decisions, files changed, open problems.";
@@ -18,7 +20,7 @@ export interface FitOptions {
 }
 
 export function estimateTokens(text: string): number {
-	return Math.ceil(text.length / 4);
+	return Math.ceil(text.length / CHARS_PER_TOKEN);
 }
 
 function messageChars(message: AgentMessage): number {
@@ -35,7 +37,7 @@ function messageChars(message: AgentMessage): number {
 export function estimateMessagesTokens(messages: readonly AgentMessage[], systemPrompt = ""): number {
 	let chars = systemPrompt.length;
 	for (const message of messages) chars += messageChars(message);
-	return Math.ceil(chars / 4);
+	return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
 export function trimContext(messages: AgentMessage[], options: TrimOptions = {}): AgentMessage[] {
@@ -101,7 +103,7 @@ export function fitContext(messages: AgentMessage[], options: FitOptions = {}): 
 	let currentChars = systemPrompt.length + working.reduce((sum, m) => sum + messageChars(m), 0);
 
 	for (const group of messageGroups(working)) {
-		if (Math.ceil(currentChars / 4) <= limit) break;
+		if (Math.ceil(currentChars / CHARS_PER_TOKEN) <= limit) break;
 		if (group.some((index) => isProtected(working[index]!, index, firstUser, recentStart))) continue;
 		for (const index of group) {
 			dropped.add(index);
@@ -151,7 +153,7 @@ export function createSummarizer(server: ServerConfig, fetchFn: typeof fetch = f
 				],
 			}),
 		});
-		if (!response.ok) throw new Error(`Model server answered ${response.status}.`);
+		if (!response.ok) throw new Error(`Model server answered ${response.status}: ${(await response.text().catch(() => "")).slice(0, 300)}`);
 		const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
 		// Qwen-style models put their reasoning in a leading <think> block; it does not belong in the summary.
 		const text = (data.choices?.[0]?.message?.content ?? "").replace(/^\s*<think>[\s\S]*?<\/think>/, "").trim();

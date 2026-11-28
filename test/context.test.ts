@@ -49,16 +49,18 @@ it("measures all result text together and preserves older system messages", () =
 	expect(result.at(-1)).toBe(messages.at(-1));
 });
 
-it("estimates tokens as characters / 4", () => {
+// Measured on Gemma 4 E4B (2026-11-28): code is about 3.3 characters per token, so / 4 undercounted it
+// (82 % of the real count) and the summary request overflowed at 85 %. / 3 errs on the safe side.
+it("estimates tokens as characters / 3", () => {
 	expect(estimateTokens("")).toBe(0);
-	expect(estimateTokens("abcd")).toBe(1);
-	expect(estimateTokens("abcde")).toBe(2);
+	expect(estimateTokens("abc")).toBe(1);
+	expect(estimateTokens("abcd")).toBe(2);
 	expect(DEFAULT_CONTEXT_TOKENS).toBe(32768);
 	const messages: AgentMessage[] = [
 		{ role: "user", content: "a".repeat(40), timestamp: 1 },
 		{ role: "assistant", content: [{ type: "text", text: "b".repeat(20) }], timestamp: 2 } as AgentMessage,
 	];
-	expect(estimateMessagesTokens(messages, "s".repeat(20))).toBe(20);
+	expect(estimateMessagesTokens(messages, "s".repeat(20))).toBe(27);
 });
 
 it("leaves messages unchanged when under 70% of budget", () => {

@@ -36,8 +36,8 @@ it("uses cumulative usage deltas and starts a fresh timer on the next turn", () 
 });
 
 it("formats context cell as used / budget with default 32768 and warns above 70%", () => {
-	expect(formatContextCell(null, null)).toEqual({ text: "—", warn: false, title: "Estimated as characters / 4" });
-	expect(formatContextCell(700, 1000)).toEqual({ text: "700 / 1,000", warn: false, title: "Estimated as characters / 4" });
-	expect(formatContextCell(701, 1000)).toEqual({ text: "701 / 1,000", warn: true, title: "Estimated as characters / 4" });
-	expect(formatContextCell(1000, null)).toEqual({ text: "1,000 / 32,768", warn: false, title: "Estimated as characters / 4" });
+	expect(formatContextCell(null, null)).toEqual({ text: "—", warn: false, title: "Estimated as characters / 3" });
+	expect(formatContextCell(700, 1000)).toEqual({ text: "700 / 1,000", warn: false, title: "Estimated as characters / 3" });
+	expect(formatContextCell(701, 1000)).toEqual({ text: "701 / 1,000", warn: true, title: "Estimated as characters / 3" });
+	expect(formatContextCell(1000, null)).toEqual({ text: "1,000 / 32,768", warn: false, title: "Estimated as characters / 3" });
 });

@@ -53,6 +53,6 @@ export function formatContextCell(used: number | null, budget: number | null): {
 	return {
 		text: used === null ? "—" : `${used.toLocaleString()} / ${limit.toLocaleString()}`,
 		warn: used !== null && used > limit * 0.7,
-		title: "Estimated as characters / 4",
+		title: "Estimated as characters / 3",
 	};
 }
