@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Session, WorkflowRun } from "../src/shared/engine.ts";
 import type { Workflow } from "../src/shared/api.ts";
 import { createAppServer } from "../src/server/http.ts";
+import { killTree as realKillTree } from "../src/tools/exec.ts";
 
 const workflow: Workflow = { id: "build", name: "Build", task: "Compile", vars: {}, steps: [] };
 
@@ -168,9 +169,10 @@ describe("terminal routes (/api/terminal)", () => {
 	}, 15000);
 
 	it("reports when stopping a terminal process tree fails and finishes within a bounded time", async () => {
+		let captured: Parameters<typeof realKillTree>[0] | undefined;
 		const localServer = createAppServer(fakeEngine(), {
 			killTree: async (child) => {
-				setTimeout(() => child.kill(), 200);
+				captured = child;
 				return { ok: false, error: "ERROR: Access is denied." };
 			},
 			stopGraceMs: 100,
@@ -204,6 +206,7 @@ describe("terminal routes (/api/terminal)", () => {
 			expect(text).toContain("Access is denied.");
 			expect(text).toContain('"type":"exit"');
 		} finally {
+			if (captured) await realKillTree(captured);
 			await new Promise<void>((resolve) => localServer.close(() => resolve()));
 		}
 	}, 15000);
