@@ -5,7 +5,7 @@
 	flex-direction: column;
 	gap: 12px;
 }
-.work-heading, .work-tabs, .work-edit-heading, .work-result-heading, .work-actions, .work-quick, .work-notice {
+.work-heading, .work-tabs, .work-edit-heading, .work-result-heading, .work-actions, .work-notice {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -98,7 +98,7 @@
 .work-step-detail { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .work-block { max-height: 240px; overflow: auto; margin: 0 0 8px; }
 .work-compose { border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
-.work-quick .btn { border-radius: 6px; white-space: normal; text-align: left; }
+
 .work-message { display: flex; flex-direction: column; gap: 8px; }
 .work-message .input { width: 100%; }
 .work-picker { margin: 6px 8px; min-width: 0; }
