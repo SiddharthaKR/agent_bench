@@ -34,5 +34,6 @@ Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
 ## More
 - `docs/ARCHITECTURE.md`: how the parts fit together.
 - `docs/GLOSSARY.md`: the words used in the app.
+- `docs/WORKFLOW-GUIDE.md`: create a workflow, step by step, with a worked example.
 - `docs/HOWTO.md`: add models, commands, tools, skills, workflows and starters.
 - `examples/`: samples (evaluation, ZCU208, PyRPL) that can be deleted safely.
