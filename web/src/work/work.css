@@ -366,3 +366,10 @@
 .session-row-action:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }
 .session-row-delete:hover { color: var(--bad); }
 .session-empty { padding: 6px 8px; }
+
+/* Context chips (open file, selection) above the chat box. */
+.context-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.context-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 1px 2px 1px 6px; border: 1px solid var(--line2); border-radius: 4px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 11px; color: var(--ink2); }
+.context-chip-text { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-chip-x { width: 16px; height: 16px; border: 0; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; line-height: 1; }
+.context-chip-x:hover { background: color-mix(in srgb, var(--ink) 12%, transparent); color: var(--ink); }

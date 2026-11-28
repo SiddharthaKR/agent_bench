@@ -24,6 +24,7 @@ import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { RepoMapTree } from "./RepoMapTree.tsx";
+import { ContextChips, selectionKey, withContext, type ChatContext } from "./context-chips.tsx";
 import { SessionPicker } from "./SessionPicker.tsx";
 import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
@@ -146,6 +147,10 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [tryServers, setTryServers] = useState<[string, string]>(() => defaultTryServers(props.config.servers, props.server));
 	const [tryBothId, setTryBothId] = useState<string | null>(null);
 	const [selection, setSelection] = useState<EditorSelection | null>(null);
+	// Chips above the chat box: the open file and the selection go with each message unless removed (×).
+	const [removedFile, setRemovedFile] = useState("");
+	const [removedSelection, setRemovedSelection] = useState("");
+	const chatContext = useRef<ChatContext>({});
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
 	const messageInput = useRef<HTMLTextAreaElement>(null);
@@ -402,7 +407,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				id = await creating.current;
 			}
 			if (!id || version !== generation.current) return;
-			await api.sendMessage(id, text);
+			await api.sendMessage(id, withContext(text, chatContext.current));
 			if (version === generation.current) {
 				setMessage((draft) => draft === text ? "" : draft);
 				const rows = await list();
@@ -434,7 +439,21 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		if (isDirty(target)) { setConfirmClose(path); return; }
 		file.close(path);
 	};
+	// A removed file chip comes back when another file is opened.
+	const openPath = file.document?.path;
+	useEffect(() => { setRemovedFile(""); }, [openPath]);
 	const dirty = file.document ? isDirty(file.document) : false;
+	{
+		// Text files only (not waves, images or diffs). Removing a chip lasts until another file or selection.
+		const doc = file.document;
+		const openFile = doc && doc.kind !== "wave" && doc.kind !== "image" && !doc.diffTarget ? relativeToFolder(props.folder, doc.path) : "";
+		const sel = selection && openFile ? { ...selection, path: relativeToFolder(props.folder, selection.path) } : undefined;
+		chatContext.current = {
+			file: openFile && openFile !== removedFile ? openFile : undefined,
+			selection: sel && selectionKey(selection) !== removedSelection ? sel : undefined,
+			unsaved: dirty,
+		};
+	}
 	return <div className="work-screen" ref={root}>
 		<div className="work-narrow-bar">
 			<button type="button" className="btn btn-ghost" aria-label="Toggle project files" aria-expanded={filesOpen} onClick={() => setFilesOpen((v) => !v)}>
@@ -762,7 +781,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					})()}
 					{state.status === "working" && <div role="status" className="work-live">Agent is working…{state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
 				</div>
-				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn btn-chip" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
+				<div className="work-compose"><ContextChips file={chatContext.current.file} selection={chatContext.current.selection} onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")} onRemoveSelection={() => setRemovedSelection(selectionKey(selection))} /><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn btn-chip" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
 					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
 						setTryServers(defaultTryServers(props.config.servers, props.server));
 						setTryPickerOpen((v) => !v);
