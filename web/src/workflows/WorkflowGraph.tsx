@@ -14,8 +14,8 @@ export function WorkflowGraph({ steps, results, open }: { steps: WorkflowStep[];
 				{arcs.map(({ step, index, target, height }) => <div key={step.id} className={`wf-arc ${results.find((result) => result.stepId === step.id)?.status === "failed" ? "wf-arc-failed" : ""}`} style={{ left: `${(target + 0.5) / steps.length * 100}%`, width: `${(index - target) / steps.length * 100}%`, height, top: arcSpace + 14 - height }}><span>on fail · max {step.onFail?.maxRounds}</span></div>)}
 				{steps.map((step, index) => {
 					const result = results.find((item) => item.stepId === step.id);
-					const status = result?.status ?? "waiting";
-					const word = stepStatus(status);
+					const status = step.enabled === false ? "skipped" : result?.status ?? "waiting";
+					const word = stepStatus(status, step.enabled);
 					return <button type="button" className="btn btn-ghost wf-node" key={step.id} onClick={() => open(step.id)} aria-label={`Open step ${index + 1}: ${step.name}`}>
 						{index < steps.length - 1 && <span className={`wf-connector ${status === "passed" || status === "kept" ? "wf-connector-passed" : ""}`} />}
 						<span className={`wf-marker wf-marker-${step.type === "agent" ? "agent" : "command"} wf-marker-${status}`}>{status === "passed" || status === "kept" ? "✓" : status === "failed" ? "!" : status === "skipped" ? "–" : index + 1}</span>

@@ -28,6 +28,49 @@ function settle(run: WorkflowRun, action: () => void): Promise<void> {
 }
 
 describe("workflow", () => {
+	it("finishes with disabled steps and still validates their jump targets", async () => {
+		const d = deps();
+		const w = workflow([{ ...agent, enabled: false, pause: true }, { ...command, enabled: false }]);
+		expect(validateWorkflow(w)).toEqual([]);
+		const run = createWorkflowRun("r", w, "", d);
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("done");
+		expect(run.state.steps.map(s => [s.status, s.text])).toEqual([["skipped", "Skipped (disabled)"], ["skipped", "Skipped (disabled)"]]);
+		expect(d.runAgent).not.toHaveBeenCalled();
+		expect(d.exec).not.toHaveBeenCalled();
+		w.steps[1]!.onFail = { goTo: "unknown", maxRounds: 2 };
+		expect(validateWorkflow(w)).not.toEqual([]);
+	});
+	it("jumps over disabled parallel steps on retry", async () => {
+		const seen: string[] = [];
+		const d = deps({
+			runAgent: async s => { seen.push(s.id); return { ok: true, text: "Ready" }; },
+			exec: vi.fn().mockResolvedValueOnce(result({ code: 1 })).mockResolvedValueOnce(result()),
+		});
+		const w = workflow([
+			{ ...agent, id: "off", enabled: false },
+			{ ...agent, parallel: "gen" },
+			{ ...agent, id: "other", parallel: "gen", pause: true, enabled: false },
+			{ ...command, parallel: "gen", onFail: { goTo: "off", maxRounds: 2 } },
+		]);
+		const run = createWorkflowRun("r", w, "", d);
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("done");
+		expect(seen).toEqual(["write", "write"]);
+		expect(run.state.log.join("\n")).toContain("Going back to step 2, Write");
+		expect(run.state.steps.map(s => s.status)).toEqual(["skipped", "passed", "skipped", "passed"]);
+	});
+	it("finishes after a pause point when only disabled steps follow", async () => {
+		const run = createWorkflowRun("r", workflow([{ ...agent, pause: true }, { ...command, enabled: false }]), "", deps());
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("done");
+	});
+	it("does not let a disabled check decide an agent limit", async () => {
+		const d = deps({ runAgent: async () => ({ ok: false, text: "Stopped", limit: "time" }) });
+		const run = createWorkflowRun("r", workflow([agent, { ...command, enabled: false }]), "", d);
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("failed");
+	});
 	it("combines protection for only the current step and expands retry placeholders", async () => {
 		const selected: (string[] | undefined)[] = [];
 		const step = { ...agent, protect: ["{design}"], retry: { protect: ["{task}.v"] } };

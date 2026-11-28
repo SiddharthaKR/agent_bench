@@ -1,7 +1,20 @@
 import { expect, it } from "vitest";
-import { setAgentSetting, setStepTools } from "./logic.ts";
+import { changeStepType, setAgentSetting, setStepSwitch, setStepTools, stepStatus } from "./logic.ts";
 import type { AgentStep } from "../../../src/shared/api.ts";
 const step: AgentStep = { id: "one", name: "One", type: "agent", agent: "fpga", task: "Work" };
+it("stores only off switches and preserves the disabled state across step types", () => {
+	const off = setStepSwitch(setStepSwitch(step, "ipPins", false), "enabled", false);
+	expect(JSON.parse(JSON.stringify(off))).toMatchObject({ enabled: false, ipPins: false });
+	const command = changeStepType(off, "command", "");
+	expect(command).toHaveProperty("enabled", false);
+	expect(command).not.toHaveProperty("ipPins");
+	expect(setStepSwitch(command, "enabled", true)).not.toHaveProperty("enabled");
+	expect(setStepSwitch(off, "ipPins", true)).not.toHaveProperty("ipPins");
+});
+it("shows disabled steps distinctly from steps skipped by a partial run", () => {
+	expect(stepStatus("skipped", false).text).toBe("Skipped (disabled)");
+	expect(stepStatus("skipped").text).toBe("Skipped");
+});
 it("keeps retry task when editing settings and serializing the workflow step", () => {
 	const retry = { task: "Repair {design}", protect: ["{design}"] };
 	const edited = setStepTools(setAgentSetting({ ...step, protect: ["spec.md"], retry }, "model", "local"), ["read_file"]);

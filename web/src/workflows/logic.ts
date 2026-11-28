@@ -1,4 +1,5 @@
 import type { AgentStep, CommandStep, SpecialStep, StepRun, StepRunStatus, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "../../../src/shared/api.ts";
+export { setStepSwitch } from "../../../src/workflow-settings.ts";
 
 export interface RunView {
 	question?: Extract<WorkflowEvent, { type: "question" }>;
@@ -83,7 +84,8 @@ export function countRuns(steps: readonly WorkflowStep[], results: readonly Step
 	return counts;
 }
 
-export function stepStatus(status: StepRunStatus = "waiting"): { text: string; tone: string } {
+export function stepStatus(status: StepRunStatus = "waiting", enabled = true): { text: string; tone: string } {
+	if (!enabled) return { text: "Skipped (disabled)", tone: "muted" };
 	const words = { waiting: "Waiting", running: "Running", passed: "Passed", kept: "Kept", skipped: "Skipped", failed: "Failed" };
 	return { text: words[status], tone: status === "running" ? "tone-warn" : status === "failed" ? "tone-bad" : status === "waiting" || status === "skipped" ? "muted" : "tone-ok" };
 }
@@ -124,12 +126,12 @@ export function stepDetail(step: WorkflowStep): string {
 
 /** A blank step of the given type that keeps the shared fields. A judge has no onFail. */
 export function changeStepType(step: WorkflowStep, type: WorkflowStep["type"], agent: string): WorkflowStep {
-	const { id, name, onFail, pause, once } = step;
-	const base = { id, name, onFail, pause, once };
+	const { id, name, onFail, pause, once, enabled } = step;
+	const base = { id, name, onFail, pause, once, enabled };
 	if (type === "agent") return { ...base, type, agent, task: "" };
 	if (type === "command") return { ...base, type, command: [], timeoutSec: 60 };
 	if (type === "raw") return { ...base, type };
-	return { id, name, pause, once, type };
+	return { id, name, pause, once, enabled, type };
 }
 
 export function setAgentSetting(step: AgentStep, key: "model" | "temperature" | "maxTurns", value: string): AgentStep {

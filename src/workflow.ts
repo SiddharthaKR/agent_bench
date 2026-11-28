@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentStep, CommandStep, SpecialStep, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import "./workflow-settings.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
 import { randomUUID } from "node:crypto";
 import type { Question } from "./types.ts";
@@ -17,7 +18,7 @@ import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>): Promise<Workflow> {
 	const prepared = structuredClone(workflow);
 	for (const step of prepared.steps) {
-		if (step.type !== "agent") continue;
+		if (step.type !== "agent" || step.enabled === false) continue;
 		if (names?.length) {
 			const first = step.skills;
 			step.skills = [...new Set([...(first ?? []), ...names])];
@@ -70,7 +71,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 					currentGroup = step.parallel;
 					groupServers = new Set<string>();
 				}
-				if (step.type === "agent") {
+				if (step.type === "agent" && step.enabled !== false) {
 					const serverKey = step.server ?? defaultServer ?? "__default__";
 					if (groupServers.has(serverKey)) {
 						problems.push(`Parallel group "${step.parallel}" puts two agent steps on the same server.`);
@@ -229,6 +230,11 @@ export function resolveStepRange(steps: readonly WorkflowStep[], fromStep?: stri
 export function createWorkflowRun(id: string, workflow: Workflow, task: string, deps: WorkflowDeps, options?: WorkflowRunOptions): WorkflowRun {
 	workflow = structuredClone(workflow);
 	const range = resolveStepRange(workflow.steps, options?.fromStep, options?.toStep);
+	function nextEnabled(index: number): number {
+		while (index <= range.toIndex && workflow.steps[index]?.enabled === false) index++;
+		return index;
+	}
+	const disabledResult = (stepId: string, round: number) => ({ stepId, status: "skipped" as const, round, text: "Skipped (disabled)", ms: 0 });
 	const vars = { ...workflow.vars, task };
 	const state: WorkflowRunState = options?.restore
 		? {
@@ -267,7 +273,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const waiting = (index: number): void => {
 		for (let i = index; i < workflow.steps.length; i++) {
 			const step = workflow.steps[i]!;
-			if (!(step.once && passed.has(step.id))) state.steps[i] = { stepId: step.id, status: "waiting", round: state.round, text: "", ms: 0 };
+			if (step.enabled === false) state.steps[i] = disabledResult(step.id, state.round);
+			else if (!(step.once && passed.has(step.id))) state.steps[i] = { stepId: step.id, status: "waiting", round: state.round, text: "", ms: 0 };
 		}
 	};
 
@@ -323,7 +330,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					? deps.runAgent(settings, taskText, owner.signal, onLine, onQuestion, questionBudget)
 					: deps.runAgent(settings, taskText, owner.signal, onLine));
 				if (!active(owner)) return { kept: false, outcome: { ok: false, text: "Stopped." }, special: false };
-				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1).some((next) => next.type === "command");
+				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
 				if (checksDecide) {
 					const text = "Stopped at the time limit; the checks decide.";
 					state.log.push(text);
@@ -366,8 +373,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	}
 
 	async function loop(index: number, owner: AbortController): Promise<void> {
-		const first = index;
+		const first = nextEnabled(index);
 		while (index <= range.toIndex && index < workflow.steps.length && active(owner)) {
+			index = nextEnabled(index);
+			if (index > range.toIndex) break;
 			const step = workflow.steps[index]!;
 			const group = step.parallel?.trim();
 			let groupEnd = index;
@@ -391,7 +400,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (hasRepairStep(step, workflow.steps)) {
 					if (res.outcome.ok) {
 						const repair = workflow.steps[index + 1]!;
-						state.steps[index + 1] = {stepId:repair.id,status:"skipped",round:state.round,text:"First answer passed.",ms:0};
+						if (repair.enabled !== false) state.steps[index + 1] = {stepId:repair.id,status:"skipped",round:state.round,text:"First answer passed.",ms:0};
 						index += 2;
 					} else {
 						failure = {name:step.name,text:res.outcome.text,round:state.round};
@@ -400,16 +409,17 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					continue;
 				}
 				if (res.outcome.ok || res.special) {
-					if (step.pause && index < range.toIndex && index < workflow.steps.length - 1) {
+					const next = nextEnabled(index + 1);
+					if (step.pause && next <= range.toIndex) {
 						state.status = "paused";
-						state.current = workflow.steps[index + 1]!.id;
+						state.current = workflow.steps[next]!.id;
 						state.log.push(`Paused after step ${index + 1}, ${step.name}.`);
 						emitState();
 						return;
 					}
 					index++;
 				} else {
-					const target = workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo);
+					const target = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo));
 					if (step.onFail && target >= 0 && target <= index && state.round < step.onFail.maxRounds) {
 						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 						failure = { name: step.name, text: res.outcome.text, round: state.round };
@@ -434,24 +444,26 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 
 			// Parallel group [index .. groupEnd]
 			state.current = step.id;
+			const indices: number[] = [];
 			for (let i = index; i <= groupEnd; i++) {
 				const s = workflow.steps[i]!;
+				if (s.enabled === false) continue;
+				indices.push(i);
 				state.steps[i] = { stepId: s.id, status: "running", round: state.round, text: "", ms: 0 };
 			}
 			emitState();
 			if (!active(owner)) return;
 
-			const indices = Array.from({ length: groupEnd - index + 1 }, (_, offset) => index + offset);
 			const results = await Promise.all(indices.map((i) => runOneStep(workflow.steps[i]!, i, first, owner)));
 			if (!active(owner)) return;
 
 			const failedPos = results.findIndex((r) => !r.kept && !r.outcome.ok && !r.special);
 			if (failedPos >= 0) {
-				const failedIdx = index + failedPos;
+				const failedIdx = indices[failedPos]!;
 				const failedStep = workflow.steps[failedIdx]!;
 				const failedOutcome = results[failedPos]!;
 				const failedText = failedOutcome.kept ? "" : failedOutcome.outcome.text;
-				const target = workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo);
+				const target = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo));
 				if (failedStep.onFail && target >= 0 && target <= failedIdx && state.round < failedStep.onFail.maxRounds) {
 					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 					failure = { name: failedStep.name, text: failedText, round: state.round };
@@ -472,9 +484,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}
 			} else {
 				const pauseIdx = indices.find((i) => workflow.steps[i]!.pause);
-				if (pauseIdx !== undefined && groupEnd < range.toIndex && groupEnd < workflow.steps.length - 1) {
+				const next = nextEnabled(groupEnd + 1);
+				if (pauseIdx !== undefined && next <= range.toIndex) {
 					state.status = "paused";
-					state.current = workflow.steps[groupEnd + 1]!.id;
+					state.current = workflow.steps[next]!.id;
 					state.log.push(`Paused after step ${pauseIdx + 1}, ${workflow.steps[pauseIdx]!.name}.`);
 					emitState();
 					return;
@@ -516,14 +529,15 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			lastAgent.clear();
 			attempts.length = 0;
 			failure = undefined;
-			state.steps = workflow.steps.map((step, i) => i < range.fromIndex
+			state.steps = workflow.steps.map((step, i) => step.enabled === false ? disabledResult(step.id, 1) : i < range.fromIndex
 				? { stepId: step.id, status: "skipped", round: 1, text: "Skipped.", ms: 0 }
 				: { stepId: step.id, status: "waiting", round: 1, text: "", ms: 0 });
 			state.log = [];
 			delete state.stoppedAtStep;
 			const problems = validateWorkflow(workflow, deps.knownServers, deps.defaultServer);
 			state.round = problems.length ? 0 : 1;
-			state.current = problems.length || workflow.steps.length === 0 ? null : workflow.steps[range.fromIndex]!.id;
+			const first = nextEnabled(range.fromIndex);
+			state.current = problems.length || first > range.toIndex ? null : workflow.steps[first]?.id ?? null;
 			state.status = problems.length ? "failed" : "running";
 			state.log.push(...problems);
 			if (!problems.length && range.fromIndex > 0) {
@@ -541,7 +555,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			controller = new AbortController();
 			failure = undefined;
 			state.status = "running";
-			state.current = workflow.steps[index]!.id;
+			const next = nextEnabled(index);
+			state.current = next <= range.toIndex ? workflow.steps[next]!.id : null;
 			waiting(index);
 			const owner = controller;
 			emitState();
