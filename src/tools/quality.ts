@@ -22,6 +22,15 @@ export interface QualityReport {
 
 const FAIL_CODES = new Set(["LATCH", "MULTIDRIVEN", "BLKSEQ", "COMBDLY", "WIDTH", "UNDRIVEN", "CASEINCOMPLETE"]);
 
+function toolFailureFinding(defaultFile: string, rule: string, output: string, timedOut: boolean, label: string): QualityFinding {
+	const lines = output.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+	const errorLine = lines.find(line => /error/i.test(line)) ?? lines.find(line => !/warning:/i.test(line)) ?? lines[0];
+	const message = errorLine || (timedOut ? `${label} timed out.` : `${label} failed.`);
+	const loc = /^(?:%Error:\s*)?(.*?):(\d+):(?:\d+:)?\s*(.*)/.exec(message);
+	if (loc) return { file: loc[1]!, line: Number(loc[2]), rule, severity: "error", message: loc[3]!.trim() || message };
+	return { file: defaultFile, line: 1, rule, severity: "error", message };
+}
+
 export async function qualityReport(files: string[], options: { spec?: string; commands?: QualityCommands & Partial<CommandConfig>; configRoot?: string; exec?: Exec; cwd?: string; print?: (text: string) => void } = {}): Promise<QualityReport> {
 	if (!files.length) throw new Error("Give at least one RTL file.");
 	const cwd = options.cwd ?? process.cwd();
@@ -47,17 +56,26 @@ export async function qualityReport(files: string[], options: { spec?: string; c
 			ran.push(name);
 			const output = `${result.stdout}\n${result.stderr}`;
 			if (name === "synth") {
-				if (result.code !== 0) findings.push({ file: files[0]!, line: 1, rule: "synth", severity: "error", message: output.split(/\r?\n/).find(line => /error/i.test(line))?.trim() || (result.timedOut ? "Synthesis timed out." : "Synthesis failed.") });
+				if (result.code !== 0 || result.timedOut) findings.push(toolFailureFinding(files[0]!, "synth", output, result.timedOut, "Synthesis"));
 			} else if (name === "verilator") {
+				let hasVerilatorError = false;
 				for (const m of output.matchAll(/%Warning-([\w]+):[^\S\r\n]*([^\r\n]*)/g)) {
 					const location = /^(.*?):(\d+):(?:\d+:)?\s*(.*)/.exec(m[2]!);
-					findings.push({ file: location?.[1] ?? files[0]!, line: Number(location?.[2] ?? 1), rule: `verilator:${m[1]}`, severity: FAIL_CODES.has(m[1]!) ? "error" : "note", message: (location?.[3] ?? m[2]!).trim() });
+					const severity = FAIL_CODES.has(m[1]!) ? "error" : "note";
+					if (severity === "error") hasVerilatorError = true;
+					findings.push({ file: location?.[1] ?? files[0]!, line: Number(location?.[2] ?? 1), rule: `verilator:${m[1]}`, severity, message: (location?.[3] ?? m[2]!).trim() });
+				}
+				if ((result.code !== 0 || result.timedOut) && !hasVerilatorError) {
+					findings.push(toolFailureFinding(files[0]!, "verilator", output, result.timedOut, "Verilator"));
 				}
 			} else {
 				for (const line of output.split(/\r?\n/)) {
 					const m = /^(.*?):(\d+):\s*warning:\s*(.*)/i.exec(line);
 					if (m) findings.push({ file: m[1]!, line: Number(m[2]), rule: "iverilog", severity: "note", message: m[3]!.trim() });
 					else if (/^\s*warning:/i.test(line)) findings.push({ file: files[0]!, line: 1, rule: "iverilog", severity: "note", message: line.replace(/^\s*warning:\s*/i, "").trim() });
+				}
+				if (result.code !== 0 || result.timedOut) {
+					findings.push(toolFailureFinding(files[0]!, "iverilog", output, result.timedOut, "Icarus Verilog"));
 				}
 			}
 		}
