@@ -1,13 +1,19 @@
 // Which Work screen panels are open. A closed panel is not drawn; the "Show:" row brings it back.
 // The choice is remembered per browser in localStorage ("ab.open.<panel>").
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 export const CLOSABLE_PANELS = {
+	folder: "Folder",
 	commands: "Project commands",
+	search: "Find in files",
+	files: "Files",
 	changes: "Changes",
 	repoMap: "Repo map",
 	terminal: "Terminal panel",
 	chat: "Agent chat",
+	session: "Session picker",
+	figures: "Live figures",
+	status: "Status row",
 } as const;
 
 export type ClosablePanel = keyof typeof CLOSABLE_PANELS;
@@ -37,12 +43,55 @@ export function usePanelsOpen() {
 		setOpenState((prev) => ({ ...prev, [panel]: value }));
 		try { localStorage.setItem(key(panel), String(value)); } catch { /* Storage may be disabled; lasts this visit. */ }
 	};
-	return { open, setOpen };
+	// Folded sections (VS Code style ▸): still shown, but only their header line. Saved as "ab.fold.<panel>".
+	const [folded, setFoldedState] = useState<Partial<Record<ClosablePanel, boolean>>>(() => {
+		const all: Partial<Record<ClosablePanel, boolean>> = {};
+		for (const panel of Object.keys(CLOSABLE_PANELS) as ClosablePanel[]) all[panel] = storageGet("ab.fold." + panel) === "true";
+		return all;
+	});
+	const toggleFold = (panel: ClosablePanel) => {
+		setFoldedState((prev) => {
+			const next = !prev[panel];
+			try { localStorage.setItem("ab.fold." + panel, String(next)); } catch { /* lasts this visit */ }
+			return { ...prev, [panel]: next };
+		});
+	};
+	return { open, setOpen, folded, toggleFold };
+}
+
+/**
+ * A VS Code style section header: ▾/▸ folds the section to this line, the title is in capitals,
+ * `actions` sit on the right before the × that hides the section.
+ */
+export function SectionHeader({ panel, folded, onToggle, onClose, actions }: {
+	panel: ClosablePanel;
+	folded: boolean;
+	onToggle: () => void;
+	onClose: () => void;
+	actions?: ReactNode;
+}) {
+	const name = CLOSABLE_PANELS[panel];
+	return <div className="section-header">
+		<button type="button" className="section-toggle" aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} ${name}`} onClick={onToggle}>
+			<span aria-hidden="true" className="section-chevron">{folded ? "▸" : "▾"}</span>
+			<span className="section-title">{name}</span>
+		</button>
+		{!folded && actions}
+		<PanelClose panel={panel} onClose={onClose} />
+	</div>;
 }
 
 export function PanelClose({ panel, onClose }: { panel: ClosablePanel; onClose: () => void }) {
 	const name = CLOSABLE_PANELS[panel];
 	return <button type="button" className="btn btn-ghost small panel-close" aria-label={`Close ${name}`} title={`Close ${name}`} onClick={onClose}>×</button>;
+}
+
+/** A part without its own title bar: the × sits in its top-right corner. */
+export function Closable({ panel, onClose, className, children }: { panel: ClosablePanel; onClose: () => void; className?: string; children?: ReactNode }) {
+	return <div className={`closable ${className ?? ""}`}>
+		{children}
+		<PanelClose panel={panel} onClose={onClose} />
+	</div>;
 }
 
 export function ReopenBar({ closed, onOpen }: { closed: ClosablePanel[]; onOpen: (panel: ClosablePanel) => void }) {

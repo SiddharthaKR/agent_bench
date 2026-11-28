@@ -23,7 +23,7 @@ import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { RepoMapTree } from "./RepoMapTree.tsx";
-import { closedPanels, PanelClose, ReopenBar, usePanelsOpen } from "./panel-visibility.tsx";
+import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
@@ -81,7 +81,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const commandsPanel = usePanel("commands");
 	const changesPanel = usePanel("changes");
 	const repoMapPanel = usePanel("repoMap");
-	const { open: shown, setOpen: setShown } = usePanelsOpen();
+	const { open: shown, setOpen: setShown, folded, toggleFold } = usePanelsOpen();
 	const [bottomOpen, setBottomOpen] = useState(true);
 	const [bottomTab, setBottomTab] = useState<BottomTab>("Terminal");
 	const [filesOpen, setFilesOpen] = useState(false);
@@ -446,7 +446,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		<ReopenBar closed={closedPanels(shown)} onOpen={(panel) => setShown(panel, true)} />
 		<div className="work-panels">
 			<section className={`card work-files ${filesOpen ? "work-files-open" : ""}`} style={{ "--panel-width": treePanel.width + "px" } as React.CSSProperties} aria-label="Project files">
-				<form className="work-folder-form" onSubmit={(event) => {
+				{shown.folder && <Closable panel="folder" onClose={() => setShown("folder", false)}><form className="work-folder-form" onSubmit={(event) => {
 					event.preventDefault();
 					const next = folderInput.trim();
 					if (!next) return;
@@ -457,13 +457,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						setFolderInput(chosen);
 						return file.flush().then(() => { props.setFolder(chosen); if (chosen === props.folder) void loadTree(); });
 					}).catch(report);
-				}}>Browse…</button>}</form>
-				{shown.commands && <><div className="work-project-commands" aria-label="Project commands" style={{ height: commandsPanel.width }}>
-					<div className="work-section-head">
-						<span className="label">Project commands</span>
-						<button type="button" className="btn btn-ghost small" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add command</button>
-						<PanelClose panel="commands" onClose={() => setShown("commands", false)} />
-					</div>
+				}}>Browse…</button>}</form></Closable>}
+				{shown.commands && <><div className={`work-project-commands${folded.commands ? " folded" : ""}`} aria-label="Project commands" style={folded.commands ? undefined : { height: commandsPanel.width }}>
+					<SectionHeader panel="commands" folded={!!folded.commands} onToggle={() => toggleFold("commands")} onClose={() => setShown("commands", false)}
+						actions={<button type="button" className="btn btn-ghost small" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add command</button>} />
+					{!folded.commands && <>
 					{projectCommands?.error ? (
 						<p className="small tone-bad" role="alert">{projectCommands.error}</p>
 					) : projectCommands && !projectCommands.exists ? (
@@ -534,18 +532,18 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							<button type="button" className="btn btn-ghost small" disabled={addCmdBusy} onClick={() => setAddCmdOpen(false)}>Cancel</button>
 						</div>
 					</form>}
+					</>}
 				</div>
-				<Separator {...commandsPanel} /></>}
-				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
-				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} /></RegisterMenu>}</div>
-				{gitStatus?.repo && shown.changes && <><Separator {...changesPanel} /><div className="work-changes" aria-label="Changes" style={{ height: changesPanel.width }}>
-					<div className="work-section-head">
-						<span className="label">Changes</span>
-						<span className="pill">{gitStatus.branch}</span>
-						<button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button>
-						<PanelClose panel="changes" onClose={() => setShown("changes", false)} />
-					</div>
-					{gitStatus.files.length === 0
+				{!folded.commands && <Separator {...commandsPanel} />}</>}
+				{shown.search && <Closable panel="search" onClose={() => setShown("search", false)}>
+					<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
+				</Closable>}
+				{shown.files && <SectionHeader panel="files" folded={!!folded.files} onToggle={() => toggleFold("files")} onClose={() => setShown("files", false)} />}
+				{shown.files && !folded.files && <div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} /></RegisterMenu>}</div>}
+				{gitStatus?.repo && shown.changes && <>{!folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
+					<SectionHeader panel="changes" folded={!!folded.changes} onToggle={() => toggleFold("changes")} onClose={() => setShown("changes", false)}
+						actions={<><span className="pill">{gitStatus.branch}</span><button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button></>} />
+					{folded.changes ? null : gitStatus.files.length === 0
 						? <span className="small muted">Working tree clean.</span>
 						: <div className="work-changes-list mono small">
 							{gitStatus.files.map((item) => (
@@ -557,14 +555,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							))}
 						</div>}
 				</div></>}
-				{shown.repoMap && <><Separator {...repoMapPanel} /><div className="work-repo-map" aria-label="Repo map" style={{ height: repoMapPanel.width }}>
-					<div className="work-section-head">
-						<span className="label">Repo map</span>
-						<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? "Refresh" : "Build"}</button>
-						<PanelClose panel="repoMap" onClose={() => setShown("repoMap", false)} />
-					</div>
-					{repoMapError && <p className="small tone-bad">{repoMapError}</p>}
-					{repoMap && <div className="work-repo-map-list mono small">
+				{shown.repoMap && <>{!folded.repoMap && <Separator {...repoMapPanel} />}<div className={`work-repo-map${folded.repoMap ? " folded" : ""}`} aria-label="Repo map" style={folded.repoMap ? undefined : { height: repoMapPanel.width }}>
+					<SectionHeader panel="repoMap" folded={!!folded.repoMap} onToggle={() => toggleFold("repoMap")} onClose={() => setShown("repoMap", false)}
+						actions={<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? "Refresh" : "Build"}</button>} />
+					{!folded.repoMap && repoMapError && <p className="small tone-bad">{repoMapError}</p>}
+					{!folded.repoMap && repoMap && <div className="work-repo-map-list mono small">
 						<RepoMapTree entries={repoMap.entries} open={(path) => { void file.open(path); }} />
 						{repoMap.totalFiles > repoMap.shownFiles && <div className="muted">… {repoMap.totalFiles - repoMap.shownFiles} more files</div>}
 					</div>}
@@ -644,6 +639,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				{shown.terminal && bottomOpen && <Separator {...bottomPanel} />}
 				{shown.terminal && <BottomPanel
 					onClose={() => setShown("terminal", false)}
+					maximized={bottomPanel.width >= 2000}
+					onMaximize={() => { setBottomOpen(true); bottomPanel.resize(bottomPanel.width >= 2000 ? null : 10000); }}
 					folder={props.folder}
 					height={bottomPanel.width}
 					open={bottomOpen}
@@ -667,10 +664,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			</section>
 			{shown.chat && <Separator {...chatPanel} />}
 			{shown.chat && <section className="card work-conversation" aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
-				<div className="work-section-head work-conversation-head">
-					<span className="label">Agent chat</span>
+				<div className="section-header work-conversation-head">
+					<span className="section-title">Agent chat</span>
 					<PanelClose panel="chat" onClose={() => setShown("chat", false)} />
 				</div>
+				{shown.session && <Closable panel="session" onClose={() => setShown("session", false)}>
 				<select className="input work-picker" aria-label="Session" value={active?.id ?? ""} onFocus={() => { void list().catch(report); }}
 					onChange={(event) => void manage(event.target.value)}>
 					{!active && <option value="">New session</option>}
@@ -678,9 +676,12 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					<option value="new">+ New session</option>
 					{active && <><option value="rename">Rename this session…</option><option value="delete">Delete this session…</option></>}
 				</select>
+				</Closable>}
 				{active && (active.agent !== props.agent || active.server !== props.server) && <div className="small muted">Session uses {active.agent} · {active.server}</div>}
+				{shown.figures && <Closable panel="figures" onClose={() => setShown("figures", false)}>
 				<dl className="live-figures">{cells.map((cell) => <div key={cell.label} title={cell.title}><dt>{cell.label}</dt><dd className={cell.warn ? "tone-warn" : undefined}>{cell.value}</dd></div>)}</dl>
-				<div className="work-heading">
+				</Closable>}
+				{shown.status && <div className="work-heading">
 					<span className={`pill ${state.status === "working" ? "warn" : state.status === "waiting" ? "tint" : ""}`}>{state.status === "working" ? "Working" : state.status === "waiting" ? "Waiting for you" : "Idle"}</span>
 					<button type="button" className="btn" disabled={state.status !== "idle" || !session.current || compacting} onClick={() => {
 						if (!session.current) return;
@@ -703,7 +704,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							if (session.current) void setSessionMode(session.current, "plan").catch(report);
 						}}>Plan</button>
 					</div>
-				</div>
+					<PanelClose panel="status" onClose={() => setShown("status", false)} />
+				</div>}
 				<div className="work-feed" ref={feed} onScroll={() => { const node = feed.current; if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 28; }}>
 					{!state.items.some((item) => item.type !== "proposal") && <p className="muted">Start a session. Type what you want this agent to do in the box below.</p>}
 					{(() => {

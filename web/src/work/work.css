@@ -313,3 +313,19 @@
 .work-project-commands .work-cmd-list { flex: 1; }
 .work-repo-map-list, .work-changes-list { flex: 1; }
 .work-code { min-width: 80px; }
+
+/* VS Code style section headers (▾ TITLE … ×) and corner close buttons. */
+.section-header { display: flex; align-items: center; gap: 4px; min-height: 26px; flex-shrink: 0; }
+.section-toggle { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; padding: 2px 0; border: 0; background: none; color: var(--ink2); cursor: pointer; text-align: left; }
+.section-toggle:hover { color: var(--ink); }
+.section-chevron { width: 12px; font-size: 11px; color: var(--muted); }
+.section-title { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-files > .section-header { padding: 0 12px; }
+.closable { position: relative; flex-shrink: 0; }
+.closable > .panel-close.btn { position: absolute; top: 4px; right: 4px; opacity: .5; transition: opacity 120ms; }
+.closable:hover > .panel-close.btn, .closable:focus-within > .panel-close.btn { opacity: 1; }
+.work-heading > .panel-close.btn { margin-left: auto; }
+/* Bottom panel tabs like VS Code: capitals, accent underline on the active one. */
+.work-bottom-tab.btn { text-transform: uppercase; font-size: 11px; letter-spacing: .06em; border-radius: 0; border: 0; border-bottom: 1px solid transparent; }
+.work-bottom-tab.btn[aria-pressed="true"] { border-bottom-color: var(--tintink); color: var(--ink); }
+.work-project-commands.folded, .work-changes.folded, .work-repo-map.folded { min-height: 0; padding-top: 2px; padding-bottom: 2px; }

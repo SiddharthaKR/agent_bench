@@ -19,6 +19,9 @@ export type BottomTab = "Terminal" | "Problems" | "Output";
 interface BottomPanelProps {
 	/** Hides the whole panel; the Work screen's "Show:" row brings it back. */
 	onClose?: () => void;
+	/** Grows the panel to nearly the full height, or back (like VS Code's maximize panel). */
+	onMaximize?: () => void;
+	maximized?: boolean;
 	folder: string;
 	height: number;
 	open: boolean;
@@ -124,7 +127,9 @@ export function BottomPanel(props: BottomPanelProps) {
 					)}
 				</button>;
 			})}
-			{props.onClose && <><span className="work-bottom-spacer" /><PanelClose panel="terminal" onClose={props.onClose} /></>}
+			<span className="work-bottom-spacer" />
+			{props.onMaximize && <button type="button" className="btn btn-ghost small panel-close" aria-label={props.maximized ? "Restore panel size" : "Maximize panel"} title={props.maximized ? "Restore panel size" : "Maximize panel"} onClick={props.onMaximize}>{props.maximized ? "⌄" : "⌃"}</button>}
+			{props.onClose && <PanelClose panel="terminal" onClose={props.onClose} />}
 		</div>
 		<div className="work-bottom-body" style={{ display: props.open ? "flex" : "none" }}>
 			{unavailableReason === null ? (
