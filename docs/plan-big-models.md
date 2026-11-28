@@ -1,48 +1,80 @@
-# Plan: Agent Bench for big local models (draft, awaiting approval)
+# Plan: Agent Bench, an AI-first editor for local models (approved 2026-11-28)
 
-Goal: Agent Bench is the best way to do FPGA development with local models, better than VS Code + Copilot, opencode and Hermes agent. From now on it is built for the office models: gpt-oss-120b and Qwen 27B on the Mac Studio (LM Studio), and Gemma 4 26B on 172.20.1.126. Code is built and checked on the laptop; you run and measure on the servers.
+## Goal
 
-Guiding rule (from *Building Effective Agents*): the simplest thing that works, and add a step only when an eval shows it pays. Every phase ends with a number on dev, confirmed on held-out.
+One place for AI development with local models, replacing VS Code + Copilot, opencode and Codex for daily work. It is built on pi-agent-core. It is focused on AI-driven development, not on being a general editor.
 
-## Phase 1: Big models work well (first)
+- **Light:** short prompts and few tools, so local models stay fast. No bulk of tools and text like Copilot or opencode sends.
+- **Transparent:** see what the AI is doing live: each step, tool call, file change, tokens per second and time.
+- **Extensible:** import skills and MCP servers in a few clicks.
+- **Harness loops built in:** agent, workflows, checks, retry. They are measured with evals, so changes are kept only when they help.
+- **Your work first:** FPGA RTL, DPU and GPU projects, and building Agent Bench itself.
+- **Models:** gpt-oss-120b and Qwen 27B on the Mac Studio, Gemma 4 26B on 172.20.1.126, all through LM Studio.
 
-What is wrong today: the settings were tuned for a 4B model. On Gemma 26B the harness tied raw (62% vs 63% on 156) and lost about 32 problems per run to the 120 s limit.
+Rule from *Building Effective Agents*: the simplest thing that works; add a step only when a measurement shows it helps.
 
-1. **Model profiles.** Each server entry gets its own time limit, reply cap, context size and thinking setting, so `-t` no longer has one value for all models. Entries ready for `mac-gptoss`, `mac-qwen` and `office` (Gemma 26B); you fill in the address and model IDs.
-2. **gpt-oss and Qwen specifics.** gpt-oss reasons in its own channel (`reasoning_effort` low, medium or high); Qwen has thinking on or off. Make sure the agent reads their tool calls and drops the reasoning text from the context.
-3. **Measure.** One script, `server_run.sh`, per model: raw and harness on dev and held-out, with `deck_numbers.mjs`. Also report the 95th-percentile time and tool calls per problem (guide, 12.3).
+## Form
 
-Done when: for each of the three models we have raw and harness numbers, and the time-outs are under 5%.
+A **web app first**: the Node server you already run, opened in any browser, on the laptop or on a Linux server. Later the same app is packaged as a **desktop app** (Electron), so both work from one code base.
 
-## Phase 2: Cheap-first workflow
+## Approach
 
-From the guide (escalate only when needed) and your 26B numbers (raw is already strong):
+Improve the current app step by step (its screens, engine and server stay); no rewrite from scratch.
 
-1. Ask once, as raw does, and write the file.
-2. Compile, lint, port check. If all pass, finish: raw speed.
-3. If any fails, start the agent loop with that error and its hint.
+## Phases
 
-It is built as a workflow (`workflows/cheap-first.json`) with the existing step types, plus one new step type if needed. It is measured against raw and the plain harness on each model. Kept only if it beats both, or matches the better one in less time.
+### Phase 1: Big models work well (running now, Codex)
 
-## Phase 3: Real project work
+- Per-server time limit, reply cap and context size.
+- Entries for the Mac Studio models.
+- Handling of gpt-oss and Qwen reasoning.
+- The slowest-5% time and tool calls per problem in reports.
 
-Your own multi-file FPGA projects, not one module per task:
+Brief: `briefs/big-models-phase1.md`.
 
-1. **Investigate first:** run Agent Bench on one of your real projects (you choose which) and list what breaks. Candidates: finding files in a big repo, editing several files, your own sim/lint/synth flow and project scripts, long logs.
-2. **Likely additions,** each decided with you after step 1:
-   - project search (`grep`, file list)
-   - your build commands per project (a `project.json`)
-   - a diff to approve before files change
-   - a short notes file the agent keeps per project (guide, 2.4)
-3. A small project task set with hidden checks (your own `evals/`), so project work is measured like VerilogEval.
+### Phase 2: Editor core, the professional UI (design first)
 
-## Phase 4: Clearer UI (lower priority)
+1. **Mock-up for your approval** before any build: one window with:
+   - Left: a file tree and search.
+   - Centre: editor tabs, with a diff view for AI changes.
+   - Right: the agent panel, with chat, live steps and tool calls, tokens per second, time and context use.
+   - Bottom: terminal, problems (compile, lint, sim) and run output.
+   - Top bar: project, model server, agent or workflow.
+2. **Editor:** stay on CodeMirror 6 (already used, small and fast), with Verilog/SV, C/C++/CUDA, Python, TS and JSON highlighting, tabs, and find in files.
+3. **AI changes as diffs:** accept or reject each file or hunk; undo the whole agent turn.
+4. **Terminal panel:** run your commands; the agent's commands show there too.
+5. **Live view:** the existing traces, shown inline while the model works (tokens per second, time to first token, each tool call with its result).
 
-1. Walk through each screen with you and note what confuses you: Work, Workflows, Agents, Results, Trace.
-2. A design pass (layout, names, one main action per screen). A mock-up for approval first, then the build.
+### Phase 3: Skills, MCP and agents, easily imported
 
-## Open questions (asked one at a time before each phase)
+- **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
+- **MCP:** add a server from a form or a pasted JSON (the same format as Claude Code and VS Code), test the connection, and pick which tools the agent may use (few tools keep local models fast).
+- **Agents:** a prompt, skills and tools per agent (exists; give it a clear screen).
 
-- The Mac Studio address and the exact LM Studio model IDs (fill in on the server; I will leave placeholders).
-- Phase 3: which real project to try first.
-- Phase 4: which screen confuses you most.
+### Phase 4: Your toolchains
+
+- A `project.json` per project: build, sim, lint and synth commands, used as one-click buttons and by the agent's checks. Examples for:
+  - Icarus, Verilator, Yosys and Vivado batch (FPGA)
+  - Vitis HLS / DPU flow
+  - nvcc / CUDA (GPU)
+  - npm test (Agent Bench)
+- Problems panel: errors from these tools are parsed and clickable, and sent to the agent with the existing hints.
+
+### Phase 5: Better harness loops (measured)
+
+- **Cheap-first workflow:** answer once, check it, and start the agent loop only on failure. Kept only if it beats raw and the plain harness on dev and held-out, per model.
+- **Project task set:** a few of your real tasks with hidden checks, so project work gets a score like VerilogEval.
+- Later: notes per project, and lint in the loop.
+
+## Order
+
+Phase 1 is running. Next comes the Phase 2 mock-up for your approval, then the Phase 2 build. Phases 3 and 4 can run in parallel after that. Phase 5 continues alongside.
+
+Codex does the building from a short brief per step. Claude checks every result (types, tests, build, a live run in the browser) before a commit.
+
+## Open questions (one at a time, before each phase)
+
+- Phase 2: the mock-up itself (layout, colours, dark or light).
+- Phase 4: which DPU and GPU tools and versions you use (Vitis AI? Vivado version? CUDA version?).
+- Phase 5: which real project tasks to use as the project task set.
+- The Mac Studio address and model IDs (you fill them in on the server).
