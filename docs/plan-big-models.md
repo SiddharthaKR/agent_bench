@@ -153,7 +153,7 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
   - project build: FuseSoC and Edalize (drive Vivado from one core file), hdl-make
   - board: openFPGALoader (programming), PYNQ and PyRPL Python APIs
   - IP libraries to read from: alexforencich verilog-axis / verilog-ethernet, ZipCPU cores (CORDIC, FFT)
-- **Our own small versions instead of foreign packages** (decided 2026-11-28; plain TypeScript, tests first, no new dependencies):
+- **Our own small versions instead of foreign packages, as global tools** (decided 2026-11-28; plain TypeScript, tests first, no new dependencies). They ship with the app and work in every project with no `project.json`; a project can switch any of them off:
   - fixed point (instead of fxpmath), CORDIC, CRC with HDL output, number bases, bit growth, clock/FIFO, RF/DSP, BRAM sizing
   - register map: YAML → AXI-Lite SV, C header, PYNQ MMIO Python and an HTML table (instead of PeakRDL/corsair)
   - golden compare: two CSVs with a tolerance in LSBs, first mismatch shown in Problems
