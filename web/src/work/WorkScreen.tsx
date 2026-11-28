@@ -58,6 +58,9 @@ function relativeToFolder(folder: string, target: string): string {
 	return normTarget;
 }
 
+/** Height of one file tree row in px; must match .work-tree-row in work.css. */
+const TREE_ROW_HEIGHT = 28;
+
 function Tree({ nodes, depth = 0, selected, modified, open }: {
 	nodes: TreeNode[]; depth?: number; selected?: string; modified: string[]; open: (path: string) => void;
 }) {
@@ -66,7 +69,9 @@ function Tree({ nodes, depth = 0, selected, modified, open }: {
 		const directory = node.children !== undefined;
 		const expanded = !(collapsed[node.path] ?? depth > 0);
 		return <div key={node.path}>
-			<button type="button" className="btn btn-ghost work-tree-row" style={{ paddingLeft: depth * 16 }}
+			{/* An open folder's row sticks at the top while its contents scroll (stacked under its parents). */}
+			<button type="button" className={`btn btn-ghost work-tree-row${directory && expanded ? " work-tree-sticky" : ""}`}
+				style={{ paddingLeft: depth * 16, ...(directory && expanded ? { top: depth * TREE_ROW_HEIGHT, zIndex: 20 - depth } : {}) }}
 				aria-expanded={directory ? expanded : undefined} aria-current={!directory && selected === node.path ? "true" : undefined}
 				title={node.path} onClick={() => directory ? setCollapsed({ ...collapsed, [node.path]: expanded }) : open(node.path)}>
 				<span aria-hidden="true">{directory ? expanded ? "▾" : "▸" : ""}</span><span className="work-tree-name">{node.name}</span>
