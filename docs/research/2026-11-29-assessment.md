@@ -39,10 +39,10 @@ The theme: **the local model writes and repairs, and tools and a stronger agent 
 
 ## 4. Suggested workflow for your daily FPGA work
 
-1. **Spec → executable check first.** A cloud model available at the office (Gemini API or GitHub Copilot) or a Python bit-true model writes the testbench or oracle from the spec. Use generators where they exist: `tb_skeleton`, the register map, and the planned table compiler for K-maps and truth tables.
+1. **Spec → executable check first.** A frontier model (Codex or Claude) or a Python bit-true model writes the testbench or oracle from the spec. Use generators where they exist: `tb_skeleton`, the register map, and the planned table compiler for K-maps and truth tables.
 2. **Local model writes the RTL** in the harness loop: compile → lint/synth gate → simulation against the check → waveform table on a mismatch.
 3. **Gate on the office toolchain:** a quick Vivado out-of-context `synth_design` plus a digest of critical warnings, because the office servers have Vivado only, no Yosys.
-4. **Escalate after N failed rounds** (for example 3): hand the trace to the Gemini API instead of running into the time-out.
+4. **Escalate after N failed rounds** (for example 3): hand the trace to the cloud model instead of running into the time-out.
 5. **Local models in jobs they're already good at:** TCL and project scripts, register and AXI boilerplate, log and timing-report triage, doc updates, and small edits in PyRPL Python. These need little reasoning and a lot of typing, and they run free and private.
 
 ## 5. What the harness should add, in order
