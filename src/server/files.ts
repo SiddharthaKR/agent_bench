@@ -67,6 +67,55 @@ export async function readText(folder: string, value: unknown): Promise<{ text: 
 	}
 }
 
+export interface SearchMatch {
+	file: string;
+	line: number;
+	text: string;
+}
+
+export async function searchFiles(folder: string, query: string, isRegex: boolean): Promise<SearchMatch[]> {
+	let pattern: RegExp | null = null;
+	if (isRegex) {
+		try { pattern = new RegExp(query); }
+		catch { throw new HttpError(400, "Invalid regular expression."); }
+	}
+	const matches: SearchMatch[] = [];
+	const maxMatches = 500;
+	async function walk(relative: string, depth: number): Promise<void> {
+		if (depth >= 8 || matches.length >= maxMatches) return;
+		const entries = (await fs.readdir(path.join(folder, relative), { withFileTypes: true }))
+			.filter((entry) => !skipped.has(entry.name) && !entry.isSymbolicLink() && (entry.isDirectory() || entry.isFile()))
+			.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+		for (const entry of entries) {
+			if (matches.length >= maxMatches) break;
+			const rel = relative ? `${relative}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) {
+				await walk(rel, depth + 1);
+				continue;
+			}
+			const check = resolveInWorkspace(folder, rel);
+			if (!check.ok) continue;
+			try {
+				const stat = await fs.stat(check.abs);
+				if (!stat.isFile() || stat.size > 2 * 1024 * 1024) continue;
+				const bytes = await fs.readFile(check.abs);
+				if (bytes.length > 2 * 1024 * 1024 || bytes.includes(0)) continue;
+				const lines = bytes.toString("utf8").replace(/\r\n/g, "\n").split("\n");
+				for (let i = 0; i < lines.length && matches.length < maxMatches; i++) {
+					const line = lines[i]!;
+					if (pattern ? pattern.test(line) : line.includes(query)) {
+						matches.push({ file: rel, line: i + 1, text: line.trim().slice(0, 200) });
+					}
+				}
+			} catch {
+				// Skip unreadable or vanished files during search.
+			}
+		}
+	}
+	await walk("", 0);
+	return matches;
+}
+
 export async function writeText(folder: string, value: unknown, text: unknown): Promise<void> {
 	const target = filePath(folder, value);
 	if (typeof text !== "string") throw new HttpError(400, "Text must be a string.");

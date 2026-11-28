@@ -2,9 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState }
 import type { ScreenProps } from "../App.tsx";
 import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
 import { api, listen, sessionEventsUrl } from "../api.ts";
+import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
 import { Editor } from "./Editor.tsx";
 import { Feed } from "./Feed.tsx";
 import { initialState, reduce } from "./reduce.ts";
+import { SearchBox } from "./SearchBox.tsx";
+import { isDirty } from "./tabs.ts";
 import { useFile } from "./useFile.ts";
 import { initialFigures, readFigures, recordFigure } from "./figures.ts";
 import { Separator, usePanel } from "./Separator.tsx";
@@ -12,9 +15,17 @@ import { rememberedSession } from "./preferences.ts";
 import { lastSession, sessionRequest, type SessionInfo } from "./sessions.ts";
 import "./work.css";
 
-type Tab = "File" | "Change" | "Output";
 function hasPath(nodes: TreeNode[], path: string): boolean {
 	return nodes.some((node) => node.path === path || (node.children && hasPath(node.children, path)));
+}
+
+function relativeToFolder(folder: string, target: string): string {
+	const normFolder = folder.replace(/\\/g, "/").replace(/\/+$/, "");
+	const normTarget = target.replace(/\\/g, "/");
+	if (normTarget.toLowerCase().startsWith(normFolder.toLowerCase() + "/")) {
+		return normTarget.slice(normFolder.length + 1);
+	}
+	return normTarget;
 }
 
 function Tree({ nodes, depth = 0, selected, modified, open }: {
@@ -39,6 +50,10 @@ function Tree({ nodes, depth = 0, selected, modified, open }: {
 export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: string) => void }) {
 	const treePanel = usePanel("tree");
 	const chatPanel = usePanel("chat");
+	const bottomPanel = usePanel("bottom");
+	const [bottomOpen, setBottomOpen] = useState(true);
+	const [bottomTab, setBottomTab] = useState<BottomTab>("Terminal");
+	const [filesOpen, setFilesOpen] = useState(false);
 	const [choices, setChoices] = useState<SessionInfo[]>([]);
 	const [active, setActive] = useState<SessionInfo | null>(null);
 	const [opening, setOpening] = useState(false);
@@ -60,7 +75,6 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		["Context", figures.context === null ? "—" : `${figures.context.toLocaleString()}${limit ? " / " + limit.toLocaleString() : ""}`],
 		["Step and time", figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s`],
 	];
-	const [tab, setTab] = useState<Tab>("File");
 	const [folderInput, setFolderInput] = useState(props.folder);
 	const [tree, setTree] = useState<TreeNode[]>([]);
 	const treeRef = useRef(tree);
@@ -73,6 +87,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [message, setMessage] = useState("");
 	const [sending, setSending] = useState(false);
 	const [resolving, setResolving] = useState(false);
+	const [confirmClose, setConfirmClose] = useState<string | null>(null);
+	const [jump, setJump] = useState<{ line: number; key: number } | null>(null);
 	const session = useRef<string | null>(null);
 	const creating = useRef<Promise<string | null> | null>(null);
 	const close = useRef<(() => void) | null>(null);
@@ -80,6 +96,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const treeRequest = useRef(0);
 	const feed = useRef<HTMLDivElement>(null);
 	const root = useRef<HTMLDivElement>(null);
+	const searchInput = useRef<HTMLInputElement>(null);
 	const pinned = useRef(true);
 	const report = useCallback((error: unknown) => {
 		dispatch({ type: "note", id: `local-${crypto.randomUUID()}`, text: error instanceof Error ? error.message : String(error), tone: "bad" });
@@ -98,7 +115,6 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		setSending(false);
 		setResolving(false);
 		setMessage("");
-		setTab("File");
 		setMetrics(initialFigures());
 		onTraceFolder?.("");
 		pinned.current = true;
@@ -118,6 +134,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	useEffect(() => {
 		setFolderInput(props.folder);
 		setTree([]);
+		setConfirmClose(null);
 		void loadTree();
 		return () => { ++treeRequest.current; };
 	}, [props.folder, loadTree]);
@@ -125,21 +142,29 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		const container = root.current?.parentElement;
 		if (!container) return;
 		const observer = new MutationObserver(() => {
-			if (container.hidden) void fileRef.current.save().catch(report);
+			if (container.hidden) void fileRef.current.flush().catch(report);
 		});
 		observer.observe(container, { attributes: true, attributeFilter: ["hidden"] });
 		return () => observer.disconnect();
 	}, [report]);
 	useEffect(() => {
-		const saveShortcut = (event: KeyboardEvent) => {
-			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s" && !root.current?.closest("[hidden]")) {
+		const shortcuts = (event: KeyboardEvent) => {
+			if (root.current?.closest("[hidden]")) return;
+			if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") {
+				event.preventDefault();
+				event.stopPropagation();
+				setFilesOpen(true);
+				setTimeout(() => searchInput.current?.focus(), 0);
+				return;
+			}
+			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
 				event.preventDefault();
 				event.stopPropagation();
 				void fileRef.current.save().catch(report);
 			}
 		};
-		window.addEventListener("keydown", saveShortcut, true);
-		return () => window.removeEventListener("keydown", saveShortcut, true);
+		window.addEventListener("keydown", shortcuts, true);
+		return () => window.removeEventListener("keydown", shortcuts, true);
 	}, [report]);
 	useLayoutEffect(() => {
 		if (pinned.current && feed.current) feed.current.scrollTop = feed.current.scrollHeight;
@@ -148,7 +173,6 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		dispatch(event);
 		const time = performance.now();
 		setMetrics((previous) => recordFigure(previous, event, time));
-		if (event.type === "proposal" && event.state === "pending") setTab("File");
 		if (event.type === "file") {
 			void fileRef.current.changed(event.path);
 			if (!hasPath(treeRef.current, event.path)) void loadTree();
@@ -244,8 +268,10 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		} catch (error) { if (version === generation.current) { creating.current = null; report(error); } }
 		finally { if (version === generation.current) setSending(false); }
 	};
-	const proposal = state.items.filter((item) => item.type === "proposal").at(-1);
-	const output = state.output;
+	const proposals = state.items.filter((item): item is Extract<SessionEvent, { type: "proposal" }> => item.type === "proposal");
+	const pendingProposals = proposals.filter((item) => item.state === "pending");
+	const pendingDiffPaths = new Set(pendingProposals.map((p) => p.path));
+	const proposal = pendingProposals.at(-1) ?? proposals.at(-1);
 	const resolve = async (accept: boolean) => {
 		if (!session.current || !proposal) return;
 		setResolving(true);
@@ -253,29 +279,81 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		catch (error) { report(error); }
 		finally { setResolving(false); }
 	};
-	const dirty = file.document && file.document.text !== file.document.saved;
+	const openAtLine = useCallback((targetPath: string, line?: number) => {
+		const rel = relativeToFolder(props.folder, targetPath);
+		void fileRef.current.open(rel).then(() => {
+			if (line !== undefined) setJump((prev) => ({ line, key: (prev?.key ?? 0) + 1 }));
+		});
+	}, [props.folder]);
+	const requestCloseTab = (path: string) => {
+		const target = file.tabs.find((t) => t.path === path);
+		if (!target) return;
+		if (isDirty(target)) { setConfirmClose(path); return; }
+		file.close(path);
+	};
+	const dirty = file.document ? isDirty(file.document) : false;
 	return <div className="work-screen" ref={root}>
+		<div className="work-narrow-bar">
+			<button type="button" className="btn btn-ghost" aria-label="Toggle project files" aria-expanded={filesOpen} onClick={() => setFilesOpen((v) => !v)}>
+				<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+					<path d="M2 3.5h4.5l1.5 1.5H14v7.5H2z" />
+				</svg>
+				<span>Files</span>
+			</button>
+		</div>
 		<div className="work-panels">
-			<section className="card work-files" style={{ "--panel-width": treePanel.width + "px" } as React.CSSProperties} aria-label="Project files">
+			<section className={`card work-files ${filesOpen ? "work-files-open" : ""}`} style={{ "--panel-width": treePanel.width + "px" } as React.CSSProperties} aria-label="Project files">
 				<form className="work-folder-form" onSubmit={(event) => {
 					event.preventDefault();
 					const next = folderInput.trim();
 					if (!next) return;
 					void file.flush().then(() => { props.setFolder(next); if (next === props.folder) void loadTree(); }).catch(report);
 				}}><label className="field"><span className="label">Folder</span><input className="input" value={folderInput} onChange={(event) => setFolderInput(event.target.value)} /></label><button className="btn" type="submit">Open</button></form>
-				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { setTab("File"); void file.open(path); }} />}</div>
+				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
+				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} />}</div>
 				<div className="small muted work-padding">M marks files the agent changed.</div>
 			</section>
-			<Separator {...treePanel} />
+			<div className="work-tree-sep"><Separator {...treePanel} /></div>
 			<section className="card work-code" aria-label="Code and results">
-				<div className="work-tabs">{(["File", "Change", "Output"] as const).filter((name) => name === "File" || (name === "Change" ? proposal && proposal.state !== "pending" : output)).map((name) => <button key={name} className="btn" type="button" aria-pressed={tab === name} onClick={() => setTab(name)} title={name === "File" ? file.document?.path : undefined}>{name === "File" ? file.document?.path.split("/").at(-1) ?? "File" : name}</button>)}</div>
-				{proposal && (tab === "Change" || proposal.state === "pending") && <section className="work-proposal" aria-label="Agent change">
+				{file.tabs.length > 0 && <div className="work-tabs" role="tablist" aria-label="Open files">
+					{file.tabs.map((tabDoc) => {
+						const name = tabDoc.path.split("/").at(-1) ?? tabDoc.path;
+						const activeTab = tabDoc.path === file.active;
+						const tabDirty = isDirty(tabDoc);
+						const hasDiff = pendingDiffPaths.has(tabDoc.path);
+						return <div key={tabDoc.path} className={`work-tab ${activeTab ? "work-tab-active" : ""}`}>
+							<button type="button" role="tab" aria-selected={activeTab} className="btn btn-ghost work-tab-btn" title={tabDoc.path} onClick={() => file.activate(tabDoc.path)}>
+								{tabDirty && <span className="work-tab-dot" aria-label="Unsaved" title="Unsaved" />}
+								<span>{name}</span>
+								{hasDiff && <span className="pill tint work-tab-badge">AI diff</span>}
+							</button>
+							<button type="button" className="btn btn-ghost work-tab-close" aria-label={`Close ${name}`} onClick={() => requestCloseTab(tabDoc.path)}>×</button>
+						</div>;
+					})}
+				</div>}
+				{confirmClose && <div className="work-notice" role="alert">
+					<span>Save changes to <span className="mono">{confirmClose.split("/").at(-1)}</span> before closing?</span>
+					<div className="work-actions">
+						<button type="button" className="btn btn-primary" onClick={() => {
+							const target = confirmClose;
+							setConfirmClose(null);
+							void file.save(target).then(() => file.close(target)).catch(report);
+						}}>Save</button>
+						<button type="button" className="btn" onClick={() => {
+							const target = confirmClose;
+							setConfirmClose(null);
+							file.close(target);
+						}}>Discard</button>
+						<button type="button" className="btn btn-ghost" onClick={() => setConfirmClose(null)}>Cancel</button>
+					</div>
+				</div>}
+				{proposal && proposal.state === "pending" && <section className="work-proposal" aria-label="Agent change">
 					<div className="work-result-heading">
 						<span>{proposal.isNew ? "New file" : "Proposed change to"} <span className="mono">{proposal.path}</span></span>
-						{proposal.state === "pending" ? <div className="work-actions">
+						<div className="work-actions">
 							<button type="button" className="btn btn-primary" disabled={resolving} onClick={() => void resolve(true)}>Accept</button>
 							<button type="button" className="btn" disabled={resolving} onClick={() => void resolve(false)}>Reject</button>
-						</div> : <span className="pill">{proposal.state === "accepted" ? "Applied" : "Discarded"}</span>}
+						</div>
 					</div>
 					<div className="work-diff mono">{proposal.diff.map((line, index) =>
 						<div key={index} className={`work-diff-line ${line.kind}`}>
@@ -283,12 +361,26 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							<span className="muted">{line.line}</span><span>{line.text || " "}</span>
 						</div>)}</div>
 				</section>}
-				<div className="work-code-body" hidden={tab !== "File"}>
+				<div className="work-code-body">
 					{file.document ? <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
-					<Editor path={file.document.path} text={file.document.text} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <p className="muted work-padding">Open a file from the list.</p>}
+					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <p className="muted work-padding">Open a file from the list.</p>}
 				</div>
-				{tab === "Output" && <div className="work-result">{output?.type === "step" ? <><div className="work-result-heading"><span className="mono">{output.tool}</span><span className="mono">{output.target}</span></div><div className="mono work-output">{output.result.split(/\r?\n/).map((line, index) => <div key={index} className={/fail|error/i.test(line) ? "tone-bad" : /pass/i.test(line) ? "tone-ok" : ""}>{line || " "}</div>)}</div></> : <p className="muted">No tool output yet.</p>}</div>}
+				{bottomOpen && <Separator {...bottomPanel} />}
+				<BottomPanel
+					folder={props.folder}
+					height={bottomPanel.width}
+					open={bottomOpen}
+					tab={bottomTab}
+					items={state.items}
+					stream={state.stream}
+					onSelectTab={(next) => {
+						if (bottomOpen && bottomTab === next) setBottomOpen(false);
+						else { setBottomTab(next); setBottomOpen(true); }
+					}}
+					onOpenFile={(p, line) => openAtLine(p, line)}
+					onError={report}
+				/>
 			</section>
 			<Separator {...chatPanel} />
 			<section className="card work-conversation" aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
@@ -312,7 +404,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				<div className="work-feed" ref={feed} onScroll={() => { const node = feed.current; if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 28; }}>
 					{!state.items.some((item) => item.type !== "proposal") && <p className="muted">Start a session. Type what you want this agent to do in the box below.</p>}
 					{state.items.map((item) => <Feed item={item} key={`${item.type}:${item.id}`} waiting={state.status === "waiting"} answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }} />)}
-					{state.status === "working" && <div role="status">Agent is working…<div className="small muted work-live">{state.stream.split(/\r?\n/).slice(-3).join("\n")}</div></div>}
+					{state.status === "working" && <div role="status">Agent is working…</div>}
 				</div>
 				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
 					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><input aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button><button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>

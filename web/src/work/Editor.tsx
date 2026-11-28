@@ -9,6 +9,7 @@ import { python } from "@codemirror/legacy-modes/mode/python";
 interface EditorProps {
 	path: string;
 	text: string;
+	jump?: { line: number; key: number } | null;
 	onChange: (text: string) => void;
 	onSave: () => void;
 }
@@ -50,5 +51,13 @@ export function Editor(props: EditorProps) {
 			editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: props.text } });
 		}
 	}, [props.text]);
+	useEffect(() => {
+		const editor = view.current;
+		if (!editor || !props.jump) return;
+		const lineNum = Math.max(1, Math.min(editor.state.doc.lines, props.jump.line));
+		const pos = editor.state.doc.line(lineNum).from;
+		editor.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: "center" }) });
+		editor.focus();
+	}, [props.jump, props.path]);
 	return <div className="work-editor mono" ref={host} />;
 }

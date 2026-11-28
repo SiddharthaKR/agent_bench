@@ -1,104 +1,155 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
-
-interface Document {
-	folder: string;
-	path: string;
-	text: string;
-	saved: string;
-	conflict: boolean;
-}
+import { activateTab, closeTab, emptyTabs, isDirty, openTab, type TabDoc, type TabState } from "./tabs.ts";
 
 export function useFile(folder: string, report: (error: unknown) => void) {
-	const [document, setDocument] = useState<Document | null>(null);
-	const current = useRef<Document | null>(null);
+	const [state, setState] = useState<TabState>(emptyTabs);
+	const current = useRef<TabState>(state);
+	const folderRef = useRef(folder);
+	folderRef.current = folder;
 	const queue = useRef(Promise.resolve());
 	const request = useRef(0);
 	const reportRef = useRef(report);
 	reportRef.current = report;
-	const publish = useCallback((next: Document | null) => {
-		current.current = next;
-		setDocument(next);
+
+	const publish = useCallback((next: TabState | ((prev: TabState) => TabState)) => {
+		setState((prev) => {
+			const resolved = typeof next === "function" ? next(prev) : next;
+			current.current = resolved;
+			return resolved;
+		});
 	}, []);
-	const save = useCallback(() => {
-		const doc = current.current;
+
+	const document = state.tabs.find((t) => t.path === state.active) ?? null;
+
+	const saveTab = useCallback((targetPath?: string) => {
+		const doc = targetPath
+			? current.current.tabs.find((t) => t.path === targetPath)
+			: current.current.tabs.find((t) => t.path === current.current.active);
+		const targetFolder = folderRef.current;
 		const operation = queue.current.then(async () => {
-			if (!doc || doc.text === doc.saved) return;
-			await api.writeFile(doc.folder, doc.path, doc.text);
-			const latest = current.current;
-			if (latest?.folder === doc.folder && latest.path === doc.path) {
-				publish({ ...latest, saved: doc.text });
-			}
+			if (!doc || !isDirty(doc)) return;
+			await api.writeFile(targetFolder, doc.path, doc.text);
+			if (folderRef.current !== targetFolder) return;
+			publish((prev) => ({
+				...prev,
+				tabs: prev.tabs.map((t) => t.path === doc.path && t.text === doc.text ? { ...t, saved: doc.text } : t),
+			}));
 		});
 		queue.current = operation.catch(() => {});
 		return operation;
 	}, [publish]);
+
 	const flush = useCallback(async () => {
-		await save();
-		while (current.current && current.current.text !== current.current.saved) await save();
-	}, [save]);
+		const dirty = current.current.tabs.filter(isDirty);
+		for (const tab of dirty) await saveTab(tab.path);
+	}, [saveTab]);
+
 	const open = useCallback(async (path: string) => {
-		if (current.current?.folder === folder && current.current.path === path) return;
+		if (current.current.tabs.some((t) => t.path === path)) {
+			publish((prev) => activateTab(prev, path));
+			return;
+		}
 		const version = ++request.current;
 		try {
-			await flush();
 			const result = await api.readFile(folder, path);
 			if (version !== request.current) return;
-			await flush();
-			if (version === request.current) publish({ folder, path, text: result.text, saved: result.text, conflict: false });
+			const doc: TabDoc = { path, text: result.text, saved: result.text, conflict: false };
+			publish((prev) => openTab(prev, doc));
 		} catch (error) { reportRef.current(error); }
-	}, [folder, publish, flush]);
+	}, [folder, publish]);
+
+	const activate = useCallback((path: string) => {
+		publish((prev) => activateTab(prev, path));
+	}, [publish]);
+
+	const close = useCallback((path: string) => {
+		publish((prev) => closeTab(prev, path));
+	}, [publish]);
+
 	const changed = useCallback(async (path: string) => {
-		const doc = current.current;
-		if (!doc || doc.path !== path) return;
-		if (doc.text !== doc.saved) { publish({ ...doc, conflict: true }); return; }
+		const doc = current.current.tabs.find((t) => t.path === path);
+		if (!doc) return;
+		if (isDirty(doc)) {
+			publish((prev) => ({
+				...prev,
+				tabs: prev.tabs.map((t) => t.path === path ? { ...t, conflict: true } : t),
+			}));
+			return;
+		}
 		try {
-			const result = await api.readFile(doc.folder, path);
-			const latest = current.current;
-			if (latest !== doc) {
-				if (latest?.path === path && latest.folder === doc.folder) publish({ ...latest, conflict: true });
-				return;
-			}
-			publish({ ...doc, text: result.text, saved: result.text, conflict: false });
+			const targetFolder = folderRef.current;
+			const result = await api.readFile(targetFolder, path);
+			if (folderRef.current !== targetFolder) return;
+			publish((prev) => ({
+				...prev,
+				tabs: prev.tabs.map((t) => {
+					if (t.path !== path) return t;
+					if (isDirty(t)) return { ...t, conflict: true };
+					return { ...t, text: result.text, saved: result.text, conflict: false };
+				}),
+			}));
 		} catch (error) { reportRef.current(error); }
 	}, [publish]);
+
 	const reload = useCallback(async () => {
-		const doc = current.current;
+		const doc = current.current.tabs.find((t) => t.path === current.current.active);
 		if (!doc) return;
 		const version = ++request.current;
 		try {
 			await queue.current;
-			const result = await api.readFile(doc.folder, doc.path);
-			if (version === request.current && current.current?.path === doc.path) {
-				publish({ ...doc, text: result.text, saved: result.text, conflict: false });
+			const result = await api.readFile(folderRef.current, doc.path);
+			if (version === request.current) {
+				publish((prev) => ({
+					...prev,
+					tabs: prev.tabs.map((t) => t.path === doc.path ? { ...t, text: result.text, saved: result.text, conflict: false } : t),
+				}));
 			}
 		} catch (error) { reportRef.current(error); }
 	}, [publish]);
+
 	useEffect(() => {
-		if (!document || document.text === document.saved) return;
-		const timer = window.setTimeout(() => { void save().catch(reportRef.current); }, 1200);
+		if (!document || !isDirty(document)) return;
+		const timer = window.setTimeout(() => { void saveTab(document.path).catch(reportRef.current); }, 1200);
 		return () => window.clearTimeout(timer);
-	}, [document, save]);
+	}, [document, saveTab]);
+
 	useEffect(() => {
 		return () => {
 			++request.current;
-			void save().catch(reportRef.current);
-			publish(null);
+			void flush().catch(reportRef.current);
+			publish(emptyTabs());
 		};
-	}, [folder, publish, save]);
+	}, [folder, publish, flush]);
+
 	useEffect(() => {
 		const leave = (event: BeforeUnloadEvent) => {
-			if (current.current && current.current.text !== current.current.saved) {
-				void save().catch(reportRef.current);
+			if (current.current.tabs.some(isDirty)) {
+				void flush().catch(reportRef.current);
 				event.preventDefault();
 				event.returnValue = "";
 			}
 		};
 		window.addEventListener("beforeunload", leave);
 		return () => window.removeEventListener("beforeunload", leave);
-	}, [save]);
+	}, [flush]);
+
 	return {
-		document, open, save, flush, changed, reload,
-		edit: (text: string) => { if (current.current) publish({ ...current.current, text }); },
+		tabs: state.tabs,
+		active: state.active,
+		document,
+		open,
+		activate,
+		close,
+		save: saveTab,
+		flush,
+		changed,
+		reload,
+		edit: (text: string) => {
+			publish((prev) => ({
+				...prev,
+				tabs: prev.tabs.map((t) => t.path === prev.active ? { ...t, text } : t),
+			}));
+		},
 	};
 }

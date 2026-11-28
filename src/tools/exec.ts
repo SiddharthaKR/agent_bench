@@ -1,7 +1,35 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import type { Exec, ExecResult } from "../types.ts";
 
 const MAX_CHARS = 200_000;
+
+export function spawnShell(command: string, cwd: string): ChildProcessByStdio<null, Readable, Readable> {
+	if (process.platform === "win32") {
+		return spawn("cmd.exe", ["/d", "/s", "/c", `"${command}"`], {
+			cwd,
+			shell: false,
+			windowsHide: true,
+			windowsVerbatimArguments: true,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+	}
+	return spawn("/bin/sh", ["-c", command], {
+		cwd,
+		shell: false,
+		detached: true, // its own process group, so killTree can stop the shell's children too
+		stdio: ["ignore", "pipe", "pipe"],
+	});
+}
+
+/** Stops a shell and everything it started (a Vivado or simulator run, not just the shell). */
+export function killTree(child: { pid?: number; kill: () => boolean }): void {
+	if (child.pid === undefined) return;
+	try {
+		if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+		else process.kill(-child.pid, "SIGTERM");
+	} catch { child.kill(); }
+}
 
 export const realExec: Exec = (command, args, options) =>
 	new Promise<ExecResult>((resolve) => {

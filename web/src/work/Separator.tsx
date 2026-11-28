@@ -17,24 +17,30 @@ export function usePanel(panel: keyof typeof panels) {
 }
 
 export function Separator({ panel, width, resize }: ReturnType<typeof usePanel>) {
-	const drag = useRef<{ x: number; width: number } | null>(null);
-	return <div className="work-separator" role="separator" tabIndex={0} aria-orientation="vertical"
-		aria-label={panel === "tree" ? "File tree width" : "Agent panel width"}
+	const drag = useRef<{ pos: number; size: number } | null>(null);
+	const horizontal = panel === "bottom";
+	const label = panel === "tree" ? "File tree width" : panel === "chat" ? "Agent panel width" : "Bottom panel height";
+	return <div className={`work-separator ${horizontal ? "work-separator-horizontal" : ""}`}
+		role="separator" tabIndex={0} aria-orientation={horizontal ? "horizontal" : "vertical"}
+		aria-label={label}
 		aria-valuemin={panels[panel].min} aria-valuemax={panels[panel].max} aria-valuenow={width}
 		onPointerDown={(event) => {
 			if (!event.isPrimary || event.button !== 0) return;
 			event.currentTarget.setPointerCapture(event.pointerId);
-			drag.current = { x: event.clientX, width };
+			drag.current = { pos: horizontal ? event.clientY : event.clientX, size: width };
 		}}
 		onPointerMove={(event) => {
-			if (drag.current && event.currentTarget.hasPointerCapture(event.pointerId))
-				resize(panelSize(panel, drag.current.width, event.clientX - drag.current.x));
+			if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
+			const current = horizontal ? event.clientY : event.clientX;
+			resize(panelSize(panel, drag.current.size, current - drag.current.pos));
 		}}
 		onLostPointerCapture={() => { drag.current = null; }}
 		onDoubleClick={() => resize(null)}
 		onKeyDown={(event) => {
-			if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+			const keys = horizontal ? ["ArrowUp", "ArrowDown"] : ["ArrowLeft", "ArrowRight"];
+			if (!keys.includes(event.key)) return;
 			event.preventDefault();
-			resize(panelSize(panel, width, event.key === "ArrowRight" ? 16 : -16));
+			const delta = event.key === "ArrowRight" || event.key === "ArrowDown" ? 16 : -16;
+			resize(panelSize(panel, width, delta));
 		}} />;
 }

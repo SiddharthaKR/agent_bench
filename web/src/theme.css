@@ -225,7 +225,7 @@ textarea.input {
 .shell {
 	height: 100%;
 	display: grid;
-	grid-template: 44px minmax(0, 1fr) 24px / 48px minmax(0, 1fr);
+	grid-template: minmax(44px, auto) minmax(0, 1fr) 24px / 48px minmax(0, 1fr);
 }
 .topbar, .activity-bar, .status-bar {
 	background: var(--card);
@@ -234,9 +234,9 @@ textarea.input {
 	grid-column: 1 / -1;
 	display: flex;
 	align-items: center;
-	gap: 12px;
-	padding: 0 12px;
-	overflow-x: auto;
+	flex-wrap: wrap;
+	gap: 6px 12px;
+	padding: 6px 12px;
 	white-space: nowrap;
 	border-bottom: 1px solid var(--line);
 }

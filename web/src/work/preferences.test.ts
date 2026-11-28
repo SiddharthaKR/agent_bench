@@ -14,6 +14,8 @@ it("moves each separator in the physical drag or arrow direction", () => {
 	expect(panelSize("tree", 220, 16)).toBe(236);
 	expect(panelSize("chat", 380, 16)).toBe(364);
 	expect(panelSize("chat", 380, -41)).toBe(421);
+	expect(panelSize("bottom", 200, -24)).toBe(224);
+	expect(panelSize("bottom", 200, 24)).toBe(176);
 });
 it("restores the remembered session only when available in this folder", () => {
 	expect(rememberedSession([{ id: "a" }, { id: "b" }], "b")).toBe("b");

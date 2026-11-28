@@ -8,7 +8,8 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, EvalRunHandle, Session, WorkflowRun } from "../shared/engine.ts";
 import type { CreateSessionRequest, RunWorkflowRequest, StartEvalRequest, Workflow } from "../shared/api.ts";
-import { projectFolder, readTree, readText, writeText, serveStatic } from "./files.ts";
+import { projectFolder, readTree, readText, searchFiles, writeText, serveStatic } from "./files.ts";
+import { killTree, spawnShell } from "../tools/exec.ts";
 import { booleanField, HttpError, readJson, record, sendJson, stringField } from "./responses.ts";
 import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
@@ -118,6 +119,43 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	}
 	const runs = new Map<string, WorkflowRun>();
 	const evalRuns = new Map<string, EvalRunHandle>();
+	type TerminalEvent = { type: "data"; stream: "stdout" | "stderr"; text: string } | { type: "exit"; code: number | null };
+	type TerminalRun = { events: TerminalEvent[]; subscribe: (fn: (event: TerminalEvent) => void) => () => void; stop: () => void };
+	// shortcut: finished terminal runs stay in memory until the server restarts; add cleanup if long-running servers grow too big.
+	const terminals = new Map<string, TerminalRun>();
+	function startTerminalRun(folder: string, command: string): string {
+		const id = randomUUID();
+		const child = spawnShell(command, folder);
+		const listeners = new Set<(event: TerminalEvent) => void>();
+		const events: TerminalEvent[] = [];
+		let lineCount = 0;
+		const push = (event: TerminalEvent) => {
+			events.push(event);
+			if (event.type === "data") {
+				lineCount += event.text.split("\n").length - 1;
+				while (lineCount > 2000 && events.length > 1) {
+					const first = events.shift()!;
+					if (first.type === "data") lineCount -= first.text.split("\n").length - 1;
+				}
+			}
+			for (const listener of listeners) listener(event);
+		};
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
+		child.stdout.on("data", (text: string) => push({ type: "data", stream: "stdout", text }));
+		child.stderr.on("data", (text: string) => push({ type: "data", stream: "stderr", text }));
+		child.on("error", (err) => {
+			push({ type: "data", stream: "stderr", text: String(err.message) + "\n" });
+			push({ type: "exit", code: null });
+		});
+		child.on("close", (code) => push({ type: "exit", code }));
+		terminals.set(id, {
+			events,
+			subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+			stop() { killTree(child); },
+		});
+		return id;
+	}
 	async function route(request: IncomingMessage, response: ServerResponse): Promise<void> {
 		checkSafety(request, hosts);
 		const rawUrl = request.url ?? "/";
@@ -175,6 +213,28 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		if (pathname === "/api/tree") {
 			method(request, "GET");
 			return sendJson(response, await readTree(await projectFolder(query.get("folder"))));
+		}
+		if (pathname === "/api/search") {
+			method(request, "GET");
+			return sendJson(response, await searchFiles(await projectFolder(query.get("folder")), stringField(query.get("q"), "Query"), query.get("regex") === "true"));
+		}
+		if (pathname === "/api/terminal") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			const command = stringField(body.command, "Command");
+			return sendJson(response, { id: startTerminalRun(folder, command) });
+		}
+		const terminalRoute = /^\/api\/terminal\/([^/]+)\/(events|stop)$/.exec(pathname);
+		if (terminalRoute) {
+			const [, id, action] = terminalRoute;
+			method(request, action === "events" ? "GET" : "POST");
+			const term = terminals.get(id!);
+			if (!term) throw new HttpError(404, "No such terminal.");
+			if (action === "events") return streamEvents(response, term);
+			await readJson(request, true);
+			term.stop();
+			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/file") {
 			if (request.method === "GET") {
