@@ -109,6 +109,8 @@ export interface CreateSessionRequest {
 	model?: string;
 	askFirst: boolean;
 	branch?: boolean;
+	loadNotes?: boolean;
+	notesLimit?: number;
 }
 
 export interface CreateSessionResponse {

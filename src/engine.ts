@@ -118,6 +118,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				askFirst: request.askFirst,
 				mode: (request as { mode?: "act" | "plan" }).mode,
 				branch: request.branch,
+				loadNotes: request.loadNotes,
+				notesLimit: request.notesLimit,
 				protect: request.protect,
 				exec,
 				fetchFn: options.fetchFn,

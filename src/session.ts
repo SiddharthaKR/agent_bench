@@ -24,7 +24,7 @@ import { connectMcp } from "./mcp.ts";
 import type { SessionEvent, StepStatus } from "./shared/api.ts";
 import type { Session } from "./shared/engine.ts";
 import { realExec, resolveInWorkspace } from "./tools/index.ts";
-import { MAX_NOTES_CHARS, NOTES_PATH, updateNotes } from "./tools/update_notes.ts";
+import { createUpdateNotesTool, MAX_NOTES_CHARS, NOTES_PATH, updateNotes } from "./tools/update_notes.ts";
 import { createTrace } from "./trace.ts";
 import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
@@ -50,6 +50,8 @@ export interface SessionOptions {
 	askFirst: boolean;
 	mode?: SessionMode;
 	branch?: boolean;
+	loadNotes?: boolean;
+	notesLimit?: number;
 	exec?: Exec;
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
@@ -79,12 +81,12 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 const MEMORY_CAP = 6000;
 
-async function readMemoryFile(filePath: string): Promise<string | null> {
+async function readMemoryFile(filePath: string, cap = MEMORY_CAP): Promise<string | null> {
 	try {
 		const raw = (await readFile(filePath, "utf8")).replace(/\r\n/g, "\n").trim();
 		if (!raw) return null;
-		if (raw.length <= MEMORY_CAP) return raw;
-		return `${raw.slice(0, MEMORY_CAP)}\n(truncated to ${MEMORY_CAP} characters)`;
+		if (raw.length <= cap) return raw;
+		return `${raw.slice(0, cap)}\n(truncated to ${cap} characters)`;
 	} catch {
 		return null;
 	}
@@ -98,8 +100,8 @@ interface Preview {
 }
 
 /** Works out what an edit would do, without doing it. Null when the tool itself will report an error. */
-async function previewEdit(tool: string, args: Record<string, unknown>, workspace: string): Promise<Preview | null> {
-	if (tool === "update_notes" && (typeof args.content !== "string" || args.content.replace(/\r\n?/g, "\n").length > MAX_NOTES_CHARS)) return null;
+async function previewEdit(tool: string, args: Record<string, unknown>, workspace: string, notesLimit = MAX_NOTES_CHARS): Promise<Preview | null> {
+	if (tool === "update_notes" && (typeof args.content !== "string" || args.content.replace(/\r\n?/g, "\n").length > notesLimit)) return null;
 	const resolved = resolveInWorkspace(workspace, tool === "update_notes" ? NOTES_PATH : String(args.path ?? ""));
 	if (!resolved.ok) return null;
 	let before = "";
@@ -178,9 +180,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 	const mcp = resolvedMcp ? await connectMcp(resolvedMcp, { cwd: options.agentDir, closeOnExit: true, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
 	try {
-		if (!specs.some((spec) => spec.name === updateNotes.name)) {
-			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, updateNotes]));
-			specs.push(updateNotes);
+		const notesLimit = options.notesLimit && options.notesLimit > 0 ? options.notesLimit : MAX_NOTES_CHARS;
+		const notesTool = createUpdateNotesTool(notesLimit);
+		const existingNotesIdx = specs.findIndex((spec) => spec.name === updateNotes.name);
+		if (existingNotesIdx < 0) {
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, notesTool]));
+			specs.push(notesTool);
+		} else if (notesLimit !== MAX_NOTES_CHARS) {
+			const nextSpecs = specs.map((spec, i) => (i === existingNotesIdx ? notesTool : spec));
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp(nextSpecs));
+			specs = nextSpecs;
 		}
 		if (mcp?.tools.length) {
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...mcp.tools]));
@@ -232,7 +241,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		}
 		const projectInstructions = await readMemoryFile(path.join(options.workspace, "AGENTS.md"));
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
-		const projectNotes = await readMemoryFile(path.join(options.workspace, NOTES_PATH));
+		const projectNotes = options.loadNotes === false
+			? null
+			: await readMemoryFile(path.join(options.workspace, NOTES_PATH), notesLimit);
 		if (projectNotes) systemPrompt += `\n\n## Project notes\n${projectNotes}`;
 		const actSpecs = [...specs];
 		const planSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
@@ -244,7 +255,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => mode === "plan" ? planSystemPrompt : actSystemPrompt;
-		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands };
+		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, notesLimit };
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
@@ -429,7 +440,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					? { path: `run_shell: ${String(typed.command ?? "").trim()}`, before: "", after: String(typed.command ?? "").trim(), isNew: true }
 					: delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
-					: await previewEdit(toolCall.name, typed, ctx.workspace);
+					: await previewEdit(toolCall.name, typed, ctx.workspace, notesLimit);
 				if (preview && (delegation ? askFirst : true)) {
 					const proposal: Extract<SessionEvent, { type: "proposal" }> = {
 						type: "proposal",

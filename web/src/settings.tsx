@@ -11,10 +11,14 @@ export interface Settings {
 	stickyFolders: boolean;
 	/** The Guide button, first-use tour and Workflow tutorial (AGENT_BENCH_GUIDES=off still wins). */
 	guides: boolean;
+	/** Load .agentbench/NOTES.md into new sessions. */
+	loadNotes: boolean;
+	/** Maximum character length for .agentbench/NOTES.md. */
+	notesLimit: 4000 | 8000 | 16000;
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, contextChips: true, stickyFolders: true, guides: true, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, contextChips: true, stickyFolders: true, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -23,7 +27,8 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "contextChips", "stickyFolders", "guides"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "contextChips", "stickyFolders", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
 	return settings;
@@ -62,7 +67,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "contextChips" | "stickyFolders" | "guides", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "contextChips" | "stickyFolders" | "guides" | "loadNotes", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -81,6 +86,15 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
 			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
 			{guidesAllowed && toggle("guides", "Beginner guides", "The Guide button, first-use tour and Workflow tutorial.")}
+			{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}
+			<label className="settings-item settings-theme">
+				<span>Notes limit</span>
+				<select className="input" value={settings.notesLimit} onChange={(event) => change({ notesLimit: Number(event.target.value) as Settings["notesLimit"] })}>
+					<option value={4000}>4000</option>
+					<option value={8000}>8000</option>
+					<option value={16000}>16000</option>
+				</select>
+			</label>
 			<label className="settings-item settings-theme">
 				<span>Theme</span>
 				<select className="input" value={settings.theme} onChange={(event) => change({ theme: event.target.value as Settings["theme"] })}>

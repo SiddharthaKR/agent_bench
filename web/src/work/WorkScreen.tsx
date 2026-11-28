@@ -400,7 +400,16 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					const initialAsk = askRef.current;
 					const initialMode = modeRef.current;
 					const initialBranch = branchRef.current;
-					const result = await createSessionWithMode({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk, mode: initialMode, ...(initialBranch ? { branch: true } : {}) });
+					const result = await createSessionWithMode({
+						agent: props.agent,
+						folder: props.folder,
+						server: props.server,
+						askFirst: initialAsk,
+						mode: initialMode,
+						loadNotes: props.settings.loadNotes,
+						notesLimit: props.settings.notesLimit,
+						...(initialBranch ? { branch: true } : {}),
+					});
 					if (version !== generation.current) return null;
 					session.current = result.id;
 					lastSession(props.folder, result.id);
