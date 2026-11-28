@@ -41,4 +41,17 @@ describe("compareCsv", () => {
 			source: "golden_compare",
 		});
 	});
+
+	it("rejects blank cells in simulation or golden CSV", () => {
+		expect(() => compareCsv("i,q\n,0.0\n", "i,q\n0.0,0.0\n", { columns: ["i", "q"] })).toThrow(/blank/i);
+		expect(() => compareCsv("i,q\n0.0,0.0\n", "i,q\n0.0,\n", { columns: ["i", "q"] })).toThrow(/blank/i);
+		expect(() => compareCsv("i\n0.0\n", "i\n0.0\n", { columns: ["i"] })).not.toThrow();
+	});
+
+	it("requires every golden key to be present once in keyed mode", () => {
+		const golden = "idx,val\n1,5\n2,6\n";
+		expect(() => compareCsv("idx,val\n1,5\n", golden, { columns: ["val"], keyColumn: "idx" })).toThrow(/missing/i);
+		expect(() => compareCsv("idx,val\n1,5\n1,5\n", golden, { columns: ["val"], keyColumn: "idx" })).toThrow(/duplicate/i);
+		expect(() => compareCsv("idx,val\n1,5\n", "idx,val\n1,5\n1,6\n", { columns: ["val"], keyColumn: "idx" })).toThrow(/duplicate/i);
+	});
 });

@@ -55,6 +55,14 @@ function parseCsv(text: string, label: string): ParsedCsv {
 	return { headers, rows };
 }
 
+function parseNumberCell(raw: string | undefined, column: string, label: string, line: number): number {
+	const text = (raw ?? "").trim();
+	if (!text) throw new Error(`Blank value in column "${column}" at ${label} line ${line}.`);
+	const value = Number(text);
+	if (!Number.isFinite(value)) throw new Error(`Non-numeric value in column "${column}" at ${label} line ${line}.`);
+	return value;
+}
+
 /** Compares two CSV texts by key column or row number within an absolute or LSB tolerance. */
 export function compareCsv(simText: string, goldenText: string, opts: GoldenCompareOptions): GoldenCompareResult {
 	const sim = parseCsv(simText, "Simulation");
@@ -87,15 +95,29 @@ export function compareCsv(simText: string, goldenText: string, opts: GoldenComp
 		if (goldKeyIdx < 0) throw new Error(`Key column "${opts.keyColumn}" missing in golden CSV.`);
 		const goldMap = new Map<string, { line: number; cells: string[] }>();
 		for (const r of golden.rows) {
-			goldMap.set(r.cells[goldKeyIdx] ?? "", r);
+			const key = r.cells[goldKeyIdx] ?? "";
+			if (goldMap.has(key)) {
+				throw new Error(`Duplicate key "${key}" (golden line ${r.line}) in golden CSV.`);
+			}
+			goldMap.set(key, r);
 		}
+		const seenSimKeys = new Set<string>();
 		for (const sr of sim.rows) {
 			const key = sr.cells[simKeyIdx] ?? "";
+			if (seenSimKeys.has(key)) {
+				throw new Error(`Duplicate key "${key}" (sim line ${sr.line}) in simulation CSV.`);
+			}
 			const gr = goldMap.get(key);
 			if (!gr) {
 				throw new Error(`Key "${key}" (sim line ${sr.line}) not found in golden CSV.`);
 			}
+			seenSimKeys.add(key);
 			pairs.push({ simRow: sr, goldRow: gr });
+		}
+		for (const [key, gr] of goldMap) {
+			if (!seenSimKeys.has(key)) {
+				throw new Error(`Key "${key}" (golden line ${gr.line}) missing in simulation CSV.`);
+			}
 		}
 	} else {
 		if (sim.rows.length !== golden.rows.length) {
@@ -117,11 +139,8 @@ export function compareCsv(simText: string, goldenText: string, opts: GoldenComp
 		for (let c = 0; c < simCols.length; c++) {
 			const sc = simCols[c]!;
 			const gc = goldCols[c]!;
-			const got = Number(simRow.cells[sc.idx] ?? "");
-			const want = Number(goldRow.cells[gc.idx] ?? "");
-			if (!Number.isFinite(got) || !Number.isFinite(want)) {
-				throw new Error(`Non-numeric value in column "${sc.name}" at sim line ${simRow.line}.`);
-			}
+			const got = parseNumberCell(simRow.cells[sc.idx], sc.name, "sim", simRow.line);
+			const want = parseNumberCell(goldRow.cells[gc.idx], gc.name, "golden", goldRow.line);
 			compared++;
 			const diff = Math.abs(got - want);
 			if (!largestDiff || diff > largestDiff.diff) {
