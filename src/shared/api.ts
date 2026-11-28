@@ -46,6 +46,8 @@ export interface AppConfig {
 	servers: ServerInfo[];
 	/** Folder the app was started in; the default project folder. */
 	defaultFolder: string;
+	/** False when AGENT_BENCH_GUIDES=off: hide the first-use tour and the Workflow tutorial. */
+	guides?: boolean;
 }
 
 // ---------- Work screen: one chat session with one agent ----------

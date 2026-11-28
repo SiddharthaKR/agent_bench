@@ -99,3 +99,8 @@ export async function resolveMcpServersEnv(
 		return { ...server, env: { ...server.env, ...localEnv } };
 	});
 }
+
+/** The beginner guides (first-use tour, Workflow tutorial) are on unless AGENT_BENCH_GUIDES is off, 0, false or no. */
+export function guidesEnabled(env: Record<string, string | undefined> = process.env): boolean {
+	return !/^(?:off|0|false|no)$/i.test((env.AGENT_BENCH_GUIDES ?? "").trim());
+}

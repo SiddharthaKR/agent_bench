@@ -46,6 +46,8 @@ npm run app -- --folder <absolute-project-path>
 
 Open http://localhost:4600. This is development mode, started by hand, with no service installed.
 
+The beginner guides (the first-use tour with its **Guide** button, and the **Workflow tutorial** on the Workflows screen) are on by default. To turn them off for a setup, set `AGENT_BENCH_GUIDES=off` before starting the app (also in the desktop app), for example `AGENT_BENCH_GUIDES=off npm run app` (PowerShell: `$env:AGENT_BENCH_GUIDES="off"; npm run app`).
+
 Agents live in `agents/<name>/agent.json` and `prompt.md`. Skills are Markdown files in `agents/<name>/skills/`. Workflows are JSON files in `workflows/`; they can also be edited in the browser. Turn off Lab tools to hide the owner's Results tab.
 
 Read [PLAN.md](PLAN.md) for the design and progress, [docs/server.md](docs/server.md) for the office server and scoring commands, and [examples/](examples/) for code usage.

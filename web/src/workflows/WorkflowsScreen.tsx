@@ -8,6 +8,8 @@ import type { RunView } from "./logic.ts";
 import { runsApi, type SavedRunDetail, type SavedRunSummary } from "./runs-api.ts";
 import { StepCard } from "./StepCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
+import { TutorialTour } from "./TutorialTour.tsx";
+import { freeTutorialFolder, TUTORIAL_FILES, TUTORIAL_WORKFLOW_ID, tutorialWorkflow, type TutorialStep } from "./tutorial.ts";
 import { showsEvalPanel } from "../eval-panel.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
 import "./workflows.css";
@@ -122,6 +124,41 @@ export function WorkflowsScreen(props: ScreenProps) {
 			setSelected(item.id);
 			setVariableRows((rows) => ({ ...rows, [item.id]: [] }));
 		});
+	}
+
+	// ---------- Workflow tutorial (beginner tour; hidden when AGENT_BENCH_GUIDES=off) ----------
+	const [tutorialOpen, setTutorialOpen] = useState(false);
+	const tutorialId = useRef("");
+	async function performTutorial(step: TutorialStep) {
+		if (step.action === "make-project") {
+			// A fresh folder inside the current project; existing files are never overwritten.
+			const top = new Set((await api.tree(props.folder)).map((node) => node.name));
+			const name = freeTutorialFolder((candidate) => top.has(candidate));
+			for (const [file, text] of Object.entries(TUTORIAL_FILES)) await api.writeFile(props.folder, `${name}/${file}`, text);
+			const sep = props.folder.includes("\\") ? "\\" : "/";
+			props.setFolder(`${props.folder.replace(/[\\/]+$/, "")}${sep}${name}`);
+		} else if (step.action === "create-workflow") {
+			const ids = drafts.current.map((item) => item.id);
+			let id = TUTORIAL_WORKFLOW_ID;
+			for (let n = 2; ids.includes(id); n++) id = `${TUTORIAL_WORKFLOW_ID}-${n}`;
+			const item: Workflow = { ...tutorialWorkflow(), id, task: "", vars: {}, steps: [], protect: [] };
+			await save(item);
+			replaceWorkflows([...drafts.current, item]);
+			setVariableRows((rows) => ({ ...rows, [id]: [] }));
+			setSelected(id);
+			tutorialId.current = id;
+		} else if (step.action === "fill" && step.fill) {
+			const current = drafts.current.find((item) => item.id === tutorialId.current);
+			if (!current) throw new Error("The tutorial workflow is gone. Close the tutorial and start it again.");
+			const next = step.fill(current);
+			edit(next);
+			setVariableRows((rows) => ({ ...rows, [next.id]: Object.entries(next.vars) }));
+			setSelected(next.id);
+		} else if (step.action === "focus-run") {
+			const run = document.querySelector<HTMLButtonElement>(".wf-actions .btn");
+			run?.scrollIntoView({ block: "center" });
+			run?.focus();
+		}
 	}
 
 	function deleteWorkflow() {
@@ -262,7 +299,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const selectedTo = workflow && stopAfter[workflow.id] && workflow.steps.some((s) => s.id === stopAfter[workflow.id]) ? stopAfter[workflow.id]! : (workflow?.steps.at(-1)?.id ?? "");
 
 	return <div className="wf-screen">
-		<header className="wf-row"><h1>Workflows</h1><span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
+		{tutorialOpen && props.config.guides !== false && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} />}
+		<header className="wf-row"><h1>Workflows</h1>{props.config.guides !== false && <button type="button" className="btn btn-primary small" disabled={tutorialOpen} onClick={() => setTutorialOpen(true)}>Workflow tutorial</button>}<span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
 		<section className="card wf-workflow">
 			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span>{workflows.map((item) => <button type="button" className="btn wf-choice" key={item.id} aria-label={item.name || "Unnamed workflow"} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.name || "Unnamed workflow"}</button>)}<button type="button" className="btn btn-dashed" disabled={loading || busy} onClick={createWorkflow}>New workflow</button></div>{workflow && <span className={`pill ${saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{!workflow && <p className="muted">{loading ? "Loading workflows…" : "No workflows yet."}</p>}

@@ -148,7 +148,7 @@ export function App() {
 					</select>
 				</label>
 				<span role="status" className={connected ? "connection connected" : "connection"}>{error || (connected ? "Connected" : "Connecting…")}</span>
-				<button type="button" className="btn" onClick={() => setTour(true)}>Guide</button>
+				{config?.guides !== false && <button type="button" className="btn" onClick={() => setTour(true)}>Guide</button>}
 				<button type="button" className="btn" onClick={() => setDark(!dark)}>
 					{dark ? "Light theme" : "Dark theme"}
 				</button>
@@ -189,7 +189,7 @@ export function App() {
 				</div>
 				</>}
 			</main>
-			{tour && config && <GuideTour onClose={closeTour} onView={go} />}
+			{tour && config && config.guides !== false && <GuideTour onClose={closeTour} onView={go} />}
 			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span><span title={traceFolder}>{traceFolder}</span></footer>
 		</div>
 	);

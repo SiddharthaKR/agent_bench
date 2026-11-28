@@ -1,5 +1,7 @@
 # How to create a workflow
 
+> **New to workflows?** Press **Workflow tutorial** on the Workflows screen: it builds the example below with you, step by step, in a new `workflow-tutorial` folder.
+
 A **workflow** is a list of steps that Agent Bench runs in order on your project folder. Plain code runs the steps; the model is used only inside **agent steps**. Use one when you do the same loop again and again, for example: write the RTL → simulate → if the simulation fails, go back and fix the RTL.
 
 ## The three things a step can be

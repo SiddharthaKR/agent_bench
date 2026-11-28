@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
-import { loadConfig } from "./config.ts";
+import { guidesEnabled, loadConfig } from "./config.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
 import { createSession } from "./session.ts";
@@ -101,6 +101,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				agents,
 				servers: Object.entries(config.servers).map(([id, server]) => ({ id, baseUrl: server.baseUrl, model: server.model })),
 				defaultFolder: options.defaultFolder,
+				guides: guidesEnabled(),
 			};
 		},
 
