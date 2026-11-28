@@ -118,6 +118,22 @@ bash scripts/server_run.sh all harness
 node scripts/deck_numbers.mjs
 ```
 
+## Phase 5: cheap-first
+
+Run VerilogEval in cheap-first mode (one raw answer, one check, and the repair agent only on failure):
+```bash
+SERVER=mac-gptoss bash scripts/server_run.sh dev cheap
+SERVER=mac-gptoss bash scripts/server_run.sh heldout cheap
+node scripts/deck_numbers.mjs
+```
+Keep cheap-first as a default only if it beats raw and the plain harness on dev and held-out for that model.
+
+Run the project task set (PyRPL and ZCU208):
+```bash
+node scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source zcu208=/path/to/ZCU208/base --server mac-gptoss --mode cheap
+node scripts/deck_numbers.mjs --project
+```
+
 ## 8. Common problems
 
 | Message | Fix |

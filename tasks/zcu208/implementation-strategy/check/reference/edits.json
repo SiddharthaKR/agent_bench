@@ -1,0 +1,6 @@
+[
+	[
+		"launch_runs impl_1",
+		"set_property strategy Performance_Explore [get_runs impl_1]\nlaunch_runs impl_1"
+	]
+]

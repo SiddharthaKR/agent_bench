@@ -95,7 +95,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 			if (path.relative(workspace, file).startsWith("..")) return { ok: false, text: "The file must be inside the problem folder." };
 			if (step.type === "judge") {
 				const verdict = judgeFn(file, path.join(dataset, `${entry.problem}_test.sv`), path.join(dataset, `${entry.problem}_ref.sv`), path.join(base, `judge-${step.id}`), deps.commands as unknown as Record<string, string[] | undefined>);
-				entry.verdicts[step.id] = verdict;
+				if (judges.some(judge => judge.id === step.id)) entry.verdicts[step.id] = verdict;
 				emitState();
 				return { ok: verdict === "PASS", text: verdict };
 			}

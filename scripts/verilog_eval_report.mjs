@@ -121,10 +121,13 @@ function eventsIn(file) {
 
 function traceMetrics(folder) {
 	let calls = null;
+	let modelCalls = null;
 	let endedByTime = false;
 	const hints = [];
 	for (const file of traceFiles(folder).sort()) for (const event of eventsIn(file)) {
 		calls ??= 0;
+		modelCalls ??= 0;
+		if (event.type === "request") modelCalls++;
 		if (event.type === "tool_call") calls++;
 		if (event.type === "run_end" && event.reason === "time") endedByTime = true;
 		// Requests contain the exact text actually sent, including tool-result hints.
@@ -135,7 +138,7 @@ function traceMetrics(folder) {
 			}
 		}
 	}
-	return { calls, endedByTime, hints: [...new Set(hints)].slice(-3) };
+	return { calls, modelCalls, endedByTime, hints: [...new Set(hints)].slice(-3) };
 }
 
 function collectWorkflowTraces(project, destination) {
@@ -242,6 +245,7 @@ async function run(argv) {
 			const prompt = path.join(dataset, `${name}_prompt.txt`);
 			const quality = await checkQuality(candidate, prompt, cfg.commands, text => fs.writeFileSync(path.join(folder, "quality.log"), text + "\n"));
 			const row = { when: new Date().toISOString(), suite: "verilog-eval", level: split.dev.includes(name) ? "dev" : "heldout", task: name, server: options.server, model, setup, pass: verdict === "PASS", verdict, toolCalls: metrics.calls, seconds: (Date.now() - start) / 1000, trace: traces, endedByTime: timedOut, attempt, hints: metrics.hints };
+			row.modelCalls = metrics.modelCalls;
 			row.quality = quality ? quality.pass ? "pass" : "fail" : "skipped";
 			row.qualityFindings = quality?.findings.length ?? 0;
 			save(path.join(folder, "result.json"), row);

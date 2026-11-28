@@ -1,0 +1,18 @@
+[
+	[
+		"if (integral == {1'b0,{14+ISR-1{1'b1}}})",
+		"if (integral == {1'b0,{14+ISR-1{1'b1}}} && {e1,e2} != 2'b01)"
+	],
+	[
+		"integral <= integral + {14+ISR{1'b1}}; //decrement by one",
+		"integral <= integral;"
+	],
+	[
+		"else if (integral == {1'b1,{14+ISR-1{1'b0}}})",
+		"else if (integral == {1'b1,{14+ISR-1{1'b0}}} && {e1,e2} != 2'b10)"
+	],
+	[
+		"integral <= integral + {{14+ISR-1{1'b0}},1'b1};",
+		"integral <= integral;"
+	]
+]

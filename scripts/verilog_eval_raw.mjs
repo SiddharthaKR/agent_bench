@@ -69,8 +69,8 @@ export function extractCode(text) {
 	return /\bmodule\b/.test(code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "")) ? code + "\n" : "";
 }
 
-export async function requestReply(server, prompt, seconds, folder) {
-	const body = { ...server.extra, max_tokens: replyTokenLimit(server), model: server.model, messages: messagesFor(prompt), stream: true, stream_options: { include_usage: true } };
+export async function requestReply(server, prompt, seconds, folder, messages = messagesFor(prompt)) {
+	const body = { ...server.extra, max_tokens: replyTokenLimit(server), model: server.model, messages, stream: true, stream_options: { include_usage: true } };
 	if (server.temperature !== undefined) body.temperature = server.temperature;
 	const partial = { text: "", reasoning: "", finish: null };
 	const controller = new AbortController();

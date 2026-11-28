@@ -1,0 +1,11 @@
+{
+	"project": "pyrpl",
+	"files": [
+		"rtl/red_pitaya_product_sat.v"
+	],
+	"check": {
+		"kind": "icarus",
+		"file": "tb.sv"
+	},
+	"seconds": 600
+}

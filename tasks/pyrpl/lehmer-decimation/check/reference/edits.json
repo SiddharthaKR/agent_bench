@@ -1,0 +1,18 @@
+[
+	[
+		"parameter     A =",
+		"parameter DECIMATION = 1,\n    parameter     A ="
+	],
+	[
+		"reg [16-1:0] a;",
+		"reg [16-1:0] a;\nreg [(DECIMATION > 1 ? $clog2(DECIMATION) : 1)-1:0] count;"
+	],
+	[
+		"   a <= A;",
+		"   count <= 0;\n   a <= A;"
+	],
+	[
+		"end else begin\n   xn <=",
+		"end else if (count != DECIMATION-1) begin\n   count <= count + 1'b1;\nend else begin\n   count <= 0;\n   xn <="
+	]
+]

@@ -1,0 +1,10 @@
+[
+	[
+		"parameter SHIFT = 10",
+		"parameter SHIFT = 10,\n   parameter SYMMETRIC = 0"
+	],
+	[
+		"assign {output_o,overflow} = ",
+		"assign {output_o,overflow} = SYMMETRIC && ($signed(input_i) >>> SHIFT) < -$signed({1'b0,{BITS_OUT-1{1'b1}}}) ? {{1'b1,{(BITS_OUT-2){1'b0}},1'b1},1'b1} : "
+	]
+]

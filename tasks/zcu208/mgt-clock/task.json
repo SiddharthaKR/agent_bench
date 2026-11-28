@@ -1,0 +1,11 @@
+{
+	"project": "zcu208",
+	"files": [
+		"base.tcl"
+	],
+	"check": {
+		"kind": "script",
+		"file": "check.mjs"
+	},
+	"seconds": 600
+}

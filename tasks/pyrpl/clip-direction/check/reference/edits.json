@@ -1,0 +1,10 @@
+[
+	[
+		"output overflow",
+		"output negative_clip,\n    output overflow"
+	],
+	[
+		"assign {output_o,overflow}",
+		"assign negative_clip = overflow && input_i[BITS_IN-1];\nassign {output_o,overflow}"
+	]
+]

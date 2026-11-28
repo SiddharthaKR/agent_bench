@@ -1,0 +1,10 @@
+[
+	[
+		"parameter SHIFT = 10",
+		"parameter SHIFT = 10,\n   parameter ROUND = 1"
+	],
+	[
+		"+ $signed(1 <<(SHIFT-1))",
+		"+ $signed(ROUND && SHIFT > 0 ? 1 << (SHIFT-1) : 0)"
+	]
+]

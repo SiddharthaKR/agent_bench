@@ -1,0 +1,12 @@
+{
+	"id": "cheap-first",
+	"name": "Raw answer, then repair on failure",
+	"task": "Read spec.md and implement the requested design.",
+	"vars": { "design": "rtl/TopModule.sv" },
+	"steps": [
+		{ "id": "raw", "type": "raw", "name": "Raw answer", "file": "{design}" },
+		{ "id": "check", "type": "command", "name": "Problem check", "command": ["problem-check"], "onFail": { "goTo": "repair", "maxRounds": 2 } },
+		{ "id": "repair", "type": "agent", "agent": "fpga", "name": "Repair the answer", "task": "{task}" },
+		{ "id": "score", "type": "judge", "name": "Cheap-first" }
+	]
+}

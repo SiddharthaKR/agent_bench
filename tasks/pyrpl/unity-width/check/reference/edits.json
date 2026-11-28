@@ -1,0 +1,10 @@
+[
+	[
+		"assign {output_o,overflow}",
+		"generate if (BITS_IN == SHIFT + BITS_OUT) begin\nassign output_o = input_i >>> SHIFT;\nassign overflow = 0;\nend else begin\nassign {output_o,overflow}"
+	],
+	[
+		"endmodule",
+		"end endgenerate\nendmodule"
+	]
+]

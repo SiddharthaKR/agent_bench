@@ -1,0 +1,11 @@
+{
+	"project": "pyrpl",
+	"files": [
+		"rtl/red_pitaya_pfd_block.v"
+	],
+	"check": {
+		"kind": "icarus",
+		"file": "tb.sv"
+	},
+	"seconds": 600
+}

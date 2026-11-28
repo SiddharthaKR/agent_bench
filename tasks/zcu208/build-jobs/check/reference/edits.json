@@ -1,0 +1,6 @@
+[
+	[
+		"launch_runs impl_1 -to_step write_bitstream -jobs 4",
+		"set jobs 4\nif {[info exists ::env(BUILD_JOBS)]} {\n    set jobs $::env(BUILD_JOBS)\n}\nlaunch_runs impl_1 -to_step write_bitstream -jobs $jobs"
+	]
+]

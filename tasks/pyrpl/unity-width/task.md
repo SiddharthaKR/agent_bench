@@ -1,0 +1,1 @@
+Support an output width equal to the input width after shifting. The result should be an arithmetic right shift, with no overflow when every shifted value fits. Keep narrowing saturation working. Edit rtl/red_pitaya_saturate.v.

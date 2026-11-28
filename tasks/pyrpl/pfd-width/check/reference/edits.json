@@ -1,0 +1,15 @@
+[
+	[
+		"parameter ISR = 0",
+		"parameter ISR = 0,\n    parameter OUTBITS = 14"
+	],
+	[
+		"14+ISR",
+		"OUTBITS+ISR",
+		"all"
+	],
+	[
+		"[14-1:0]",
+		"[OUTBITS-1:0]"
+	]
+]

@@ -1,0 +1,10 @@
+[
+	[
+		"output signed [OUTBITS-1:0] signal_o\n);\n\nreg [STATEBITS-1:0] x1;",
+		"output signed [OUTBITS-1:0] signal_o,\n    input load_i,\n    input [STATEBITS-1:0] seed1_i,seed2_i,seed3_i\n);\n\nreg [STATEBITS-1:0] x1;"
+	],
+	[
+		"  else begin\n     x1 <=",
+		"  else if (load_i) begin\n     x1 <= seed1_i;\n     x2 <= seed2_i;\n     x3 <= seed3_i;\n  end else begin\n     x1 <="
+	]
+]
