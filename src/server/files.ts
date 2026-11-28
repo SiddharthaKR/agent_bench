@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ServerResponse } from "node:http";
 import type { TreeNode } from "../shared/api.ts";
-import { resolveInWorkspace } from "../tools/paths.ts";
+import { resolveInWorkspace, writeWorkspaceText } from "../tools/paths.ts";
 import { HttpError, stringField } from "./responses.ts";
 
 const skipped = new Set([".git", "node_modules", ".build", "runs", "__pycache__", "dist"]);
@@ -155,8 +155,7 @@ export async function searchFiles(folder: string, query: string, isRegex: boolea
 export async function writeText(folder: string, value: unknown, text: unknown): Promise<void> {
 	const target = filePath(folder, value);
 	if (typeof text !== "string") throw new HttpError(400, "Text must be a string.");
-	await fs.mkdir(path.dirname(target.abs), { recursive: true });
-	await fs.writeFile(target.abs, text, "utf8");
+	await writeWorkspaceText(folder, target.rel, text);
 }
 
 const contentTypes: Record<string, string> = {

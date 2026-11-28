@@ -1,7 +1,6 @@
 import * as fs from "node:fs/promises";
-import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace } from "./paths.ts";
+import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
 import { joinLines, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
@@ -35,8 +34,7 @@ export const writeFile: ToolSpec = {
 			existed = false;
 		}
 		try {
-			await fs.mkdir(path.dirname(p.abs), { recursive: true });
-			await fs.writeFile(p.abs, joinLines(lines), "utf8");
+			await writeWorkspaceText(ctx.workspace, p.rel, joinLines(lines));
 		} catch (err) {
 			return { ok: false, text: `Could not write ${p.rel}: ${(err as Error).message}` };
 		}
