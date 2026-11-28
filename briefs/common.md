@@ -38,6 +38,15 @@ POST   /api/runs/:id/stop                                 -> { ok: true }
 
 Event streams replay every past event first, then send new ones as `data: <json>\n\n`.
 
+## Test first (TDD)
+
+For every behaviour you add or change:
+1. Write the test first, and run it to see it fail for the right reason.
+2. Write the smallest code that makes it pass.
+3. Tidy up with the tests still passing.
+
+Tests check behaviour through the public function or route, not internals. Layout-only UI is checked in the browser, but put the logic behind it (sizes, sorting, parsing, state) in a pure function and test that first. In your reply, list each new test and say that you saw it fail before the code existed.
+
 ## When you finish
 
 Reply with: the files you created, the test and type-check results, and anything in the brief you could not follow or found ambiguous and how you resolved it. Keep it short.
