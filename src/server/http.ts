@@ -56,6 +56,8 @@ export interface ServerOptions {
 	allowedHosts?: string[];
 	configLocalPath?: string;
 	ptyFactory?: PtyFactory;
+	killTree?: typeof killTree;
+	stopGraceMs?: number;
 	/** Optional route handlers registered by example plug-ins. */
 	extraRoutes?: RouteHandler[];
 }
@@ -157,7 +159,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	const skillPreviews = new Map<string, SkillCandidate[]>();
 	const ptyManager = createPtyManager({ ptyFactory: options.ptyFactory });
 	type TerminalEvent = { type: "data"; stream: "stdout" | "stderr"; text: string } | { type: "exit"; code: number | null };
-	type TerminalRun = { events: TerminalEvent[]; subscribe: (fn: (event: TerminalEvent) => void) => () => void; stop: () => void };
+	type TerminalRun = { events: TerminalEvent[]; subscribe: (fn: (event: TerminalEvent) => void) => () => void; stop: () => Promise<{ ok: boolean; error?: string }> };
 	// shortcut: finished terminal runs stay in memory until the server restarts; add cleanup if long-running servers grow too big.
 	const terminals = new Map<string, TerminalRun>();
 	function startTerminalRun(folder: string, command: string): string {
@@ -177,19 +179,47 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			}
 			for (const listener of listeners) listener(event);
 		};
+		let exited = false;
+		const exitWaiters: Array<() => void> = [];
+		const emitExit = (code: number | null) => {
+			if (exited) return;
+			exited = true;
+			push({ type: "exit", code });
+			while (exitWaiters.length) exitWaiters.pop()!();
+		};
 		child.stdout.setEncoding("utf8");
 		child.stderr.setEncoding("utf8");
 		child.stdout.on("data", (text: string) => push({ type: "data", stream: "stdout", text }));
 		child.stderr.on("data", (text: string) => push({ type: "data", stream: "stderr", text }));
 		child.on("error", (err) => {
 			push({ type: "data", stream: "stderr", text: String(err.message) + "\n" });
-			push({ type: "exit", code: null });
+			emitExit(null);
 		});
-		child.on("close", (code) => push({ type: "exit", code }));
+		child.on("close", (code) => emitExit(code));
 		terminals.set(id, {
 			events,
 			subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
-			stop() { killTree(child); },
+			async stop() {
+				if (exited) return { ok: true };
+				const res = await (options.killTree ?? killTree)(child);
+				if (!exited) {
+					await new Promise<void>((resolve) => {
+						const timer = setTimeout(resolve, options.stopGraceMs ?? 2000);
+						exitWaiters.push(() => { clearTimeout(timer); resolve(); });
+					});
+				}
+				if (!res.ok || !exited) {
+					const reason = res.error ?? "Process did not exit after stop.";
+					push({ type: "data", stream: "stderr", text: `Failed to stop process tree: ${reason}\n` });
+					if (!exited) {
+						child.stdout.destroy();
+						child.stderr.destroy();
+						emitExit(null);
+					}
+					return { ok: false, error: reason };
+				}
+				return { ok: true };
+			},
 		});
 		return id;
 	}
@@ -567,7 +597,8 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (!term) throw new HttpError(404, "No such terminal.");
 			if (action === "events") return streamEvents(response, term);
 			await readJson(request, true);
-			term.stop();
+			const stopped = await term.stop();
+			if (!stopped.ok) return sendJson(response, { ok: false, error: stopped.error }, 500);
 			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/pty") {

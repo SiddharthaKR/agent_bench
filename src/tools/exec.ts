@@ -22,31 +22,92 @@ export function spawnShell(command: string, cwd: string): ChildProcessByStdio<nu
 	});
 }
 
+export interface KillTreeResult {
+	ok: boolean;
+	error?: string;
+}
+
 /** Stops a shell and everything it started (a Vivado or simulator run, not just the shell). */
-export function killTree(child: { pid?: number; kill: () => boolean }): void {
-	if (child.pid === undefined) return;
-	try {
-		if (process.platform === "win32") spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
-		else process.kill(-child.pid, "SIGTERM");
-	} catch { child.kill(); }
+export function killTree(
+	child: { pid?: number; kill: () => boolean },
+	options?: { spawnFn?: typeof spawn; timeoutMs?: number; platform?: NodeJS.Platform },
+): Promise<KillTreeResult> {
+	if (child.pid === undefined) return Promise.resolve({ ok: true });
+	const platform = options?.platform ?? process.platform;
+	if (platform !== "win32") {
+		try {
+			process.kill(-child.pid, "SIGTERM");
+			return Promise.resolve({ ok: true });
+		} catch (err) {
+			try { child.kill(); } catch { /* ignore fallback kill error */ }
+			return Promise.resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+		}
+	}
+	return new Promise<KillTreeResult>((resolve) => {
+		let settled = false;
+		let output = "";
+		let timer: NodeJS.Timeout | undefined;
+		const finish = (result: KillTreeResult) => {
+			if (settled) return;
+			settled = true;
+			if (timer) clearTimeout(timer);
+			resolve(result);
+		};
+		let killer: ReturnType<typeof spawn>;
+		try {
+			killer = (options?.spawnFn ?? spawn)("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
+				windowsHide: true,
+				stdio: ["ignore", "pipe", "pipe"],
+			});
+		} catch (err) {
+			try { child.kill(); } catch { /* ignore fallback kill error */ }
+			finish({ ok: false, error: err instanceof Error ? err.message : String(err) });
+			return;
+		}
+		const append = (chunk: Buffer | string) => {
+			output = (output + String(chunk)).slice(-1000);
+		};
+		killer.stdout?.on("data", append);
+		killer.stderr?.on("data", append);
+		killer.on("error", (err) => {
+			try { child.kill(); } catch { /* ignore fallback kill error */ }
+			finish({ ok: false, error: err.message });
+		});
+		killer.on("close", (code) => {
+			if (code === 0) {
+				finish({ ok: true });
+				return;
+			}
+			try { child.kill(); } catch { /* ignore fallback kill error */ }
+			finish({ ok: false, error: output.trim() || `taskkill exited with code ${code ?? "null"}.` });
+		});
+		timer = setTimeout(() => {
+			try { killer.kill(); } catch { /* ignore */ }
+			try { child.kill(); } catch { /* ignore fallback kill error */ }
+			finish({ ok: false, error: "taskkill timed out." });
+		}, options?.timeoutMs ?? 3000);
+	});
 }
 
 export function runShellCommand(
 	command: string,
-	options: { cwd: string; timeoutMs: number; signal?: AbortSignal },
+	options: { cwd: string; timeoutMs: number; signal?: AbortSignal; killGraceMs?: number; killTreeFn?: typeof killTree },
 ): Promise<ExecResult> {
 	return new Promise<ExecResult>((resolve) => {
 		let stdout = "";
 		let stderr = "";
 		let timedOut = false;
 		let done = false;
+		let stopping = false;
 		let timer: NodeJS.Timeout | undefined;
+		let graceTimer: NodeJS.Timeout | undefined;
 
 		let child: ReturnType<typeof spawnShell>;
 		const finish = (result: ExecResult) => {
 			if (done) return;
 			done = true;
 			if (timer) clearTimeout(timer);
+			if (graceTimer) clearTimeout(graceTimer);
 			options.signal?.removeEventListener("abort", onAbort);
 			resolve(result);
 		};
@@ -59,8 +120,26 @@ export function runShellCommand(
 			return;
 		}
 
+		const stopChild = () => {
+			if (stopping || done) return;
+			stopping = true;
+			void (options.killTreeFn ?? killTree)(child).then((res) => {
+				if (done) return;
+				if (!res.ok) {
+					const note = `Failed to stop process tree: ${res.error ?? "unknown error"}`;
+					stderr = (stderr ? `${stderr}\n${note}` : note).slice(-MAX_CHARS);
+				}
+				graceTimer = setTimeout(() => {
+					if (done) return;
+					child.stdout.destroy();
+					child.stderr.destroy();
+					finish({ code: null, stdout, stderr, timedOut, notFound: false });
+				}, options.killGraceMs ?? 2000);
+			});
+		};
+
 		function onAbort() {
-			killTree(child);
+			stopChild();
 		}
 
 		child.stdout.setEncoding("utf8");
@@ -81,10 +160,10 @@ export function runShellCommand(
 
 		timer = setTimeout(() => {
 			timedOut = true;
-			killTree(child);
+			stopChild();
 		}, options.timeoutMs);
 		if (options.signal) {
-			if (options.signal.aborted) killTree(child);
+			if (options.signal.aborted) stopChild();
 			else options.signal.addEventListener("abort", onAbort, { once: true });
 		}
 	});
