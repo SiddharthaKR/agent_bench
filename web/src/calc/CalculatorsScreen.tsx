@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { cordicRotation, cordicVectoring } from "../../../src/calc/cordic.ts";
 import { computeCrc, CRC_PRESETS, generateCrcVerilog, generateCrcVhdl, parseInputBytes, type CrcConfig } from "../../../src/calc/crc.ts";
-import { fixedToFloat, floatToFixed, type OverflowMode, type RoundingMode } from "../../../src/calc/fixed.ts";
+import { fixedToFloat, floatToFixed, type CodeBase, type OverflowMode, type RoundingMode } from "../../../src/calc/fixed.ts";
 import { compareCsv } from "../../../src/calc/golden.ts";
 import { bitSlice, convertNumber, parseIntegerInput, signExtend } from "../../../src/calc/numbers.ts";
 import {
@@ -81,7 +81,8 @@ function FixedSection() {
 	const [dir, setDir] = useState<"f2q" | "q2f">("f2q");
 	const [format, setFormat] = useState("Q1.15");
 	const [value, setValue] = useState("0.5");
-	const [code, setCode] = useState("0x4000");
+	const [code, setCode] = useState("4000");
+	const [base, setBase] = useState<CodeBase>("hex");
 	const [rounding, setRounding] = useState<RoundingMode>("half-even");
 	const [overflow, setOverflow] = useState<OverflowMode>("saturate");
 
@@ -89,8 +90,8 @@ function FixedSection() {
 		if (dir === "f2q") {
 			return floatToFixed(parseFiniteNumber(value, "Float value"), format, { rounding, overflow });
 		}
-		return fixedToFloat(code, format);
-	}), [dir, format, value, code, rounding, overflow]);
+		return fixedToFloat(code, format, undefined, base);
+	}), [dir, format, value, code, base, rounding, overflow]);
 
 	return (
 		<div className="card calc-card">
@@ -127,10 +128,20 @@ function FixedSection() {
 						</label>
 					</>
 				) : (
-					<label className="field">
-						Code (dec, 0x hex, or 0b bin)
-						<input className="input mono" value={code} onChange={(e) => setCode(e.target.value)} />
-					</label>
+					<>
+						<label className="field">
+							Code
+							<input className="input mono" value={code} onChange={(e) => setCode(e.target.value)} placeholder="4000, 0x4000 or 16'h4000" />
+						</label>
+						<label className="field">
+							Plain digits are
+							<select className="input" value={base} onChange={(e) => setBase(e.target.value as CodeBase)}>
+								<option value="hex">Hexadecimal</option>
+								<option value="bin">Binary</option>
+								<option value="dec">Decimal</option>
+							</select>
+						</label>
+					</>
 				)}
 			</div>
 			{!res.ok ? <div className="calc-error">{res.error}</div> : (

@@ -124,10 +124,39 @@ export function floatToFixed(
 }
 
 /** Converts a hex, binary, or integer code back to floating-point in Q<m>.<n>. */
+/** How a typed code is read when it has no 0x/0b prefix or Verilog base. */
+export type CodeBase = "auto" | "hex" | "bin" | "dec";
+
+/**
+ * Reads a fixed-point code as typed by an FPGA engineer: decimal, 0x/0b prefixes,
+ * Verilog literals (16'h4000, 'sb1010, 8'd12) or plain digits in the chosen base.
+ */
+export function parseCode(input: string, base: CodeBase = "auto"): bigint {
+	const text = input.trim().replace(/[_\s]/g, "");
+	if (!text) throw new Error("Code input is empty.");
+	const bad = () => new Error(`Invalid code "${input}". Use hex (4000, 0x4000, 16'h4000), binary (0b..., 16'b...) or decimal.`);
+	const sign = text.startsWith("-") ? -1n : 1n;
+	const body = text.replace(/^[+-]/, "");
+	const verilog = /^\d*'s?([hbdo])([0-9a-f]+)$/i.exec(body);
+	const radix: Record<string, string> = { h: "0x", b: "0b", o: "0o", d: "" };
+	let literal: string;
+	if (verilog) literal = radix[verilog[1]!.toLowerCase()]! + verilog[2]!;
+	else if (/^0[xbo]/i.test(body)) literal = body;
+	else if (base === "hex") literal = `0x${body}`;
+	else if (base === "bin") literal = `0b${body}`;
+	else literal = body;
+	try {
+		return sign * BigInt(literal);
+	} catch {
+		throw bad();
+	}
+}
+
 export function fixedToFloat(
 	codeInput: string | number | bigint,
 	format: string | QFormat,
 	signedOverride?: boolean,
+	base: CodeBase = "auto",
 ): FixedResult {
 	const fmt = typeof format === "string" ? parseQFormat(format, signedOverride) : format;
 	let parsed: bigint;
@@ -139,16 +168,15 @@ export function fixedToFloat(
 		}
 		parsed = BigInt(codeInput);
 	} else {
-		const trimmed = codeInput.trim().replace(/_/g, "");
-		if (!trimmed) throw new Error("Code input is empty.");
-		if (/^[+-]?0x[0-9a-f]+$/i.test(trimmed) || /^[+-]?0b[01]+$/i.test(trimmed) || /^[+-]?\d+$/.test(trimmed)) {
-			parsed = trimmed.startsWith("-") ? -BigInt(trimmed.slice(1)) : BigInt(trimmed);
-		} else {
-			throw new Error(`Invalid code "${codeInput}". Use decimal, 0x hex, or 0b binary.`);
-		}
+		parsed = parseCode(codeInput, base);
 	}
 
 	const mask = (1n << BigInt(fmt.width)) - 1n;
+	// A bit pattern wider than the format, or a negative value below its range, is a typo, not something to cut silently.
+	const lowest = fmt.signed ? -(1n << BigInt(fmt.width - 1)) : 0n;
+	if (parsed > mask || parsed < lowest) {
+		throw new Error(`Code ${String(codeInput).trim()} does not fit ${fmt.width} bits (${fmt.signed ? "signed" : "unsigned"}).`);
+	}
 	const raw = parsed & mask;
 	const code = fmt.signed ? toSignedCode(raw, fmt.width) : raw;
 	const value = Number(code) / Math.pow(2, fmt.n);

@@ -73,4 +73,21 @@ describe("convertCsvColumn", () => {
 		expect(res.rmsError).toBeGreaterThan(0);
 		expect(res.sqnrDb).toBeLessThan(20);
 	});
+
+	it("reads fixed-point codes as plain hex, binary or decimal, and Verilog literals", () => {
+		expect(fixedToFloat("4000", "Q1.15", undefined, "hex").value).toBe(0.5);
+		expect(fixedToFloat("C000", "Q1.15", undefined, "hex").value).toBe(-0.5);
+		expect(fixedToFloat("0100_0000_0000_0000", "Q1.15", undefined, "bin").value).toBe(0.5);
+		expect(fixedToFloat("16384", "Q1.15", undefined, "dec").value).toBe(0.5);
+		expect(fixedToFloat("16'h4000", "Q1.15").value).toBe(0.5);
+		expect(fixedToFloat("'hC000", "Q1.15").value).toBe(-0.5);
+		expect(fixedToFloat("16'b0100000000000000", "Q1.15").value).toBe(0.5);
+		expect(fixedToFloat("-16384", "Q1.15").value).toBe(-0.5);
+	});
+
+	it("refuses a code that does not fit the format instead of cutting it", () => {
+		expect(() => fixedToFloat("1FFFF", "Q1.15", undefined, "hex")).toThrow(/does not fit/);
+		expect(() => fixedToFloat("-40000", "Q1.15", undefined, "dec")).toThrow(/does not fit/);
+		expect(() => fixedToFloat("XYZ", "Q1.15", undefined, "hex")).toThrow();
+	});
 });

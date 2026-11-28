@@ -51,7 +51,8 @@ export const calcFixed: ToolSpec = {
 	args: [
 		{ name: "format", type: "string", required: true, help: "Q<m>.<n> or UQ<m>.<n>" },
 		{ name: "value", type: "number", required: false, help: "float value to convert to fixed" },
-		{ name: "code", type: "string", required: false, help: "hex/bin/int code to convert to float" },
+		{ name: "code", type: "string", required: false, help: "code to convert to float: 0x4000, 16'h4000, 0b..., decimal, or plain digits read in base" },
+		{ name: "base", type: "string", required: false, help: "how plain digits are read: hex, bin or dec (default dec)" },
 		{ name: "signed", type: "string", required: false, help: "true or false" },
 		{ name: "rounding", type: "string", required: false, help: "truncate, half-up, half-even, toward-zero" },
 		{ name: "overflow", type: "string", required: false, help: "saturate or wrap" },
@@ -85,7 +86,7 @@ export const calcFixed: ToolSpec = {
 			}
 
 			if (args.code !== undefined) {
-				const res = fixedToFloat(String(args.code), format, signed);
+				const res = fixedToFloat(String(args.code), format, signed, args.base === "hex" || args.base === "bin" ? args.base : "auto");
 				return {
 					ok: true,
 					text: [
