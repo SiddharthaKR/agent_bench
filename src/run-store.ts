@@ -206,6 +206,21 @@ export function attachWorkflowRunSaver(
 	};
 }
 
+function isValidSavedRun(saved: unknown, expectedId: string): saved is SavedWorkflowRun {
+	if (typeof saved !== "object" || saved === null) return false;
+	const record = saved as Partial<SavedWorkflowRun>;
+	return record.id === expectedId
+		&& typeof record.task === "string"
+		&& typeof record.folder === "string"
+		&& typeof record.startedAt === "string"
+		&& (record.endedAt === undefined || typeof record.endedAt === "string")
+		&& typeof record.workflow === "object" && record.workflow !== null
+		&& typeof record.workflow.id === "string"
+		&& typeof record.workflow.name === "string"
+		&& typeof record.state === "object" && record.state !== null
+		&& typeof record.state.status === "string";
+}
+
 export function listSavedWorkflowRuns(
 	runsDir: string,
 	liveRuns?: ReadonlyMap<string, { state: WorkflowRunState; startedAt: string; endedAt?: string }>,
@@ -217,25 +232,32 @@ export function listSavedWorkflowRuns(
 		if (!entry.isDirectory()) continue;
 		const dir = safeStoreDir(store, entry.name);
 		if (!dir) continue;
-		const saved = readJsonSafe<SavedWorkflowRun>(path.join(dir, "run.json"));
-		if (!saved || saved.id !== entry.name || !saved.workflow || !saved.state) continue;
-		const live = liveRuns?.get(saved.id);
-		const isLive = !!live;
-		const state = live?.state ?? saved.state;
-		const startedAt = live?.startedAt ?? saved.startedAt;
-		const endedAt = live?.endedAt ?? saved.endedAt;
-		const taskLine = (saved.task.split(/\r?\n/).find((l) => l.trim()) ?? "").trim().slice(0, 120);
-		out.push({
-			id: saved.id,
-			workflowId: saved.workflow.id,
-			workflowName: saved.workflow.name || saved.workflow.id,
-			taskLine,
-			status: normalizeWorkflowStatus(state.status as RunStatus, isLive),
-			startedAt,
-			...(endedAt ? { endedAt } : {}),
-			seconds: secondsBetween(startedAt, endedAt),
-			folder: saved.folder,
-		});
+		const saved = readJsonSafe<unknown>(path.join(dir, "run.json"));
+		if (!isValidSavedRun(saved, entry.name)) {
+			console.warn(`Skipping malformed saved workflow run "${entry.name}".`);
+			continue;
+		}
+		try {
+			const live = liveRuns?.get(saved.id);
+			const isLive = !!live;
+			const state = live?.state ?? saved.state;
+			const startedAt = live?.startedAt ?? saved.startedAt;
+			const endedAt = live?.endedAt ?? saved.endedAt;
+			const taskLine = (saved.task.split(/\r?\n/).find((l) => l.trim()) ?? "").trim().slice(0, 120);
+			out.push({
+				id: saved.id,
+				workflowId: saved.workflow.id,
+				workflowName: saved.workflow.name || saved.workflow.id,
+				taskLine,
+				status: normalizeWorkflowStatus(state.status as RunStatus, isLive),
+				startedAt,
+				...(endedAt ? { endedAt } : {}),
+				seconds: secondsBetween(startedAt, endedAt),
+				folder: saved.folder,
+			});
+		} catch (error) {
+			console.warn(`Skipping malformed saved workflow run "${entry.name}": ${(error as Error).message}`);
+		}
 	}
 	return out.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
 }
