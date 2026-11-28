@@ -11,7 +11,27 @@ interface PresetDefinition {
 const PRESET_DEFINITIONS: Record<string, PresetDefinition> = {
 	bd_image: { label: "Export block design SVG", body: "write_bd_layout -force -format svg bd.svg" },
 	bd_tcl: { label: "Export block design Tcl", body: "file mkdir bd\nwrite_bd_tcl -force bd/design_1.tcl" },
-	validate_bd: { label: "Validate block design", body: "validate_bd_design" },
+	validate_bd: {
+		label: "Validate block design",
+		body: [
+			"validate_bd_design",
+			"file mkdir reports",
+			"proc _json_str {s} { string map {\"\\\\\" \"\\\\\\\\\" \"\\\"\" \"\\\\\\\"\"} $s }",
+			"set _segs {}",
+			"foreach _sp [lsort [get_bd_addr_spaces -hierarchical]] {",
+			"  foreach _sg [lsort [get_bd_addr_segs -of_objects $_sp]] {",
+			"    set _off [get_property OFFSET $_sg]",
+			"    set _rng [get_property RANGE $_sg]",
+			"    if {$_off ne \"\" && $_rng ne \"\"} {",
+			"      lappend _segs [format {\"space\":\"%s\",\"segment\":\"%s\",\"base\":\"%s\",\"range\":\"%s\"} [_json_str $_sp] [_json_str $_sg] [_json_str $_off] [_json_str $_rng]]",
+			"    }",
+			"  }",
+			"}",
+			"set _fp [open \"reports/bd_address_map.json\" w]",
+			"puts $_fp [format {\"segments\":\\[%s\\]} [join $_segs ,]]",
+			"close $_fp",
+		].join("\n"),
+	},
 	report_util: { label: "Report utilization", body: "open_run synth_1\nreport_utilization -file utilization.rpt" },
 	report_timing: {
 		label: "Report timing",

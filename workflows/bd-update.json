@@ -26,6 +26,17 @@
 			}
 		},
 		{
+			"id": "address_review",
+			"type": "command",
+			"name": "Review BD address map changes",
+			"command": ["fpga-bd-addr-check"],
+			"timeoutSec": 60,
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		},
+		{
 			"id": "build",
 			"type": "command",
 			"name": "Build bitstream",

@@ -10,6 +10,7 @@ import { loadSkills, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
 import { realExec, runShellCommand } from "./tools/exec.ts";
 import { checkTimingReport } from "./fpga/timing-paths.ts";
+import { checkBdAddressMap } from "./fpga/bd-address-map.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>): Promise<Workflow> {
@@ -145,6 +146,9 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		}
 		if (step.command[0] === "fpga-timing-check") {
 			return checkTimingReport(deps.workspace);
+		}
+		if (step.command[0] === "fpga-bd-addr-check") {
+			return checkBdAddressMap(deps.workspace);
 		}
 	}
 	let seconds = step.timeoutSec ?? 120;
