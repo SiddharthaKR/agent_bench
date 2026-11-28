@@ -332,3 +332,13 @@
 .work-bottom-tab.btn[aria-pressed="true"] { border-bottom-color: var(--tintink); color: var(--ink); }
 .work-project-commands.folded, .work-changes.folded, .work-repo-map.folded { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
 .work-reopen-select { width: auto; min-height: 26px; height: 26px; padding: 0 8px; font-size: 12px; }
+
+/* Header fixes (from the screenshot): the title is never cut short, the buttons get what is left,
+   the arrow is big enough to see, and × always sits at the right edge. */
+.section-toggle { flex: 1 0 auto; }
+.section-title { overflow: visible; text-overflow: clip; }
+.section-header { flex-wrap: nowrap; overflow: hidden; }
+.section-header > :not(.section-toggle):not(.panel-close) { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.section-chevron { width: 14px; font-size: 14px; line-height: 1; color: var(--ink2); }
+.section-header > .panel-close.btn { margin-left: auto; flex-shrink: 0; }
+.work-conversation-head { padding: 0 0 4px; }

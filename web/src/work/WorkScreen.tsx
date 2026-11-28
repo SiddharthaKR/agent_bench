@@ -462,7 +462,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				}}>Browse…</button>}</form></Closable>}
 				{shown.commands && <><div className={`work-project-commands${folded.commands ? " folded" : ""}`} aria-label="Project commands" style={folded.commands ? undefined : { height: commandsPanel.width }}>
 					<SectionHeader panel="commands" folded={!!folded.commands} onToggle={() => toggleFold("commands")} onClose={() => setShown("commands", false)}
-						actions={<button type="button" className="btn btn-ghost small" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add command</button>} />
+						actions={<button type="button" className="btn btn-ghost small" title="Add a project command" aria-label="Add a project command" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add</button>} />
 					{!folded.commands && <>
 					{projectCommands?.error ? (
 						<p className="small tone-bad" role="alert">{projectCommands.error}</p>

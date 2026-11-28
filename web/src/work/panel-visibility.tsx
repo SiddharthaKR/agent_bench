@@ -17,6 +17,9 @@ export const CLOSABLE_PANELS = {
 } as const;
 
 export type ClosablePanel = keyof typeof CLOSABLE_PANELS;
+
+/** Shorter header text where the full name does not fit a narrow column (the tooltip keeps the full name). */
+const SHORT_TITLES: Partial<Record<ClosablePanel, string>> = { commands: "Commands" };
 export type PanelsOpen = Record<ClosablePanel, boolean>;
 
 const key = (panel: ClosablePanel) => "ab.open." + panel;
@@ -72,9 +75,9 @@ export function SectionHeader({ panel, folded, onToggle, onClose, actions }: {
 }) {
 	const name = CLOSABLE_PANELS[panel];
 	return <div className="section-header">
-		<button type="button" className="section-toggle" aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} ${name}`} onClick={onToggle}>
+		<button type="button" className="section-toggle" aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} ${name}`} title={name} onClick={onToggle}>
 			<span aria-hidden="true" className="section-chevron">{folded ? "▸" : "▾"}</span>
-			<span className="section-title">{name}</span>
+			<span className="section-title">{SHORT_TITLES[panel] ?? name}</span>
 		</button>
 		{!folded && actions}
 		<PanelClose panel={panel} onClose={onClose} />
