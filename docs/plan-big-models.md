@@ -114,6 +114,14 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 - Problems panel: errors from these tools are parsed and clickable, and sent to the agent with the existing hints.
 - **Repo map** (from Aider): a short, token-budgeted list of files with their modules and ports, from tree-sitter (Verilog/SV, C/C++, Python, Tcl), so the model finds the right file in big Vivado and PyRPL repos.
 
+### Phase 4b: Workflow and editor additions (after Phase 4)
+
+Asked for by Siddhartha on 2026-11-28:
+- **Image preview:** PNG, JPG and SVG files open in a preview tab instead of the text editor (for example a graph written by a Python script step).
+- **Run part of a workflow:** "Start from step" and "Stop after step N", so a run can redo only the sim and plot, or stop before a slow step. Earlier steps' files are reused as they are on disk.
+- **A model server per agent step:** each agent step can pick its server (for example `mac-gptoss` for writing RTL and `office` Gemma 26B for the testbench), on top of today's per-step model, temperature, tools and time limit.
+- Already possible, no change: a workflow of only command steps runs with no AI at all.
+
 ### Phase 5: Better harness loops (measured)
 
 - **Cheap-first workflow:** answer once, check it, and start the agent loop only on failure. Kept only if it beats raw and the plain harness on dev and held-out, per model.
