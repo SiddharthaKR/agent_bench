@@ -56,7 +56,7 @@ function validWorkflowId(id: string): void {
 
 export function createAppServer(engine: Engine, options: ServerOptions = {}): Server {
 	const hosts = new Set([...localHosts, ...(options.allowedHosts ?? []).map((host) => host.toLowerCase())]);
-	type Info = CreateSessionRequest & { id: string; title: string; createdAt: string; updatedAt: string; titled: boolean };
+	type Info = CreateSessionRequest & { id: string; title: string; createdAt: string; updatedAt: string; titled: boolean; mode?: "act" | "plan" };
 	type Live = { info: Info; session: Session; unsubscribe?: () => void };
 	const sessions = new Map<string, Live>();
 	const opening = new Map<string, Promise<Live>>();
@@ -263,11 +263,13 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			stringField(body.folder, "Folder");
 			stringField(body.server, "Server");
 			booleanField(body.askFirst, "Ask first");
+			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
+			const mode = body.mode === "plan" ? "plan" : "act";
 			let session: Session;
 			try { session = await engine.createSession(body as unknown as CreateSessionRequest); }
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
 			const now = new Date().toISOString();
-			const info: Info = { ...body as unknown as CreateSessionRequest, id: session.id, title: "New session", createdAt: now, updatedAt: now, titled: false };
+			const info: Info = { ...body as unknown as CreateSessionRequest, mode, id: session.id, title: "New session", createdAt: now, updatedAt: now, titled: false };
 			if (store) mkdirSync(directory(info.id), { recursive: true });
 			touch(info);
 			attach(info, session);
@@ -296,12 +298,13 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			sessions.delete(id);
 			return sendJson(response, { ok: true });
 		}
-		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact)$/.exec(pathname);
+		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
-			method(request, action === "events" ? "GET" : "POST");
+			method(request, action === "events" || action === "checkpoints" ? "GET" : "POST");
 			const { session, info } = await openSession(id!);
 			if (action === "events") return streamEvents(response, session);
+			if (action === "checkpoints") return sendJson(response, (await (session as Partial<ResumableSession>).listCheckpoints?.()) ?? []);
 			if (action === "stop") {
 				await readJson(request, true);
 				session.stop();
@@ -325,6 +328,25 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					info.askFirst = booleanField(body.askFirst, "Ask first");
 					session.setAskFirst(info.askFirst);
 					touch(info);
+				}
+				if (action === "mode") {
+					if (body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
+					info.mode = body.mode;
+					(session as Partial<ResumableSession>).setMode?.(body.mode);
+					touch(info);
+				}
+				if (action === "restore") {
+					const turn = Number(body.turn);
+					if (!Number.isInteger(turn) || turn < 1) throw new HttpError(400, "Turn must be a positive integer.");
+					if (body.target !== "files" && body.target !== "chat" && body.target !== "both") throw new HttpError(400, "Target must be files, chat, or both.");
+					if (session.events.some((e) => e.type === "status" && e.state !== "idle")) throw new HttpError(409, "Stop this session before restoring.");
+					try {
+						const result = await (session as Partial<ResumableSession>).restoreCheckpoint?.(turn, body.target);
+						return sendJson(response, { ok: true, ...(result ?? { restored: [], notRestorable: [] }) });
+					} catch (error) {
+						const msg = error instanceof Error ? error.message : String(error);
+						throw new HttpError(msg.includes("Stop this session") ? 409 : 400, msg);
+					}
 				}
 			}
 			return sendJson(response, { ok: true });

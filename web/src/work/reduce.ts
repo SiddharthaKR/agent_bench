@@ -1,6 +1,9 @@
 import type { SessionEvent } from "../../../src/shared/api.ts";
+import type { WalkthroughItem } from "./safety.ts";
 
-export type FeedItem = Extract<SessionEvent, { id: string }>;
+export type FeedItem =
+	| (Extract<SessionEvent, { id: string }> & { turn?: number; plan?: boolean })
+	| WalkthroughItem;
 export interface WorkState {
 	items: FeedItem[];
 	status: "idle" | "working" | "waiting";

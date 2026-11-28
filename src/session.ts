@@ -28,6 +28,10 @@ import { createTrace } from "./trace.ts";
 import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
 import type { CommandConfig, Exec, ToolContext } from "./types.ts";
+import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
+import { buildWalkthrough } from "./walkthrough.ts";
+
+export type SessionMode = "act" | "plan";
 
 export interface SessionOptions {
 	protect?: string[];
@@ -38,6 +42,7 @@ export interface SessionOptions {
 	commands: CommandConfig;
 	runsDir: string;
 	askFirst: boolean;
+	mode?: SessionMode;
 	exec?: Exec;
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
@@ -46,6 +51,7 @@ export interface SessionOptions {
 /** Tools that change a file. Their calls can wait for the user. */
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
 const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
+const READ_ONLY_TOOLS = new Set(["read_file", "ask_user", "use_skill"]);
 const MEMORY_CAP = 6000;
 
 async function readMemoryFile(filePath: string): Promise<string | null> {
@@ -107,6 +113,8 @@ export interface SessionSnapshot {
 	events: readonly SessionEvent[];
 	messages: AgentMessage[];
 	counter: number;
+	mode?: SessionMode;
+	turn?: number;
 }
 
 export interface ResumableSession extends Session {
@@ -114,6 +122,10 @@ export interface ResumableSession extends Session {
 	restore(saved: SessionSnapshot): void;
 	compact(): Promise<void>;
 	close(): void;
+	setMode?(mode: SessionMode): void;
+	getMode?(): SessionMode;
+	listCheckpoints?(): Promise<CheckpointSummary[]>;
+	restoreCheckpoint?(turn: number, target: "files" | "chat" | "both"): Promise<{ restored: string[]; notRestorable: string[] }>;
 	onHistoryChange?: () => void;
 }
 
@@ -137,9 +149,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
 		const projectNotes = await readMemoryFile(path.join(options.workspace, NOTES_PATH));
 		if (projectNotes) systemPrompt += `\n\n## Project notes\n${projectNotes}`;
+		const actSpecs = [...specs];
+		const planSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
+		const actSystemPrompt = systemPrompt;
+		const planSystemPrompt = systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(planSpecs))
+			+ "\n\n## Plan mode (on now)\nThe user wants a plan first, not the change. Writing and command tools are switched off on purpose, so do not try to call them and do not say you cannot do the task."
+			+ " Read files if you need to, then reply in plain text with a numbered task list: each step names the file to create or change, what to put in it, and the check to run afterwards (build, lint or simulation)."
+			+ " The user approves the plan, and then you carry it out with all tools.";
+		let mode: SessionMode = options.mode ?? "act";
+		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
+		const activePrompt = () => mode === "plan" ? planSystemPrompt : actSystemPrompt;
 		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands };
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
-		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: systemPrompt.length, systemPrompt });
+		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
 		const events: SessionEvent[] = [];
 		const listeners = new Set<(event: SessionEvent) => void>();
@@ -147,6 +169,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let busy = false;
 		let guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 		let counter = 0;
+		let turn = 0;
+		const cpDir = checkpointsDir(options.runsDir, options.id);
+		let pendingCheckpointInit: Promise<void> = Promise.resolve();
+		const notRestorableCalls = new Set<string>();
+		let turnFirstTokenMs: number | null = null;
+		let turnLastTokenMs: number | null = null;
 		let modelCalls = 0;
 		const totals = { questions: 0, unanswered: 0 };
 		let outputTokens = 0;
@@ -224,29 +252,42 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		runSubagent = createSubagentRunner({ ...options, task: "", onStep: (line) => note(line) }, trace,
 			() => deadline?.remaining());
 
+		const baseStreamFn = createStreamFn({
+			server: options.server,
+			tools: activeSpecs,
+			trace,
+			fetchFn: options.fetchFn,
+			onDelta: (kind, delta) => {
+				const now = Date.now();
+				if (turnFirstTokenMs === null) turnFirstTokenMs = now;
+				turnLastTokenMs = now;
+				emit({ type: "stream", kind, delta });
+			},
+		});
+
 		const agent = new Agent({
 			initialState: {
-				systemPrompt,
+				systemPrompt: activePrompt(),
 				model: makeModel(options.server),
-				tools: [...specs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
+				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
 			},
-			streamFn: createStreamFn({
-				server: options.server,
-				tools: specs,
-				trace,
-				fetchFn: options.fetchFn,
-				onDelta: (kind, delta) => emit({ type: "stream", kind, delta }),
-			}),
+			streamFn: (model, context, streamOptions) => {
+				const messages = context.messages.map((m) =>
+					m.role === "system" ? { ...m, content: activePrompt() } : m
+				);
+				return baseStreamFn(model, { ...context, messages }, streamOptions);
+			},
 			toolExecution: "sequential",
 			transformContext: agentFile.trimContext === false
 				? undefined
 				: async (messages) => {
+					const promptNow = activePrompt();
 					const base = applyCompaction(trimContext(messages));
 					const budget = options.server.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
-					if (estimateMessagesTokens(base, systemPrompt) <= Math.floor(budget * 0.85)) {
-						return fitContext(base, { budget, systemPrompt });
+					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
+						return fitContext(base, { budget, systemPrompt: promptNow });
 					}
-					const result = await compactContext(base, { budget, systemPrompt, summarizer });
+					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer });
 					if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
 						const keptTail = base.length - result.tailStart;
 						compaction = { upToCount: Math.max(0, messages.length - keptTail), summary: result.summaryMessage };
@@ -261,12 +302,22 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					return result.messages;
 				},
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
-				const text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+				const notRestorable = notRestorableCalls.delete(toolCall.id);
+				if (notRestorable) {
+					const target = targetOf((args ?? {}) as Record<string, unknown>);
+					text = `${text}\nNote: ${target} is over 5 MB and is not restorable by checkpoints.`;
+				}
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
-				return hint ? { content: [{ type: "text", text: `${text}\n${hint}` }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
+				const finalText = hint ? `${text}\n${hint}` : text;
+				return (notRestorable || hint) ? { content: [{ type: "text", text: finalText }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
 				const typed = (args ?? {}) as Record<string, string | number>;
+				if (mode === "plan" && toolCall.name !== INVALID_CALL && !READ_ONLY_TOOLS.has(toolCall.name)) {
+					refused.set(toolCall.id, "blocked");
+					return { block: true, reason: "Plan mode is read-only; switch to Act mode to change files or run commands." };
+				}
 				const verdict = guard.check({ name: toolCall.name, args: typed });
 				if (!verdict.allow) {
 					refused.set(toolCall.id, "blocked");
@@ -280,37 +331,47 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					return { block: true, reason: refusal };
 				}
 				const delegation = toolCall.name === "ask_agent";
-				if (delegation && !askFirst) return undefined;
-				if (!delegation && !EDIT_TOOLS.has(toolCall.name)) return undefined;
+				const isEdit = EDIT_TOOLS.has(toolCall.name);
+				if (!delegation && !isEdit) return undefined;
 				const preview = delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
 					: await previewEdit(toolCall.name, typed, ctx.workspace);
-				if (!preview) return undefined;
-				const proposal: Extract<SessionEvent, { type: "proposal" }> = {
-					type: "proposal",
-					id: toolCall.id,
-					path: preview.path,
-					isNew: preview.isNew,
-					diff: lineDiff(preview.before, preview.after),
-					state: askFirst ? "pending" : "accepted",
-				};
-				proposals.set(toolCall.id, proposal);
-				emit(proposal);
-				if (!askFirst) return undefined;
-
-				const step = steps.get(toolCall.id);
-				if (step) emit({ ...step, status: "waiting" });
-				emit({ type: "status", state: "waiting" });
-				const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
-				waiting.delete(toolCall.id);
-				emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
-				if (busy) emit({ type: "status", state: "working" });
-				if (accepted) {
-					if (step) emit({ ...step, status: "running" });
-					return undefined;
+				if (preview && (delegation ? askFirst : true)) {
+					const proposal: Extract<SessionEvent, { type: "proposal" }> = {
+						type: "proposal",
+						id: toolCall.id,
+						path: preview.path,
+						isNew: preview.isNew,
+						diff: lineDiff(preview.before, preview.after),
+						state: askFirst ? "pending" : "accepted",
+					};
+					proposals.set(toolCall.id, proposal);
+					emit(proposal);
+					if (askFirst) {
+						const step = steps.get(toolCall.id);
+						if (step) emit({ ...step, status: "waiting" });
+						emit({ type: "status", state: "waiting" });
+						const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
+						waiting.delete(toolCall.id);
+						emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
+						if (busy) emit({ type: "status", state: "working" });
+						if (!accepted) {
+							refused.set(toolCall.id, "rejected");
+							return { block: true, reason: "The user rejected this change. Do not repeat it. Ask what they want, or make a different change." };
+						}
+						if (step) emit({ ...step, status: "running" });
+					}
 				}
-				refused.set(toolCall.id, "rejected");
-				return { block: true, reason: "The user rejected this change. Do not repeat it. Ask what they want, or make a different change." };
+				if (isEdit) {
+					const relPath = toolCall.name === "update_notes" ? NOTES_PATH : String(typed.path ?? "");
+					const resolved = resolveInWorkspace(ctx.workspace, relPath);
+					if (resolved.ok) {
+						await pendingCheckpointInit;
+						const cp = await recordFileBeforeWrite(cpDir, turn, ctx.workspace, resolved.rel);
+						if (cp.notRestorable) notRestorableCalls.add(toolCall.id);
+					}
+				}
+				return undefined;
 			},
 		});
 
@@ -337,7 +398,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				} else if (message.stopReason === "error") {
 					note(message.errorMessage ?? "The model server reported an error.", "bad");
 				} else if (message.stopReason !== "aborted") {
-					if (canWrite && !saved && !reminded && hasUnsavedCode(message)) {
+					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message)) {
 						reminded = true;
 						trace.write({ type: "guard", reason: SAVE_REMINDER, stop: false });
 						note(SAVE_REMINDER);
@@ -345,7 +406,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return;
 					}
 					const answer = text.join("\n").trim();
-					if (answer) emit({ type: "agent", id: nextId("a"), text: answer });
+					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
 				}
 			} else if (event.type === "tool_execution_start") {
 				const args = (event.args ?? {}) as Record<string, unknown>;
@@ -388,6 +449,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			reminded = false;
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
+			const turnEventStart = Math.max(0, events.length - 1);
+			const turnModelStart = modelCalls;
+			const turnOutputStart = outputTokens;
+			const turnStartMs = Date.now();
+			turnFirstTokenMs = null;
+			turnLastTokenMs = null;
 			emit({ type: "status", state: "working" });
 			deadline = createDeadline(agentFile.maxSeconds, () => {
 				for (const resolve of waiting.values()) resolve(false);
@@ -396,6 +463,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			});
 			deadline.resume();
 			try {
+				await pendingCheckpointInit;
 				await agent.prompt(text);
 			} catch (error) {
 				note((error as Error).message, "bad");
@@ -408,17 +476,38 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			}
 			busy = false;
 			if (guard.blocked > 0 && guard.allowed >= (agentFile.maxTurns ?? 40)) note(`Stopped after ${guard.allowed} tool calls. Tell the agent how to continue.`, "bad");
+			const turnTokens = outputTokens - turnOutputStart;
+			const tokensPerSec = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && turnTokens > 0
+				? turnTokens / ((turnLastTokenMs - turnFirstTokenMs) / 1000)
+				: undefined;
+			const wt = buildWalkthrough({
+				id: nextId("w"),
+				events: events.slice(turnEventStart),
+				modelCalls: modelCalls - turnModelStart,
+				seconds: (Date.now() - turnStartMs) / 1000,
+				tokensPerSec,
+			});
+			if (wt) emit(wt as unknown as SessionEvent);
 			emit({ type: "status", state: "idle" });
 		};
 
 		emit({ type: "status", state: "idle" });
 
+		const applyMode = (next: SessionMode) => {
+			mode = next;
+			const nextSpecs = mode === "plan" ? planSpecs : actSpecs;
+			activeSpecs.splice(0, activeSpecs.length, ...nextSpecs);
+			agent.state.tools = [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool];
+		};
+
 		const session: ResumableSession = {
 			id: options.id,
-			snapshot() { return { events, messages: [...agent.state.messages, ...queued], counter }; },
+			snapshot() { return { events, messages: [...agent.state.messages, ...queued], counter, mode, turn }; },
 			restore(snapshot) {
 				agent.state.messages = snapshot.messages;
 				counter = snapshot.counter;
+				if (snapshot.mode) applyMode(snapshot.mode);
+				if (snapshot.turn !== undefined) turn = snapshot.turn;
 				events.length = 0;
 				for (const event of snapshot.events) {
 					if (event.type === "status") emit({ ...event, state: "idle" });
@@ -433,6 +522,41 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 			},
 			close() { void mcp?.close(); },
+			setMode(next) { applyMode(next); },
+			getMode() { return mode; },
+			async listCheckpoints() {
+				await pendingCheckpointInit;
+				return listCheckpoints(cpDir);
+			},
+			async restoreCheckpoint(targetTurn, target) {
+				if (busy || pendingQuestion || waiting.size > 0) throw new Error("Stop this session before restoring.");
+				await pendingCheckpointInit;
+				const manifest = await readCheckpoint(cpDir, targetTurn);
+				if (!manifest) throw new Error(`No checkpoint for turn ${targetTurn}.`);
+				let restored: string[] = [];
+				let notRestorable: string[] = [];
+				if (target === "files" || target === "both") {
+					const res = await restoreFilesToTurn(cpDir, ctx.workspace, targetTurn);
+					restored = res.restored;
+					notRestorable = res.notRestorable;
+					for (const p of restored) emit({ type: "file", path: p });
+				}
+				if (target === "chat" || target === "both") {
+					const idx = events.findIndex((e) => e.type === "user" && e.id === manifest.userEventId);
+					if (idx >= 0) events.splice(idx);
+					agent.state.messages = agent.state.messages.slice(0, manifest.messageIndex);
+					queued.length = 0;
+					turn = targetTurn - 1;
+					await removeCheckpointsFrom(cpDir, targetTurn);
+				}
+				if (target === "files" || target === "both") {
+					note(`Restored files to turn ${targetTurn}: ${restored.length} ${restored.length === 1 ? "file" : "files"}`);
+				} else {
+					note(`Restored chat to turn ${targetTurn}`);
+				}
+				session.onHistoryChange?.();
+				return { restored, notRestorable };
+			},
 			async compact() {
 				if (busy) return;
 				const base = applyCompaction(trimContext([...agent.state.messages]));
@@ -463,12 +587,28 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			send(text) {
 				const trimmed = text.trim();
 				if (!trimmed) return;
-				if (!pendingQuestion) queued.push({ role: "user", content: trimmed, timestamp: Date.now() });
+				if (!pendingQuestion) {
+					const userEventId = nextId("u");
+					turn += 1;
+					const currentTurn = turn;
+					const eventIndex = events.length;
+					const messageIndex = agent.state.messages.length + queued.length;
+					pendingCheckpointInit = pendingCheckpointInit.then(() => initTurnCheckpoint(cpDir, {
+						turn: currentTurn,
+						time: new Date().toISOString(),
+						message: trimmed,
+						userEventId,
+						eventIndex,
+						messageIndex,
+					}));
+					queued.push({ role: "user", content: trimmed, timestamp: Date.now() });
+					emit({ type: "user", id: userEventId, text: trimmed, turn: currentTurn } as unknown as SessionEvent);
+					if (busy) agent.steer({ role: "user", content: trimmed, timestamp: Date.now() });
+					else void run(trimmed);
+					return;
+				}
 				emit({ type: "user", id: nextId("u"), text: trimmed });
-				if (pendingQuestion) { finishAnswer(pendingQuestion.id, trimmed); return; }
-				// While the agent works, a message steers it: it is read after the current tool call.
-				if (busy) agent.steer({ role: "user", content: trimmed, timestamp: Date.now() });
-				else void run(trimmed);
+				finishAnswer(pendingQuestion.id, trimmed);
 			},
 			answer(id: string, text: string) {
 				return !!text.trim() && finishAnswer(id, text.trim());

@@ -83,13 +83,14 @@ export function createEngine(options: EngineOptions): Engine {
 		async createSession(request) {
 			const { server, commands } = await pickServer(request.server, request.model);
 			return createSession({
-				id: randomUUID(),
+				id: (request as { id?: string }).id ?? randomUUID(),
 				agentDir: await agentDirOf(request.agent),
 				workspace: await checkFolder(request.folder),
 				server,
 				commands,
 				runsDir,
 				askFirst: request.askFirst,
+				mode: (request as { mode?: "act" | "plan" }).mode,
 				protect: request.protect,
 				exec,
 				fetchFn: options.fetchFn,

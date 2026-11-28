@@ -12,7 +12,8 @@ import { useFile } from "./useFile.ts";
 import { formatContextCell, initialFigures, readFigures, recordFigure } from "./figures.ts";
 import { Separator, usePanel } from "./Separator.tsx";
 import { rememberedSession } from "./preferences.ts";
-import { compactSession, lastSession, sessionRequest, type SessionInfo } from "./sessions.ts";
+import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
+import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import "./work.css";
 
 function hasPath(nodes: TreeNode[], path: string): boolean {
@@ -85,7 +86,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [askFirst, setAskFirst] = useState(true);
 	const askRef = useRef(askFirst);
 	askRef.current = askFirst;
+	const [mode, setMode] = useState<SessionMode>("act");
+	const modeRef = useRef<SessionMode>(mode);
+	modeRef.current = mode;
 	const [message, setMessage] = useState("");
+	const messageInput = useRef<HTMLInputElement>(null);
 	const [sending, setSending] = useState(false);
 	const [resolving, setResolving] = useState(false);
 	const [compacting, setCompacting] = useState(false);
@@ -197,6 +202,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			session.current = id;
 			setActive(info);
 			setAskFirst(info.askFirst);
+			setMode(info.mode ?? "act");
 			lastSession(props.folder, id);
 			close.current = listen<SessionEvent>(sessionEventsUrl(id), (event) => { if (version === generation.current) receive(event); });
 		} catch (error) { if (version === generation.current) report(error); }
@@ -249,13 +255,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			if (!id) {
 				if (!creating.current) creating.current = (async () => {
 					const initialAsk = askRef.current;
-					const result = await api.createSession({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk });
+					const initialMode = modeRef.current;
+					const result = await createSessionWithMode({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk, mode: initialMode });
 					if (version !== generation.current) return null;
 					session.current = result.id;
 					lastSession(props.folder, result.id);
 					if ("traceFolder" in result && typeof result.traceFolder === "string") onTraceFolder?.(result.traceFolder);
 					close.current = listen<SessionEvent>(sessionEventsUrl(result.id), (event) => { if (version === generation.current) receive(event); });
 					if (initialAsk !== askRef.current) await api.setAskFirst(result.id, askRef.current);
+					if (initialMode !== modeRef.current) await setSessionMode(result.id, modeRef.current);
 					return result.id;
 				})();
 				id = await creating.current;
@@ -407,14 +415,64 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						setAskFirst(next);
 						if (session.current) void api.setAskFirst(session.current, next).catch(report);
 					}} />Ask me before edits</label>
+					<div className="work-mode-switch" role="group" aria-label="Session mode">
+						<button type="button" className={`btn ${mode === "act" ? "btn-primary" : ""}`} aria-pressed={mode === "act"} onClick={() => {
+							setMode("act");
+							if (session.current) void setSessionMode(session.current, "act").catch(report);
+						}}>Act</button>
+						<button type="button" className={`btn ${mode === "plan" ? "btn-primary" : ""}`} aria-pressed={mode === "plan"} onClick={() => {
+							setMode("plan");
+							if (session.current) void setSessionMode(session.current, "plan").catch(report);
+						}}>Plan</button>
+					</div>
 				</div>
 				<div className="work-feed" ref={feed} onScroll={() => { const node = feed.current; if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 28; }}>
 					{!state.items.some((item) => item.type !== "proposal") && <p className="muted">Start a session. Type what you want this agent to do in the box below.</p>}
-					{state.items.map((item) => <Feed item={item} key={`${item.type}:${item.id}`} waiting={state.status === "waiting"} answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }} />)}
+					{(() => {
+						let userTurn = 0;
+						let lastAgentIndex = -1;
+						for (let i = state.items.length - 1; i >= 0; i--) {
+							if (state.items[i]!.type === "agent") { lastAgentIndex = i; break; }
+						}
+						return state.items.map((item, index) => {
+							const turn = item.type === "user" ? ++userTurn : undefined;
+							const showPlanActions = item.type === "agent" && mode === "plan" && state.status === "idle" && index === lastAgentIndex && Boolean(item.plan);
+							return <Feed
+								item={item}
+								key={`${item.type}:${item.id}`}
+								waiting={state.status === "waiting"}
+								idle={state.status === "idle"}
+								turn={turn}
+								loadCheckpoints={session.current ? () => listCheckpoints(session.current!) : undefined}
+								onRestore={session.current ? async (targetTurn: number, target: RestoreTarget) => {
+									const id = session.current;
+									if (!id) return;
+									await restoreCheckpoint(id, targetTurn, target);
+									if (target === "chat" || target === "both") {
+										const version = generation.current;
+										close.current?.();
+										dispatch({ type: "reset" });
+										close.current = listen<SessionEvent>(sessionEventsUrl(id), (event) => { if (version === generation.current) receive(event); });
+									}
+									if (target === "files" || target === "both") void loadTree();
+								} : undefined}
+								showPlanActions={showPlanActions}
+								onApprovePlan={async () => {
+									await approvePlan(async (nextMode) => {
+										setMode(nextMode);
+										if (session.current) await setSessionMode(session.current, nextMode);
+									}, send);
+								}}
+								onRevisePlan={() => { messageInput.current?.focus(); }}
+								onOpenFile={(p) => openAtLine(p)}
+								answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }}
+							/>;
+						});
+					})()}
 					{state.status === "working" && <div role="status">Agent is working…</div>}
 				</div>
 				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
-					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><input aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button><button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
+					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><input ref={messageInput} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button><button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
 				</div>
 			</section>
 		</div>

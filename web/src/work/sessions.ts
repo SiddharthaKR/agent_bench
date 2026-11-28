@@ -1,9 +1,13 @@
+import type { CreateSessionRequest, CreateSessionResponse } from "../../../src/shared/api.ts";
+import type { CheckpointInfo, RestoreTarget, SessionMode } from "./safety.ts";
+
 export interface SessionInfo {
 	id: string;
 	title: string;
 	agent: string;
 	server: string;
 	askFirst: boolean;
+	mode?: SessionMode;
 }
 
 export async function sessionRequest<T>(url: string, method = "GET", title?: string): Promise<T> {
@@ -11,6 +15,17 @@ export async function sessionRequest<T>(url: string, method = "GET", title?: str
 		method,
 		headers: title === undefined ? undefined : { "content-type": "application/json" },
 		body: title === undefined ? undefined : JSON.stringify({ title }),
+	});
+	const data = await response.json();
+	if (!response.ok) throw new Error(data.error ?? "Session request failed.");
+	return data as T;
+}
+
+async function sessionPost<T>(url: string, body?: unknown): Promise<T> {
+	const response = await fetch("/api/sessions" + url, {
+		method: "POST",
+		headers: body === undefined ? undefined : { "content-type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
 	});
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error ?? "Session request failed.");
@@ -27,4 +42,29 @@ export function lastSession(folder: string, id?: string) {
 
 export async function compactSession(id: string): Promise<{ ok: true }> {
 	return sessionRequest<{ ok: true }>(`/${encodeURIComponent(id)}/compact`, "POST");
+}
+
+export async function createSessionWithMode(
+	request: CreateSessionRequest & { mode: SessionMode },
+): Promise<CreateSessionResponse> {
+	return sessionPost<CreateSessionResponse>("", request);
+}
+
+export async function setSessionMode(id: string, mode: SessionMode): Promise<{ ok: true }> {
+	return sessionPost<{ ok: true }>(`/${encodeURIComponent(id)}/mode`, { mode });
+}
+
+export async function listCheckpoints(id: string): Promise<CheckpointInfo[]> {
+	return sessionRequest<CheckpointInfo[]>(`/${encodeURIComponent(id)}/checkpoints`);
+}
+
+export async function restoreCheckpoint(
+	id: string,
+	turn: number,
+	target: RestoreTarget,
+): Promise<{ ok: true; restored: string[]; notRestorable: string[] }> {
+	return sessionPost<{ ok: true; restored: string[]; notRestorable: string[] }>(
+		`/${encodeURIComponent(id)}/restore`,
+		{ turn, target },
+	);
 }

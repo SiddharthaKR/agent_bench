@@ -341,7 +341,7 @@ describe("session", () => {
 
 		// The kept events are the current picture: one entry per thing, in order.
 		const kinds = session.events.map((e) => (e.type === "step" ? `step:${e.status}` : e.type === "proposal" ? `proposal:${e.state}` : e.type === "status" ? `status:${e.state}` : e.type));
-		expect(kinds).toEqual(["status:idle", "user", "usage", "step:ok", "proposal:accepted", "file", "agent"]);
+		expect(kinds).toEqual(["status:idle", "user", "usage", "step:ok", "proposal:accepted", "file", "agent", "walkthrough"]);
 		const step = session.events.find((e) => e.type === "step") as Extract<SessionEvent, { type: "step" }>;
 		expect(step.tool).toBe("write_file");
 		expect(step.target).toBe("a.v");
@@ -349,7 +349,7 @@ describe("session", () => {
 		expect(step.thinking).toContain("I will create the file.");
 		expect(step.call).toContain("@tool write_file");
 		expect(step.result).toContain("a.v");
-		expect((session.events.at(-1) as { text: string }).text).toBe("Created a.v.");
+		expect((session.events.find((e) => e.type === "agent") as { text: string }).text).toBe("Created a.v.");
 	});
 
 	it("does not write a rejected edit and tells the model", async () => {

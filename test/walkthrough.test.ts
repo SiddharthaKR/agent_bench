@@ -1,0 +1,184 @@
+import { describe, expect, it } from "vitest";
+import type { SessionEvent } from "../src/shared/api.ts";
+import { buildWalkthrough } from "../src/walkthrough.ts";
+
+describe("buildWalkthrough", () => {
+	it("returns null when a turn has no tool calls", () => {
+		const events: SessionEvent[] = [
+			{ type: "user", id: "u1", text: "Explain mux" },
+			{ type: "agent", id: "a1", text: "A mux selects one input." },
+		];
+		expect(buildWalkthrough({ id: "w1", events, modelCalls: 1, seconds: 1.2 })).toBeNull();
+	});
+
+	it("summarizes a turn with two writes and a failing compile", () => {
+		const events: SessionEvent[] = [
+			{ type: "user", id: "u1", text: "Fix mux and compile" },
+			{
+				type: "step",
+				id: "c1",
+				tool: "write_file",
+				target: "mux.v",
+				status: "ok",
+				thinking: "",
+				call: "",
+				result: "Wrote mux.v",
+			},
+			{
+				type: "proposal",
+				id: "c1",
+				path: "mux.v",
+				isNew: false,
+				diff: [
+					{ kind: "same", text: "module mux;", line: 1 },
+					{ kind: "del", text: "  assign y = a;", line: 2 },
+					{ kind: "add", text: "  assign y = sel ? b : a;", line: 2 },
+					{ kind: "add", text: "  // fixed", line: 3 },
+				],
+				state: "accepted",
+			},
+			{
+				type: "step",
+				id: "c2",
+				tool: "replace_lines",
+				target: "tb.v",
+				status: "ok",
+				thinking: "",
+				call: "",
+				result: "Updated tb.v",
+			},
+			{
+				type: "proposal",
+				id: "c2",
+				path: "tb.v",
+				isNew: false,
+				diff: [
+					{ kind: "add", text: "  initial $finish;", line: 5 },
+				],
+				state: "accepted",
+			},
+			{
+				type: "step",
+				id: "c3",
+				tool: "compile",
+				target: "mux.v",
+				status: "error",
+				thinking: "",
+				call: "",
+				result: "Compiling mux.v...\nmux.v:2: error: syntax error\n1 error(s).",
+			},
+		];
+		const wt = buildWalkthrough({
+			id: "w1",
+			events,
+			modelCalls: 2,
+			seconds: 3.45,
+			tokensPerSec: 42.67,
+		});
+		expect(wt).toEqual({
+			type: "walkthrough",
+			id: "w1",
+			files: [
+				{ path: "mux.v", added: 2, removed: 1 },
+				{ path: "tb.v", added: 1, removed: 0 },
+			],
+			checks: [
+				{
+					tool: "compile",
+					target: "mux.v",
+					passed: false,
+					error: "mux.v:2: error: syntax error",
+				},
+			],
+			modelCalls: 2,
+			toolCalls: 3,
+			seconds: 3.5,
+			tokensPerSec: 42.7,
+		});
+	});
+
+	it("aggregates line counts from diffs across multiple accepted edits to the same file and ignores rejected ones", () => {
+		const events: SessionEvent[] = [
+			{
+				type: "step",
+				id: "c1",
+				tool: "write_file",
+				target: "a.v",
+				status: "ok",
+				thinking: "",
+				call: "",
+				result: "ok",
+			},
+			{
+				type: "proposal",
+				id: "c1",
+				path: "a.v",
+				isNew: true,
+				diff: [
+					{ kind: "add", text: "line 1", line: 1 },
+					{ kind: "add", text: "line 2", line: 2 },
+				],
+				state: "accepted",
+			},
+			{
+				type: "step",
+				id: "c2",
+				tool: "replace_lines",
+				target: "a.v",
+				status: "ok",
+				thinking: "",
+				call: "",
+				result: "ok",
+			},
+			{
+				type: "proposal",
+				id: "c2",
+				path: "a.v",
+				isNew: false,
+				diff: [
+					{ kind: "del", text: "line 2", line: 2 },
+					{ kind: "add", text: "line 2b", line: 2 },
+				],
+				state: "accepted",
+			},
+			{
+				type: "step",
+				id: "c3",
+				tool: "write_file",
+				target: "b.v",
+				status: "rejected",
+				thinking: "",
+				call: "",
+				result: "rejected",
+			},
+			{
+				type: "proposal",
+				id: "c3",
+				path: "b.v",
+				isNew: true,
+				diff: [{ kind: "add", text: "ignored", line: 1 }],
+				state: "rejected",
+			},
+			{
+				type: "step",
+				id: "c4",
+				tool: "run_sim",
+				target: "a.v",
+				status: "ok",
+				thinking: "",
+				call: "",
+				result: "PASS",
+			},
+		];
+		const wt = buildWalkthrough({ id: "w2", events, modelCalls: 1, seconds: 1 });
+		expect(wt).toEqual({
+			type: "walkthrough",
+			id: "w2",
+			files: [{ path: "a.v", added: 3, removed: 1 }],
+			checks: [{ tool: "run_sim", target: "a.v", passed: true }],
+			modelCalls: 1,
+			toolCalls: 4,
+			seconds: 1,
+		});
+	});
+});
