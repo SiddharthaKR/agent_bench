@@ -15,11 +15,11 @@ function readXtermTheme() {
 	return {
 		background: readCssVar("--bg", "#0F1115"),
 		foreground: readCssVar("--ink", "#D6DAE1"),
-		cursor: readCssVar("--tintink", "#9BC45A"),
-		selectionBackground: readCssVar("--tint", "#26331c"),
+		cursor: readCssVar("--tintink", "#3794FF"),
+		selectionBackground: readCssVar("--tint", "#04395E"),
 		black: readCssVar("--bg", "#0F1115"),
 		red: readCssVar("--bad", "#f08a5d"),
-		green: readCssVar("--tintink", "#9BC45A"),
+		green: "#0DBC79", // ANSI green stays green (the accent is blue now)
 		yellow: readCssVar("--warn", "#edb55a"),
 		blue: readCssVar("--ok", "#7cc7de"),
 		magenta: readCssVar("--badink", "#f2a47e"),
