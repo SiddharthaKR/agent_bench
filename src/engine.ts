@@ -17,6 +17,7 @@ import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
+import { draftNotes } from "./notes.ts";
 
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
@@ -231,6 +232,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
 			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
 			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id);
+		},
+
+		async draftNotes(serverId, source) {
+			const { server } = await pickServer(serverId);
+			return draftNotes({ server, source, fetchFn: options.fetchFn });
 		},
 	};
 

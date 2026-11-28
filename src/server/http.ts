@@ -29,6 +29,7 @@ import { installPreset, templates } from "../command-presets.ts";
 import { loadProjectConfig, projectTemplateJson, upsertProjectCommand } from "../project.ts";
 import { buildRepoMap } from "../repo-map.ts";
 import { applyStarter, detectStarter, isStarterId, listStarters } from "../starters/index.ts";
+import { archiveNotes, readNotes, writeNotes } from "../notes.ts";
 
 export interface RouteContext {
 	request: IncomingMessage;
@@ -660,6 +661,49 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const body = record(await readJson(request));
 			await writeText(await projectFolder(body.folder), body.path, body.text, options.configLocalPath);
 			return sendJson(response, { ok: true });
+		}
+		if (pathname === "/api/notes") {
+			if (request.method === "GET") {
+				const folder = await projectFolder(query.get("folder"));
+				return sendJson(response, { text: await readNotes(folder) });
+			}
+			method(request, "PUT");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			if (typeof body.text !== "string") throw new HttpError(400, "Text must be a string.");
+			if (typeof body.limit !== "number" || !Number.isInteger(body.limit) || body.limit < 1) {
+				throw new HttpError(400, "Limit must be a positive integer.");
+			}
+			try {
+				await writeNotes(folder, body.text, body.limit);
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+			return sendJson(response, { ok: true });
+		}
+		if (pathname === "/api/notes/archive") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			try {
+				return sendJson(response, await archiveNotes(folder));
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+		}
+		if (pathname === "/api/notes/draft") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			await projectFolder(body.folder);
+			const serverId = stringField(body.server, "Server");
+			const source = stringField(body.source, "Source");
+			if (!engine.draftNotes) throw new HttpError(501, "Note drafting is not available.");
+			try {
+				const draft = await engine.draftNotes(serverId, source);
+				return sendJson(response, { draft });
+			} catch (error) {
+				throw new HttpError(502, error instanceof Error ? error.message : String(error));
+			}
 		}
 		if (pathname === "/api/sessions") {
 			if (request.method === "GET") {
