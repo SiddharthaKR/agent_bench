@@ -1,48 +1,16 @@
-/*
- * The one place for colours, type and the shared controls.
- * Screens use these classes and variables; they do not invent colours or sizes.
- * Fonts are system fonts: the app must work on a machine with no internet.
- */
 :root {
-	--bg: #f7f7f6;
-	--card: #ffffff;
-	--ink: #0f0f0f;
-	--ink2: #3a3a3a;
-	--muted: #6b6b6b;
-	--line: #e2e2e0;
-	--line2: #c8c8c5;
-	--dash: #9c9c98;
-	--acc: #4f46e5;
-	--onacc: #ffffff;
-	--tint: #eef0ff;
-	--tintink: #3730a3;
-	--okb: #e1f1f6;
-	--ok: #0b5f7a;
-	--warnb: #fdf1dc;
-	--warn: #7a4a00;
-	--badb: #fcebdd;
-	--badink: #8c2f08;
-	--bad: #a63a0c;
-	--pill: #eeeeec;
-	--addink: #084a60;
-	--ring: rgb(99 102 241 / 0.4);
-	--sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-	--mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
-	color-scheme: light;
-}
-:root[data-theme="dark"] {
-	--bg: #141414;
-	--card: #1c1c1c;
-	--ink: #e6e6e6;
+	--bg: #0F1115;
+	--card: #13161B;
+	--ink: #D6DAE1;
 	--ink2: #c4c4c4;
-	--muted: #9a9a9a;
-	--line: #303030;
+	--muted: #8C93A1;
+	--line: #23272F;
 	--line2: #434343;
 	--dash: #6a6a6a;
-	--acc: #818cf8;
-	--onacc: #0f0f1a;
-	--tint: #232340;
-	--tintink: #c7cbff;
+	--acc: #4D7C0F;
+	--onacc: #ffffff;
+	--tint: #26331c;
+	--tintink: #9BC45A;
 	--okb: #0f2e38;
 	--ok: #7cc7de;
 	--warnb: #3a2a0a;
@@ -52,9 +20,37 @@
 	--bad: #f08a5d;
 	--pill: #2a2a2a;
 	--addink: #9ad8ea;
-	--ring: rgb(129 140 248 / 0.4);
+	--ring: #9BC45A;
+	--sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 	color-scheme: dark;
 }
+:root[data-theme="light"] {
+	--bg: #f7f7f6;
+	--card: #ffffff;
+	--ink: #0f0f0f;
+	--ink2: #3a3a3a;
+	--muted: #6b6b6b;
+	--line: #e2e2e0;
+	--line2: #c8c8c5;
+	--dash: #9c9c98;
+	--acc: #4D7C0F;
+	--onacc: #ffffff;
+	--tint: #eff5e6;
+	--tintink: #385c0a;
+	--okb: #e1f1f6;
+	--ok: #0b5f7a;
+	--warnb: #fdf1dc;
+	--warn: #7a4a00;
+	--badb: #fcebdd;
+	--badink: #8c2f08;
+	--bad: #a63a0c;
+	--pill: #eeeeec;
+	--addink: #084a60;
+	--ring: #4D7C0F;
+	color-scheme: light;
+}
+
 
 * {
 	box-sizing: border-box;
@@ -225,33 +221,71 @@ textarea.input {
 	color: var(--warn);
 }
 
-/* App shell */
+
 .shell {
 	height: 100%;
-	display: flex;
-	flex-direction: column;
+	display: grid;
+	grid-template: 44px minmax(0, 1fr) 24px / 48px minmax(0, 1fr);
+}
+.topbar, .activity-bar, .status-bar {
+	background: var(--card);
 }
 .topbar {
+	grid-column: 1 / -1;
 	display: flex;
-	flex-wrap: wrap;
 	align-items: center;
 	gap: 12px;
-	padding: 8px 16px;
-	background: var(--card);
+	padding: 0 12px;
+	overflow-x: auto;
+	white-space: nowrap;
 	border-bottom: 1px solid var(--line);
 }
 .topbar .brand {
-	font-size: 16px;
-	font-weight: 600;
-	letter-spacing: -0.01em;
-	margin-right: 8px;
+	font: 600 18px "Bricolage Grotesque", var(--sans);
 }
-.topbar .spacer {
-	flex: 1;
+.project-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	color: var(--muted);
 }
-.screen {
-	flex: 1;
-	min-height: 0;
-	overflow: auto;
-	padding: 16px;
+.topbar .spacer { flex: 1; }
+.topbar select { max-width: clamp(120px, 20vw, 340px); }
+.connection { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.connection::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
+.connected::before { background: var(--tintink); }
+.activity-bar {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 2px;
+	padding-top: 2px;
+	border-right: 1px solid var(--line);
+	overflow-y: auto;
+}
+.activity-bar .btn {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	min-height: 44px;
+	padding: 0;
+	color: var(--muted);
+}
+.activity-bar .btn[aria-pressed="true"] { color: var(--tintink); }
+.status-bar {
+	grid-column: 1 / -1;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 0 12px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font: 12px var(--mono);
+}
+.status-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.screen { min-width: 0; min-height: 0; overflow: auto; padding: 16px; }
+.work-main { padding: 0; }
+.btn, .input { transition: border-color 120ms, background-color 120ms, color 120ms; }
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after { animation: none !important; transition: none !important; }
 }

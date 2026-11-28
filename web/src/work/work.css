@@ -17,7 +17,8 @@
 .work-ask { margin-left: auto; }
 .work-panels {
 	display: flex;
-	gap: 12px;
+	gap: 1px;
+	background: var(--line);
 	flex: 1;
 	min-height: 0;
 	min-width: 0;
@@ -29,9 +30,9 @@
 	min-width: 0;
 	overflow: hidden;
 }
-.work-files { flex: 0 0 240px; }
+.work-files { flex: 0 0 220px; }
 .work-code { flex: 2 1 0; }
-.work-conversation { flex: 1 1 340px; min-width: 340px; }
+.work-conversation { flex: 0 0 380px; }
 .work-padding, .work-folder-form, .work-tabs, .work-edit-heading, .work-result, .work-compose { padding: 12px; }
 .work-folder-form { display: flex; flex-direction: column; gap: 8px; }
 .work-tree { overflow: auto; flex: 1; min-height: 0; padding: 0 8px; }
@@ -78,7 +79,7 @@
 .work-step-detail { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .work-block { max-height: 240px; overflow: auto; margin: 0 0 8px; }
 .work-compose { border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
-.work-quick .btn { border-radius: 999px; white-space: normal; text-align: left; }
+.work-quick .btn { border-radius: 6px; white-space: normal; text-align: left; }
 .work-message { display: flex; flex-direction: column; gap: 8px; }
 .work-message .input { width: 100%; }
 @media (max-width: 999px) {
@@ -88,3 +89,21 @@
 	.work-code { flex: 2 1 340px; height: 100vh; }
 	.work-conversation { flex: 1 1 340px; height: 100vh; min-width: 0; }
 }
+
+.live-figures {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	margin: 0;
+	border-bottom: 1px solid var(--line);
+}
+.live-figures > div { padding: 10px 6px; border-right: 1px solid var(--line); }
+.live-figures > div:last-child { border-right: 0; }
+.live-figures dt { color: var(--muted); font-size: 12px; }
+.live-figures dd { margin: 4px 0 0; font: 12px var(--mono); overflow-wrap: anywhere; }
+.work-heading { padding: 4px 12px; border-bottom: 1px solid var(--line); }
+.work-step-button.btn { flex-wrap: nowrap; min-height: 26px; align-items: center; }
+.work-target, .work-tabs .btn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-proposal { display: flex; flex-direction: column; max-height: 45%; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.work-proposal .work-diff { overflow: auto; }
+.work-proposal .work-actions { margin-left: auto; }
+.work-actions { flex-shrink: 0; }

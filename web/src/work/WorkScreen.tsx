@@ -6,6 +6,7 @@ import { Editor } from "./Editor.tsx";
 import { Feed } from "./Feed.tsx";
 import { initialState, reduce } from "./reduce.ts";
 import { useFile } from "./useFile.ts";
+import { initialFigures, readFigures, recordFigure } from "./figures.ts";
 import "./work.css";
 
 type Tab = "File" | "Change" | "Output";
@@ -32,8 +33,25 @@ function Tree({ nodes, depth = 0, selected, modified, open }: {
 	})}</>;
 }
 
-export function WorkScreen(props: ScreenProps) {
+export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: string) => void }) {
 	const [state, dispatch] = useReducer(reduce, undefined, initialState);
+	const [metrics, setMetrics] = useState(initialFigures);
+	const [now, setNow] = useState(() => performance.now());
+	const onTraceFolder = props.onTraceFolder;
+	useEffect(() => {
+		if (state.status !== "working" && state.status !== "waiting") return;
+		const timer = window.setInterval(() => setNow(performance.now()), 250);
+		return () => window.clearInterval(timer);
+	}, [state.status]);
+	const figures = readFigures(metrics, now);
+	const server = props.config.servers.find((candidate) => candidate.id === props.server);
+	const limit = server && "contextTokens" in server && typeof server.contextTokens === "number" ? server.contextTokens : null;
+	const cells = [
+		["Speed", figures.speed === null || state.status !== "working" ? "—" : `${figures.speed.toFixed(1)} ~tok/s`],
+		["First token", figures.first === null ? "—" : `${figures.first.toFixed(2)} s`],
+		["Context", figures.context === null ? "—" : `${figures.context.toLocaleString()}${limit ? " / " + limit.toLocaleString() : ""}`],
+		["Step and time", figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s`],
+	];
 	const [tab, setTab] = useState<Tab>("File");
 	const [folderInput, setFolderInput] = useState(props.folder);
 	const [tree, setTree] = useState<TreeNode[]>([]);
@@ -70,9 +88,12 @@ export function WorkScreen(props: ScreenProps) {
 		setSending(false);
 		setResolving(false);
 		setMessage("");
+		setTab("File");
+		setMetrics(initialFigures());
+		onTraceFolder?.("");
 		pinned.current = true;
 		dispatch({ type: "reset" });
-	}, []);
+	}, [onTraceFolder]);
 	const loadTree = useCallback(async () => {
 		const version = ++treeRequest.current;
 		setLoadingTree(true);
@@ -118,7 +139,9 @@ export function WorkScreen(props: ScreenProps) {
 	}, [state.items, state.stream, state.status]);
 	const receive = useCallback((event: SessionEvent) => {
 		dispatch(event);
-		if (event.type === "proposal" && event.state === "pending") setTab("Change");
+		const time = performance.now();
+		setMetrics((previous) => recordFigure(previous, event, time));
+		if (event.type === "proposal" && event.state === "pending") setTab("File");
 		if (event.type === "file") {
 			void fileRef.current.changed(event.path);
 			if (!hasPath(treeRef.current, event.path)) void loadTree();
@@ -136,6 +159,7 @@ export function WorkScreen(props: ScreenProps) {
 					const result = await api.createSession({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk });
 					if (version !== generation.current) return null;
 					session.current = result.id;
+					if ("traceFolder" in result && typeof result.traceFolder === "string") onTraceFolder?.(result.traceFolder);
 					close.current = listen<SessionEvent>(sessionEventsUrl(result.id), (event) => { if (version === generation.current) receive(event); });
 					if (initialAsk !== askRef.current) await api.setAskFirst(result.id, askRef.current);
 					return result.id;
@@ -159,17 +183,6 @@ export function WorkScreen(props: ScreenProps) {
 	};
 	const dirty = file.document && file.document.text !== file.document.saved;
 	return <div className="work-screen" ref={root}>
-		<div className="work-heading">
-			<h1>{props.config.agents.find((agent) => agent.id === props.agent)?.name ?? props.agent}</h1>
-			<span className="mono muted work-folder" title={props.folder}>{props.folder}</span>
-			<span className={`pill ${state.status === "working" ? "warn" : state.status === "waiting" ? "tint" : ""}`}>{state.status === "working" ? "Working" : state.status === "waiting" ? "Waiting for you" : "Idle"}</span>
-			{state.usage && <span className="small muted">{state.usage.modelCalls} model calls · context {state.usage.contextTokens} tokens</span>}
-			<label className="check work-ask"><input type="checkbox" checked={askFirst} onChange={(event) => {
-				const next = event.target.checked;
-				setAskFirst(next);
-				if (session.current) void api.setAskFirst(session.current, next).catch(report);
-			}} />Ask me before edits</label>
-		</div>
 		<div className="work-panels">
 			<section className="card work-files" aria-label="Project files">
 				<form className="work-folder-form" onSubmit={(event) => {
@@ -182,16 +195,38 @@ export function WorkScreen(props: ScreenProps) {
 				<div className="small muted work-padding">M marks files the agent changed.</div>
 			</section>
 			<section className="card work-code" aria-label="Code and results">
-				<div className="work-tabs">{(["File", "Change", "Output"] as const).map((name) => <button key={name} className="btn" type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}<span className="mono muted work-path" title={file.document?.path}>{file.document?.path}</span></div>
+				<div className="work-tabs">{(["File", "Change", "Output"] as const).filter((name) => name === "File" || (name === "Change" ? proposal && proposal.state !== "pending" : output)).map((name) => <button key={name} className="btn" type="button" aria-pressed={tab === name} onClick={() => setTab(name)} title={name === "File" ? file.document?.path : undefined}>{name === "File" ? file.document?.path.split("/").at(-1) ?? "File" : name}</button>)}</div>
+				{proposal && (tab === "Change" || proposal.state === "pending") && <section className="work-proposal" aria-label="Agent change">
+					<div className="work-result-heading">
+						<span>{proposal.isNew ? "New file" : "Proposed change to"} <span className="mono">{proposal.path}</span></span>
+						{proposal.state === "pending" ? <div className="work-actions">
+							<button type="button" className="btn btn-primary" disabled={resolving} onClick={() => void resolve(true)}>Accept</button>
+							<button type="button" className="btn" disabled={resolving} onClick={() => void resolve(false)}>Reject</button>
+						</div> : <span className="pill">{proposal.state === "accepted" ? "Applied" : "Discarded"}</span>}
+					</div>
+					<div className="work-diff mono">{proposal.diff.map((line, index) =>
+						<div key={index} className={`work-diff-line ${line.kind}`}>
+							<span>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span>
+							<span className="muted">{line.line}</span><span>{line.text || " "}</span>
+						</div>)}</div>
+				</section>}
 				<div className="work-code-body" hidden={tab !== "File"}>
 					{file.document ? <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
 					<Editor path={file.document.path} text={file.document.text} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <p className="muted work-padding">Open a file from the list.</p>}
 				</div>
-				{tab === "Change" && <div className="work-result">{proposal ? <><div className="work-result-heading"><span>{proposal.isNew ? "New file" : "Proposed change to"} <span className="mono">{proposal.path}</span></span><span className={`pill ${proposal.state === "pending" ? "tint" : proposal.state === "accepted" ? "ok" : "bad"}`}>{proposal.state === "pending" ? "Waiting for you" : proposal.state === "accepted" ? "Applied" : "Discarded"}</span></div><div className="work-diff mono">{proposal.diff.map((line, index) => <div key={index} className={`work-diff-line ${line.kind}`}><span>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span><span className="muted">{line.line}</span><span>{line.text || " "}</span></div>)}</div>{proposal.state === "pending" && <div className="work-actions"><button type="button" className="btn btn-primary" disabled={resolving} onClick={() => void resolve(true)}>Accept</button><button type="button" className="btn" disabled={resolving} onClick={() => void resolve(false)}>Reject</button></div>}</> : <p className="muted">No proposed changes yet.</p>}</div>}
 				{tab === "Output" && <div className="work-result">{output?.type === "step" ? <><div className="work-result-heading"><span className="mono">{output.tool}</span><span className="mono">{output.target}</span></div><div className="mono work-output">{output.result.split(/\r?\n/).map((line, index) => <div key={index} className={/fail|error/i.test(line) ? "tone-bad" : /pass/i.test(line) ? "tone-ok" : ""}>{line || " "}</div>)}</div></> : <p className="muted">No tool output yet.</p>}</div>}
 			</section>
 			<section className="card work-conversation" aria-label="Conversation">
+				<dl className="live-figures">{cells.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+				<div className="work-heading">
+					<span className={`pill ${state.status === "working" ? "warn" : state.status === "waiting" ? "tint" : ""}`}>{state.status === "working" ? "Working" : state.status === "waiting" ? "Waiting for you" : "Idle"}</span>
+					<label className="check work-ask"><input type="checkbox" checked={askFirst} onChange={(event) => {
+						const next = event.target.checked;
+						setAskFirst(next);
+						if (session.current) void api.setAskFirst(session.current, next).catch(report);
+					}} />Ask me before edits</label>
+				</div>
 				<div className="work-feed" ref={feed} onScroll={() => { const node = feed.current; if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight < 28; }}>
 					{!state.items.some((item) => item.type !== "proposal") && <p className="muted">Start a session. Type what you want this agent to do in the box below.</p>}
 					{state.items.map((item) => <Feed item={item} key={`${item.type}:${item.id}`} waiting={state.status === "waiting"} answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }} />)}

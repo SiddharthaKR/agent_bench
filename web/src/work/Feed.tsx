@@ -13,8 +13,8 @@ export function Feed({ item, answer, waiting }: { item: FeedItem; answer: (id: s
 	const tone = item.status === "ok" ? "tone-ok" : ["running", "waiting"].includes(item.status) ? "tone-warn" : "tone-bad";
 	return <div className="work-step">
 		<button type="button" className="btn btn-ghost work-step-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-			<span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
-			<span className="mono work-tool">{item.tool}</span><span className="work-target">{item.target}</span><span className={tone}>{status}</span>
+			<span className={tone} title={status} aria-label={status} role="img">{item.status === "ok" ? "✓" : item.status === "running" ? "●" : item.status === "waiting" ? "◷" : "×"}</span>
+			<span className="mono work-tool">{item.tool}</span><span className="work-target" title={item.target}>{item.target}</span>
 		</button>
 		{["error", "rejected", "blocked"].includes(item.status) && item.result && <div className="small tone-bad">{item.result.split(/\r?\n/)[0]}</div>}
 		{expanded && <div className="work-step-detail">

@@ -18,7 +18,6 @@ export interface ScreenProps {
 	folder: string;
 	setFolder: (folder: string) => void;
 }
-
 type View = "work" | "workflows" | "trace" | "agents" | "results";
 
 function stored(key: string, fallback: string): string {
@@ -37,6 +36,14 @@ function store(key: string, value: string) {
 	}
 }
 
+const views = [
+	{ id: "work", label: "Work", icon: "M3 5h18v14H3z M9 5v14 M16 5v14" },
+	{ id: "workflows", label: "Workflows", icon: "M3 3h6v6H3z M15 15h6v6h-6z M6 9v7h9" },
+	{ id: "trace", label: "Trace", icon: "M2 12h5l3-8 4 16 3-8h5" },
+	{ id: "agents", label: "Agents", icon: "M4 7h16v13H4z M12 3v4 M8 12h1 M15 12h1 M9 16h6" },
+	{ id: "results", label: "Results", icon: "M4 3v17h17 M8 16v-4 M13 16V7 M18 16v-7" },
+] as const;
+
 export function App() {
 	const [config, setConfig] = useState<AppConfig | null>(null);
 	const [error, setError] = useState("");
@@ -46,15 +53,16 @@ export function App() {
 		if (saved === "results" && lab) return "results";
 		return saved === "workflows" || saved === "trace" || saved === "agents" ? saved : "work";
 	});
-	const [dark, setDark] = useState(() => stored("ab.theme", "light") === "dark");
+	const [dark, setDark] = useState(() => stored("ab.theme", "dark") === "dark");
 	const [agent, setAgent] = useState(() => stored("ab.agent", ""));
 	const [server, setServer] = useState(() => stored("ab.server", ""));
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
 
-	const reloadConfig = () => api.config().then(setConfig, (e: Error) => setError(e.message));
+	const [traceFolder, setTraceFolder] = useState("");
+	const reloadConfig = () => api.config().then((next) => { setConfig(next); setError(""); }, (e: Error) => setError(e.message));
 
 	useEffect(() => {
-		api.config().then(setConfig, (e: Error) => setError(e.message));
+		api.config().then((next) => { setConfig(next); setError(""); }, (e: Error) => setError(e.message));
 	}, []);
 
 	useEffect(() => {
@@ -62,15 +70,15 @@ export function App() {
 		store("ab.theme", dark ? "dark" : "light");
 	}, [dark]);
 
-	if (error) return <div className="screen tone-bad">Could not reach the local server: {error}</div>;
-	if (!config) return <div className="screen muted">Loading…</div>;
+	const connected = config !== null && !error;
+	const available = config ?? { agents: [], servers: [], defaultFolder: "" };
 
-	const agentId = config.agents.some((a) => a.id === agent) ? agent : (config.agents[0]?.id ?? "");
-	const serverId = config.servers.some((s) => s.id === server) ? server : (config.servers[0]?.id ?? "");
-	const projectFolder = folder || config.defaultFolder;
-	const current = config.servers.find((s) => s.id === serverId);
+	const agentId = available.agents.some((a) => a.id === agent) ? agent : (available.agents[0]?.id ?? "");
+	const serverId = available.servers.some((s) => s.id === server) ? server : (available.servers[0]?.id ?? "");
+	const projectFolder = folder || available.defaultFolder;
+	const current = available.servers.find((s) => s.id === serverId);
 	const props: ScreenProps = {
-		config,
+		config: available,
 		agent: agentId,
 		server: serverId,
 		folder: projectFolder,
@@ -88,32 +96,8 @@ export function App() {
 		<div className="shell">
 			<header className="topbar">
 				<div className="brand">Agent Bench</div>
-				<nav aria-label="Views" style={{ display: "flex", gap: 4 }}>
-					<button type="button" className="btn" aria-pressed={view === "work"} onClick={() => go("work")}>
-						Work
-					</button>
-					<button type="button" className="btn" aria-pressed={view === "workflows"} onClick={() => go("workflows")}>
-						Workflows
-					</button>
-					<button type="button" className="btn" aria-pressed={view === "trace"} onClick={() => go("trace")}>
-						Trace
-					</button>
-					<button type="button" className="btn" aria-pressed={view === "agents"} onClick={() => go("agents")}>Agents</button>
-					{lab && <div className="results-lab-tab">
-						<span className="small muted">Lab, only you</span>
-						<button type="button" className="btn" aria-pressed={view === "results"} onClick={() => go("results")}>Results</button>
-					</div>}
-				</nav>
+				<span className="project-name" title={projectFolder}>{projectFolder.split(/[\\/]/).filter(Boolean).at(-1) ?? projectFolder}</span>
 				<div className="spacer" />
-				<label className="check">
-					<input type="checkbox" checked={lab} onChange={(event) => {
-						const enabled = event.target.checked;
-						setLab(enabled);
-						store("ab.lab", String(enabled));
-						if (!enabled && view === "results") go("work");
-					}} />
-					Lab tools
-				</label>
 				<label className="check">
 					Agent
 					<select
@@ -124,7 +108,7 @@ export function App() {
 							store("ab.agent", e.target.value);
 						}}
 					>
-						{config.agents.map((a) => (
+						{available.agents.map((a) => (
 							<option key={a.id} value={a.id}>
 								{a.name}
 							</option>
@@ -141,22 +125,38 @@ export function App() {
 							store("ab.server", e.target.value);
 						}}
 					>
-						{config.servers.map((s) => (
+						{available.servers.map((s) => (
 							<option key={s.id} value={s.id}>
-								{s.id}
+								{s.id} · {s.model}
 							</option>
 						))}
 					</select>
 				</label>
-				<span className="small muted">{current?.model}</span>
+				<span role="status" className={connected ? "connection connected" : "connection"}>{error || (connected ? "Connected" : "Connecting…")}</span>
 				<button type="button" className="btn" onClick={() => setDark(!dark)}>
 					{dark ? "Light theme" : "Dark theme"}
 				</button>
+				<label className="check">
+					<input type="checkbox" checked={lab} onChange={(event) => {
+						const enabled = event.target.checked;
+						setLab(enabled);
+						store("ab.lab", String(enabled));
+						if (!enabled && view === "results") go("work");
+					}} />
+					Lab tools
+				</label>
 			</header>
-			<main className="screen">
+			<nav aria-label="Views" className="activity-bar">
+				{views.filter(({ id }) => id !== "results" || lab).map(({ id, label, icon }) =>
+					<button type="button" key={id} className="btn btn-ghost" title={label} aria-label={label} aria-pressed={view === id} onClick={() => go(id)}>
+						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d={icon} /></svg>
+					</button>)}
+			</nav>
+			<main className={view === "work" ? "screen work-main" : "screen"}>
+				{config && <>
 				{/* Screens stay mounted so a running session or workflow survives a tab switch. */}
 				<div hidden={view !== "work"} style={{ height: "100%" }}>
-					<WorkScreen {...props} />
+					<WorkScreen {...props} onTraceFolder={setTraceFolder} />
 				</div>
 				<div hidden={view !== "workflows"} style={{ height: "100%" }}>
 					<WorkflowsScreen {...props} />
@@ -168,7 +168,9 @@ export function App() {
 					<AgentsScreen {...props} onChanged={reloadConfig} />
 				</div>
 				{lab && view === "results" && <ResultsScreen />}
+				</>}
 			</main>
+			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span><span title={traceFolder}>{traceFolder}</span></footer>
 		</div>
 	);
 }
