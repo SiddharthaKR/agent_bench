@@ -322,3 +322,9 @@ export function saveLayout(folder: string, state: TerminalLayoutState): void {
 		localStorage.setItem(LAYOUT_PREFIX + folder, JSON.stringify(state));
 	} catch { /* Storage may be disabled. */ }
 }
+
+/** What "Send to agent" quotes: the selected text if there is any, otherwise the last 60 lines. */
+export function terminalQuote(selection: string, lines: readonly string[]): string {
+	if (selection.trim()) return extractLastLines(selection.replace(/\r\n/g, "\n").split("\n"), Number.MAX_SAFE_INTEGER);
+	return extractLastLines(lines, 60);
+}

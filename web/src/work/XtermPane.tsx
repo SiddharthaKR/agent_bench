@@ -4,7 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "../api.ts";
 import { ptyStreamUrl, resizePty, sendPtyInput, type PtyEvent } from "./pty.ts";
-import { extractLastLines, mapTerminalShortcut, type TerminalShortcutAction } from "./pty-layout.ts";
+import { terminalQuote, mapTerminalShortcut, type TerminalShortcutAction } from "./pty-layout.ts";
 
 function readCssVar(name: string, fallback: string): string {
 	const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -129,7 +129,7 @@ export function XtermPane(props: XtermPaneProps) {
 				const line = buf.getLine(i);
 				if (line) lines.push(line.translateToString(true));
 			}
-			return extractLastLines(lines, 60);
+			return terminalQuote(term.getSelection(), lines); // the selection if any, else the last 60 lines
 		});
 
 		return () => {

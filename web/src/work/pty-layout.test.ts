@@ -138,3 +138,19 @@ describe("extractLastLines", () => {
 		expect(extractLastLines(["", "  "])).toBe("");
 	});
 });
+
+describe("terminalQuote", () => {
+	const lines = Array.from({ length: 100 }, (_, i) => `line ${i + 1}`);
+	it("quotes only the selected text when there is a selection", async () => {
+		const { terminalQuote } = await import("./pty-layout.ts");
+		expect(terminalQuote("error: x undefined\n  at top.v:12\n", lines)).toBe("> error: x undefined\n>   at top.v:12");
+	});
+	it("falls back to the last 60 lines when nothing (or only blanks) is selected", async () => {
+		const { terminalQuote } = await import("./pty-layout.ts");
+		for (const selection of ["", "   \n "]) {
+			const quoted = terminalQuote(selection, lines);
+			expect(quoted.split("\n")).toHaveLength(60);
+			expect(quoted.startsWith("> line 41")).toBe(true);
+		}
+	});
+});
