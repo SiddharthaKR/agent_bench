@@ -7,6 +7,8 @@ import type { Question } from "./types.ts";
 import type { Exec } from "./types.ts";
 import { simHints } from "./tools/sim_hints.ts";
 import { loadSkills, validateSkillNames } from "./skills.ts";
+import { loadProjectConfig } from "./project.ts";
+import { realExec, runShellCommand } from "./tools/exec.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>): Promise<Workflow> {
@@ -97,7 +99,13 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			if (agentStep.tools !== undefined && agentStep.tools.length === 0) problems.push(`Step "${step.id}" needs at least one tool.`);
 		} else if (step.type === "command") {
 			const cmdStep = step as CommandStep;
-			if (!cmdStep.command.length || !cmdStep.command[0]?.trim()) problems.push(`Step "${step.id}" needs a command.`);
+			const hasInline = Boolean(cmdStep.command?.length && cmdStep.command[0]?.trim());
+			const hasProject = typeof cmdStep.projectCommand === "string" && Boolean(cmdStep.projectCommand.trim());
+			if (hasInline && hasProject) {
+				problems.push(`Step "${step.id}" cannot set both "command" and "projectCommand".`);
+			} else if (!hasInline && !hasProject) {
+				problems.push(`Step "${step.id}" needs a command.`);
+			}
 		} else if (step.type === "judge" || step.type === "raw") {
 			const specialStep = step as SpecialStep;
 			if (step.type === "judge" && step.onFail) problems.push(`Step "${step.id}" is a judge step; it never sends its result back, so it cannot have "if it fails".`);
@@ -115,7 +123,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 
 function hasRepairStep(step: WorkflowStep, steps: WorkflowStep[]): boolean {
 	const next = steps[steps.indexOf(step) + 1];
-	return step.type === "command" && step.command.length === 1 && step.command[0] === "problem-check" &&
+	return step.type === "command" && !step.projectCommand && step.command?.length === 1 && step.command[0] === "problem-check" &&
 		!step.parallel && next?.type === "agent" && !next.parallel && next.id === step.onFail?.goTo;
 }
 
@@ -128,15 +136,34 @@ function isFailureLine(line: string): boolean {
 }
 
 async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
-	if (step.command.length === 1 && step.command[0] === "problem-check") {
+	if (!step.projectCommand && step.command?.length === 1 && step.command[0] === "problem-check") {
 		if (deps.checkProblem) return deps.checkProblem();
 		if (deps.runSpecial) return deps.runSpecial({ id: step.id, type: "judge", name: step.name }, vars, signal);
 		return { ok: false, text: "A problem runner is required." };
 	}
-	const [program = "", ...args] = step.command.map((part) => fillPlaceholders(part, vars));
-	const seconds = step.timeoutSec ?? 120;
-	const output = await deps.exec(program, args, { cwd: deps.workspace, timeoutMs: seconds * 1000, signal });
-	if (output.notFound) return { ok: false, text: `The program "${program}" is not installed on this machine.` };
+	let seconds = step.timeoutSec ?? 120;
+	let output;
+	if (step.projectCommand?.trim()) {
+		const name = fillPlaceholders(step.projectCommand, vars).trim();
+		const loaded = await loadProjectConfig(deps.workspace);
+		if (!loaded.exists) return { ok: false, text: `Missing project.json (needed for command "${name}").` };
+		if (loaded.error) return { ok: false, text: loaded.error };
+		const cmd = loaded.config.commands.find((entry) => entry.name === name);
+		if (!cmd) return { ok: false, text: `Missing project.json command: ${name}` };
+		seconds = step.timeoutSec ?? cmd.seconds;
+		if (deps.exec === realExec) {
+			output = await runShellCommand(cmd.run, { cwd: deps.workspace, timeoutMs: seconds * 1000, signal });
+		} else {
+			const shell = process.platform === "win32" ? "cmd.exe" : "/bin/sh";
+			const args = process.platform === "win32" ? ["/d", "/s", "/c", cmd.run] : ["-c", cmd.run];
+			output = await deps.exec(shell, args, { cwd: deps.workspace, timeoutMs: seconds * 1000, signal });
+		}
+		if (output.notFound) return { ok: false, text: `The shell could not be started for command "${name}".` };
+	} else {
+		const [program = "", ...args] = (step.command ?? []).map((part) => fillPlaceholders(part, vars));
+		output = await deps.exec(program, args, { cwd: deps.workspace, timeoutMs: seconds * 1000, signal });
+		if (output.notFound) return { ok: false, text: `The program "${program}" is not installed on this machine.` };
+	}
 	if (output.timedOut) return { ok: false, text: `Timed out after ${seconds} s.` };
 	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
 	const failures = lines.filter(isFailureLine);

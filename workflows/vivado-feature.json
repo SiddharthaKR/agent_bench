@@ -31,11 +31,7 @@
 			"id": "sim",
 			"type": "command",
 			"name": "Simulate (project.json sim)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.sim;if(!c){console.error('Missing project.json command: sim');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "sim",
 			"timeoutSec": 600,
 			"onFail": {
 				"goTo": "rtl",
@@ -46,11 +42,7 @@
 			"id": "synth",
 			"type": "command",
 			"name": "Synthesize (project.json synth)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.synth;if(!c){console.error('Missing project.json command: synth');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "synth",
 			"timeoutSec": 3600
 		},
 		{

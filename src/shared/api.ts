@@ -165,7 +165,9 @@ export interface AgentStep extends StepBase {
 export interface CommandStep extends StepBase {
 	type: "command";
 	/** Program and arguments. May contain {name} placeholders. Runs in the project folder. */
-	command: string[];
+	command?: string[];
+	/** Name of a command in project.json ("commands.<name>"). Used instead of `command`. */
+	projectCommand?: string;
 	timeoutSec?: number;
 }
 

@@ -18,11 +18,7 @@
 			"id": "csim",
 			"type": "command",
 			"name": "C simulation (project.json csim)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.csim;if(!c){console.error('Missing project.json command: csim');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "csim",
 			"timeoutSec": 600,
 			"onFail": {
 				"goTo": "kernel",
@@ -33,33 +29,21 @@
 			"id": "csynth",
 			"type": "command",
 			"name": "C synthesis (project.json csynth)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.csynth;if(!c){console.error('Missing project.json command: csynth');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "csynth",
 			"timeoutSec": 3600
 		},
 		{
 			"id": "cosim",
 			"type": "command",
 			"name": "RTL co-simulation (project.json cosim)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.cosim;if(!c){console.error('Missing project.json command: cosim');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "cosim",
 			"timeoutSec": 3600
 		},
 		{
 			"id": "export",
 			"type": "command",
 			"name": "Export IP (project.json export)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.export;if(!c){console.error('Missing project.json command: export');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "export",
 			"timeoutSec": 1800
 		}
 	]
