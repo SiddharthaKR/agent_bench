@@ -471,3 +471,24 @@ describe("per-step model server", () => {
 		expect(validateWorkflow(workflow([{ ...agent, server: "fast" }]), ["local", "fast"])).toEqual([]);
 	});
 });
+
+describe("command step failure detection", () => {
+	it("passes on zero-count summary lines and fails on real failure diagnostics with exit 0", async () => {
+		for (const stdout of ["Error count: 0", "0 errors, 0 failures, 0 mismatches", "Mismatches: 0"]) {
+			const d = deps({
+				exec: async () => ({ code: 0, stdout, stderr: "", timedOut: false, notFound: false }),
+			});
+			const run = createWorkflowRun("r-ok", workflow([{ id: "s1", name: "Sim", type: "command", command: ["sim"] }]), "", d);
+			await settle(run, () => run.start());
+			expect(run.state.status, stdout).toBe("done");
+		}
+		for (const stdout of ["FAIL", "ERROR: bad", "Mismatches: 3", "Errors: 0, Mismatches: 2"]) {
+			const d = deps({
+				exec: async () => ({ code: 0, stdout, stderr: "", timedOut: false, notFound: false }),
+			});
+			const run = createWorkflowRun("r-fail", workflow([{ id: "s1", name: "Sim", type: "command", command: ["sim"] }]), "", d);
+			await settle(run, () => run.start());
+			expect(run.state.status, stdout).toBe("failed");
+		}
+	});
+});
