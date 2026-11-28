@@ -2,6 +2,7 @@
 // When "Ask me before edits" is on, the session asks the user before every call (see src/session.ts).
 import type { ToolSpec } from "../types.ts";
 import { runShellCommand } from "./exec.ts";
+import { digestXilinxLog } from "./xilinx_digest.ts";
 
 const MAX_LINES = 80;
 const DEFAULT_SECONDS = 120;
@@ -18,7 +19,21 @@ export const runShell: ToolSpec = {
 		if (!command) return { ok: false, text: "Give a command to run." };
 		const seconds = Number(args.seconds) > 0 ? Number(args.seconds) : DEFAULT_SECONDS;
 		const result = await runShellCommand(command, { cwd: ctx.workspace, timeoutMs: seconds * 1000, signal: ctx.signal });
-		const lines = [result.stdout, result.stderr].filter(Boolean).join("\n").replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+		const raw = [result.stdout, result.stderr].filter(Boolean).join("\n");
+		const digest = await digestXilinxLog({
+			command,
+			output: raw,
+			exitCode: result.code,
+			timedOut: result.timedOut,
+			timeoutSeconds: seconds,
+			workspace: ctx.workspace,
+			maxLines: MAX_LINES,
+			enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest,
+		});
+		if (digest) {
+			return { ok: !result.timedOut && result.code === 0, text: digest.text };
+		}
+		const lines = raw.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
 		const shown = lines.slice(-MAX_LINES);
 		const head = result.timedOut ? `Timed out after ${seconds} s.` : `Exit code: ${result.code ?? "none"}`;
 		const cut = lines.length > MAX_LINES ? `\n(showing the last ${MAX_LINES} of ${lines.length} lines)` : "";

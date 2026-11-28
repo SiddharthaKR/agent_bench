@@ -3,6 +3,7 @@ import type { ProjectConfig } from "./project.ts";
 import { lineHint } from "./tools/compile.ts";
 import { runShellCommand } from "./tools/exec.ts";
 import { simHints } from "./tools/sim_hints.ts";
+import { digestXilinxLog } from "./tools/xilinx_digest.ts";
 import type { ToolSpec } from "./types.ts";
 
 const MAX_OUTPUT_LINES = 80;
@@ -33,14 +34,28 @@ export function buildProjectCommandTools(config: ProjectConfig): ToolSpec[] {
 				const problems = allProblems.slice(0, MAX_PROBLEMS);
 				const ok = !result.timedOut && !result.notFound && result.code === 0 && !hasErrorProblem;
 
+				const digest = await digestXilinxLog({
+					command: cmd.run,
+					output: combined,
+					exitCode: result.code,
+					timedOut: result.timedOut,
+					timeoutSeconds: cmd.seconds,
+					workspace: ctx.workspace,
+					maxLines: MAX_OUTPUT_LINES,
+					enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest,
+				});
 				const parts: string[] = [];
-				if (result.timedOut) parts.push(`Timed out after ${cmd.seconds} s.`);
-				else parts.push(`Exit code: ${result.code ?? "none"}`);
+				if (digest) {
+					parts.push(digest.text);
+				} else {
+					if (result.timedOut) parts.push(`Timed out after ${cmd.seconds} s.`);
+					else parts.push(`Exit code: ${result.code ?? "none"}`);
 
-				if (allLines.length > MAX_OUTPUT_LINES) {
-					parts.push(`(showing last ${MAX_OUTPUT_LINES} of ${allLines.length} lines)`);
+					if (allLines.length > MAX_OUTPUT_LINES) {
+						parts.push(`(showing last ${MAX_OUTPUT_LINES} of ${allLines.length} lines)`);
+					}
+					if (tail.length > 0) parts.push(tail.join("\n"));
 				}
-				if (tail.length > 0) parts.push(tail.join("\n"));
 
 				if (problems.length > 0) {
 					parts.push("Problems:");
