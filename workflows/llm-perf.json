@@ -1,0 +1,33 @@
+{
+	"id": "llm-perf",
+	"name": "Hardware & serving performance (Mac vs A100, not harness)",
+	"task": "Measures hardware and model-serving performance (TTFT, decode tok/s, prefill tok/s, concurrency). Separate from the coding harness.",
+	"vars": {
+		"servers": "mac-gptoss mac-qwen office"
+	},
+	"steps": [
+		{
+			"id": "benchmark",
+			"type": "command",
+			"name": "Run LLM serving benchmark",
+			"command": [
+				"node",
+				"scripts/perf/llm_perf.mjs",
+				"--servers",
+				"{servers}"
+			],
+			"timeoutSec": 14400
+		},
+		{
+			"id": "print-report",
+			"type": "command",
+			"name": "Print report.md to run log",
+			"command": [
+				"node",
+				"scripts/perf/llm_perf.mjs",
+				"--print-latest"
+			],
+			"timeoutSec": 30
+		}
+	]
+}

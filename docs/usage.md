@@ -249,4 +249,21 @@ node scripts/report/eval_report.mjs --suite verilog-eval --mode raw --mode harne
 node scripts/report/eval_report.mjs --run runs/verilog-eval/<time>
 ```
 
+## Hardware performance (Mac vs A100)
+
+This benchmark measures raw hardware and model-serving speed (TTFT, decode tok/s, prefill tok/s across context sizes, and concurrency scaling). It is **separate from the coding harness** and does not run any agents or Verilog benchmarks.
+
+```bash
+# Quick single-repeat check on local Ollama
+node scripts/perf/llm_perf.mjs --server local-fast --quick
+
+# Full 3-repeat comparison: Mac Studio vs A100 server
+node scripts/perf/llm_perf.mjs --server mac-gptoss --server mac-qwen --server office
+
+# With key-based SSH for GPU / hardware stats (optional, never stores passwords)
+node scripts/perf/llm_perf.mjs --server mac-gptoss --server mac-qwen --server office --ssh mac=user@172.20.1.187 --ssh office=user@172.20.1.126
+```
+
+Results land in `runs/perf/<time>/` (`results.json`, `results.csv`, `report.md`, and `report.html`). You can also run `workflows/llm-perf.json` from the Workflows tab.
+
 
