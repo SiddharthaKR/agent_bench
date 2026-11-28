@@ -141,6 +141,18 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
   - RF and DSP: SNR and ENOB from bit width, dB conversions, NCO frequency word, decimation and sample rates (RFSoC)
   - memory: BRAM/URAM count for a width × depth, AXI address ranges
 - **Simulation and checking flow:** testbench writes CSV → Python plot (image preview) → golden-model compare (Python/NumPy model, tolerance in LSBs, first mismatch shown in Problems) → a fixed-point-vs-float error report.
+  - CORDIC: angle, magnitude, sin/cos for N iterations and a width; shows the gain (K) and the error per iteration
+  - CRC: any polynomial, width, init, reflect and xor-out; checks a value and generates a parallel Verilog/VHDL CRC module
+- **Register map generator:** one YAML or SystemRDL file → SV/VHDL AXI-Lite register block, C header, Python (PYNQ MMIO) driver and a Markdown/HTML table. Wraps PeakRDL or corsair if installed, with a small built-in YAML version otherwise.
+- **Open-source tools as optional imports** (well-known, maintained; each one is a template that runs only if installed, via `pip` or the system; checked by web search 2026-11-28; the list is `docs/research/` later):
+  - testbenches: cocotb, cocotbext-axi (AXI/AXIS bus models), pyuvm, VUnit
+  - lint and format: Verible (SV lint/format), svlint, Verilator `--lint-only`, sv2v
+  - registers: PeakRDL (SystemRDL), corsair, rggen, Cheby (YAML → HDL, C, Python)
+  - fixed point and DSP: fxpmath, NumPy/SciPy (filter design, FFT), crcmod
+  - waves and docs: GTKWave or Surfer for VCD, WaveDrom timing diagrams, bitfield register pictures
+  - project build: FuseSoC and Edalize (drive Vivado from one core file), hdl-make
+  - board: openFPGALoader (programming), PYNQ and PyRPL Python APIs
+  - IP libraries to read from: alexforencich verilog-axis / verilog-ethernet, ZipCPU cores (CORDIC, FFT)
 - **DPU (DOCA):** `meson setup build`, `ninja -C build`, run the built app.
 - **Housekeeping:** clean Vivado output (`.Xil`, `*.runs`, `*.cache`), tail the newest `vivado.log`, git diff of the BD tcl.
 - **Import your own:** from a tcl or Python script, a folder of scripts, or another project's `project.json`, with the same preview-then-import step as skills. Imported tools are project-only unless marked global.
