@@ -290,13 +290,14 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const agentsDirs = options.agentsDirs ?? (options.agentsDir ? [options.agentsDir] : undefined);
 			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
 			try {
+				const mcpLibrary = await loadMcpLibrary(options.root, options.configLocalPath);
 				if (id === undefined) {
-					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs));
+					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs, { mcpLibrary }));
 					const body = record(await readJson(request));
 					return sendJson(response, await createAgent(agentsDirs, stringField(body.id, "Id"), stringField(body.name, "Name")));
 				}
-				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id));
-				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath));
+				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id, { mcpLibrary }));
+				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath, { mcpLibrary }));
 				await readJson(request, true);
 				await deleteAgent(agentsDirs, id);
 				return sendJson(response, { ok: true });
@@ -400,6 +401,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const name = stringField(body.name, "Name");
 			const command = stringField(body.command, "Command");
 			const args = Array.isArray(body.args) ? body.args.filter((a): a is string => typeof a === "string") : [];
+			const libEnv = (await loadMcpLibrary(options.root, options.configLocalPath)).find((s) => s.name === name)?.env;
 			const localEnv = options.configLocalPath ? (await readAgentMcpEnv(options.configLocalPath, agentId!))[name] : undefined;
 			const bodyEnv = body.env && typeof body.env === "object" && !Array.isArray(body.env) ? body.env as Record<string, string> : undefined;
 			try {
@@ -407,7 +409,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					name,
 					command,
 					args,
-					env: { ...localEnv, ...bodyEnv },
+					env: { ...libEnv, ...localEnv, ...bodyEnv },
 					enabled: true,
 				}));
 			} catch (error) {

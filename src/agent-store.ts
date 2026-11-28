@@ -1,7 +1,7 @@
 import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadAgent } from "./agent.ts";
-import { saveMcpEnv } from "./config.ts";
+import { saveMcpEnv, type McpLibraryServer } from "./config.ts";
 import { isValidSkillName } from "./skill-import.ts";
 import { loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
@@ -63,23 +63,46 @@ async function entries(dirs: AgentDirs): Promise<{ id: string; file: Record<stri
 	}
 	return [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([id, file]) => ({ id, file }));
 }
-export async function listAgentDetails(agentsDirs: AgentDirs): Promise<AgentDetail[]> {
-	return Promise.all((await entries(agentsDirs)).map((entry) => readAgentDetail(agentsDirs, entry.id)));
+export interface AgentStoreOptions {
+	mcpLibrary?: readonly McpLibraryServer[];
 }
-export async function readAgentDetail(agentsDirs: AgentDirs, id: string): Promise<AgentDetail> {
+
+export async function listAgentDetails(agentsDirs: AgentDirs, options?: AgentStoreOptions): Promise<AgentDetail[]> {
+	return Promise.all((await entries(agentsDirs)).map((entry) => readAgentDetail(agentsDirs, entry.id, options)));
+}
+export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options?: AgentStoreOptions): Promise<AgentDetail> {
 	const folder = await existing(agentsDirs, id);
 	const { agentFile: file, systemPrompt } = await loadAgent(folder);
 	const raw = JSON.parse(await readFile(path.join(folder, "agent.json"), "utf8")) as Record<string, unknown>;
+	const library = options?.mcpLibrary ?? [];
+	const mcp: McpServerInfo[] = (file.mcp ?? []).map((entry) => {
+		if ("use" in entry && typeof entry.use === "string") {
+			const lib = library.find((item) => item.name === entry.use);
+			const envKeys = lib ? [...new Set([...(lib.envKeys ?? []), ...Object.keys(lib.env ?? {})])] : [];
+			return {
+				name: entry.use,
+				use: entry.use,
+				command: lib?.command ?? "",
+				args: lib?.args ?? [],
+				enabled: entry.enabled ?? true,
+				...(entry.tools !== undefined ? { tools: entry.tools } : {}),
+				...(envKeys.length > 0 ? { envKeys } : {}),
+				...(!lib ? { missing: true } : {}),
+			};
+		}
+		const { name, command, args, enabled, tools, envKeys } = entry as import("./mcp.ts").McpServer;
+		return {
+			name, command, args: args ?? [], enabled,
+			...(tools !== undefined ? { tools } : {}),
+			...(envKeys !== undefined ? { envKeys } : {}),
+		};
+	});
 	return {
 		id, name: file.name, prompt: await readFile(path.join(folder, "prompt.md"), "utf8"),
 		tools: LISTED_TOOLS.map((tool) => ({ name: tool.name, summary: tool.summary, enabled: file.tools.includes(tool.name) })),
 		skills: (await loadSkills(folder)).map(({ name, description, always }) => ({ name, description, always, enabled: !file.skills || file.skills.includes(name) })),
 		subagents: (await entries(agentsDirs)).filter((entry) => entry.id !== id).map((entry) => ({ id: entry.id, name: String(entry.file.name), enabled: Array.isArray(raw.subagents) && raw.subagents.includes(entry.id) })),
-		mcp: (file.mcp ?? []).map(({ name, command, args, enabled, tools, envKeys }) => ({
-			name, command, args: args ?? [], enabled,
-			...(tools !== undefined ? { tools } : {}),
-			...(envKeys !== undefined ? { envKeys } : {}),
-		})),
+		mcp,
 		maxTurns: file.maxTurns ?? 40, maxSeconds: file.maxSeconds ?? null, smallFileLines: file.smallFileLines ?? 150, trimContext: file.trimContext !== false,
 		promptChars: systemPrompt.length,
 	};
@@ -93,7 +116,7 @@ function integer(value: unknown, min: number, max: number, label: string): void 
 function validName(name: unknown): asserts name is string {
 	if (typeof name !== "string" || !name.trim()) invalid("Name must be a non-empty string.");
 }
-export async function saveAgent(agentsDirs: AgentDirs, id: string, update: AgentUpdate, configLocalPath?: string): Promise<AgentDetail> {
+export async function saveAgent(agentsDirs: AgentDirs, id: string, update: AgentUpdate, configLocalPath?: string, options?: AgentStoreOptions): Promise<AgentDetail> {
 	const source = await existing(agentsDirs, id);
 	if (!update || typeof update !== "object") invalid("Expected an agent update.");
 	validName(update.name);
@@ -103,11 +126,14 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 		if (!Array.isArray(update.mcp)) invalid("MCP servers must be a list.");
 		const names = new Set<string>();
 		for (const server of update.mcp as McpServerUpdate[]) {
-			if (!server || typeof server.name !== "string" || !/^[a-z0-9][a-z0-9_]{0,23}$/.test(server.name)) invalid("MCP server names must be 1 to 24 lowercase letters, digits or underscores, starting with a letter or digit.");
-			if (names.has(server.name)) invalid("MCP server names must be unique.");
-			names.add(server.name);
-			if (typeof server.command !== "string" || !server.command.trim()) invalid("MCP server command must not be empty.");
-			strings(server.args, "MCP server arguments");
+			const refName = server && typeof server.use === "string" ? server.use : server?.name;
+			if (!server || typeof refName !== "string" || !/^[a-z0-9][a-z0-9_]{0,23}$/.test(refName)) invalid("MCP server names must be 1 to 24 lowercase letters, digits or underscores, starting with a letter or digit.");
+			if (names.has(refName)) invalid("MCP server names must be unique.");
+			names.add(refName);
+			if (server.use === undefined) {
+				if (typeof server.command !== "string" || !server.command.trim()) invalid("MCP server command must not be empty.");
+				strings(server.args, "MCP server arguments");
+			}
 			if (server.tools !== undefined) strings(server.tools, "MCP server tools");
 			if (server.envKeys !== undefined) strings(server.envKeys, "MCP server env keys");
 			if (typeof server.enabled !== "boolean") invalid("MCP server enabled must be a boolean.");
@@ -127,9 +153,17 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 	if (typeof update.trimContext !== "boolean") invalid("Trim context must be a boolean.");
 	const file = JSON.parse(await readFile(path.join(source, "agent.json"), "utf8")) as Record<string, unknown>;
 	if (update.mcp !== undefined) {
-		const previous = Array.isArray(file.mcp) ? file.mcp as { name: string; env?: unknown; envKeys?: string[]; tools?: string[] }[] : [];
+		const previous = Array.isArray(file.mcp) ? file.mcp as { name?: string; use?: string; env?: unknown; envKeys?: string[]; tools?: string[] }[] : [];
 		const nextMcp: Record<string, unknown>[] = [];
 		for (const server of update.mcp as McpServerUpdate[]) {
+			if (typeof server.use === "string") {
+				nextMcp.push({
+					use: server.use,
+					enabled: server.enabled,
+					...(server.tools !== undefined ? { tools: server.tools } : {}),
+				});
+				continue;
+			}
 			const prev = previous.find((item) => item.name === server.name);
 			let envKeys = server.envKeys ?? prev?.envKeys;
 			if (server.env && Object.keys(server.env).length > 0 && configLocalPath) {
@@ -162,7 +196,7 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 	}
 	await writeFile(path.join(folder, "agent.json"), JSON.stringify(file, null, "\t") + "\n");
 	await writeFile(path.join(folder, "prompt.md"), update.prompt);
-	return readAgentDetail(agentsDirs, id);
+	return readAgentDetail(agentsDirs, id, options);
 }
 export async function createAgent(agentsDirs: AgentDirs, id: string, name: string): Promise<AgentDetail> {
 	const targetDir = toDirs(agentsDirs)[0]!;

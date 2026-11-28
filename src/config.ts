@@ -62,6 +62,10 @@ export interface McpLibraryServer {
 	enabled?: boolean;
 }
 
+export type AgentMcpEntry =
+	| McpServer
+	| { use: string; enabled: boolean; tools?: string[] };
+
 export interface Config {
 	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
@@ -292,6 +296,43 @@ export async function saveMcpEnv(configLocalPath: string, agentId: string, serve
 		else updated.mcpEnv = mcpEnv;
 		await writeTextAtomic(configLocalPath, JSON.stringify(updated, null, "\t") + "\n");
 	});
+}
+
+export function resolveAgentMcpEntries(
+	entries: readonly AgentMcpEntry[] | undefined,
+	library: readonly McpLibraryServer[] = [],
+): { servers: McpServer[]; problems: string[] } {
+	if (!entries?.length) return { servers: [], problems: [] };
+	const servers: McpServer[] = [];
+	const problems: string[] = [];
+	for (const entry of entries) {
+		if ("use" in entry && typeof entry.use === "string") {
+			const lib = library.find((item) => item.name === entry.use);
+			if (!lib) {
+				if (entry.enabled !== false) {
+					problems.push(`MCP server "${entry.use}" is not in the library.`);
+				}
+				continue;
+			}
+			servers.push({
+				name: lib.name,
+				command: lib.command,
+				args: lib.args ?? [],
+				...(lib.env ? { env: lib.env } : {}),
+				...(lib.envKeys ? { envKeys: lib.envKeys } : {}),
+				enabled: (entry.enabled ?? true) && (lib.enabled ?? true),
+				...(entry.tools !== undefined ? { tools: entry.tools } : {}),
+			});
+		} else {
+			const inline = entry as McpServer;
+			servers.push({
+				...inline,
+				args: inline.args ?? [],
+				enabled: inline.enabled ?? true,
+			});
+		}
+	}
+	return { servers, problems };
 }
 
 export async function resolveMcpServersEnv(

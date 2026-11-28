@@ -25,10 +25,9 @@ import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { pickTools, realExec } from "./tools/index.ts";
 import { buildResearchTools, RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
 import { createTrace } from "./trace.ts";
-import type { ConnectorsConfig } from "./config.ts";
-import { resolveMcpServersEnv } from "./config.ts";
+import type { AgentMcpEntry, ConnectorsConfig, McpLibraryServer } from "./config.ts";
+import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
-import type { McpServer } from "./mcp.ts";
 import type { CommandConfig, Exec, ToolContext, ToolHelp, ToolSpec } from "./types.ts";
 
 export interface AgentFile {
@@ -41,7 +40,7 @@ export interface AgentFile {
 	trimContext?: boolean;
 	maxSeconds?: number;
 	subagents?: string[];
-	mcp?: McpServer[];
+	mcp?: AgentMcpEntry[];
 }
 
 export interface RunOptions {
@@ -71,6 +70,7 @@ export interface RunOptions {
 	depth?: number;
 	overrides?: { maxTurns?: number; tools?: string[] };
 	configLocalPath?: string;
+	mcpServers?: McpLibraryServer[];
 	connectors?: ConnectorsConfig;
 }
 
@@ -249,8 +249,10 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		connectors: options.connectors,
 		fetchFn: options.fetchFn,
 	});
-	const resolvedMcp = agentFile.mcp?.some((server) => server.enabled)
-		? await resolveMcpServersEnv(agentFile.mcp, path.basename(options.agentDir), options.configLocalPath)
+	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
+	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
+	const resolvedMcp = mcpResolved.servers.some((server) => server.enabled)
+		? await resolveMcpServersEnv(mcpResolved.servers, path.basename(options.agentDir), options.configLocalPath)
 		: undefined;
 	const mcp = resolvedMcp ? await connectMcp(resolvedMcp, { cwd: options.agentDir, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
@@ -262,7 +264,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 
 		const trace = createTrace(options.runsDir, path.basename(options.agentDir));
 		for (const text of skillNotes) trace.write({ type: "note", text });
-		for (const text of mcp?.problems ?? []) trace.write({ type: "note", text });
+		for (const text of [...mcpResolved.problems, ...(mcp?.problems ?? [])]) trace.write({ type: "note", text });
 		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands };
 		const guard = new LoopGuard({ maxCalls: options.overrides?.maxTurns ?? agentFile.maxTurns ?? 40 });
 		const seconds = options.maxSeconds ?? agentFile.maxSeconds;

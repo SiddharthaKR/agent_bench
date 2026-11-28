@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { connectMcp, parseMcpJson, testMcpConnection } from "../src/mcp.ts";
-import { loadConfig, readAgentMcpEnv, resolveMcpServersEnv, sanitizeMcpLibrary, saveMcpEnv, saveMcpLibraryServer } from "../src/config.ts";
+import { loadConfig, readAgentMcpEnv, resolveAgentMcpEntries, resolveMcpServersEnv, sanitizeMcpLibrary, saveMcpEnv, saveMcpLibraryServer } from "../src/config.ts";
 import { createAppServer } from "../src/server/http.ts";
 import type { Engine } from "../src/shared/engine.ts";
 
@@ -207,5 +207,26 @@ describe("shared mcpServers library", () => {
 		} finally {
 			await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
 		}
+	});
+
+	it("resolves agent use entries from the library, keeps inline entries, and reports unknown names", () => {
+		const library = [
+			{ name: "docs", command: "node", args: ["docs.js"], env: { KEY: "secret" }, enabled: true },
+			{ name: "off", command: "node", args: ["off.js"], enabled: false },
+		];
+		const resolved = resolveAgentMcpEntries([
+			{ use: "docs", enabled: true, tools: ["search"] },
+			{ use: "off", enabled: true },
+			{ use: "missing_srv", enabled: true },
+			{ use: "disabled_missing", enabled: false },
+			{ name: "inline", command: "python", args: ["srv.py"], enabled: true },
+		], library);
+
+		expect(resolved.servers).toEqual([
+			{ name: "docs", command: "node", args: ["docs.js"], env: { KEY: "secret" }, enabled: true, tools: ["search"] },
+			{ name: "off", command: "node", args: ["off.js"], enabled: false },
+			{ name: "inline", command: "python", args: ["srv.py"], enabled: true },
+		]);
+		expect(resolved.problems).toEqual(['MCP server "missing_srv" is not in the library.']);
 	});
 });
