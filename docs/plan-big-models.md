@@ -86,6 +86,10 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 - The model servers and settings stay as they are (`config.json` and `config.local.json`).
 - The browser version keeps working from the same build.
 
+### Phase 2g: A real terminal (being built, asked for 2026-11-28)
+
+xterm.js + node-pty, like VS Code: real shells (vim, htop, ssh, interactive Vivado Tcl, tmux itself) with tabs, tmux-like splits and shells that keep running. "Send to agent" copies a pane's last lines into the chat; the agent never types into a terminal. Two packages, approved by Siddhartha. If node-pty cannot load, the old one-shot terminal is used. Brief: `briefs/terminal-2g-real.md`.
+
 ### Phase 3: Skills, MCP and agents, easily imported (done, commit d5a6062)
 
 - **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
