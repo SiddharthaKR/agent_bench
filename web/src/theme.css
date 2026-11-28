@@ -297,3 +297,13 @@ textarea.input {
 .btn-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--acc) 82%, white); }
 .btn-danger:hover:not(:disabled) { background: var(--badb); }
 .btn[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--tint) 80%, var(--ink)); }
+
+/* Settings gear at the bottom of the left bar and its menu (VS Code style). */
+.activity-spacer { flex: 1; }
+.settings { position: relative; }
+.settings-menu { position: fixed; z-index: 60; width: 260px; padding: 6px; background: var(--card); border: 1px solid var(--line2); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.35); display: flex; flex-direction: column; gap: 2px; }
+.settings-head { padding: 4px 8px 6px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.settings-item { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; font-size: 13px; cursor: pointer; }
+.settings-item:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.settings-theme { justify-content: space-between; cursor: default; }
+.settings-theme .input { width: auto; }

@@ -19,6 +19,8 @@ interface FeedProps {
 	onOpenFile?: (path: string) => void;
 	onProposeSkill?: (walkthroughId: string, turn: number) => Promise<LearnedSkillDraft>;
 	onSaveLearnedSkill?: (draft: LearnedSkillDraft) => Promise<void>;
+	/** Setting "Show model thinking": false hides the model's thinking everywhere in the feed. */
+	showThinking?: boolean;
 }
 
 export function Feed({
@@ -36,6 +38,7 @@ export function Feed({
 	onOpenFile,
 	onProposeSkill,
 	onSaveLearnedSkill,
+	showThinking = true,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
 	const [restoreOpen, setRestoreOpen] = useState(false);
@@ -153,7 +156,7 @@ export function Feed({
 	}
 	if (item.type === "agent") {
 		return <div className="work-agent-wrap">
-			{item.thinking && <details className="work-thinking"><summary>Thinking</summary><div className="work-thinking-text">{item.thinking}</div></details>}
+			{showThinking && item.thinking && <details className="work-thinking"><summary>Thinking</summary><div className="work-thinking-text">{item.thinking}</div></details>}
 			<div className="work-agent">{item.text}</div>
 			{showPlanActions && <div className="work-plan-actions">
 				<button type="button" className="btn btn-primary" onClick={() => void onApprovePlan?.()}>Approve and act</button>
@@ -217,7 +220,7 @@ export function Feed({
 		{item.tool === "wave_find" && item.status === "ok" && /^.+\.vcd#t=[\d.]+(?:\r?\n|$)/i.test(item.result) && <button className="btn small" onClick={()=>onOpenFile?.(item.result.split(/\r?\n/)[0]!)}>Open at {item.result.split("#t=")[1]?.split(/\s/)[0]}</button>}
 		{["error", "rejected", "blocked"].includes(item.status) && item.result && <div className="small tone-bad">{item.result.split(/\r?\n/)[0]}</div>}
 		{expanded && <div className="work-step-detail">
-			<div className="label">What the model thought</div><div className="work-block">{item.thinking || "Nothing recorded."}</div>
+			{showThinking && <><div className="label">What the model thought</div><div className="work-block">{item.thinking || "Nothing recorded."}</div></>}
 			<div className="label">Tool call it made</div><pre className="work-block mono">{item.call}</pre>
 			<div className="label">Result it got back</div><pre className="work-block mono">{item.result}</pre>
 		</div>}

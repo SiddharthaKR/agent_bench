@@ -61,8 +61,8 @@ function relativeToFolder(folder: string, target: string): string {
 /** Height of one file tree row in px; must match .work-tree-row in work.css. */
 const TREE_ROW_HEIGHT = 28;
 
-function Tree({ nodes, depth = 0, selected, modified, open }: {
-	nodes: TreeNode[]; depth?: number; selected?: string; modified: string[]; open: (path: string) => void;
+function Tree({ nodes, depth = 0, selected, modified, open, sticky = true }: {
+	nodes: TreeNode[]; depth?: number; selected?: string; modified: string[]; open: (path: string) => void; sticky?: boolean;
 }) {
 	const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 	return <>{nodes.map((node) => {
@@ -70,14 +70,14 @@ function Tree({ nodes, depth = 0, selected, modified, open }: {
 		const expanded = !(collapsed[node.path] ?? depth > 0);
 		return <div key={node.path}>
 			{/* An open folder's row sticks at the top while its contents scroll (stacked under its parents). */}
-			<button type="button" className={`btn btn-ghost work-tree-row${directory && expanded ? " work-tree-sticky" : ""}`}
-				style={{ paddingLeft: depth * 16, ...(directory && expanded ? { top: depth * TREE_ROW_HEIGHT, zIndex: 20 - depth } : {}) }}
+			<button type="button" className={`btn btn-ghost work-tree-row${sticky && directory && expanded ? " work-tree-sticky" : ""}`}
+				style={{ paddingLeft: depth * 16, ...(sticky && directory && expanded ? { top: depth * TREE_ROW_HEIGHT, zIndex: 20 - depth } : {}) }}
 				aria-expanded={directory ? expanded : undefined} aria-current={!directory && selected === node.path ? "true" : undefined}
 				title={node.path} onClick={() => directory ? setCollapsed({ ...collapsed, [node.path]: expanded }) : open(node.path)}>
 				<span aria-hidden="true">{directory ? expanded ? "▾" : "▸" : ""}</span><span className="work-tree-name">{node.name}</span>
 				{modified.includes(node.path) && <strong className="tone-warn" aria-label="Agent changed this file">M</strong>}
 			</button>
-			{directory && expanded && <Tree nodes={node.children ?? []} depth={depth + 1} selected={selected} modified={modified} open={open} />}
+			{directory && expanded && <Tree nodes={node.children ?? []} depth={depth + 1} selected={selected} modified={modified} open={open} sticky={sticky} />}
 		</div>;
 	})}</>;
 }
@@ -454,7 +454,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		const doc = file.document;
 		const openFile = doc && doc.kind !== "wave" && doc.kind !== "image" && !doc.diffTarget ? relativeToFolder(props.folder, doc.path) : "";
 		const sel = selection && openFile ? { ...selection, path: relativeToFolder(props.folder, selection.path) } : undefined;
-		chatContext.current = {
+		chatContext.current = !props.settings.contextChips ? {} : {
 			file: openFile && openFile !== removedFile ? openFile : undefined,
 			selection: sel && selectionKey(selection) !== removedSelection ? sel : undefined,
 			unsaved: dirty,
@@ -565,7 +565,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				</Closable>}
 				{shown.files && <SectionHeader panel="files" folded={!!folded.files} onToggle={() => toggleFold("files")} onClose={() => setShown("files", false)} />}
-				{shown.files && !folded.files && <div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} /></RegisterMenu>}</div>}
+				{shown.files && !folded.files && <div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} /></RegisterMenu>}</div>}
 				{gitStatus?.repo && shown.changes && <>{!folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
 					<SectionHeader panel="changes" folded={!!folded.changes} onToggle={() => toggleFold("changes")} onClose={() => setShown("changes", false)}
 						actions={<><span className="pill">{gitStatus.branch}</span><button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button></>} />
@@ -751,6 +751,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							const turn = item.type === "user" ? ++userTurn : undefined;
 							const showPlanActions = item.type === "agent" && mode === "plan" && state.status === "idle" && index === lastAgentIndex && Boolean(item.plan);
 							return <Feed
+								showThinking={props.settings.showThinking}
 								item={item}
 								key={`${item.type}:${item.id}`}
 								waiting={state.status === "waiting"}
@@ -785,7 +786,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							/>;
 						});
 					})()}
-					{state.status === "working" && <div role="status" className="work-live">Agent is working…{state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
+					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
 				</div>
 				<div className="work-compose"><ContextChips file={chatContext.current.file} selection={chatContext.current.selection} onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")} onRemoveSelection={() => setRemovedSelection(selectionKey(selection))} />					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
 						setTryServers(defaultTryServers(props.config.servers, props.server));

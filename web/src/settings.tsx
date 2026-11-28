@@ -1,0 +1,93 @@
+// User settings, opened from the gear at the bottom of the left bar (a small menu, like VS Code's).
+// Saved per user in browser storage ("ab.settings"); the desktop app keeps it in its own profile.
+import { useEffect, useRef, useState } from "react";
+
+export interface Settings {
+	/** Live thinking while the agent works, and the folded "Thinking" above answers. */
+	showThinking: boolean;
+	/** Chips above the chat box that send the open file and the selection with each message. */
+	contextChips: boolean;
+	/** Folder names stay pinned at the top of the file tree while you scroll inside them. */
+	stickyFolders: boolean;
+	/** The Guide button, first-use tour and Workflow tutorial (AGENT_BENCH_GUIDES=off still wins). */
+	guides: boolean;
+	theme: "dark" | "light";
+}
+
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, contextChips: true, stickyFolders: true, guides: true, theme: "dark" };
+
+const KEY = "ab.settings";
+
+/** Reads saved settings; anything missing or of the wrong type falls back to the default. */
+export function parseSettings(saved: string | null, oldTheme: string | null): Settings {
+	let raw: Record<string, unknown> = {};
+	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
+	const settings = { ...DEFAULT_SETTINGS };
+	for (const key of ["showThinking", "contextChips", "stickyFolders", "guides"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	const theme = raw.theme ?? oldTheme;
+	if (theme === "dark" || theme === "light") settings.theme = theme;
+	return settings;
+}
+
+function read(key: string): string | null {
+	try { return localStorage.getItem(key); } catch { return null; }
+}
+
+export function useSettings() {
+	const [settings, setSettings] = useState<Settings>(() => parseSettings(read(KEY), read("ab.theme")));
+	const change = (patch: Partial<Settings>) => setSettings((previous) => {
+		const next = { ...previous, ...patch };
+		try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* storage off: lasts this visit */ }
+		return next;
+	});
+	return { settings, change };
+}
+
+export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = false }: {
+	settings: Settings;
+	change: (patch: Partial<Settings>) => void;
+	/** False when AGENT_BENCH_GUIDES=off: the guides switch is not offered. */
+	guidesAllowed: boolean;
+	initiallyOpen?: boolean;
+}) {
+	const [open, setOpen] = useState(initiallyOpen);
+	// Placed against the window (the left bar scrolls and would cut off a menu inside it).
+	const [place, setPlace] = useState<{ left: number; bottom: number }>({ left: 56, bottom: 8 });
+	const root = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (!open) return;
+		const onDown = (event: MouseEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
+		const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+		document.addEventListener("mousedown", onDown);
+		document.addEventListener("keydown", onKey);
+		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
+	}, [open]);
+	const toggle = (key: "showThinking" | "contextChips" | "stickyFolders" | "guides", label: string, help: string) =>
+		<label className="settings-item" title={help}>
+			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
+			<span>{label}</span>
+		</label>;
+	return <div className="settings" ref={root}>
+		<button type="button" className="btn btn-ghost" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded={open} onClick={(event) => {
+			const rect = event.currentTarget.getBoundingClientRect();
+			setPlace({ left: rect.right + 6, bottom: Math.max(8, window.innerHeight - rect.bottom) });
+			setOpen(!open);
+		}}>
+			<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></svg>
+		</button>
+		{open && <div className="settings-menu" role="menu" aria-label="Settings" style={place}>
+			<div className="settings-head">Settings</div>
+			{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
+			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
+			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
+			{guidesAllowed && toggle("guides", "Beginner guides", "The Guide button, first-use tour and Workflow tutorial.")}
+			<label className="settings-item settings-theme">
+				<span>Theme</span>
+				<select className="input" value={settings.theme} onChange={(event) => change({ theme: event.target.value as Settings["theme"] })}>
+					<option value="dark">Dark</option>
+					<option value="light">Light</option>
+				</select>
+			</label>
+		</div>}
+	</div>;
+}

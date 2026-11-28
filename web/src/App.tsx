@@ -9,6 +9,7 @@ import { getEvalPlugin } from "./eval-plugin.ts";
 import { pickAgent } from "./agent-choice.ts";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
+import { SettingsMenu, useSettings, type Settings } from "./settings.tsx";
 import { TOUR_KEY, shouldShowTour } from "./guide/steps.ts";
 
 /** What every screen is given: the configuration and the user's current choices. */
@@ -21,6 +22,8 @@ export interface ScreenProps {
 	/** Absolute path of the project folder. */
 	folder: string;
 	setFolder: (folder: string) => void;
+	/** The user's choices from the gear menu. */
+	settings: Settings;
 }
 type View = "work" | "workflows" | "trace" | "agents" | "results" | "calc";
 
@@ -59,7 +62,8 @@ export function App() {
 		if (saved === "results" && lab && evalPlugin) return "results";
 		return saved === "workflows" || saved === "trace" || saved === "agents" || saved === "calc" ? saved : "work";
 	});
-	const [dark, setDark] = useState(() => stored("ab.theme", "dark") === "dark");
+	const { settings, change: changeSettings } = useSettings();
+	const dark = settings.theme === "dark";
 	const [agent, setAgent] = useState(() => stored("ab.agent", ""));
 	const [server, setServer] = useState(() => stored("ab.server", ""));
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
@@ -76,9 +80,10 @@ export function App() {
 
 	useEffect(() => {
 		document.documentElement.dataset.theme = dark ? "dark" : "light";
-		store("ab.theme", dark ? "dark" : "light");
 	}, [dark]);
 
+	// Guides show only if the setup allows them (AGENT_BENCH_GUIDES) and the user has them on.
+	const guidesOn = config?.guides !== false && settings.guides;
 	const connected = config !== null && !error;
 	const available = config ?? { agents: [], servers: [], defaultFolder: "" };
 
@@ -97,6 +102,7 @@ export function App() {
 		agent: agentId,
 		server: serverId,
 		folder: projectFolder,
+		settings,
 		setFolder: (next) => {
 			setFolderState(next);
 			store("ab.folder", next);
@@ -148,10 +154,7 @@ export function App() {
 					</select>
 				</label>
 				<span role="status" className={connected ? "connection connected" : "connection"}>{error || (connected ? "Connected" : "Connecting…")}</span>
-				{config?.guides !== false && <button type="button" className="btn" onClick={() => setTour(true)}>Guide</button>}
-				<button type="button" className="btn" onClick={() => setDark(!dark)}>
-					{dark ? "Light theme" : "Dark theme"}
-				</button>
+				{guidesOn && <button type="button" className="btn" onClick={() => setTour(true)}>Guide</button>}
 				{evalPlugin && <label className="check">
 					<input type="checkbox" checked={lab} onChange={(event) => {
 						const enabled = event.target.checked;
@@ -167,6 +170,8 @@ export function App() {
 					<button type="button" key={id} className="btn btn-ghost" title={label} aria-label={label} aria-pressed={view === id} onClick={() => go(id)}>
 						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d={icon} /></svg>
 					</button>)}
+				<div className="activity-spacer" />
+				<SettingsMenu settings={settings} change={changeSettings} guidesAllowed={config?.guides !== false} />
 			</nav>
 			<main className={view === "work" ? "screen work-main" : "screen"}>
 				{config && <>
@@ -189,7 +194,7 @@ export function App() {
 				</div>
 				</>}
 			</main>
-			{tour && config && config.guides !== false && <GuideTour onClose={closeTour} onView={go} />}
+			{tour && config && guidesOn && <GuideTour onClose={closeTour} onView={go} />}
 			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span><span title={traceFolder}>{traceFolder}</span></footer>
 		</div>
 	);
