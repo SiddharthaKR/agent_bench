@@ -180,6 +180,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 - **Git, when the folder is a repo:** a Changes view (`git diff` against HEAD); an optional session branch with one commit per turn (the walkthrough is the message); an optional isolated session in a git worktree, for code-only repos only and never by default for Vivado folders.
 - **Parallel across servers:** "try on both". The same task runs as two sessions, one per server, each in its own worktree (or a copy of the sources for non-git folders, without Vivado output). Both run the same project checks (sim/lint). The user sees both diffs and check results side by side and keeps one.
 - **Parallel workflow steps:** steps marked `parallel` with different servers (e.g. RTL on .187, testbench on .126 from the same spec) run at the same time. A join step then runs the checks.
+- **All of this is off by default and opt-in each time.** A normal session stays one agent, on one server, in your folder, with file checkpoints. Git features appear only in git repos and only when switched on. "Try on both" is a button you press for one task. Parallel steps run only if a workflow marks them.
 - Never two agents on the same server at once (they would only slow each other down).
 - Tests first: worktree create and clean-up, the keep-one merge, parallel steps really overlapping in time with fake servers, and the same-server guard.
 
