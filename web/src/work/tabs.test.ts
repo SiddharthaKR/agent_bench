@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activateTab, closeTab, emptyTabs, openTab } from "./tabs.ts";
+import { activateTab, closeTab, emptyTabs, leavingUnsaved, openTab } from "./tabs.ts";
 
 describe("editor tabs", () => {
 	it("opens, activates without duplicating, and closes to a neighbor", () => {
@@ -40,5 +40,19 @@ describe("editor tabs", () => {
 		expect(state.tabs.some((t) => t.path === "f1.v")).toBe(true);
 		expect(state.tabs.some((t) => t.path === "f2.v")).toBe(false);
 		expect(state.active).toBe("f13.v");
+	});
+});
+
+describe("switching away from a tab", () => {
+	const doc = (path: string, text: string, saved = text) => ({ path, text, saved, conflict: false });
+	const state = { tabs: [doc("a.v", "edited", "old"), doc("b.v", "same")], active: "a.v" };
+
+	it("names the unsaved tab being left, so it is saved instead of waiting forever", () => {
+		expect(leavingUnsaved(state, "b.v")).toBe("a.v");
+	});
+	it("names nothing when staying, when the tab is saved, or when it has a conflict", () => {
+		expect(leavingUnsaved(state, "a.v")).toBeNull();
+		expect(leavingUnsaved({ ...state, active: "b.v" }, "a.v")).toBeNull();
+		expect(leavingUnsaved({ ...state, tabs: [{ ...state.tabs[0]!, conflict: true }, state.tabs[1]!] }, "b.v")).toBeNull();
 	});
 });

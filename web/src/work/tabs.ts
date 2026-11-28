@@ -44,3 +44,9 @@ export function closeTab(state: TabState, path: string): TabState {
 	const next = tabs[index] ?? tabs[index - 1] ?? null;
 	return { tabs, active: next ? next.path : null };
 }
+
+/** The unsaved tab the user is switching away from, which must be saved now (its auto-save timer stops when it is not shown). A tab with a conflict is never saved automatically. */
+export function leavingUnsaved(state: TabState, nextPath: string): string | null {
+	const leaving = state.tabs.find((tab) => tab.path === state.active);
+	return leaving && leaving.path !== nextPath && isDirty(leaving) && !leaving.conflict ? leaving.path : null;
+}

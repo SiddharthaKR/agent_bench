@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
-import { activateTab, closeTab, emptyTabs, isDirty, openTab, type TabDoc, type TabState } from "./tabs.ts";
+import { activateTab, closeTab, emptyTabs, isDirty, leavingUnsaved, openTab, type TabDoc, type TabState } from "./tabs.ts";
 
 export function useFile(folder: string, report: (error: unknown) => void) {
 	const [state, setState] = useState<TabState>(emptyTabs);
@@ -45,7 +45,13 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		for (const tab of dirty) await saveTab(tab.path);
 	}, [saveTab]);
 
+	const saveLeaving = useCallback((next: string) => {
+		const leaving = leavingUnsaved(current.current, next);
+		if (leaving) void saveTab(leaving).catch(reportRef.current);
+	}, [saveTab]);
+
 	const open = useCallback(async (path: string) => {
+		saveLeaving(path);
 		if (current.current.tabs.some((t) => t.path === path)) {
 			publish((prev) => activateTab(prev, path));
 			return;
@@ -57,11 +63,12 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 			const doc: TabDoc = { path, text: result.text, saved: result.text, conflict: false };
 			publish((prev) => openTab(prev, doc));
 		} catch (error) { reportRef.current(error); }
-	}, [folder, publish]);
+	}, [folder, publish, saveLeaving]);
 
 	const activate = useCallback((path: string) => {
+		saveLeaving(path);
 		publish((prev) => activateTab(prev, path));
-	}, [publish]);
+	}, [publish, saveLeaving]);
 
 	const close = useCallback((path: string) => {
 		publish((prev) => closeTab(prev, path));
