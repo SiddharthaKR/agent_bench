@@ -250,3 +250,16 @@
 .work-walkthrough-files, .work-walkthrough-checks { display: flex; flex-direction: column; gap: 2px; }
 .work-walkthrough-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .work-walkthrough-row .btn { padding: 0 4px; min-height: 22px; height: auto; text-align: left; }
+
+.work-project-commands, .work-repo-map { padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.work-repo-map { border-bottom: 0; border-top: 1px solid var(--line); max-height: 220px; }
+.work-section-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.work-cmd-list { display: flex; flex-direction: column; gap: 4px; }
+.work-cmd-row.btn { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 28px; height: auto; padding: 4px 6px; text-align: left; }
+.work-cmd-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-cmd-empty, .work-cmd-form { display: flex; flex-direction: column; gap: 6px; }
+.work-cmd-form-row { display: grid; grid-template-columns: 1fr 72px; gap: 6px; }
+.work-repo-map-list { overflow: auto; display: flex; flex-direction: column; gap: 2px; }
+.work-repo-map-row.btn { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; min-height: 24px; height: auto; padding: 3px 4px; text-align: left; }
+.work-repo-map-path { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.work-repo-map-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }

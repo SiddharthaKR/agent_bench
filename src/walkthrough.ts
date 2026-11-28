@@ -30,6 +30,7 @@ export interface BuildWalkthroughInput {
 	modelCalls: number;
 	seconds: number;
 	tokensPerSec?: number;
+	checkTools?: ReadonlySet<string>;
 }
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
@@ -80,7 +81,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 
 	const checks: WalkthroughCheck[] = [];
 	for (const step of steps) {
-		if (!CHECK_TOOLS.has(step.tool) || step.status === "running" || step.status === "waiting") continue;
+		if (!(CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)) || step.status === "running" || step.status === "waiting") continue;
 		const passed = step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
 		checks.push({

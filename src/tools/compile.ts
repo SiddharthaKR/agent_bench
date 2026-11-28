@@ -280,6 +280,18 @@ function insideBody(text: string): boolean {
 	return subprogram || procedural;
 }
 
+export function lineHint(message: string): string | undefined {
+	const diagnostic = diagnosticHint(message);
+	if (diagnostic) return diagnostic;
+	const rules: [RegExp, string][] = [
+		[/is not a valid l-value/i, "only a reg can be assigned in an always block; a wire needs assign."],
+		[/Unable to bind wire\/reg\/memory/i, "this name is not declared in this module."],
+		[/Syntax in assignment statement l-value/i, "check the line above for a missing semicolon or end."],
+	];
+	for (const [pattern, hint] of rules) if (pattern.test(message)) return hint;
+	return undefined;
+}
+
 function diagnosticHint(message: string): string | undefined {
 	if (/Include file .+ not found/i.test(message)) return "do not use `include. Give every file to compile or run_sim in the files argument instead.";
 	if (/concatenation operand.*has indefinite width/i.test(message)) return "inside { } every constant needs a size, for example 4'd14, not 14 or 'sd14.";

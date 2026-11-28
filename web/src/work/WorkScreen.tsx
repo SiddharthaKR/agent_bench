@@ -16,6 +16,21 @@ import { rememberedSession } from "./preferences.ts";
 import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
+import {
+	addProjectCommand,
+	commandResultOnData,
+	commandResultOnExit,
+	commandResultOnStart,
+	commandStatusLabel,
+	createProjectTemplate,
+	fetchProjectCommands,
+	fetchRepoMap,
+	initialCommandResults,
+	type CommandResults,
+	type ProjectCommandsState,
+	type RepoMapResponse,
+} from "./project-commands.ts";
+import type { TerminalEvent } from "./terminal.ts";
 import "./work.css";
 
 function hasPath(nodes: TreeNode[], path: string): boolean {
@@ -85,6 +100,21 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	treeRef.current = tree;
 	const [treeError, setTreeError] = useState("");
 	const [loadingTree, setLoadingTree] = useState(false);
+	const [projectCommands, setProjectCommands] = useState<ProjectCommandsState | null>(null);
+	const [commandResults, setCommandResults] = useState<CommandResults>({});
+	const [externalRun, setExternalRun] = useState<{ key: number; name: string; command: string } | null>(null);
+	const externalRunKey = useRef(0);
+	const [addCmdOpen, setAddCmdOpen] = useState(false);
+	const [addCmdName, setAddCmdName] = useState("");
+	const [addCmdRun, setAddCmdRun] = useState("");
+	const [addCmdLabel, setAddCmdLabel] = useState("");
+	const [addCmdSeconds, setAddCmdSeconds] = useState("600");
+	const [addCmdAgentTool, setAddCmdAgentTool] = useState(false);
+	const [addCmdBusy, setAddCmdBusy] = useState(false);
+	const [addCmdError, setAddCmdError] = useState("");
+	const [repoMap, setRepoMap] = useState<RepoMapResponse | null>(null);
+	const [repoMapBusy, setRepoMapBusy] = useState(false);
+	const [repoMapError, setRepoMapError] = useState("");
 	const [askFirst, setAskFirst] = useState(true);
 	const askRef = useRef(askFirst);
 	askRef.current = askFirst;
@@ -140,13 +170,66 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		} finally { if (version === treeRequest.current) setLoadingTree(false); }
 	}, [props.folder, report]);
 
+	const loadProjectCommands = useCallback(async () => {
+		try {
+			const next = await fetchProjectCommands(props.folder);
+			setProjectCommands(next);
+			setCommandResults((prev) => {
+				const init = initialCommandResults(next.commands.map((c) => c.name));
+				for (const name of Object.keys(init)) {
+					if (prev[name]) init[name] = prev[name];
+				}
+				return init;
+			});
+		} catch (error) {
+			report(error);
+		}
+	}, [props.folder, report]);
+
+	const handleCommandEvent = useCallback((name: string, event: TerminalEvent) => {
+		if (event.type === "data") {
+			setCommandResults((prev) => commandResultOnData(prev, name, event.text));
+		} else if (event.type === "exit") {
+			setCommandResults((prev) => commandResultOnExit(prev, name, event.code));
+		}
+	}, []);
+
+	const runProjectCmd = (name: string, cmd: string) => {
+		setBottomTab("Terminal");
+		setBottomOpen(true);
+		setCommandResults((prev) => commandResultOnStart(prev, name));
+		setExternalRun({ key: ++externalRunKey.current, name, command: cmd });
+	};
+
+	const loadRepoMap = async () => {
+		setRepoMapBusy(true);
+		setRepoMapError("");
+		try {
+			const recent = [
+				...(file.document?.path ? [file.document.path] : []),
+				...state.files,
+			];
+			setRepoMap(await fetchRepoMap(props.folder, recent));
+		} catch (error) {
+			setRepoMapError(error instanceof Error ? error.message : String(error));
+		} finally {
+			setRepoMapBusy(false);
+		}
+	};
+
 	useEffect(() => {
 		setFolderInput(props.folder);
 		setTree([]);
 		setConfirmClose(null);
+		setProjectCommands(null);
+		setCommandResults({});
+		setRepoMap(null);
+		setRepoMapError("");
+		setAddCmdOpen(false);
 		void loadTree();
+		void loadProjectCommands();
 		return () => { ++treeRequest.current; };
-	}, [props.folder, loadTree]);
+	}, [props.folder, loadTree, loadProjectCommands]);
 	useEffect(() => {
 		const container = root.current?.parentElement;
 		if (!container) return;
@@ -327,8 +410,92 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						return file.flush().then(() => { props.setFolder(chosen); if (chosen === props.folder) void loadTree(); });
 					}).catch(report);
 				}}>Browse…</button>}</form>
+				<div className="work-project-commands" aria-label="Project commands">
+					<div className="work-section-head">
+						<span className="label">Project commands</span>
+						<button type="button" className="btn btn-ghost small" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add command</button>
+					</div>
+					{projectCommands?.error ? (
+						<p className="small tone-bad" role="alert">{projectCommands.error}</p>
+					) : projectCommands && !projectCommands.exists ? (
+						<div className="work-cmd-empty">
+							<span className="small muted">No project.json yet.</span>
+							<button type="button" className="btn small" onClick={() => {
+								void createProjectTemplate(props.folder).then((next) => {
+									setProjectCommands(next);
+									setCommandResults(initialCommandResults(next.commands.map((c) => c.name)));
+									void loadTree();
+								}).catch(report);
+							}}>Create Vivado/Vitis examples</button>
+						</div>
+					) : projectCommands && projectCommands.commands.length > 0 ? (
+						<div className="work-cmd-list">
+							{projectCommands.commands.map((cmd) => {
+								const status = commandResults[cmd.name]?.status ?? "not_run";
+								const tone = status === "pass" ? "ok" : status === "fail" ? "bad" : status === "warnings" || status === "running" ? "warn" : "";
+								return <button key={cmd.name} type="button" className="btn btn-ghost work-cmd-row" title={cmd.run} disabled={status === "running"} onClick={() => runProjectCmd(cmd.name, cmd.run)}>
+									<span className="work-cmd-label">{cmd.label}</span>
+									<span className={`pill ${tone}`}>{commandStatusLabel(status)}</span>
+								</button>;
+							})}
+						</div>
+					) : projectCommands ? (
+						<p className="small muted">No commands in project.json.</p>
+					) : null}
+					{addCmdOpen && <form className="work-cmd-form" onSubmit={(e) => {
+						e.preventDefault();
+						setAddCmdBusy(true);
+						setAddCmdError("");
+						void addProjectCommand(props.folder, {
+							name: addCmdName,
+							run: addCmdRun,
+							label: addCmdLabel || undefined,
+							seconds: Number(addCmdSeconds) || 600,
+							agentTool: addCmdAgentTool,
+						}).then((next) => {
+							setProjectCommands(next);
+							setCommandResults(initialCommandResults(next.commands.map((c) => c.name)));
+							setAddCmdOpen(false);
+							setAddCmdName("");
+							setAddCmdRun("");
+							setAddCmdLabel("");
+							setAddCmdSeconds("600");
+							setAddCmdAgentTool(false);
+							void loadTree();
+						}).catch((err: unknown) => setAddCmdError(err instanceof Error ? err.message : String(err))).finally(() => setAddCmdBusy(false));
+					}}>
+						<input className="input mono small" placeholder="name (e.g. sim)" required value={addCmdName} onChange={(e) => setAddCmdName(e.target.value)} />
+						<input className="input mono small" placeholder="shell command" required value={addCmdRun} onChange={(e) => setAddCmdRun(e.target.value)} />
+						<div className="work-cmd-form-row">
+							<input className="input small" placeholder="label" value={addCmdLabel} onChange={(e) => setAddCmdLabel(e.target.value)} />
+							<input className="input mono small" type="number" min={1} max={7200} value={addCmdSeconds} onChange={(e) => setAddCmdSeconds(e.target.value)} title="Timeout seconds" />
+						</div>
+						<label className="check small"><input type="checkbox" checked={addCmdAgentTool} onChange={(e) => setAddCmdAgentTool(e.target.checked)} />Agent tool</label>
+						{addCmdError && <div className="small tone-bad" role="alert">{addCmdError}</div>}
+						<div className="work-actions">
+							<button type="submit" className="btn btn-primary small" disabled={addCmdBusy}>Save</button>
+							<button type="button" className="btn btn-ghost small" disabled={addCmdBusy} onClick={() => setAddCmdOpen(false)}>Cancel</button>
+						</div>
+					</form>}
+				</div>
 				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} />}</div>
+				<div className="work-repo-map" aria-label="Repo map">
+					<div className="work-section-head">
+						<span className="label">Repo map</span>
+						<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? "Refresh" : "Build"}</button>
+					</div>
+					{repoMapError && <p className="small tone-bad">{repoMapError}</p>}
+					{repoMap && <div className="work-repo-map-list mono small">
+						{repoMap.entries.map((entry) => (
+							<button key={entry.path} type="button" className="btn btn-ghost work-repo-map-row" title={entry.summary || entry.path} onClick={() => { void file.open(entry.path); }}>
+								<span className="work-repo-map-path">{entry.path}</span>
+								{entry.summary && <span className="muted work-repo-map-summary">{entry.summary}</span>}
+							</button>
+						))}
+						{repoMap.totalFiles > repoMap.shownFiles && <div className="muted">… {repoMap.totalFiles - repoMap.shownFiles} more files</div>}
+					</div>}
+				</div>
 				<div className="small muted work-padding">M marks files the agent changed.</div>
 			</section>
 			<div className="work-tree-sep"><Separator {...treePanel} /></div>
@@ -392,6 +559,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					tab={bottomTab}
 					items={state.items}
 					stream={state.stream}
+					commandTools={projectCommands?.agentTools}
+					externalRun={externalRun}
+					onCommandEvent={handleCommandEvent}
 					onSelectTab={(next) => {
 						if (bottomOpen && bottomTab === next) setBottomOpen(false);
 						else { setBottomTab(next); setBottomOpen(true); }

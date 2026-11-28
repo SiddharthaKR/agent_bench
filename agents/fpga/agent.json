@@ -7,7 +7,8 @@
 		"compile",
 		"run_sim",
 		"tb_skeleton",
-		"tb_checks"
+		"tb_checks",
+		"repo_map"
 	],
 	"maxTurns": 40,
 	"subagents": [

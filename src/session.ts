@@ -32,6 +32,9 @@ import type { CommandConfig, Exec, ToolContext } from "./types.ts";
 import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
+import { loadProjectConfig } from "./project.ts";
+import { buildProjectCommandTools } from "./project-tools.ts";
+import { createRepoMapTool } from "./repo-map.ts";
 
 export type SessionMode = "act" | "plan";
 
@@ -54,7 +57,7 @@ export interface SessionOptions {
 /** Tools that change a file. Their calls can wait for the user. */
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
 const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
-const READ_ONLY_TOOLS = new Set(["read_file", "ask_user", "use_skill"]);
+const READ_ONLY_TOOLS = new Set(["read_file", "ask_user", "use_skill", "repo_map"]);
 const MEMORY_CAP = 6000;
 
 async function readMemoryFile(filePath: string): Promise<string | null> {
@@ -151,6 +154,30 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (mcp?.tools.length) {
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...mcp.tools]));
 			specs.push(...mcp.tools);
+		}
+		const recentFiles: string[] = [];
+		const noteRecentFile = (relPath: string) => {
+			const clean = relPath.replace(/\\/g, "/").trim();
+			if (!clean) return;
+			const idx = recentFiles.indexOf(clean);
+			if (idx >= 0) recentFiles.splice(idx, 1);
+			recentFiles.unshift(clean);
+			if (recentFiles.length > 20) recentFiles.pop();
+		};
+		if (agentFile.tools.includes("repo_map") &&!specs.some((spec) => spec.name === "repo_map")) {
+			const repoMapSpec = createRepoMapTool(() => recentFiles);
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, repoMapSpec]));
+			specs.push(repoMapSpec);
+		}
+		const project = await loadProjectConfig(options.workspace);
+		const existingNames = new Set([INVALID_CALL, ...specs.map((spec) => spec.name)]);
+		const projectTools = !project.error
+			? buildProjectCommandTools(project.config).filter((spec) => !existingNames.has(spec.name))
+			: [];
+		const projectToolNames = new Set(projectTools.map((spec) => spec.name));
+		if (projectTools.length) {
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...projectTools]));
+			specs.push(...projectTools);
 		}
 		const projectInstructions = await readMemoryFile(path.join(options.workspace, "AGENTS.md"));
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
@@ -447,6 +474,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const step = steps.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
 				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) saved = true;
+				if (status === "ok" && (event.toolName === "read_file" || EDIT_TOOLS.has(event.toolName)) && step?.target) {
+					noteRecentFile(step.target);
+				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result });
 				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}) });
 				const proposal = proposals.get(event.toolCallId);
@@ -497,6 +527,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				modelCalls: modelCalls - turnModelStart,
 				seconds: (Date.now() - turnStartMs) / 1000,
 				tokensPerSec,
+				checkTools: projectToolNames,
 			});
 			if (wt) emit(wt as unknown as SessionEvent);
 			emit({ type: "status", state: "idle" });

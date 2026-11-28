@@ -167,7 +167,7 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	// A step's tool list may name use_skill and ask_agent to keep them; without a list both are on.
 	const keepSkills = selected === undefined || selected.includes("use_skill");
 	const keepAgents = selected === undefined || selected.includes("ask_agent");
-	const specs = pickTools((selected ?? agentFile.tools).filter((name) => name !== "use_skill" && name !== "ask_agent" && !(name === "ask_user" && (options.depth ?? 0) > 0)));
+	const specs = pickTools((selected ?? agentFile.tools).filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && !(name === "ask_user" && (options.depth ?? 0) > 0)));
 	// The agent's skills list decides what is always on or offered; a run may preload any skill in the folder.
 	const skillNotes: string[] = [];
 	const allSkills = await loadSkills(agentDir, undefined, (note) => skillNotes.push(note));

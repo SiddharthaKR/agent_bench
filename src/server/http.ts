@@ -19,6 +19,8 @@ import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
 import type { TraceInfo } from "../shared/trace.ts";
 import { readResults } from "../results.ts";
+import { loadProjectConfig, projectTemplateJson, upsertProjectCommand } from "../project.ts";
+import { buildRepoMap } from "../repo-map.ts";
 
 export interface ServerOptions {
 	/** Folder holding the built browser app (index.html, assets). Optional. */
@@ -334,6 +336,51 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		if (pathname === "/api/search") {
 			method(request, "GET");
 			return sendJson(response, await searchFiles(await projectFolder(query.get("folder")), stringField(query.get("q"), "Query"), query.get("regex") === "true"));
+		}
+		if (pathname === "/api/project-commands") {
+			if (request.method === "GET") {
+				const folder = await projectFolder(query.get("folder"));
+				const loaded = await loadProjectConfig(folder);
+				return sendJson(response, { exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
+			}
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			const action = stringField(body.action, "Action");
+			const file = path.join(folder, "project.json");
+			if (action === "template") {
+				// The example is for a new project only; it never replaces the user's own file.
+				if (lstatSync(file, { throwIfNoEntry: false })) throw new HttpError(409, "project.json already exists.");
+				writeFileSync(file, projectTemplateJson(), "utf8");
+			} else if (action === "add") {
+				let existingRaw: string | null = null;
+				if (lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+					existingRaw = readFileSync(file, "utf8");
+				}
+				try {
+					const next = upsertProjectCommand(existingRaw, {
+						name: stringField(body.name, "Name"),
+						run: stringField(body.run, "Command"),
+						label: typeof body.label === "string" ? body.label : undefined,
+						seconds: typeof body.seconds === "number" ? body.seconds : undefined,
+						agentTool: typeof body.agentTool === "boolean" ? body.agentTool : undefined,
+					});
+					writeFileSync(file, next, "utf8");
+				} catch (error) {
+					throw new HttpError(400, error instanceof Error ? error.message : String(error));
+				}
+			} else {
+				throw new HttpError(400, "Action must be template or add.");
+			}
+			const loaded = await loadProjectConfig(folder);
+			return sendJson(response, { exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
+		}
+		if (pathname === "/api/repo-map") {
+			method(request, "GET");
+			const folder = await projectFolder(query.get("folder"));
+			const recentRaw = query.get("recent") ?? "";
+			const recentFiles = recentRaw ? recentRaw.split(",").map((s) => s.trim()).filter(Boolean) : [];
+			return sendJson(response, await buildRepoMap(folder, { recentFiles }));
 		}
 		if (pathname === "/api/terminal") {
 			method(request, "POST");

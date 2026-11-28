@@ -31,6 +31,65 @@ export function killTree(child: { pid?: number; kill: () => boolean }): void {
 	} catch { child.kill(); }
 }
 
+export function runShellCommand(
+	command: string,
+	options: { cwd: string; timeoutMs: number; signal?: AbortSignal },
+): Promise<ExecResult> {
+	return new Promise<ExecResult>((resolve) => {
+		let stdout = "";
+		let stderr = "";
+		let timedOut = false;
+		let done = false;
+		let timer: NodeJS.Timeout | undefined;
+
+		let child: ReturnType<typeof spawnShell>;
+		const finish = (result: ExecResult) => {
+			if (done) return;
+			done = true;
+			if (timer) clearTimeout(timer);
+			options.signal?.removeEventListener("abort", onAbort);
+			resolve(result);
+		};
+
+		try {
+			child = spawnShell(command, options.cwd);
+		} catch (err) {
+			const code = (err as NodeJS.ErrnoException).code;
+			finish({ code: null, stdout, stderr: String(err), timedOut: false, notFound: code === "ENOENT" });
+			return;
+		}
+
+		function onAbort() {
+			killTree(child);
+		}
+
+		child.stdout.setEncoding("utf8");
+		child.stderr.setEncoding("utf8");
+		// Keep the end of long logs: tool errors and summaries are printed last.
+		child.stdout.on("data", (d: string) => {
+			stdout = (stdout + d).slice(-MAX_CHARS);
+		});
+		child.stderr.on("data", (d: string) => {
+			stderr = (stderr + d).slice(-MAX_CHARS);
+		});
+		child.on("error", (err: NodeJS.ErrnoException) => {
+			finish({ code: null, stdout, stderr: stderr || String(err.message), timedOut, notFound: err.code === "ENOENT" });
+		});
+		child.on("close", (code) => {
+			finish({ code: timedOut ? null : code, stdout, stderr, timedOut, notFound: false });
+		});
+
+		timer = setTimeout(() => {
+			timedOut = true;
+			killTree(child);
+		}, options.timeoutMs);
+		if (options.signal) {
+			if (options.signal.aborted) killTree(child);
+			else options.signal.addEventListener("abort", onAbort, { once: true });
+		}
+	});
+}
+
 export const realExec: Exec = (command, args, options) =>
 	new Promise<ExecResult>((resolve) => {
 		let stdout = "";

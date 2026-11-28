@@ -21,6 +21,9 @@ interface BottomPanelProps {
 	tab: BottomTab;
 	items: FeedItem[];
 	stream: string;
+	commandTools?: string[];
+	externalRun?: { key: number; name: string; command: string } | null;
+	onCommandEvent?: (name: string, event: TerminalEvent) => void;
 	onSelectTab: (tab: BottomTab) => void;
 	onOpenFile: (path: string, line: number) => void;
 	onError: (error: unknown) => void;
@@ -44,8 +47,13 @@ export function BottomPanel(props: BottomPanelProps) {
 		if (outRef.current) outRef.current.scrollTop = outRef.current.scrollHeight;
 	}, [lines]);
 
-	const runCommand = async () => {
-		const cmd = command.trim();
+	const lastExternalKey = useRef(0);
+	const onErrorRef = useRef(props.onError);
+	onErrorRef.current = props.onError;
+	const onCommandEventRef = useRef(props.onCommandEvent);
+	onCommandEventRef.current = props.onCommandEvent;
+
+	const startCmd = async (cmd: string, cmdName?: string) => {
 		if (!cmd || runningId) return;
 		setHistory((prev) => prev[prev.length - 1] === cmd ? prev : [...prev, cmd]);
 		setHistIndex(-1);
@@ -57,6 +65,7 @@ export function BottomPanel(props: BottomPanelProps) {
 			setRunningId(id);
 			closeStream.current?.();
 			closeStream.current = listen<TerminalEvent>(terminalEventsUrl(id), (event) => {
+				if (cmdName) onCommandEventRef.current?.(cmdName, event);
 				if (event.type === "data") {
 					setLines((prev) => appendTerminalLines(prev, event.stream, event.text));
 				} else if (event.type === "exit") {
@@ -67,22 +76,33 @@ export function BottomPanel(props: BottomPanelProps) {
 				}
 			});
 		} catch (error) {
+			if (cmdName) onCommandEventRef.current?.(cmdName, { type: "exit", code: 1 });
 			setRunningId(null);
-			props.onError(error);
+			onErrorRef.current(error);
 		}
 	};
 
+	const runCommand = () => startCmd(command.trim());
+
+	useEffect(() => {
+		const ext = props.externalRun;
+		if (!ext || ext.key === lastExternalKey.current) return;
+		lastExternalKey.current = ext.key;
+		void startCmd(ext.command, ext.name);
+	});
+
 	const problems = useMemo(() => {
 		const rows = [];
+		const tools = new Set(["compile", "lint", "run_sim", ...(props.commandTools ?? [])]);
 		for (const item of props.items) {
-			if (item.type === "step" && ["compile", "lint", "run_sim"].includes(item.tool) && item.result) {
+			if (item.type === "step" && tools.has(item.tool) && item.result) {
 				rows.push(...parseProblems(item.result, item.tool));
 			}
 		}
 		const termText = lines.filter((l) => l.stream !== "info").map((l) => l.text).join("\n");
 		if (termText) rows.push(...parseProblems(termText, "terminal"));
 		return rows;
-	}, [props.items, lines]);
+	}, [props.items, props.commandTools, lines]);
 
 	const errors = problems.filter((p) => p.severity === "error").length;
 	const warnings = problems.filter((p) => p.severity === "warning").length;
@@ -127,9 +147,9 @@ export function BottomPanel(props: BottomPanelProps) {
 			</div>}
 			{props.tab === "Problems" && <div className="work-problems">
 				{problems.length === 0 ? <p className="muted work-padding">No problems reported.</p> : problems.map((p, i) => (
-					<button key={i} type="button" className="btn btn-ghost work-problem-row" onClick={() => props.onOpenFile(p.file, p.line)}>
+					<button key={i} type="button" className="btn btn-ghost work-problem-row" disabled={!p.file} onClick={() => { if (p.file) props.onOpenFile(p.file, p.line || 1); }}>
 						<span className={p.severity === "error" ? "tone-bad" : "tone-warn"}>{p.severity}</span>
-						<span className="mono">{p.file}:{p.line}{p.column ? `:${p.column}` : ""}</span>
+						<span className="mono">{p.file ? `${p.file}:${p.line}${p.column ? `:${p.column}` : ""}` : "—"}</span>
 						<span className="work-problem-msg">{p.message}</span>
 						<span className="small muted">{p.source}</span>
 					</button>
