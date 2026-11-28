@@ -17,6 +17,7 @@ export interface CheckpointInfo {
 export interface WalkthroughItem {
 	type: "walkthrough";
 	id: string;
+	branch?: string;
 	files: { path: string; added: number; removed: number }[];
 	checks: { tool: string; target: string; passed: boolean; error?: string }[];
 	modelCalls: number;

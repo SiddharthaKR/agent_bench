@@ -32,6 +32,7 @@ import type { CommandConfig, Exec, ToolContext } from "./types.ts";
 import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
+import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
 import { loadProjectConfig } from "./project.ts";
 import { buildProjectCommandTools } from "./project-tools.ts";
 import { createRepoMapTool } from "./repo-map.ts";
@@ -48,6 +49,7 @@ export interface SessionOptions {
 	runsDir: string;
 	askFirst: boolean;
 	mode?: SessionMode;
+	branch?: boolean;
 	exec?: Exec;
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
@@ -149,6 +151,17 @@ export interface ResumableSession extends Session {
 }
 
 export async function createSession(options: SessionOptions): Promise<ResumableSession> {
+	let sessionBranch: string | undefined;
+	if (options.branch) {
+		const ws = path.resolve(options.workspace);
+		if (!(await isRepo(ws))) throw new Error("Work on a branch requires a git repository.");
+		if ((await changedFiles(ws)).length > 0) {
+			throw new Error("Working tree has uncommitted changes. Commit or stash first.");
+		}
+		const shortId = options.id.replace(/[^a-z0-9._-]/gi, "-").toLowerCase().slice(0, 8) || "session";
+		sessionBranch = `agent/${shortId}`;
+		await createBranch(ws, sessionBranch);
+	}
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
@@ -541,6 +554,24 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				tokensPerSec,
 				checkTools: projectToolNames,
 			});
+			if (sessionBranch) {
+				if (wt) wt.branch = sessionBranch;
+				const dirty = await changedFiles(ctx.workspace);
+				if (dirty.length > 0) {
+					const fileCount = wt ? wt.files.length || dirty.length : dirty.length;
+					const subject = wt
+						? `${fileCount} ${fileCount === 1 ? "file" : "files"} changed (${wt.modelCalls} model, ${wt.toolCalls} tools, ${wt.seconds} s)`
+						: `${fileCount} ${fileCount === 1 ? "file" : "files"} changed`;
+					const checkLines = wt?.checks.length
+						? wt.checks.map((c) => `${c.passed ? "PASS" : "FAIL"} ${c.tool}${c.target ? ` (${c.target})` : ""}${c.error ? `: ${c.error}` : ""}`)
+						: ["No checks run."];
+					try {
+						await commitAll(ctx.workspace, `${subject}\n\n${checkLines.join("\n")}`);
+					} catch (error) {
+						note(`Git commit failed: ${error instanceof Error ? error.message : String(error)}`, "bad");
+					}
+				}
+			}
 			if (wt) emit(wt as unknown as SessionEvent);
 			emit({ type: "status", state: "idle" });
 		};

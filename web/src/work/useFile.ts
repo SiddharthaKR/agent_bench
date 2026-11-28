@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
+import { fetchGitDiff } from "./git.ts";
 import { activateTab, closeTab, emptyTabs, isDirty, isImagePath, leavingUnsaved, openTab, type TabDoc, type TabState } from "./tabs.ts";
 
 export function useFile(folder: string, report: (error: unknown) => void) {
@@ -69,6 +70,23 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 			publish((prev) => openTab(prev, doc));
 		} catch (error) { reportRef.current(error); }
 	}, [folder, publish, saveLeaving]);
+
+	const openDiff = useCallback(async (filePath: string) => {
+		const tabPath = `diff:${filePath}`;
+		saveLeaving(tabPath);
+		const version = ++request.current;
+		try {
+			const result = await fetchGitDiff(folderRef.current, filePath);
+			if (version !== request.current) return;
+			const doc: TabDoc = { path: tabPath, diffTarget: result.path, text: result.diff, saved: result.diff, conflict: false, kind: "diff" };
+			publish((prev) => {
+				if (prev.tabs.some((t) => t.path === tabPath)) {
+					return { tabs: prev.tabs.map((t) => t.path === tabPath ? doc : t), active: tabPath };
+				}
+				return openTab(prev, doc);
+			});
+		} catch (error) { reportRef.current(error); }
+	}, [publish, saveLeaving]);
 
 	const activate = useCallback((path: string) => {
 		saveLeaving(path);
@@ -165,6 +183,7 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		active: state.active,
 		document,
 		open,
+		openDiff,
 		activate,
 		close,
 		save: saveTab,

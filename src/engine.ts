@@ -105,6 +105,7 @@ export function createEngine(options: EngineOptions): Engine {
 				runsDir,
 				askFirst: request.askFirst,
 				mode: (request as { mode?: "act" | "plan" }).mode,
+				branch: request.branch,
 				protect: request.protect,
 				exec,
 				fetchFn: options.fetchFn,
@@ -164,6 +165,7 @@ export function createEngine(options: EngineOptions): Engine {
 				workspace,
 				exec,
 				knownServers: Object.keys(servers),
+				defaultServer: defaultServerId,
 				runSpecial,
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {

@@ -6,6 +6,9 @@ import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
 import { Editor } from "./Editor.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { Feed } from "./Feed.tsx";
+import { fetchGitStatus, parseUnifiedDiff, type GitStatusResponse } from "./git.ts";
+import { TryBothView } from "./TryBothView.tsx";
+import { canTryOnBoth, defaultTryServers, startTryBoth } from "./try-both.ts";
 import { proposeSessionSkill, saveSessionLearnedSkill } from "./skill-learn.ts";
 import { initialState, reduce } from "./reduce.ts";
 import { SearchBox } from "./SearchBox.tsx";
@@ -116,12 +119,20 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [repoMap, setRepoMap] = useState<RepoMapResponse | null>(null);
 	const [repoMapBusy, setRepoMapBusy] = useState(false);
 	const [repoMapError, setRepoMapError] = useState("");
+	const [gitStatus, setGitStatus] = useState<GitStatusResponse | null>(null);
 	const [askFirst, setAskFirst] = useState(true);
 	const askRef = useRef(askFirst);
 	askRef.current = askFirst;
 	const [mode, setMode] = useState<SessionMode>("act");
 	const modeRef = useRef<SessionMode>(mode);
 	modeRef.current = mode;
+	const [workOnBranch, setWorkOnBranch] = useState(false);
+	const branchRef = useRef(workOnBranch);
+	branchRef.current = workOnBranch;
+	const [tryPickerOpen, setTryPickerOpen] = useState(false);
+	const [tryServers, setTryServers] = useState<[string, string]>(() => defaultTryServers(props.config.servers, props.server));
+	const [tryBothId, setTryBothId] = useState<string | null>(null);
+	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
 	const messageInput = useRef<HTMLTextAreaElement>(null);
 	const [sending, setSending] = useState(false);
@@ -170,6 +181,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			if (version === treeRequest.current) { setTreeError(error instanceof Error ? error.message : String(error)); report(error); }
 		} finally { if (version === treeRequest.current) setLoadingTree(false); }
 	}, [props.folder, report]);
+
+	const loadGitStatus = useCallback(async () => {
+		try {
+			const status = await fetchGitStatus(props.folder);
+			setGitStatus(status);
+		} catch {
+			setGitStatus(null);
+		}
+	}, [props.folder]);
 
 	const loadProjectCommands = useCallback(async () => {
 		try {
@@ -226,11 +246,14 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		setCommandResults({});
 		setRepoMap(null);
 		setRepoMapError("");
+		setGitStatus(null);
+		setWorkOnBranch(false);
 		setAddCmdOpen(false);
 		void loadTree();
 		void loadProjectCommands();
+		void loadGitStatus();
 		return () => { ++treeRequest.current; };
-	}, [props.folder, loadTree, loadProjectCommands]);
+	}, [props.folder, loadTree, loadProjectCommands, loadGitStatus]);
 	useEffect(() => {
 		const container = root.current?.parentElement;
 		if (!container) return;
@@ -269,8 +292,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		if (event.type === "file") {
 			void fileRef.current.changed(event.path);
 			if (!hasPath(treeRef.current, event.path)) void loadTree();
+			void loadGitStatus();
 		}
-	}, [loadTree]);
+	}, [loadTree, loadGitStatus]);
 	const list = useCallback(async () => {
 		const version = generation.current;
 		const rows = await sessionRequest<SessionInfo[]>("?" + new URLSearchParams({ folder: props.folder }));
@@ -342,7 +366,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				if (!creating.current) creating.current = (async () => {
 					const initialAsk = askRef.current;
 					const initialMode = modeRef.current;
-					const result = await createSessionWithMode({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk, mode: initialMode });
+					const initialBranch = branchRef.current;
+					const result = await createSessionWithMode({ agent: props.agent, folder: props.folder, server: props.server, askFirst: initialAsk, mode: initialMode, ...(initialBranch ? { branch: true } : {}) });
 					if (version !== generation.current) return null;
 					session.current = result.id;
 					lastSession(props.folder, result.id);
@@ -481,6 +506,24 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				</div>
 				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} />}</div>
+				{gitStatus?.repo && <div className="work-changes" aria-label="Changes">
+					<div className="work-section-head">
+						<span className="label">Changes</span>
+						<span className="pill">{gitStatus.branch}</span>
+						<button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button>
+					</div>
+					{gitStatus.files.length === 0
+						? <span className="small muted">Working tree clean.</span>
+						: <div className="work-changes-list mono small">
+							{gitStatus.files.map((item) => (
+								<button key={item.path} type="button" className="btn btn-ghost work-changes-row" title={item.path} onClick={() => void file.openDiff(item.path)}>
+									<span className={`work-changes-kind ${item.kind === "D" ? "tone-bad" : item.kind === "A" || item.kind === "?" ? "tone-ok" : "tone-warn"}`}>{item.kind}</span>
+									<span className="work-changes-path">{item.path}</span>
+									<span className="muted">+{item.added} −{item.removed}</span>
+								</button>
+							))}
+						</div>}
+				</div>}
 				<div className="work-repo-map" aria-label="Repo map">
 					<div className="work-section-head">
 						<span className="label">Repo map</span>
@@ -503,7 +546,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			<section className="card work-code" aria-label="Code and results">
 				{file.tabs.length > 0 && <div className="work-tabs" role="tablist" aria-label="Open files">
 					{file.tabs.map((tabDoc) => {
-						const name = tabDoc.path.split("/").at(-1) ?? tabDoc.path;
+						const rawName = tabDoc.diffTarget ?? tabDoc.path;
+						const name = (tabDoc.kind === "diff" ? "Diff: " : "") + (rawName.split("/").at(-1) ?? rawName);
 						const activeTab = tabDoc.path === file.active;
 						const tabDirty = isDirty(tabDoc);
 						const hasDiff = pendingDiffPaths.has(tabDoc.path);
@@ -548,8 +592,20 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						</div>)}</div>
 				</section>}
 				<div className="work-code-body">
-					{file.document ? file.document.kind === "image"
+					{tryBothId ? <TryBothView id={tryBothId} onError={report} onDone={(kept) => {
+						setTryBothId(null);
+						if (kept) { void loadTree(); void loadGitStatus(); }
+					}} /> : file.document ? file.document.kind === "image"
 						? <ImagePreview folder={props.folder} path={file.document.path} revision={file.document.revision ?? 0} onReload={() => void file.reload()} />
+						: file.document.kind === "diff"
+							? <><div className="work-edit-heading"><span className="work-path">Diff {file.document.diffTarget ?? file.document.path}</span><span className="pill">Read-only</span></div>
+								<div className="work-git-diff mono">{file.document.text ? parseUnifiedDiff(file.document.text).map((line, index) => (
+									<div key={index} className={`work-diff-line ${line.kind}`}>
+										<span>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span>
+										<span className="muted" />
+										<span>{line.text || " "}</span>
+									</div>
+								)) : <p className="muted work-padding">No diff against HEAD.</p>}</div></>
 						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
 					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <p className="muted work-padding">Open a file from the list.</p>}
@@ -600,6 +656,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						setAskFirst(next);
 						if (session.current) void api.setAskFirst(session.current, next).catch(report);
 					}} />Ask me before edits</label>
+					{gitStatus?.repo && !active && <label className="check small"><input type="checkbox" checked={workOnBranch} onChange={(event) => setWorkOnBranch(event.target.checked)} />Work on a branch</label>}
 					<div className="work-mode-switch" role="group" aria-label="Session mode">
 						<button type="button" className={`btn ${mode === "act" ? "btn-primary" : ""}`} aria-pressed={mode === "act"} onClick={() => {
 							setMode("act");
@@ -659,7 +716,32 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					{state.status === "working" && <div role="status">Agent is working…</div>}
 				</div>
 				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
-					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button><button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
+					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
+						setTryServers(defaultTryServers(props.config.servers, props.server));
+						setTryPickerOpen((v) => !v);
+					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button></div></form>
+					{tryPickerOpen && canTryOnBoth(props.config.servers) && <div className="work-try-picker">
+						<select className="input small" aria-label="Server A" value={tryServers[0]} onChange={(e) => setTryServers([e.target.value, tryServers[1]])}>
+							{props.config.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
+						</select>
+						<select className="input small" aria-label="Server B" value={tryServers[1]} onChange={(e) => setTryServers([tryServers[0], e.target.value])}>
+							{props.config.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
+						</select>
+						<button type="button" className="btn btn-primary small" disabled={!message.trim() || tryBusy} onClick={() => {
+							setTryBusy(true);
+							void startTryBoth({
+								agent: props.agent,
+								folder: props.folder,
+								serverA: tryServers[0],
+								serverB: tryServers[1],
+								text: message.trim(),
+							}).then((res) => {
+								setTryBothId(res.id);
+								setTryPickerOpen(false);
+							}).catch(report).finally(() => setTryBusy(false));
+						}}>Run both</button>
+						<button type="button" className="btn btn-ghost small" onClick={() => setTryPickerOpen(false)}>Cancel</button>
+					</div>}
 				</div>
 			</section>
 		</div>

@@ -37,6 +37,7 @@ export interface WorkflowDeps {
 	/** VerilogEval runs only: carries out judge and raw steps. Without it those steps fail. */
 	runSpecial?(step: JudgeStep | RawStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
 	knownServers?: readonly string[] | ReadonlySet<string>;
+	defaultServer?: string;
 	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<{ ok: boolean; text: string; limit?: "time" | "turns"; server?: string; model?: string }>;
 }
 
@@ -44,16 +45,38 @@ export function fillPlaceholders(text: string, vars: Record<string, string>): st
 	return text.replace(/\{([^{}]+)\}/g, (match: string, name: string) => Object.hasOwn(vars, name) ? vars[name]! : match);
 }
 
-export function validateWorkflow(workflow: Workflow, knownServers?: readonly string[] | ReadonlySet<string>): string[] {
+export function validateWorkflow(workflow: Workflow, knownServers?: readonly string[] | ReadonlySet<string>, defaultServer?: string): string[] {
 	const problems: string[] = [];
 	const seen = new Set<string>();
 	const servers = knownServers ? new Set(knownServers) : null;
 	if (workflow.protect?.some(entry => typeof entry !== "string" || !entry.trim())) problems.push("Workflow protection entries must not be blank.");
 	if (workflow.steps.length === 0) problems.push("The workflow has no steps.");
+	let currentGroup: string | undefined;
+	let groupServers = new Set<string>();
 	for (const step of workflow.steps) {
 		if (seen.has(step.id)) problems.push(`Step id "${step.id}" is duplicated.`);
 		seen.add(step.id);
 		if (!step.name.trim()) problems.push(`Step "${step.id}" needs a name.`);
+		if (step.parallel !== undefined) {
+			if (!step.parallel.trim()) {
+				problems.push(`Step "${step.id}" parallel group must not be blank.`);
+			} else {
+				if (step.parallel !== currentGroup) {
+					currentGroup = step.parallel;
+					groupServers = new Set<string>();
+				}
+				if (step.type === "agent") {
+					const serverKey = step.server ?? defaultServer ?? "__default__";
+					if (groupServers.has(serverKey)) {
+						problems.push(`Parallel group "${step.parallel}" puts two agent steps on the same server.`);
+					}
+					groupServers.add(serverKey);
+				}
+			}
+		} else {
+			currentGroup = undefined;
+			groupServers = new Set<string>();
+		}
 		if ((step.type === "agent" || step.type === "judge") && step.server !== undefined) {
 			if (!step.server.trim() || (servers && !servers.has(step.server))) {
 				problems.push(`Step "${step.id}" uses unknown server "${step.server}".`);
@@ -172,138 +195,204 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	};
 
+	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string }; special: boolean }> {
+		const previousRound = passed.get(step.id);
+		// A run-once step is kept in later rounds, and on a resume unless the user resumed from that very step.
+		if (step.once && previousRound !== undefined && (previousRound < state.round || stepIndex !== first)) {
+			state.steps[stepIndex] = { stepId: step.id, status: "kept", round: state.round, text: `Kept from round ${previousRound}.`, ms: 0 };
+			emitState();
+			return { kept: true };
+		}
+		const started = Date.now();
+		let waited = 0;
+		let outcome: { ok: boolean; text: string; server?: string; model?: string };
+		try {
+			if (step.type === "agent") {
+				const count = agentRuns.get(step.id) ?? 0;
+				agentRuns.set(step.id, count + 1);
+				let settings = count > 0 && step.retry ? { ...step, ...step.retry, extra: { ...step.extra, ...step.retry.extra } } : step;
+				if (workflow.protect !== undefined || settings.protect !== undefined) {
+					settings = { ...settings, protect: [...(workflow.protect ?? []), ...(settings.protect ?? [])].map(entry => fillPlaceholders(entry, vars)) };
+				}
+				let taskText = fillPlaceholders(settings.task, vars);
+				if (failure) taskText += `\n\nThe check "${failure.name}" failed in round ${failure.round}:\n${failure.text}\n\nEarlier attempts:\n${attempts.join("\n")}\nFix the problem.`;
+				const onLine = (text: string) => {
+					if (active(owner)) emit({ type: "line", stepId: step.id, text });
+				};
+				const onQuestion = deps.interactiveQuestions || deps.onQuestion ? async (question: Question) => {
+					if (owner.signal.aborted) return undefined;
+					const id = randomUUID();
+					const begin = Date.now();
+					let resolveAnswer!: (text: string | undefined) => void;
+					const answer = new Promise<string | undefined>((resolve) => { resolveAnswer = resolve; });
+					pending = { id, resolve: resolveAnswer };
+					const abort = () => resolveAnswer(undefined);
+					owner.signal.addEventListener("abort", abort, { once: true });
+					state.status = "waiting";
+					emitState();
+					if (!owner.signal.aborted) emit({ type: "question", id, stepId: step.id, ...question, answer: null, pending: true });
+					try {
+						if (deps.onQuestion && !owner.signal.aborted) Promise.resolve().then(() => owner.signal.aborted ? undefined : deps.onQuestion!(question)).then(resolveAnswer, () => resolveAnswer(undefined));
+						const text = await answer;
+						if (owner === controller) emit({ type: "question", id, stepId: step.id, ...question, answer: text ?? null, pending: false });
+						return text;
+					} finally {
+						waited += Date.now() - begin;
+						if (pending?.id === id) pending = undefined;
+						owner.signal.removeEventListener("abort", abort);
+						if (owner === controller && !owner.signal.aborted) { state.status = "running"; emitState(); }
+					}
+				} : undefined;
+				const result = await (onQuestion
+					? deps.runAgent(settings, taskText, owner.signal, onLine, onQuestion, questionBudget)
+					: deps.runAgent(settings, taskText, owner.signal, onLine));
+				if (!active(owner)) return { kept: false, outcome: { ok: false, text: "Stopped." }, special: false };
+				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1).some((next) => next.type === "command");
+				if (checksDecide) {
+					const text = "Stopped at the time limit; the checks decide.";
+					state.log.push(text);
+					emit({ type: "line", stepId: step.id, text });
+				}
+				outcome = { ok: result.ok || checksDecide, text: result.text, ...(result.server ? { server: result.server } : {}), ...(result.model ? { model: result.model } : {}) };
+				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
+				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
+			} else if (step.type === "judge" || step.type === "raw") {
+				outcome = deps.runSpecial ? await deps.runSpecial(step, vars, owner.signal) : { ok: false, text: "Only in a VerilogEval run." };
+			} else {
+				if (!buildCreated) {
+					await mkdir(join(deps.workspace, ".build"), { recursive: true }).catch(() => {});
+					if (!active(owner)) return { kept: false, outcome: { ok: false, text: "Stopped." }, special: false };
+					buildCreated = true;
+				}
+				outcome = await runCommand(step, vars, deps, owner.signal);
+			}
+		} catch (error) {
+			outcome = { ok: false, text: error instanceof Error ? error.message : String(error) };
+		}
+		if (!active(owner)) return { kept: false, outcome, special: false };
+		state.steps[stepIndex] = {
+			stepId: step.id,
+			status: outcome.ok ? "passed" : "failed",
+			round: state.round,
+			text: outcome.text,
+			ms: Date.now() - started - waited,
+			...(outcome.server ? { server: outcome.server } : {}),
+			...(outcome.model ? { model: outcome.model } : {}),
+		};
+		if (outcome.ok) {
+			passed.set(step.id, state.round);
+			// Once the failed check passes, later agent steps no longer need its report.
+			if (failure?.name === step.name) failure = undefined;
+		}
+		emitState();
+		const special = (step.type === "judge" || step.type === "raw") && deps.runSpecial !== undefined;
+		return { kept: false, outcome, special };
+	}
+
 	async function loop(index: number, owner: AbortController): Promise<void> {
 		const first = index;
 		while (index <= range.toIndex && index < workflow.steps.length && active(owner)) {
 			const step = workflow.steps[index]!;
-			state.current = step.id;
-			state.steps[index] = { stepId: step.id, status: "running", round: state.round, text: "", ms: 0 };
-			emitState();
-			if (!active(owner)) return;
-			const previousRound = passed.get(step.id);
-			// A run-once step is kept in later rounds, and on a resume unless the user resumed from that very step.
-			if (step.once && previousRound !== undefined && (previousRound < state.round || index !== first)) {
-				state.steps[index] = { stepId: step.id, status: "kept", round: state.round, text: `Kept from round ${previousRound}.`, ms: 0 };
+			const group = step.parallel?.trim();
+			let groupEnd = index;
+			if (group) {
+				while (groupEnd + 1 <= range.toIndex && groupEnd + 1 < workflow.steps.length && workflow.steps[groupEnd + 1]!.parallel?.trim() === group) {
+					groupEnd++;
+				}
+			}
+
+			if (groupEnd === index) {
+				state.current = step.id;
+				state.steps[index] = { stepId: step.id, status: "running", round: state.round, text: "", ms: 0 };
 				emitState();
-				index++;
+				if (!active(owner)) return;
+				const res = await runOneStep(step, index, first, owner);
+				if (!active(owner)) return;
+				if (res.kept) {
+					index++;
+					continue;
+				}
+				if (res.outcome.ok || res.special) {
+					if (step.pause && index < range.toIndex && index < workflow.steps.length - 1) {
+						state.status = "paused";
+						state.current = workflow.steps[index + 1]!.id;
+						state.log.push(`Paused after step ${index + 1}, ${step.name}.`);
+						emitState();
+						return;
+					}
+					index++;
+				} else {
+					const target = workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo);
+					if (step.onFail && target >= 0 && target <= index && state.round < step.onFail.maxRounds) {
+						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
+						failure = { name: step.name, text: res.outcome.text, round: state.round };
+						attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} failed`);
+						state.round++;
+						index = target;
+						waiting(index);
+						emitState();
+					} else if (deps.runSpecial) {
+						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Carrying on to the next step.`);
+						emitState();
+						index++;
+					} else {
+						state.status = "failed";
+						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Stopped and waiting for you.`);
+						emitState();
+						return;
+					}
+				}
 				continue;
 			}
-			const started = Date.now();
-			let waited = 0;
-			let outcome: { ok: boolean; text: string; server?: string; model?: string };
-			try {
-				if (step.type === "agent") {
-					const count = agentRuns.get(step.id) ?? 0;
-					agentRuns.set(step.id, count + 1);
-					let settings = count > 0 && step.retry ? { ...step, ...step.retry, extra: { ...step.extra, ...step.retry.extra } } : step;
-					if (workflow.protect !== undefined || settings.protect !== undefined) {
-						settings = { ...settings, protect: [...(workflow.protect ?? []), ...(settings.protect ?? [])].map(entry => fillPlaceholders(entry, vars)) };
-					}
-					let taskText = fillPlaceholders(settings.task, vars);
-					if (failure) taskText += `\n\nThe check "${failure.name}" failed in round ${failure.round}:\n${failure.text}\n\nEarlier attempts:\n${attempts.join("\n")}\nFix the problem.`;
-					const onLine = (text: string) => {
-						if (active(owner)) emit({ type: "line", stepId: step.id, text });
-					};
-					const onQuestion = deps.interactiveQuestions || deps.onQuestion ? async (question: Question) => {
-						if (owner.signal.aborted) return undefined;
-						const id = randomUUID();
-						const begin = Date.now();
-						let resolveAnswer!: (text: string | undefined) => void;
-						const answer = new Promise<string | undefined>((resolve) => { resolveAnswer = resolve; });
-						pending = { id, resolve: resolveAnswer };
-						const abort = () => resolveAnswer(undefined);
-						owner.signal.addEventListener("abort", abort, { once: true });
-						state.status = "waiting";
-						emitState();
-						if (!owner.signal.aborted) emit({ type: "question", id, stepId: step.id, ...question, answer: null, pending: true });
-						try {
-							if (deps.onQuestion && !owner.signal.aborted) Promise.resolve().then(() => owner.signal.aborted ? undefined : deps.onQuestion!(question)).then(resolveAnswer, () => resolveAnswer(undefined));
-							const text = await answer;
-							if (owner === controller) emit({ type: "question", id, stepId: step.id, ...question, answer: text ?? null, pending: false });
-							return text;
-						} finally {
-							waited += Date.now() - begin;
-							if (pending?.id === id) pending = undefined;
-							owner.signal.removeEventListener("abort", abort);
-							if (owner === controller && !owner.signal.aborted) { state.status = "running"; emitState(); }
-						}
-					} : undefined;
-					const result = await (onQuestion
-						? deps.runAgent(settings, taskText, owner.signal, onLine, onQuestion, questionBudget)
-						: deps.runAgent(settings, taskText, owner.signal, onLine));
-					if (!active(owner)) return;
-					const checksDecide = result.limit !== undefined && workflow.steps.slice(index + 1).some((next) => next.type === "command");
-					if (checksDecide) {
-						const text = "Stopped at the time limit; the checks decide.";
-						state.log.push(text);
-						emit({ type: "line", stepId: step.id, text });
-					}
-					outcome = { ok: result.ok || checksDecide, text: result.text, ...(result.server ? { server: result.server } : {}), ...(result.model ? { model: result.model } : {}) };
-					lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
-					outcome = { ...outcome, text: outcome.text.slice(0, 600) };
-				} else if (step.type === "judge" || step.type === "raw") {
-					outcome = deps.runSpecial ? await deps.runSpecial(step, vars, owner.signal) : { ok: false, text: "Only in a VerilogEval run." };
-				} else {
-					if (!buildCreated) {
-						await mkdir(join(deps.workspace, ".build"), { recursive: true }).catch(() => {});
-						if (!active(owner)) return;
-						buildCreated = true;
-					}
-					outcome = await runCommand(step, vars, deps, owner.signal);
-				}
-			} catch (error) {
-				outcome = { ok: false, text: error instanceof Error ? error.message : String(error) };
-			}
-			if (!active(owner)) return;
-			state.steps[index] = {
-				stepId: step.id,
-				status: outcome.ok ? "passed" : "failed",
-				round: state.round,
-				text: outcome.text,
-				ms: Date.now() - started - waited,
-				...(outcome.server ? { server: outcome.server } : {}),
-				...(outcome.model ? { model: outcome.model } : {}),
-			};
-			if (outcome.ok) {
-				passed.set(step.id, state.round);
-				// Once the failed check passes, later agent steps no longer need its report.
-				if (failure?.name === step.name) failure = undefined;
+
+			// Parallel group [index .. groupEnd]
+			state.current = step.id;
+			for (let i = index; i <= groupEnd; i++) {
+				const s = workflow.steps[i]!;
+				state.steps[i] = { stepId: s.id, status: "running", round: state.round, text: "", ms: 0 };
 			}
 			emitState();
 			if (!active(owner)) return;
-			// In a VerilogEval run a verdict or a raw answer is a result, not a failure to act on: carry on.
-			const special = (step.type === "judge" || step.type === "raw") && deps.runSpecial !== undefined;
-			if (outcome.ok || special) {
-				if (step.pause && index < range.toIndex && index < workflow.steps.length - 1) {
-					state.status = "paused";
-					state.current = workflow.steps[index + 1]!.id;
-					state.log.push(`Paused after step ${index + 1}, ${step.name}.`);
-					emitState();
-					return;
-				}
-				index++;
-			} else {
-				const target = workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo);
-				if (step.onFail && target >= 0 && target <= index && state.round < step.onFail.maxRounds) {
-					state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
-					failure = { name: step.name, text: outcome.text, round: state.round };
-					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} failed`);
+
+			const indices = Array.from({ length: groupEnd - index + 1 }, (_, offset) => index + offset);
+			const results = await Promise.all(indices.map((i) => runOneStep(workflow.steps[i]!, i, first, owner)));
+			if (!active(owner)) return;
+
+			const failedPos = results.findIndex((r) => !r.kept && !r.outcome.ok && !r.special);
+			if (failedPos >= 0) {
+				const failedIdx = index + failedPos;
+				const failedStep = workflow.steps[failedIdx]!;
+				const failedOutcome = results[failedPos]!;
+				const failedText = failedOutcome.kept ? "" : failedOutcome.outcome.text;
+				const target = workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo);
+				if (failedStep.onFail && target >= 0 && target <= failedIdx && state.round < failedStep.onFail.maxRounds) {
+					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
+					failure = { name: failedStep.name, text: failedText, round: state.round };
+					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${failedStep.name} failed`);
 					state.round++;
 					index = target;
 					waiting(index);
 					emitState();
 				} else if (deps.runSpecial) {
-					// A VerilogEval run has nobody to ask: carry on so the judge still scores what is there,
-					// as the scoring script does after an agent run ends.
-					state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Carrying on to the next step.`);
+					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Carrying on to the next step.`);
 					emitState();
-					index++;
+					index = groupEnd + 1;
 				} else {
 					state.status = "failed";
-					state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Stopped and waiting for you.`);
+					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Stopped and waiting for you.`);
 					emitState();
 					return;
 				}
+			} else {
+				const pauseIdx = indices.find((i) => workflow.steps[i]!.pause);
+				if (pauseIdx !== undefined && groupEnd < range.toIndex && groupEnd < workflow.steps.length - 1) {
+					state.status = "paused";
+					state.current = workflow.steps[groupEnd + 1]!.id;
+					state.log.push(`Paused after step ${pauseIdx + 1}, ${workflow.steps[pauseIdx]!.name}.`);
+					emitState();
+					return;
+				}
+				index = groupEnd + 1;
 			}
 		}
 		if (active(owner)) {
@@ -345,7 +434,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				: { stepId: step.id, status: "waiting", round: 1, text: "", ms: 0 });
 			state.log = [];
 			delete state.stoppedAtStep;
-			const problems = validateWorkflow(workflow, deps.knownServers);
+			const problems = validateWorkflow(workflow, deps.knownServers, deps.defaultServer);
 			state.round = problems.length ? 0 : 1;
 			state.current = problems.length || workflow.steps.length === 0 ? null : workflow.steps[range.fromIndex]!.id;
 			state.status = problems.length ? "failed" : "running";
@@ -361,7 +450,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			if (!["paused", "failed", "stopped"].includes(state.status)) return;
 			let index = workflow.steps.findIndex((step) => step.id === fromStepId);
 			if (index < 0) index = workflow.steps.findIndex((step) => step.id === state.current);
-			if (index < 0 || validateWorkflow(workflow, deps.knownServers).length) return;
+			if (index < 0 || validateWorkflow(workflow, deps.knownServers, deps.defaultServer).length) return;
 			controller = new AbortController();
 			failure = undefined;
 			state.status = "running";

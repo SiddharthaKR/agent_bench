@@ -3,7 +3,8 @@ export interface TabDoc {
 	text: string;
 	saved: string;
 	conflict: boolean;
-	kind?: "text" | "image";
+	kind?: "text" | "image" | "diff";
+	diffTarget?: string;
 	revision?: number;
 }
 
@@ -26,7 +27,7 @@ export function emptyTabs(): TabState {
 }
 
 export function isDirty(tab: TabDoc): boolean {
-	return tab.kind !== "image" && tab.text !== tab.saved;
+	return (!tab.kind || tab.kind === "text") && tab.text !== tab.saved;
 }
 
 export function activateTab(state: TabState, path: string): TabState {
