@@ -597,6 +597,12 @@ describe("pickTools", () => {
 			"ask_user",
 			"tb_skeleton",
 			"tb_checks",
+			"calc_fixed",
+			"calc_cordic",
+			"calc_crc",
+			"calc_numbers",
+			"calc_sizing",
+			"golden_compare",
 		]);
 	});
 	it("throws on an unknown name", () => {
