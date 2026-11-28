@@ -44,7 +44,8 @@ export function createEngine(options: EngineOptions): Engine {
 	const runsDir = path.join(dataDir, "runs");
 	const exec = options.exec ?? realExec;
 
-	const readConfig = () => loadConfig(options.root, path.join(dataDir, "config.local.json"));
+	const configLocalPath = path.join(dataDir, "config.local.json");
+	const readConfig = () => loadConfig(options.root, configLocalPath);
 
 	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; commands: CommandConfig }> => {
 		const config = await readConfig();
@@ -107,6 +108,7 @@ export function createEngine(options: EngineOptions): Engine {
 				protect: request.protect,
 				exec,
 				fetchFn: options.fetchFn,
+				configLocalPath,
 			});
 		},
 

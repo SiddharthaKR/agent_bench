@@ -2,6 +2,7 @@ import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
 import type { FeedItem } from "./reduce.ts";
 import { filesAffectedFromTurn, type CheckpointInfo, type RestoreTarget } from "./safety.ts";
+import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 
 interface FeedProps {
 	item: FeedItem;
@@ -15,6 +16,8 @@ interface FeedProps {
 	onApprovePlan?: () => Promise<void>;
 	onRevisePlan?: () => void;
 	onOpenFile?: (path: string) => void;
+	onProposeSkill?: (walkthroughId: string, turn: number) => Promise<LearnedSkillDraft>;
+	onSaveLearnedSkill?: (draft: LearnedSkillDraft) => Promise<void>;
 }
 
 export function Feed({
@@ -29,12 +32,18 @@ export function Feed({
 	onApprovePlan,
 	onRevisePlan,
 	onOpenFile,
+	onProposeSkill,
+	onSaveLearnedSkill,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
 	const [restoreOpen, setRestoreOpen] = useState(false);
 	const [pendingTarget, setPendingTarget] = useState<RestoreTarget | null>(null);
 	const [affected, setAffected] = useState<{ restorable: string[]; notRestorable: string[] } | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [skillDraft, setSkillDraft] = useState<LearnedSkillDraft | null>(null);
+	const [skillBusy, setSkillBusy] = useState(false);
+	const [skillError, setSkillError] = useState("");
+	const [skillSaved, setSkillSaved] = useState(false);
 
 	if (item.type === "question") return <QuestionCard question={item} disabled={!waiting} answer={(text) => answer(item.id, text)} />;
 	if (item.type === "proposal") return null;
@@ -116,6 +125,30 @@ export function Feed({
 					{!c.passed && c.error && <div className="mono">{c.error}</div>}
 				</div>)}
 			</div>}
+			{onProposeSkill && hasRecoveredCheck(item.checks) && !skillDraft && !skillSaved && <div className="work-actions">
+				<button type="button" className="btn" disabled={skillBusy} onClick={() => {
+					setSkillBusy(true);
+					setSkillError("");
+					void onProposeSkill(item.id, turn ?? 1).then((draft) => setSkillDraft(draft)).catch((e: unknown) => setSkillError(e instanceof Error ? e.message : String(e))).finally(() => setSkillBusy(false));
+				}}>{skillBusy ? "Drafting skill…" : "Propose a skill"}</button>
+			</div>}
+			{skillError && <div className="small tone-bad" role="alert">{skillError}</div>}
+			{skillSaved && <div className="small tone-ok">Saved skill (turned off on Agents screen).</div>}
+			{skillDraft && <form className="work-restore-confirm" onSubmit={(e) => {
+				e.preventDefault();
+				if (!onSaveLearnedSkill) return;
+				setSkillBusy(true);
+				setSkillError("");
+				void onSaveLearnedSkill(skillDraft).then(() => { setSkillDraft(null); setSkillSaved(true); }).catch((err: unknown) => setSkillError(err instanceof Error ? err.message : String(err))).finally(() => setSkillBusy(false));
+			}}>
+				<label className="field">Name<input className="input mono" required value={skillDraft.name} onChange={(e) => setSkillDraft({ ...skillDraft, name: e.target.value })} /></label>
+				<label className="field">Description<input className="input" required value={skillDraft.description} onChange={(e) => setSkillDraft({ ...skillDraft, description: e.target.value })} /></label>
+				<label className="field">Rule<textarea className="input mono" rows={5} required value={skillDraft.text} onChange={(e) => setSkillDraft({ ...skillDraft, text: e.target.value })} /></label>
+				<div className="work-actions">
+					<button type="submit" className="btn btn-primary" disabled={skillBusy}>Save</button>
+					<button type="button" className="btn btn-ghost" disabled={skillBusy} onClick={() => setSkillDraft(null)}>Discard</button>
+				</div>
+			</form>}
 		</div>;
 	}
 	if (item.type === "note") return <div className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</div>;

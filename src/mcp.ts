@@ -9,7 +9,78 @@ export interface McpServer {
 	command: string;
 	args: string[];
 	env?: Record<string, string>;
+	envKeys?: string[];
+	tools?: string[];
 	enabled: boolean;
+}
+
+export interface ParsedMcpResult {
+	servers: McpServer[];
+	rejected: { name: string; reason: string }[];
+}
+
+function cleanServerName(raw: string): string {
+	const cleaned = raw.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+/, "").slice(0, 24);
+	return /^[a-z0-9]/.test(cleaned) ? cleaned : `mcp_${cleaned}`.slice(0, 24);
+}
+
+export function parseMcpJson(raw: string): ParsedMcpResult {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw new Error("Invalid JSON.");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("Expected a JSON object.");
+	}
+	const obj = parsed as Record<string, unknown>;
+	const entries = (obj.mcpServers && typeof obj.mcpServers === "object" && !Array.isArray(obj.mcpServers))
+		? obj.mcpServers as Record<string, unknown>
+		: (obj.servers && typeof obj.servers === "object" && !Array.isArray(obj.servers))
+			? obj.servers as Record<string, unknown>
+			: undefined;
+	if (!entries) {
+		throw new Error('Expected "mcpServers" (Claude) or "servers" (VS Code).');
+	}
+	const servers: McpServer[] = [];
+	const rejected: { name: string; reason: string }[] = [];
+	const seen = new Set<string>();
+	for (const [rawName, val] of Object.entries(entries)) {
+		if (!val || typeof val !== "object" || Array.isArray(val)) continue;
+		const item = val as Record<string, unknown>;
+		if (typeof item.url === "string" || item.type === "http" || item.type === "sse") {
+			rejected.push({ name: rawName, reason: "not supported yet" });
+			continue;
+		}
+		if (typeof item.command !== "string" || !item.command.trim()) {
+			rejected.push({ name: rawName, reason: "missing command" });
+			continue;
+		}
+		const name = cleanServerName(rawName);
+		if (seen.has(name)) {
+			rejected.push({ name: rawName, reason: "duplicate server name" });
+			continue;
+		}
+		seen.add(name);
+		const args = Array.isArray(item.args) ? item.args.filter((a): a is string => typeof a === "string") : [];
+		let env: Record<string, string> | undefined;
+		if (item.env && typeof item.env === "object" && !Array.isArray(item.env)) {
+			const cleanEnv: Record<string, string> = {};
+			for (const [k, v] of Object.entries(item.env as Record<string, unknown>)) {
+				if (typeof v === "string") cleanEnv[k] = v;
+			}
+			if (Object.keys(cleanEnv).length) env = cleanEnv;
+		}
+		servers.push({
+			name,
+			command: item.command.trim(),
+			args,
+			...(env ? { env } : {}),
+			enabled: true,
+		});
+	}
+	return { servers, rejected };
 }
 
 interface Connection { client: Client; transport: StdioClientTransport; }
@@ -99,7 +170,8 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 				})(),
 				new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("Timed out after 10 s.")), 10_000); }),
 			]);
-			const specs = listed.slice(0, 12).map((tool) => toolSpec(server.name, tool, client));
+			const filtered = server.tools !== undefined ? listed.filter((tool) => server.tools!.includes(tool.name)) : listed;
+			const specs = filtered.slice(0, 12).map((tool) => toolSpec(server.name, tool, client));
 			const ownNames = new Set<string>();
 			for (const spec of specs) {
 				if (names.has(spec.name) || ownNames.has(spec.name)) throw new Error(`Tool name "${spec.name}" is already in use.`);
@@ -107,7 +179,7 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 			}
 			for (const name of ownNames) names.add(name);
 			tools.push(...specs);
-			if (listed.length > 12) problems.push(`MCP server "${server.name}" has ${listed.length} tools; only the first 12 are used to keep the prompt small.`);
+			if (filtered.length > 12) problems.push(`MCP server "${server.name}" has ${filtered.length} tools; only the first 12 are used to keep the prompt small.`);
 			const connection = { client, transport };
 			connections.push(connection);
 			if (options.closeOnExit) keepUntilExit(connection);
@@ -126,4 +198,51 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 			}));
 		},
 	};
+}
+
+function oneLine(text: string | undefined): string {
+	return (text ?? "").split(/\r?\n/)[0]?.replace(/\s+/g, " ").trim().slice(0, 120) ?? "";
+}
+
+export async function testMcpConnection(
+	server: McpServer,
+	options: { cwd?: string; timeoutMs?: number } = {},
+): Promise<{ tools: { name: string; description: string }[] }> {
+	const timeoutMs = options.timeoutMs ?? 20_000;
+	if (!/^[a-z0-9][a-z0-9_]{0,23}$/.test(server.name)) throw new Error("Invalid server name.");
+	if (!server.command.trim()) throw new Error("MCP server command must not be empty.");
+	const client = new Client({ name: "agent-bench-test", version: "1" });
+	const transport = new StdioClientTransport({
+		command: server.command,
+		args: server.args,
+		env: server.env,
+		cwd: options.cwd,
+		stderr: "ignore",
+	});
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const listed = await Promise.race([
+			(async () => {
+				await client.connect(transport, { timeout: timeoutMs });
+				const all: Tool[] = [];
+				let cursor: string | undefined;
+				do {
+					const page = await client.listTools(cursor ? { cursor } : undefined, { timeout: timeoutMs });
+					all.push(...page.tools);
+					cursor = page.nextCursor;
+				} while (cursor);
+				return all;
+			})(),
+			new Promise<never>((_resolve, reject) => {
+				timer = setTimeout(() => reject(new Error(`Timed out after ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
+			}),
+		]);
+		return {
+			tools: listed.map((tool) => ({ name: tool.name, description: oneLine(tool.description) })),
+		};
+	} finally {
+		clearTimeout(timer);
+		await client.close().catch(() => {});
+		await transport.close().catch(() => {});
+	}
 }

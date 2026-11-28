@@ -24,6 +24,7 @@ import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { pickTools, realExec } from "./tools/index.ts";
 import { createTrace } from "./trace.ts";
+import { resolveMcpServersEnv } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
 import type { McpServer } from "./mcp.ts";
 import type { CommandConfig, Exec, ToolContext, ToolSpec } from "./types.ts";
@@ -65,6 +66,7 @@ export interface RunOptions {
 	maxSeconds?: number;
 	depth?: number;
 	overrides?: { maxTurns?: number; tools?: string[] };
+	configLocalPath?: string;
 }
 
 export interface LoadAgentOptions {
@@ -154,7 +156,7 @@ function short(text: string, max = 110): string {
 }
 
 /** Reads an agent folder and builds its system prompt. */
-export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}): Promise<{ agentFile: AgentFile; specs: ToolSpec[]; systemPrompt: string }> {
+export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}): Promise<{ agentFile: AgentFile; specs: ToolSpec[]; systemPrompt: string; skillNotes: string[] }> {
 	const agentFile = JSON.parse(await readFile(path.join(agentDir, "agent.json"), "utf8")) as AgentFile;
 	const prompt = (await readFile(path.join(agentDir, "prompt.md"), "utf8")).trim();
 	const selected = options.overrides?.tools;
@@ -167,7 +169,8 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const keepAgents = selected === undefined || selected.includes("ask_agent");
 	const specs = pickTools((selected ?? agentFile.tools).filter((name) => name !== "use_skill" && name !== "ask_agent" && !(name === "ask_user" && (options.depth ?? 0) > 0)));
 	// The agent's skills list decides what is always on or offered; a run may preload any skill in the folder.
-	const allSkills = await loadSkills(agentDir);
+	const skillNotes: string[] = [];
+	const allSkills = await loadSkills(agentDir, undefined, (note) => skillNotes.push(note));
 	validateSkillNames(allSkills, options.skills ?? [], agentFile.name);
 	const preloaded = new Set(options.skills);
 	const skills = allSkills.filter((skill) => preloaded.has(skill.name) || !agentFile.skills || agentFile.skills.includes(skill.name));
@@ -178,19 +181,22 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	}
 	const always = skills.filter((skill) => skill.always || preloaded.has(skill.name)).map((skill) => `## ${skill.name}\n${skill.text}`);
 	const listing = optional.length && keepSkills ? `\n\nSkills you can load with use_skill:\n${optional.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}` : "";
-	return { agentFile, specs, systemPrompt: [prompt, ...always, renderToolHelp(specs)].join("\n\n") + listing };
+	return { agentFile, specs, systemPrompt: [prompt, ...always, renderToolHelp(specs)].join("\n\n") + listing, skillNotes };
 }
 
 export async function runAgent(options: RunOptions): Promise<RunResult> {
 	const started = Date.now();
 	let runSubagent: SubagentRunner;
-	let { agentFile, specs, systemPrompt } = await loadAgent(options.agentDir, {
+	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		depth: options.depth,
 		skills: options.skills,
 		overrides: options.overrides,
 		runSubagent: (...args) => runSubagent(...args),
 	});
-	const mcp = agentFile.mcp?.some((server) => server.enabled) ? await connectMcp(agentFile.mcp, { cwd: options.agentDir, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
+	const resolvedMcp = agentFile.mcp?.some((server) => server.enabled)
+		? await resolveMcpServersEnv(agentFile.mcp, path.basename(options.agentDir), options.configLocalPath)
+		: undefined;
+	const mcp = resolvedMcp ? await connectMcp(resolvedMcp, { cwd: options.agentDir, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
 	try {
 		if (mcp?.tools.length) {
@@ -199,6 +205,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		}
 
 		const trace = createTrace(options.runsDir, path.basename(options.agentDir));
+		for (const text of skillNotes) trace.write({ type: "note", text });
 		for (const text of mcp?.problems ?? []) trace.write({ type: "note", text });
 		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands };
 		const guard = new LoopGuard({ maxCalls: options.overrides?.maxTurns ?? agentFile.maxTurns ?? 40 });

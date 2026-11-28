@@ -1,4 +1,20 @@
-import type { AgentDetail, AgentUpdate } from "../../../src/shared/agents.ts";
+import type { AgentDetail, AgentUpdate, McpServerInfo } from "../../../src/shared/agents.ts";
+
+export type McpServerWithTools = McpServerInfo & {
+	tools?: string[];
+	envKeys?: string[];
+	env?: Record<string, string>;
+};
+
+export function toggleMcpTool(currentTools: string[] | undefined, allToolNames: string[], toolName: string): string[] {
+	const base = currentTools ?? allToolNames;
+	return base.includes(toolName) ? base.filter((t) => t !== toolName) : [...base, toolName];
+}
+
+export function allMcpToolsEnabled(tools: string[] | undefined, allToolNames: string[]): boolean {
+	if (tools === undefined) return true;
+	return allToolNames.length > 0 && allToolNames.every((name) => tools.includes(name));
+}
 
 export function agentUpdate(agent: AgentDetail): AgentUpdate {
 	return {

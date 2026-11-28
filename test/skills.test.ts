@@ -52,3 +52,13 @@ it("assembles always text after the prompt and optional listing after help", asy
 	await writeFile(path.join(dir, "agent.json"), JSON.stringify({ name: "Test", tools: [], skills: ["rules"] }));
 	expect((await loadAgent(dir)).specs).toEqual([]);
 });
+
+it("reports skipped skill files with file name and reason", async () => {
+	await fixtures();
+	const notes: string[] = [];
+	await loadSkills(dir, undefined, (note) => notes.push(note));
+	expect(notes).toHaveLength(3);
+	expect(notes[0]).toContain("invalid0.md");
+	expect(notes[1]).toContain("invalid1.md");
+	expect(notes[2]).toContain("invalid2.md");
+});

@@ -5,6 +5,7 @@ import { api, listen, sessionEventsUrl } from "../api.ts";
 import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
 import { Editor } from "./Editor.tsx";
 import { Feed } from "./Feed.tsx";
+import { proposeSessionSkill, saveSessionLearnedSkill } from "./skill-learn.ts";
 import { initialState, reduce } from "./reduce.ts";
 import { SearchBox } from "./SearchBox.tsx";
 import { isDirty } from "./tabs.ts";
@@ -472,6 +473,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								}}
 								onRevisePlan={() => { messageInput.current?.focus(); }}
 								onOpenFile={(p) => openAtLine(p)}
+								onProposeSkill={session.current ? (walkthroughId, t) => proposeSessionSkill(session.current!, walkthroughId, t) : undefined}
+								onSaveLearnedSkill={async (draft) => { await saveSessionLearnedSkill(active?.agent ?? props.agent, draft); }}
 								answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }}
 							/>;
 						});

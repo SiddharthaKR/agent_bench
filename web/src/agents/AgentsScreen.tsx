@@ -2,37 +2,106 @@
 import type { ScreenProps } from "../App.tsx";
 import type { AgentDetail, McpServerInfo } from "../../../src/shared/agents.ts";
 import { api } from "../api.ts";
-import { agentUpdate, formatMcpArguments, parseMcpArguments } from "./logic.ts";
+import { agentExtraApi, type SkillPreviewCandidate } from "./api.ts";
+import { agentUpdate, allMcpToolsEnabled, formatMcpArguments, parseMcpArguments, toggleMcpTool, type McpServerWithTools } from "./logic.ts";
 import "./agents.css";
 
 const snapshot = (agent: AgentDetail) => JSON.stringify(agentUpdate(agent));
 const sentence = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function McpCard({ servers, onChange }: { servers: McpServerInfo[]; onChange: (servers: McpServerInfo[]) => void }) {
-	const [adding, setAdding] = useState(false);
+function McpCard({ agentId, servers, onChange }: { agentId: string; servers: McpServerWithTools[]; onChange: (servers: McpServerWithTools[]) => void }) {
+	const [mode, setMode] = useState<"closed" | "form" | "json">("closed");
 	const [name, setName] = useState("");
 	const [command, setCommand] = useState("");
 	const [args, setArgs] = useState("");
+	const [jsonText, setJsonText] = useState("");
+	const [rejected, setRejected] = useState<{ name: string; reason: string }[]>([]);
 	const [error, setError] = useState("");
+	const [testing, setTesting] = useState<string | null>(null);
+	const [testErrors, setTestErrors] = useState<Record<string, string>>({});
+	const [discovered, setDiscovered] = useState<Record<string, { name: string; description: string }[]>>({});
+
+	async function runTest(server: McpServerWithTools) {
+		setTesting(server.name);
+		setTestErrors((old) => ({ ...old, [server.name]: "" }));
+		try {
+			const res = await agentExtraApi.testMcpServer(agentId, server);
+			setDiscovered((old) => ({ ...old, [server.name]: res.tools }));
+		} catch (failure) {
+			setTestErrors((old) => ({ ...old, [server.name]: sentence(failure) }));
+		} finally {
+			setTesting(null);
+		}
+	}
+
+	async function addFromJson(event: React.FormEvent) {
+		event.preventDefault();
+		setError("");
+		setRejected([]);
+		try {
+			const res = await agentExtraApi.parseMcpJson(agentId, jsonText);
+			setRejected(res.rejected);
+			const existing = new Set(servers.map((s) => s.name));
+			const added = res.servers.filter((s) => !existing.has(s.name));
+			if (added.length) onChange([...servers, ...added]);
+			if (!res.rejected.length && added.length) {
+				setMode("closed");
+				setJsonText("");
+			}
+		} catch (failure) {
+			setError(sentence(failure));
+		}
+	}
+
 	return <section className="card agents-card"><h2>MCP servers</h2>
-		{servers.length ? servers.map((server, index) => <div className="agents-mcp-row" key={server.name}>
-			<label className="agents-check"><input type="checkbox" checked={server.enabled} onChange={(event) => onChange(servers.map((item, i) => i === index ? { ...item, enabled: event.target.checked } : item))} /><span>{server.name}<span className="mono small muted agents-description">{formatMcpArguments([server.command, ...server.args])}</span></span></label>
-			<button type="button" className="btn" aria-label={`Remove MCP server ${server.name}`} onClick={() => onChange(servers.filter((_, i) => i !== index))}>Remove</button>
-		</div>) : <p className="muted">No MCP servers connected.</p>}
-		<button type="button" className="btn btn-dashed" onClick={() => setAdding(true)}>Add MCP server</button>
-		{adding && <form className="agents-form" onSubmit={(event) => {
+		{servers.length ? servers.map((server, index) => {
+			const tools = discovered[server.name];
+			const allNames = tools?.map((t) => t.name) ?? server.tools ?? [];
+			const showAllWarn = (tools ? allMcpToolsEnabled(server.tools, allNames) : server.tools === undefined) && (tools ? tools.length > 1 : true);
+			return <div key={server.name} className="agents-mcp-item">
+				<div className="agents-mcp-row">
+					<label className="agents-check"><input type="checkbox" checked={server.enabled} onChange={(event) => onChange(servers.map((item, i) => i === index ? { ...item, enabled: event.target.checked } : item))} /><span>{server.name}<span className="mono small muted agents-description">{formatMcpArguments([server.command, ...server.args])}</span></span></label>
+					<div className="agents-row">
+						<button type="button" className="btn" disabled={testing === server.name} onClick={() => void runTest(server)}>{testing === server.name ? "Testing…" : "Test connection"}</button>
+						<button type="button" className="btn" aria-label={`Remove MCP server ${server.name}`} onClick={() => onChange(servers.filter((_, i) => i !== index))}>Remove</button>
+					</div>
+				</div>
+				{testErrors[server.name] && <div className="tone-bad small" role="alert">{testErrors[server.name]}</div>}
+				{tools && <div className="agents-mcp-tools">
+					{tools.length === 0 ? <span className="small muted">Server reported no tools.</span> : tools.map((tool) => {
+						const checked = server.tools === undefined || server.tools.includes(tool.name);
+						return <label className="agents-check small" key={tool.name}>
+							<input type="checkbox" checked={checked} onChange={() => onChange(servers.map((item, i) => i === index ? { ...item, tools: toggleMcpTool(item.tools, allNames, tool.name) } : item))} />
+							<span><span className="mono">{tool.name}</span>{tool.description ? <span className="muted"> — {tool.description}</span> : null}</span>
+						</label>;
+					})}
+				</div>}
+				{showAllWarn && <p className="small tone-warn">All tools enabled; many tools slow local models.</p>}
+			</div>;
+		}) : <p className="muted">No MCP servers connected.</p>}
+		<div className="agents-row">
+			<button type="button" className="btn btn-dashed" onClick={() => { setMode("form"); setError(""); }}>Add MCP server</button>
+			<button type="button" className="btn btn-dashed" onClick={() => { setMode("json"); setError(""); setRejected([]); }}>Paste MCP JSON</button>
+		</div>
+		{mode === "form" && <form className="agents-form" onSubmit={(event) => {
 			event.preventDefault();
 			try {
 				if (servers.some((server) => server.name === name)) throw new Error("MCP server names must be unique.");
 				onChange([...servers, { name, command: command.trim(), args: parseMcpArguments(args), enabled: true }]);
-				setAdding(false); setName(""); setCommand(""); setArgs(""); setError("");
+				setMode("closed"); setName(""); setCommand(""); setArgs(""); setError("");
 			} catch (failure) { setError(sentence(failure)); }
 		}}>
 			<label className="field">Name<input className="input" required pattern="[a-z0-9][a-z0-9_]{0,23}" maxLength={24} title="Lowercase letters, digits and underscores" value={name} onChange={(event) => setName(event.target.value)} /></label>
 			<label className="field">Command<input className="input mono" required pattern=".*\S.*" value={command} onChange={(event) => setCommand(event.target.value)} /></label>
 			<label className="field">Arguments<input className="input mono" value={args} onChange={(event) => setArgs(event.target.value)} /><span className="small muted">Space-separated, double quotes for an argument with spaces.</span></label>
 			{error && <div className="tone-bad" role="alert">{error}</div>}
-			<button className="btn" type="submit">Add</button>
+			<div className="agents-row"><button className="btn" type="submit">Add</button><button type="button" className="btn" onClick={() => setMode("closed")}>Cancel</button></div>
+		</form>}
+		{mode === "json" && <form className="agents-form" onSubmit={(event) => void addFromJson(event)}>
+			<label className="field">Claude or VS Code JSON<textarea className="input mono" rows={6} required placeholder='{"mcpServers": {...}} or {"servers": {...}}' value={jsonText} onChange={(event) => setJsonText(event.target.value)} /></label>
+			{rejected.length > 0 && <div className="tone-warn small" role="alert">{rejected.map((r) => `${r.name}: ${r.reason}`).join("; ")}</div>}
+			{error && <div className="tone-bad" role="alert">{error}</div>}
+			<div className="agents-row"><button className="btn" type="submit">Add servers</button><button type="button" className="btn" onClick={() => setMode("closed")}>Cancel</button></div>
 		</form>}
 		<p className="small muted">Each tool of an enabled server is added to this agent's prompt. Keep the list short.</p>
 	</section>;
@@ -49,6 +118,15 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 	const [adding, setAdding] = useState(false);
 	const [newId, setNewId] = useState("");
 	const [newName, setNewName] = useState("");
+	const [importing, setImporting] = useState(false);
+	const [importSourceType, setImportSourceType] = useState<"path" | "git">("path");
+	const [importSource, setImportSource] = useState("");
+	const [previewId, setPreviewId] = useState("");
+	const [candidates, setCandidates] = useState<(SkillPreviewCandidate & { selected: boolean; targetName: string; replace: boolean })[]>([]);
+	const [importError, setImportError] = useState("");
+	const [importBusy, setImportBusy] = useState(false);
+	const [editingSkill, setEditingSkill] = useState<{ name: string; description: string; always: boolean; text: string } | null>(null);
+	const [skillError, setSkillError] = useState("");
 	const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saves = useRef(new Map<string, Promise<void>>());
 	const deleting = useRef(new Set<string>());
@@ -169,10 +247,76 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						<label className="check"><input type="checkbox" checked={agent.trimContext} onChange={(event) => edit({ ...agent, trimContext: event.target.checked })} />Trim old tool output from the context</label>
 					</section>
 					<section className="card agents-card"><h2>Tools</h2>{agent.tools.map((tool) => <label className="agents-check" key={tool.name}><input type="checkbox" checked={tool.enabled} onChange={(event) => edit({ ...agent, tools: agent.tools.map((item) => item.name === tool.name ? { ...item, enabled: event.target.checked } : item) })} /><span><span className="mono agents-tool">{tool.name}</span><span className="small muted agents-description">{tool.summary}</span></span></label>)}</section>
-					<section className="card agents-card"><h2>Skills</h2>{agent.skills.length ? agent.skills.map((skill) => <label className="agents-check" key={skill.name}><input type="checkbox" checked={skill.enabled} onChange={(event) => edit({ ...agent, skills: agent.skills.map((item) => item.name === skill.name ? { ...item, enabled: event.target.checked } : item) })} /><span>{skill.name}<span className="small muted agents-description">{skill.description}</span><span className="pill">{skill.always ? "always in the prompt" : "loaded on request"}</span></span></label>) : <p className="muted">No skills in this agent's folder. Add a Markdown file under agents/{agent.id}/skills/.</p>}</section>
+					<section className="card agents-card"><h2>Skills</h2>
+						{agent.skills.length ? agent.skills.map((skill) => <div className="agents-mcp-row" key={skill.name}>
+							<label className="agents-check"><input type="checkbox" checked={skill.enabled} onChange={(event) => edit({ ...agent, skills: agent.skills.map((item) => item.name === skill.name ? { ...item, enabled: event.target.checked } : item) })} /><span>{skill.name}<span className="small muted agents-description">{skill.description}</span><span className="pill">{skill.always ? "always in the prompt" : "loaded on request"}</span></span></label>
+							<button type="button" className="btn" onClick={() => {
+								setSkillError("");
+								void agentExtraApi.readSkill(agent.id, skill.name).then((loaded) => setEditingSkill(loaded)).catch((e) => setSkillError(sentence(e)));
+							}}>Edit</button>
+						</div>) : <p className="muted">No skills in this agent's folder. Add a Markdown file under agents/{agent.id}/skills/.</p>}
+						{skillError && <div className="tone-bad small" role="alert">{skillError}</div>}
+						{editingSkill && <form className="agents-form" onSubmit={(event) => {
+							event.preventDefault();
+							void agentExtraApi.saveSkill(agent.id, editingSkill.name, editingSkill).then(async () => {
+								const refreshed = await api.agent(agent.id);
+								replace(drafts.current.map((c) => c.id === agent.id ? refreshed : c));
+								setEditingSkill(null);
+							}).catch((e) => setSkillError(sentence(e)));
+						}}>
+							<div className="small">Editing <span className="mono">{editingSkill.name}</span></div>
+							<label className="field">Description<input className="input" required value={editingSkill.description} onChange={(e) => setEditingSkill({ ...editingSkill, description: e.target.value })} /></label>
+							<label className="check"><input type="checkbox" checked={editingSkill.always} onChange={(e) => setEditingSkill({ ...editingSkill, always: e.target.checked })} />Always in the prompt</label>
+							<label className="field">Body<textarea className="input mono" rows={6} value={editingSkill.text} onChange={(e) => setEditingSkill({ ...editingSkill, text: e.target.value })} /></label>
+							<div className="agents-row"><button className="btn" type="submit">Save skill</button><button type="button" className="btn" onClick={() => setEditingSkill(null)}>Cancel</button></div>
+						</form>}
+						<button type="button" className="btn btn-dashed" onClick={() => { setImporting(true); setImportError(""); setCandidates([]); setPreviewId(""); }}>Import skill</button>
+						{importing && <div className="agents-form">
+							<div className="agents-row">
+								<label className="check"><input type="radio" checked={importSourceType === "path"} onChange={() => setImportSourceType("path")} />File or folder</label>
+								<label className="check"><input type="radio" checked={importSourceType === "git"} onChange={() => setImportSourceType("git")} />Git URL</label>
+							</div>
+							<label className="field">{importSourceType === "git" ? "Repository URL (https://)" : "Path to SKILL.md or folder"}<input className="input mono" value={importSource} onChange={(e) => setImportSource(e.target.value)} placeholder={importSourceType === "git" ? "https://github.com/..." : "C:\\path\\to\\SKILL.md"} /></label>
+							<div className="agents-row">
+								<button type="button" className="btn" disabled={importBusy || !importSource.trim()} onClick={() => {
+									setImportBusy(true);
+									setImportError("");
+									void agentExtraApi.previewSkills(agent.id, importSourceType, importSource).then((res) => {
+										setPreviewId(res.previewId);
+										setCandidates(res.candidates.map((c) => ({ ...c, selected: !c.error, targetName: c.suggestedName, replace: false })));
+									}).catch((e) => setImportError(sentence(e))).finally(() => setImportBusy(false));
+								}}>{importBusy ? "Checking…" : "Preview"}</button>
+								<button type="button" className="btn" onClick={() => { setImporting(false); setCandidates([]); setPreviewId(""); }}>Cancel</button>
+							</div>
+							{importError && <div className="tone-bad small" role="alert">{importError}</div>}
+							{candidates.length > 0 && <div className="agents-form">
+								{candidates.map((c, idx) => <div key={idx} className="agents-mcp-item">
+									<label className="agents-check">
+										<input type="checkbox" disabled={Boolean(c.error)} checked={c.selected} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, selected: e.target.checked } : item))} />
+										<span>{c.name} <span className="small muted">({c.bodyChars} chars{c.supportingCount ? `, ${c.supportingCount} files` : ""})</span><span className="small muted agents-description">{c.description}</span></span>
+									</label>
+									{c.error ? <div className="tone-bad small">{c.error}</div> : <div className="agents-row">
+										<input className="input mono" value={c.targetName} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, targetName: e.target.value } : item))} />
+										{c.hasConflict && <label className="check small"><input type="checkbox" checked={c.replace} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, replace: e.target.checked } : item))} />Replace existing</label>}
+									</div>}
+								</div>)}
+								<button type="button" className="btn" disabled={importBusy || !candidates.some((c) => c.selected)} onClick={() => {
+									setImportBusy(true);
+									setImportError("");
+									const selections = candidates.filter((c) => c.selected).map((c) => ({ index: c.index, name: c.targetName, ...(c.replace ? { conflict: "replace" as const } : {}) }));
+									void agentExtraApi.importSkills(agent.id, previewId, selections).then(async () => {
+										const refreshed = await api.agent(agent.id);
+										replace(drafts.current.map((cur) => cur.id === agent.id ? refreshed : cur));
+										setImporting(false); setCandidates([]); setPreviewId("");
+										await changed.current();
+									}).catch((e) => setImportError(sentence(e))).finally(() => setImportBusy(false));
+								}}>Import selected</button>
+							</div>}
+						</div>}
+					</section>
 					<section className="card agents-card"><h2>Sub-agents</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agents.find((item) => item.id === subagent.id)?.name ?? subagent.name}</label>) : <p className="muted">No other agents yet.</p>}</section>
 					<section className="card agents-card agents-prompt"><h2>System prompt</h2><label className="field">prompt.md<textarea className="input mono" rows={10} value={agent.prompt} onChange={(event) => edit({ ...agent, prompt: event.target.value })} /></label></section>
-					<McpCard key={agent.id} servers={agent.mcp} onChange={(mcp) => edit({ ...agent, mcp })} />
+					<McpCard key={agent.id} agentId={agent.id} servers={agent.mcp as McpServerWithTools[]} onChange={(mcp) => edit({ ...agent, mcp: mcp as McpServerInfo[] })} />
 				</fieldset>
 				<div className="agents-delete"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>Delete agent</button></div>
 			</>}

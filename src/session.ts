@@ -19,6 +19,7 @@ import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
+import { resolveMcpServersEnv } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
 import type { SessionEvent, StepStatus } from "./shared/api.ts";
 import type { Session } from "./shared/engine.ts";
@@ -29,6 +30,7 @@ import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
 import type { CommandConfig, Exec, ToolContext } from "./types.ts";
 import { checkpointsDir, initTurnCheckpoint, listCheckpoints, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary } from "./checkpoints.ts";
+import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough } from "./walkthrough.ts";
 
 export type SessionMode = "act" | "plan";
@@ -46,6 +48,7 @@ export interface SessionOptions {
 	exec?: Exec;
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
+	configLocalPath?: string;
 }
 
 /** Tools that change a file. Their calls can wait for the user. */
@@ -126,15 +129,19 @@ export interface ResumableSession extends Session {
 	getMode?(): SessionMode;
 	listCheckpoints?(): Promise<CheckpointSummary[]>;
 	restoreCheckpoint?(turn: number, target: "files" | "chat" | "both"): Promise<{ restored: string[]; notRestorable: string[] }>;
+	proposeSkill?(walkthroughId: string, turn: number): Promise<LearnedSkillDraft>;
 	onHistoryChange?: () => void;
 }
 
 export async function createSession(options: SessionOptions): Promise<ResumableSession> {
 	let runSubagent: SubagentRunner;
-	let { agentFile, specs, systemPrompt } = await loadAgent(options.agentDir, {
+	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
 	});
-	const mcp = agentFile.mcp?.some((server) => server.enabled) ? await connectMcp(agentFile.mcp, { cwd: options.agentDir, closeOnExit: true, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
+	const resolvedMcp = agentFile.mcp?.some((server) => server.enabled)
+		? await resolveMcpServersEnv(agentFile.mcp, path.basename(options.agentDir), options.configLocalPath)
+		: undefined;
+	const mcp = resolvedMcp ? await connectMcp(resolvedMcp, { cwd: options.agentDir, closeOnExit: true, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
 	try {
 		if (!specs.some((spec) => spec.name === updateNotes.name)) {
@@ -217,6 +224,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		};
 		const nextId = (prefix: string) => `${prefix}${++counter}`;
 		const note = (text: string, tone: "info" | "bad" = "info") => emit({ type: "note", id: nextId("n"), text, tone });
+		for (const text of skillNotes) {
+			trace.write({ type: "note", text });
+			note(text, "bad");
+		}
 		for (const text of mcp?.problems ?? []) {
 			trace.write({ type: "note", text });
 			note(text, "bad");
@@ -625,6 +636,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			setAskFirst(value) {
 				askFirst = value;
+			},
+			proposeSkill(walkthroughId: string, targetTurn: number) {
+				return proposeSkillFromTurn({
+					events,
+					walkthroughId,
+					sessionId: options.id,
+					turn: targetTurn,
+					server: options.server,
+					fetchFn: options.fetchFn,
+				});
 			},
 		};
 		return session;

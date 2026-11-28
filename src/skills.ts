@@ -9,7 +9,7 @@ export interface Skill {
 	text: string;
 }
 
-export async function loadSkills(agentDir: string, enabled?: string[]): Promise<Skill[]> {
+export async function loadSkills(agentDir: string, enabled?: string[], onSkip?: (note: string) => void): Promise<Skill[]> {
 	const dir = path.join(agentDir, "skills");
 	let names: string[];
 	try { names = (await readdir(dir, { withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => entry.name); } catch (error) {
@@ -21,16 +21,27 @@ export async function loadSkills(agentDir: string, enabled?: string[]): Promise<
 		if (!file.endsWith(".md")) continue;
 		const raw = (await readFile(path.join(dir, file), "utf8")).replace(/\r\n/g, "\n");
 		const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(raw);
-		if (!match) continue;
+		if (!match) {
+			onSkip?.(`Skipped skill "${file}": missing front matter.`);
+			continue;
+		}
 		const fields: Record<string, string> = {};
-		let valid = true;
+		let skipReason = "";
 		for (const line of match[1]!.split("\n")) {
 			const field = /^(name|description|always):\s*(.+)$/.exec(line);
-			if (!field || Object.hasOwn(fields, field[1]!)) { valid = false; break; }
+			if (!field) { skipReason = `unsupported header line "${line.trim()}"`; break; }
+			if (Object.hasOwn(fields, field[1]!)) { skipReason = `duplicate "${field[1]}" header`; break; }
 			fields[field[1]!] = field[2]!.trim().replace(/^(["'])(.*)\1$/, "$2");
 		}
 		const { name, description, always } = fields;
-		if (!valid || !name || !description || !["true", "false"].includes(always ?? "")) continue;
+		if (skipReason) {
+			onSkip?.(`Skipped skill "${file}": ${skipReason}.`);
+			continue;
+		}
+		if (!name || !description || !["true", "false"].includes(always ?? "")) {
+			onSkip?.(`Skipped skill "${file}": missing or invalid name, description, or always field.`);
+			continue;
+		}
 		if (enabled && !enabled.includes(name)) continue;
 		skills.push({ name, description, always: always === "true", text: raw.slice(match[0].length).trim() });
 	}

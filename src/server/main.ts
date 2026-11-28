@@ -37,6 +37,7 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 		agentsDirs,
 		webDir: path.join(options.root, "web", "dist"),
 		runsDirs: [path.join(dataDir, "runs")],
+		configLocalPath: path.join(dataDir, "config.local.json"),
 	});
 
 	await new Promise<void>((resolve, reject) => {

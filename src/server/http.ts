@@ -1,4 +1,8 @@
-import { AgentStoreError, createAgent, deleteAgent, listAgentDetails, readAgentDetail, saveAgent } from "../agent-store.ts";
+import { AgentStoreError, createAgent, deleteAgent, listAgentDetails, readAgentDetail, readAgentSkill, saveAgent, saveAgentSkill, writableAgentDir } from "../agent-store.ts";
+import { readAgentMcpEnv } from "../config.ts";
+import { parseMcpJson, testMcpConnection } from "../mcp.ts";
+import { discoverSkillsFromGit, discoverSkillsFromPath, importSkills, type SkillCandidate } from "../skill-import.ts";
+import { saveLearnedSkill } from "../skill-learn.ts";
 import type { AgentUpdate } from "../shared/agents.ts";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -23,6 +27,7 @@ export interface ServerOptions {
 	agentsDir?: string;
 	agentsDirs?: string[];
 	allowedHosts?: string[];
+	configLocalPath?: string;
 }
 
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -120,6 +125,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	}
 	const runs = new Map<string, WorkflowRun>();
 	const evalRuns = new Map<string, EvalRunHandle>();
+	const skillPreviews = new Map<string, SkillCandidate[]>();
 	type TerminalEvent = { type: "data"; stream: "stdout" | "stderr"; text: string } | { type: "exit"; code: number | null };
 	type TerminalRun = { events: TerminalEvent[]; subscribe: (fn: (event: TerminalEvent) => void) => () => void; stop: () => void };
 	// shortcut: finished terminal runs stay in memory until the server restarts; add cleanup if long-running servers grow too big.
@@ -182,13 +188,122 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					return sendJson(response, await createAgent(agentsDirs, stringField(body.id, "Id"), stringField(body.name, "Name")));
 				}
 				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id));
-				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate));
+				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath));
 				await readJson(request, true);
 				await deleteAgent(agentsDirs, id);
 				return sendJson(response, { ok: true });
 			} catch (error) {
 				if (error instanceof AgentStoreError) throw new HttpError(error.status, error.message);
 				throw error;
+			}
+		}
+		const agentSkillRoute = /^\/api\/agents\/([^/]+)\/skills\/(preview|import|learned|[^/]+)$/.exec(pathname);
+		if (agentSkillRoute) {
+			const [, agentId, action] = agentSkillRoute;
+			const agentsDirs = options.agentsDirs ?? (options.agentsDir ? [options.agentsDir] : undefined);
+			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
+			try {
+				if (action === "preview") {
+					method(request, "POST");
+					const body = record(await readJson(request));
+					const sourceType = stringField(body.sourceType, "Source type");
+					const source = stringField(body.source, "Source");
+					const agentDir = await writableAgentDir(agentsDirs, agentId!);
+					const candidates = sourceType === "git"
+						? (await discoverSkillsFromGit(source, agentDir)).candidates
+						: await discoverSkillsFromPath(source, agentDir);
+					const previewId = randomUUID();
+					skillPreviews.set(previewId, candidates);
+					return sendJson(response, {
+						previewId,
+						candidates: candidates.map((c, index) => ({
+							index,
+							name: c.name,
+							suggestedName: c.suggestedName,
+							nameValid: c.nameValid,
+							description: c.description,
+							bodyChars: c.bodyChars,
+							supportingCount: c.supportingFiles.length,
+							supportingBytes: c.supportingBytes,
+							hasConflict: c.hasConflict,
+							error: c.error,
+						})),
+					});
+				}
+				if (action === "import") {
+					method(request, "POST");
+					const body = record(await readJson(request));
+					const previewId = stringField(body.previewId, "Preview id");
+					const candidates = skillPreviews.get(previewId);
+					if (!candidates) throw new HttpError(404, "Skill preview expired.");
+					if (!Array.isArray(body.selections)) throw new HttpError(400, "Selections must be a list.");
+					const agentDir = await writableAgentDir(agentsDirs, agentId!);
+					const selections = body.selections.map((s) => {
+						const item = record(s);
+						const idx = Number(item.index);
+						const candidate = candidates[idx];
+						if (!candidate) throw new HttpError(400, "Invalid skill selection.");
+						return {
+							candidate,
+							name: stringField(item.name, "Skill name"),
+							conflict: item.conflict === "replace" ? "replace" as const : undefined,
+						};
+					});
+					const result = await importSkills(agentDir, selections);
+					skillPreviews.delete(previewId);
+					return sendJson(response, result);
+				}
+				if (action === "learned") {
+					method(request, "POST");
+					const body = record(await readJson(request));
+					const agentDir = await writableAgentDir(agentsDirs, agentId!);
+					await saveLearnedSkill(agentDir, {
+						name: stringField(body.name, "Skill name"),
+						description: stringField(body.description, "Description"),
+						text: stringField(body.text, "Text"),
+					});
+					return sendJson(response, { ok: true });
+				}
+				if (request.method === "GET") return sendJson(response, await readAgentSkill(agentsDirs, agentId!, action!));
+				method(request, "PUT");
+				const body = record(await readJson(request));
+				return sendJson(response, await saveAgentSkill(agentsDirs, agentId!, action!, {
+					description: stringField(body.description, "Description"),
+					always: booleanField(body.always, "Always"),
+					text: stringField(body.text, "Text"),
+				}));
+			} catch (error) {
+				if (error instanceof AgentStoreError) throw new HttpError(error.status, error.message);
+				if (error instanceof HttpError) throw error;
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+		}
+		const agentMcpRoute = /^\/api\/agents\/([^/]+)\/mcp\/(parse|test)$/.exec(pathname);
+		if (agentMcpRoute) {
+			const [, agentId, action] = agentMcpRoute;
+			method(request, "POST");
+			const body = record(await readJson(request));
+			if (action === "parse") {
+				try { return sendJson(response, parseMcpJson(stringField(body.text, "JSON text"))); }
+				catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
+			}
+			const agentsDirs = options.agentsDirs ?? (options.agentsDir ? [options.agentsDir] : undefined);
+			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
+			const name = stringField(body.name, "Name");
+			const command = stringField(body.command, "Command");
+			const args = Array.isArray(body.args) ? body.args.filter((a): a is string => typeof a === "string") : [];
+			const localEnv = options.configLocalPath ? (await readAgentMcpEnv(options.configLocalPath, agentId!))[name] : undefined;
+			const bodyEnv = body.env && typeof body.env === "object" && !Array.isArray(body.env) ? body.env as Record<string, string> : undefined;
+			try {
+				return sendJson(response, await testMcpConnection({
+					name,
+					command,
+					args,
+					env: { ...localEnv, ...bodyEnv },
+					enabled: true,
+				}));
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
 			}
 		}
 		if (pathname === "/api/traces") {
@@ -300,13 +415,25 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			sessions.delete(id);
 			return sendJson(response, { ok: true });
 		}
-		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore)$/.exec(pathname);
+		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore|propose-skill)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
 			method(request, action === "events" || action === "checkpoints" ? "GET" : "POST");
 			const { session, info } = await openSession(id!);
 			if (action === "events") return streamEvents(response, session);
 			if (action === "checkpoints") return sendJson(response, (await (session as Partial<ResumableSession>).listCheckpoints?.()) ?? []);
+			if (action === "propose-skill") {
+				const body = record(await readJson(request));
+				const walkthroughId = stringField(body.walkthroughId, "Walkthrough id");
+				const turn = Number(body.turn) || 1;
+				try {
+					const draft = await (session as Partial<ResumableSession>).proposeSkill?.(walkthroughId, turn);
+					if (!draft) throw new Error("Skill proposal is not available.");
+					return sendJson(response, draft);
+				} catch (error) {
+					throw new HttpError(502, error instanceof Error ? error.message : String(error));
+				}
+			}
 			if (action === "stop") {
 				await readJson(request, true);
 				session.stop();
