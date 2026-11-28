@@ -1,3 +1,4 @@
+import type { McpLibraryInfo } from "../../../src/shared/agents.ts";
 import type { McpServerWithTools } from "./logic.ts";
 
 export interface SkillPreviewCandidate {
@@ -60,4 +61,7 @@ export const agentExtraApi = {
 			`/api/agents/${encodeURIComponent(agentId)}/mcp/test`,
 			{ name: server.name, command: server.command, args: server.args, ...(server.env ? { env: server.env } : {}) },
 		),
+	listMcpLibrary: () => callJson<McpLibraryInfo[]>("GET", "/api/mcp-servers"),
+	addMcpLibraryServer: (server: { name: string; command: string; args: string[] }) =>
+		callJson<McpLibraryInfo>("POST", "/api/mcp-servers", server),
 };
