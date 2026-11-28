@@ -78,3 +78,15 @@ Codex does the building from a short brief per step. Claude checks every result 
 - Phase 4: which DPU and GPU tools and versions you use (Vitis AI? Vivado version? CUDA version?).
 - Phase 5: which real project tasks to use as the project task set.
 - The Mac Studio address and model IDs (you fill them in on the server).
+
+## Easy to understand and change (all phases)
+
+The code base must be easy for a new person to pick up, change and use.
+
+- **No LangGraph or LangChain (decided 2026-11-28).** The app already has its own small workflow engine (`src/workflow.ts`: steps, if-fails loops, judge and raw steps) on pi-agent-core. LangGraph.js would add a large dependency and a second way to run agents, and its larger prompts and tool layers work against the "light for local models" goal. Revisit only if the engine needs something it cannot do, such as branching graphs, parallel branches or checkpoint and resume.
+- **Docs for newcomers:**
+  - `docs/ARCHITECTURE.md`: one diagram and a page on how a request flows (UI, server, engine, agent, tools, model).
+  - A glossary of the terms (harness, agent, workflow, skill, judge, raw, dev and held-out).
+  - "How to add a tool, a skill, a step type or a model server", each in a few steps.
+- **Small modules with clear names,** a test beside each change, and short comments that say why.
+- **UI rules:** the AntiSlopUI design rules (Bricolage Grotesque for display text, olive accent for developer tooling, SVG icons only, visible focus, reduced motion, checked contrast).
