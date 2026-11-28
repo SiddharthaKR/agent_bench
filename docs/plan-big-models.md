@@ -144,7 +144,7 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
   - CORDIC: angle, magnitude, sin/cos for N iterations and a width; shows the gain (K) and the error per iteration
   - CRC: any polynomial, width, init, reflect and xor-out; checks a value and generates a parallel Verilog/VHDL CRC module
 - **Register map generator:** one YAML or SystemRDL file → SV/VHDL AXI-Lite register block, C header, Python (PYNQ MMIO) driver and a Markdown/HTML table. Wraps PeakRDL or corsair if installed, with a small built-in YAML version otherwise.
-- **Open-source tools as optional imports** (well-known, maintained; each one is a template that runs only if installed, via `pip` or the system; checked by web search 2026-11-28; the list is `docs/research/` later):
+- **Open-source tools as optional templates. Safety rule: Agent Bench never downloads or installs code or packages** (no `pip install`, no git clone, no fetched scripts). A template only calls a tool the user already installed. It checks first with `which`/`--version` and shows "not installed" instead of running anything. The built-in calculators and the register generator are Agent Bench's own code, with no new dependencies. The agent is never given an install command as a tool. Known tools (from web search on 2026-11-28):
   - testbenches: cocotb, cocotbext-axi (AXI/AXIS bus models), pyuvm, VUnit
   - lint and format: Verible (SV lint/format), svlint, Verilator `--lint-only`, sv2v
   - registers: PeakRDL (SystemRDL), corsair, rggen, Cheby (YAML → HDL, C, Python)
