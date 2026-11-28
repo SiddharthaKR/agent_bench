@@ -52,6 +52,10 @@ Brief: `briefs/big-models-phase1.md`.
   - Each session is saved to disk, so it survives a restart and can be resumed.
   - Today there is one session at a time, kept only in memory.
 - **Resizable panels:** drag the edges of the file tree, the agent panel (chat) and the bottom panel. Sizes are remembered.
+- **Follow-up, saved workflow and VerilogEval runs:**
+  - Today a workflow run's state (which step, each step's status, the live view) and a VerilogEval run's live list live only in server memory (`src/server/http.ts` maps `runs` and `evalRuns`), so a restart loses them. Step traces and VerilogEval results are already on disk.
+  - Save each run the way 2c saves sessions, reusing its code.
+  - The Workflows screen lists past runs and reopens them read-only.
 
 ### Phase 2d: Context and memory for local models
 
