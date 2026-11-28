@@ -33,6 +33,17 @@
 			"timeoutSec": 3600
 		},
 		{
+			"id": "ii_check",
+			"type": "command",
+			"name": "Check HLS II and latency",
+			"command": ["fpga-hls-ii-check"],
+			"timeoutSec": 60,
+			"onFail": {
+				"goTo": "kernel",
+				"maxRounds": 3
+			}
+		},
+		{
 			"id": "cosim",
 			"type": "command",
 			"name": "RTL co-simulation (project.json cosim)",
