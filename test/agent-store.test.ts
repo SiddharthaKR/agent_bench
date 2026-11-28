@@ -105,3 +105,42 @@ it("lists repo_map and run_workflow as tools and keeps them when the agent is sa
 	await saveAgent(dir, "one", { ...update(), tools: enabled });
 	expect(JSON.parse(await readFile(file, "utf8")).tools).toEqual(expect.arrayContaining(["repo_map", "run_workflow"]));
 });
+
+it("reads and saves MCP library use entries without copying library command/args into agent.json", async () => {
+	await createAgent(dir, "one", "One");
+	const library = [{ name: "docs", command: "node", args: ["docs.js"], env: { TOKEN: "secret" }, enabled: true }];
+	const saved = await saveAgent(dir, "one", {
+		...update(),
+		mcp: [{ name: "docs", use: "docs", command: "node", args: ["docs.js"], enabled: true, tools: ["echo"] }],
+	}, undefined, { mcpLibrary: library });
+	expect(saved.mcp).toEqual([
+		{ name: "docs", use: "docs", command: "node", args: ["docs.js"], enabled: true, tools: ["echo"], envKeys: ["TOKEN"] },
+	]);
+	expect(JSON.stringify(saved)).not.toContain("secret");
+	const raw = JSON.parse(await readFile(path.join(dir, "one", "agent.json"), "utf8"));
+	expect(raw.mcp).toEqual([{ use: "docs", enabled: true, tools: ["echo"] }]);
+
+	// Unknown library entry does not crash readAgentDetail
+	const missingDetail = await readAgentDetail(dir, "one", { mcpLibrary: [] });
+	expect(missingDetail.mcp).toEqual([
+		{ name: "docs", use: "docs", command: "", args: [], enabled: true, tools: ["echo"], missing: true },
+	]);
+});
+
+it("groups built-in and research tools with connectorEnabled status and allows project tools when listed", async () => {
+	await createAgent(dir, "one", "One");
+	const detail = await readAgentDetail(dir, "one", {
+		connectors: { searxng: { enabled: true, url: "http://127.0.0.1:8080" }, webFetch: { enabled: false } },
+	});
+	const readTool = detail.tools.find((t) => t.name === "read_file");
+	const repoMap = detail.tools.find((t) => t.name === "repo_map");
+	const webSearch = detail.tools.find((t) => t.name === "web_search");
+	const webFetch = detail.tools.find((t) => t.name === "web_fetch");
+	expect(readTool?.group).toBe("built-in");
+	expect(repoMap?.group).toBe("built-in");
+	expect(webSearch).toMatchObject({ group: "research", connectorEnabled: true });
+	expect(webFetch).toMatchObject({ group: "research", connectorEnabled: false });
+
+	const saved = await saveAgent(dir, "one", { ...update(), tools: ["read_file", "sim"] }, undefined, { extraToolNames: ["sim"] });
+	expect(saved.tools.some((t) => t.name === "read_file" && t.enabled)).toBe(true);
+});

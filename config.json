@@ -66,5 +66,6 @@
 			"vvp",
 			"{out}"
 		]
-	}
+	},
+	"mcpServers": []
 }

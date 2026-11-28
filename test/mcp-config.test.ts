@@ -3,7 +3,9 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { connectMcp, parseMcpJson, testMcpConnection } from "../src/mcp.ts";
-import { readAgentMcpEnv, resolveMcpServersEnv, saveMcpEnv } from "../src/config.ts";
+import { loadConfig, readAgentMcpEnv, resolveAgentMcpEntries, resolveMcpServersEnv, sanitizeMcpLibrary, saveMcpEnv, saveMcpLibraryServer } from "../src/config.ts";
+import { createAppServer } from "../src/server/http.ts";
+import type { Engine } from "../src/shared/engine.ts";
 
 let tmpDir: string;
 const fixture = path.resolve("test/fixtures/mcp-echo-server.mjs");
@@ -123,5 +125,108 @@ describe("a broken config.local.json is never overwritten", () => {
 		await expect(saveMcpEnv(file, "fpga", "docs", { TOKEN: "x" })).rejects.toThrow(/could not be read/);
 		expect(await readFile(file, "utf8")).toBe(broken);
 		await rm(dir, { recursive: true, force: true });
+	});
+});
+
+describe("shared mcpServers library", () => {
+	it("loads config.json default [] and merges local mcpServers by name", async () => {
+		const root = path.join(tmpDir, "app");
+		await mkdir(root, { recursive: true });
+		await writeFile(path.join(root, "config.json"), JSON.stringify({
+			servers: {},
+			commands: {},
+			mcpServers: [
+				{ name: "docs", command: "node", args: ["shared.js"], env: { SHARED: "1" }, enabled: true },
+				{ name: "lint", command: "python", args: ["-m", "lint"], enabled: true },
+			],
+		}));
+		await writeFile(path.join(root, "config.local.json"), JSON.stringify({
+			mcpServers: [
+				{ name: "docs", args: ["local.js"], env: { API_KEY: "top-secret" }, enabled: false },
+				{ name: "search", command: "npx", args: ["-y", "search-mcp"] },
+			],
+		}));
+
+		const cfg = await loadConfig(root);
+		expect(cfg.mcpServers).toEqual([
+			{ name: "docs", command: "node", args: ["local.js"], env: { SHARED: "1", API_KEY: "top-secret" }, enabled: false },
+			{ name: "lint", command: "python", args: ["-m", "lint"], enabled: true },
+			{ name: "search", command: "npx", args: ["-y", "search-mcp"], enabled: true },
+		]);
+
+		const sanitized = sanitizeMcpLibrary(cfg.mcpServers);
+		expect(sanitized).toEqual([
+			{ name: "docs", command: "node", args: ["local.js"], enabled: false, envKeys: ["SHARED", "API_KEY"] },
+			{ name: "lint", command: "python", args: ["-m", "lint"], enabled: true },
+			{ name: "search", command: "npx", args: ["-y", "search-mcp"], enabled: true },
+		]);
+		expect(JSON.stringify(sanitized)).not.toContain("top-secret");
+	});
+
+	it("saves a new server to config.local.json and serves sanitized library over HTTP", async () => {
+		const root = path.join(tmpDir, "web-app");
+		await mkdir(root, { recursive: true });
+		await writeFile(path.join(root, "config.json"), JSON.stringify({ servers: {}, commands: {}, mcpServers: [] }));
+		const localPath = path.join(root, "config.local.json");
+		await saveMcpLibraryServer(localPath, {
+			name: "docs",
+			command: "node",
+			args: ["docs.js"],
+			env: { SECRET_TOKEN: "hidden-value" },
+			enabled: true,
+		});
+
+		const server = createAppServer({} as Engine, { root, configLocalPath: localPath });
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		try {
+			const addr = server.address();
+			if (!addr || typeof addr === "string") throw new Error("Missing address");
+			const base = `http://127.0.0.1:${addr.port}`;
+
+			const listRes = await fetch(`${base}/api/mcp-servers`);
+			expect(listRes.status).toBe(200);
+			const listBody = await listRes.json();
+			expect(listBody).toEqual([
+				{ name: "docs", command: "node", args: ["docs.js"], enabled: true, envKeys: ["SECRET_TOKEN"] },
+			]);
+			expect(JSON.stringify(listBody)).not.toContain("hidden-value");
+
+			const postRes = await fetch(`${base}/api/mcp-servers`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "echo", command: "node", args: ["echo.js"], env: { KEY: "another-secret" } }),
+			});
+			expect(postRes.status).toBe(200);
+			const postBody = await postRes.json();
+			expect(postBody).toEqual({ name: "echo", command: "node", args: ["echo.js"], enabled: true, envKeys: ["KEY"] });
+			expect(JSON.stringify(postBody)).not.toContain("another-secret");
+
+			const savedLocal = JSON.parse(await readFile(localPath, "utf8"));
+			expect(savedLocal.mcpServers).toHaveLength(2);
+			expect(savedLocal.mcpServers[1].env).toEqual({ KEY: "another-secret" });
+		} finally {
+			await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
+		}
+	});
+
+	it("resolves agent use entries from the library, keeps inline entries, and reports unknown names", () => {
+		const library = [
+			{ name: "docs", command: "node", args: ["docs.js"], env: { KEY: "secret" }, enabled: true },
+			{ name: "off", command: "node", args: ["off.js"], enabled: false },
+		];
+		const resolved = resolveAgentMcpEntries([
+			{ use: "docs", enabled: true, tools: ["search"] },
+			{ use: "off", enabled: true },
+			{ use: "missing_srv", enabled: true },
+			{ use: "disabled_missing", enabled: false },
+			{ name: "inline", command: "python", args: ["srv.py"], enabled: true },
+		], library);
+
+		expect(resolved.servers).toEqual([
+			{ name: "docs", command: "node", args: ["docs.js"], env: { KEY: "secret" }, enabled: true, tools: ["search"] },
+			{ name: "off", command: "node", args: ["off.js"], enabled: false },
+			{ name: "inline", command: "python", args: ["srv.py"], enabled: true },
+		]);
+		expect(resolved.problems).toEqual(['MCP server "missing_srv" is not in the library.']);
 	});
 });

@@ -10,19 +10,30 @@ export const RESEARCH_TOOL_LIST: { name: string; summary: string }[] = [
 	{ name: "knowledge_search", summary: "Search office knowledge sources (RAG, n8n, Learning Harness). Returns up to 5 hits with sources." },
 ];
 
+export function isResearchToolEnabled(name: string, connectors?: ConnectorsConfig): boolean {
+	if (!connectors) return false;
+	if (name === "web_search") return Boolean(connectors.searxng?.enabled && connectors.searxng.url);
+	if (name === "web_fetch") return Boolean(connectors.webFetch?.enabled);
+	if (name === "knowledge_search") {
+		const enabledKnowledge = (connectors.knowledge ?? []).some((s) => s.enabled && s.url);
+		const lhEnabled = Boolean(connectors.learnHarness?.enabled && connectors.learnHarness.url);
+		return enabledKnowledge || lhEnabled;
+	}
+	return false;
+}
+
 /** Builds only the research tools whose connectors are enabled. */
 export function buildResearchTools(connectors?: ConnectorsConfig, fetchFn: typeof fetch = globalThis.fetch): ToolSpec[] {
 	if (!connectors) return [];
 	const tools: ToolSpec[] = [];
-	if (connectors.searxng?.enabled && connectors.searxng.url) {
+	if (isResearchToolEnabled("web_search", connectors) && connectors.searxng) {
 		tools.push(createWebSearchTool(connectors.searxng, fetchFn));
 	}
-	if (connectors.webFetch?.enabled) {
+	if (isResearchToolEnabled("web_fetch", connectors) && connectors.webFetch) {
 		tools.push(createWebFetchTool(connectors.webFetch, fetchFn));
 	}
-	const enabledKnowledge = (connectors.knowledge ?? []).filter((s) => s.enabled && s.url);
-	const lhEnabled = Boolean(connectors.learnHarness?.enabled && connectors.learnHarness.url);
-	if (enabledKnowledge.length > 0 || lhEnabled) {
+	if (isResearchToolEnabled("knowledge_search", connectors)) {
+		const enabledKnowledge = (connectors.knowledge ?? []).filter((s) => s.enabled && s.url);
 		tools.push(createKnowledgeSearchTool(enabledKnowledge, connectors.learnHarness, fetchFn));
 	}
 	return tools;

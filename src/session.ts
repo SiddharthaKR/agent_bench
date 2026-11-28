@@ -19,7 +19,7 @@ import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
-import { resolveMcpServersEnv } from "./config.ts";
+import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type McpLibraryServer } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
 import type { SessionEvent, StepStatus } from "./shared/api.ts";
 import type { Session } from "./shared/engine.ts";
@@ -57,6 +57,7 @@ export interface SessionOptions {
 	fetchFn?: typeof fetch;
 	summarizer?: Summarizer;
 	configLocalPath?: string;
+	mcpServers?: McpLibraryServer[];
 	runWorkflow?: (request: { workflow: string; task: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
 }
 
@@ -171,12 +172,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		sessionBranch = `agent/${shortId}`;
 		await createBranch(ws, sessionBranch);
 	}
+	const project = await loadProjectConfig(options.workspace);
+	const projectCommandToolNames = !project.error
+		? project.config.commands.filter((cmd) => cmd.agentTool).map((cmd) => cmd.name)
+		: [];
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
+		projectToolNames: projectCommandToolNames,
 	});
-	const resolvedMcp = agentFile.mcp?.some((server) => server.enabled)
-		? await resolveMcpServersEnv(agentFile.mcp, path.basename(options.agentDir), options.configLocalPath)
+	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
+	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
+	const resolvedMcp = mcpResolved.servers.some((server) => server.enabled)
+		? await resolveMcpServersEnv(mcpResolved.servers, path.basename(options.agentDir), options.configLocalPath)
 		: undefined;
 	const mcp = resolvedMcp ? await connectMcp(resolvedMcp, { cwd: options.agentDir, closeOnExit: true, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
@@ -230,7 +238,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
 		}
-		const project = await loadProjectConfig(options.workspace);
 		const existingNames = new Set([INVALID_CALL, ...specs.map((spec) => spec.name)]);
 		const projectTools = !project.error
 			? buildProjectCommandTools(project.config).filter((spec) => !existingNames.has(spec.name))
@@ -324,7 +331,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			trace.write({ type: "note", text });
 			note(text, "bad");
 		}
-		for (const text of mcp?.problems ?? []) {
+		for (const text of [...mcpResolved.problems, ...(mcp?.problems ?? [])]) {
 			trace.write({ type: "note", text });
 			note(text, "bad");
 		}

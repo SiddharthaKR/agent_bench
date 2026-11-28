@@ -60,6 +60,7 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 	const engine = createEngine({ root: options.root, dataDir, agentsDirs, extraWorkflowDirs, defaultFolder: options.folder });
 	engineRef = engine;
 	const server = createAppServer(engine, {
+		root: options.root,
 		allowedHosts,
 		agentsDirs,
 		webDir: path.join(options.root, "web", "dist"),

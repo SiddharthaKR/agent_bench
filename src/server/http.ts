@@ -1,5 +1,5 @@
 import { AgentStoreError, createAgent, deleteAgent, listAgentDetails, readAgentDetail, readAgentSkill, saveAgent, saveAgentSkill, writableAgentDir } from "../agent-store.ts";
-import { readAgentMcpEnv } from "../config.ts";
+import { loadConnectors, loadMcpLibrary, readAgentMcpEnv, sanitizeMcpLibrary, saveMcpLibraryServer } from "../config.ts";
 import { parseMcpJson, testMcpConnection } from "../mcp.ts";
 import { discoverSkillsFromGit, discoverSkillsFromPath, importSkills, type SkillCandidate } from "../skill-import.ts";
 import { saveLearnedSkill } from "../skill-learn.ts";
@@ -50,6 +50,8 @@ export interface RouteContext {
 export type RouteHandler = (context: RouteContext) => Promise<boolean> | boolean;
 
 export interface ServerOptions {
+	/** Root folder holding config.json. Optional. */
+	root?: string;
 	/** Folder holding the built browser app (index.html, assets). Optional. */
 	webDir?: string;
 	runsDirs?: string[];
@@ -288,13 +290,22 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const agentsDirs = options.agentsDirs ?? (options.agentsDir ? [options.agentsDir] : undefined);
 			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
 			try {
+				const mcpLibrary = await loadMcpLibrary(options.root, options.configLocalPath);
+				const connectors = await loadConnectors(options.root, options.configLocalPath);
+				const folderParam = query.get("folder");
+				const projectTools = folderParam
+					? (await loadProjectConfig(await projectFolder(folderParam))).config.commands
+						.filter((cmd) => cmd.agentTool)
+						.map((cmd) => ({ name: cmd.name, summary: `Runs the project's ${cmd.label} command: ${cmd.run}.` }))
+					: undefined;
+				const storeOptions = { mcpLibrary, connectors, ...(projectTools ? { projectTools } : {}) };
 				if (id === undefined) {
-					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs));
+					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs, storeOptions));
 					const body = record(await readJson(request));
 					return sendJson(response, await createAgent(agentsDirs, stringField(body.id, "Id"), stringField(body.name, "Name")));
 				}
-				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id));
-				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath));
+				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id, storeOptions));
+				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath, storeOptions));
 				await readJson(request, true);
 				await deleteAgent(agentsDirs, id);
 				return sendJson(response, { ok: true });
@@ -398,6 +409,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const name = stringField(body.name, "Name");
 			const command = stringField(body.command, "Command");
 			const args = Array.isArray(body.args) ? body.args.filter((a): a is string => typeof a === "string") : [];
+			const libEnv = (await loadMcpLibrary(options.root, options.configLocalPath)).find((s) => s.name === name)?.env;
 			const localEnv = options.configLocalPath ? (await readAgentMcpEnv(options.configLocalPath, agentId!))[name] : undefined;
 			const bodyEnv = body.env && typeof body.env === "object" && !Array.isArray(body.env) ? body.env as Record<string, string> : undefined;
 			try {
@@ -405,7 +417,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					name,
 					command,
 					args,
-					env: { ...localEnv, ...bodyEnv },
+					env: { ...libEnv, ...localEnv, ...bodyEnv },
 					enabled: true,
 				}));
 			} catch (error) {
@@ -428,6 +440,29 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				if (detail) return sendJson(response, detail);
 			}
 			throw new HttpError(404, "No such trace.");
+		}
+		if (pathname === "/api/mcp-servers") {
+			if (request.method === "GET") {
+				const servers = await loadMcpLibrary(options.root, options.configLocalPath);
+				return sendJson(response, sanitizeMcpLibrary(servers));
+			}
+			method(request, "POST");
+			if (!options.configLocalPath) throw new HttpError(500, "config.local.json path is not configured.");
+			const body = record(await readJson(request));
+			const name = stringField(body.name, "Name");
+			const command = stringField(body.command, "Command");
+			const args = Array.isArray(body.args) ? body.args.filter((a): a is string => typeof a === "string") : [];
+			const env = body.env && typeof body.env === "object" && !Array.isArray(body.env)
+				? Object.fromEntries(Object.entries(body.env as Record<string, unknown>).filter((pair): pair is [string, string] => typeof pair[1] === "string"))
+				: undefined;
+			const envKeys = Array.isArray(body.envKeys) ? body.envKeys.filter((k): k is string => typeof k === "string") : undefined;
+			const enabled = typeof body.enabled === "boolean" ? body.enabled : true;
+			try {
+				const saved = await saveMcpLibraryServer(options.configLocalPath, { name, command, args, env, envKeys, enabled });
+				return sendJson(response, sanitizeMcpLibrary([saved])[0]);
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
 		}
 		if (pathname === "/api/config") {
 			method(request, "GET");

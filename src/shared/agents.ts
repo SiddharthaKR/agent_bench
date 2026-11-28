@@ -1,6 +1,8 @@
 export interface SkillInfo { name: string; description: string; always: boolean; enabled: boolean; }
-export interface ToolInfo { name: string; summary: string; enabled: boolean; }
-export interface McpServerInfo { name: string; command: string; args: string[]; enabled: boolean; }
+export type ToolGroup = "built-in" | "research" | "project";
+export interface ToolInfo { name: string; summary: string; enabled: boolean; group?: ToolGroup; connectorEnabled?: boolean; }
+export interface McpServerInfo { name: string; command: string; args: string[]; enabled: boolean; use?: string; missing?: boolean; tools?: string[]; envKeys?: string[]; }
+export interface McpLibraryInfo { name: string; command: string; args: string[]; enabled: boolean; envKeys?: string[]; }
 export interface AgentDetail {
 	id: string;
 	name: string;

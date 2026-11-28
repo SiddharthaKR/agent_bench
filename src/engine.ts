@@ -59,11 +59,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	const configLocalPath = path.join(dataDir, "config.local.json");
 	const readConfig = () => loadConfig(options.root, configLocalPath);
 
-	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig }> => {
+	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; mcpServers?: import("./config.ts").McpLibraryServer[] }> => {
 		const config = await readConfig();
 		const server = config.servers[id];
 		if (!server) throw new Error(`No model server named "${id}" in config.json.`);
-		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands };
+		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, mcpServers: config.mcpServers };
 	};
 
 	const checkFolder = async (folder: string): Promise<string> => {
@@ -108,7 +108,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async createSession(request) {
-			const { server, servers, commands } = await pickServer(request.server, request.model);
+			const { server, servers, commands, mcpServers } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
 			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
 			return createSession({
@@ -128,6 +128,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				exec,
 				fetchFn: options.fetchFn,
 				configLocalPath,
+				mcpServers,
 				runWorkflow: async (req, signal) => {
 					if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
 						return { ok: false, text: `Unknown workflow "${req.workflow}".` };

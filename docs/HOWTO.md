@@ -49,6 +49,13 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 4. Put any secret environment variables (`envKeys`) in `config.local.json` rather than `agent.json`.
 5. **Test:** Add config or session cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).
 
+## Add an MCP server to the library
+
+1. Add an entry to `"mcpServers"` in `config.local.json` (or `config.json` for shared defaults) with `name`, `command`, `args`, optional `env` / `envKeys`, and optional `enabled` (`true` by default). Alternatively, click **New MCP server…** in the **Agents** screen to save it to `config.local.json` and attach it in one step.
+2. Attach a library server to an agent from the **Agents** screen using **+ Add MCP**, or add `{ "use": "<name>", "enabled": true }` under `"mcp"` in `agents/<id>/agent.json`.
+3. Secret values in `env` stay in `config.local.json` and are never sent to the browser (`sanitizeMcpLibrary` in [`src/config.ts`](../src/config.ts)).
+4. **Test:** Add library merge, sanitization, or `{ "use": "..." }` resolution cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).
+
 ## Add a workflow, and a new workflow step type through the plug-in hook
 
 ### Add a workflow

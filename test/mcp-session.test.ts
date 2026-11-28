@@ -4,6 +4,8 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
+import { createSession } from "../src/session.ts";
+import type { SessionEvent } from "../src/shared/api.ts";
 
 // Allow the output deadline, process-exit polling and cleanup to finish.
 it.each([
@@ -47,3 +49,38 @@ it.each([
 		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // Windows may still hold the folder briefly after the MCP child exits.
 	}
 }, 45_000);
+
+it("resolves use entries from the MCP library at session start and emits a one-line note for unknown names", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "mcp-use-session-"));
+	await mkdir(path.join(root, "agent"));
+	await mkdir(path.join(root, "runs"));
+	await writeFile(path.join(root, "agent", "agent.json"), JSON.stringify({
+		name: "Test",
+		tools: [],
+		mcp: [
+			{ use: "docs", enabled: true, tools: ["echo"] },
+			{ use: "unknown_lib", enabled: true },
+		],
+	}));
+	await writeFile(path.join(root, "agent", "prompt.md"), "Echo.");
+
+	const session = await createSession({
+		id: "test-use",
+		agentDir: path.join(root, "agent"),
+		workspace: root,
+		server: { baseUrl: "http://127.0.0.1:1/v1", model: "test" },
+		commands: { compile: [], simulate: [] },
+		runsDir: path.join(root, "runs"),
+		askFirst: false,
+		mcpServers: [
+			{ name: "docs", command: process.execPath, args: [path.resolve("test/fixtures/mcp-echo-server.mjs")], enabled: true },
+		],
+	});
+	try {
+		const notes = session.snapshot().events.filter((e): e is Extract<SessionEvent, { type: "note" }> => e.type === "note");
+		expect(notes.some((n) => n.text.includes("unknown_lib") && n.tone === "bad" && !n.text.includes("\n"))).toBe(true);
+	} finally {
+		session.close();
+		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	}
+}, 20_000);
