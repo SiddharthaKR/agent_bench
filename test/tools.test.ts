@@ -602,6 +602,7 @@ describe("pickTools", () => {
 			"read_file",
 			"write_file",
 			"replace_lines",
+			"run_shell",
 			"compile",
 			"run_sim",
 			"ask_user",

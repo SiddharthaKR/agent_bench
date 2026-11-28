@@ -1,0 +1,6 @@
+{
+	"name": "General",
+	"tools": ["read_file", "write_file", "replace_lines", "repo_map", "run_shell", "ask_user"],
+	"maxTurns": 40,
+	"maxSeconds": 600
+}

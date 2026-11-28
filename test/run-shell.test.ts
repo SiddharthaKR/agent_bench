@@ -1,0 +1,76 @@
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { createSession } from "../src/session.ts";
+import type { SessionEvent } from "../src/shared/api.ts";
+import type { Session } from "../src/shared/engine.ts";
+import { runShell } from "../src/tools/run_shell.ts";
+import type { Exec } from "../src/types.ts";
+
+let root: string;
+beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "ab-shell-")); });
+afterEach(async () => { await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); });
+
+const ctx = () => ({ workspace: root, exec: (async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false })) as Exec, commands: { compile: ["iverilog"], simulate: ["vvp"] } });
+
+it("runs a command in the project folder and reports its exit code and output", async () => {
+	await writeFile(path.join(root, "hello.txt"), "hi\n");
+	const result = await runShell.run({ command: process.platform === "win32" ? "type hello.txt" : "cat hello.txt" }, ctx());
+	expect(result.ok).toBe(true);
+	expect(result.text).toContain("Exit code: 0");
+	expect(result.text).toContain("hi");
+});
+
+it("reports a failing command as not ok and refuses an empty one", async () => {
+	const failed = await runShell.run({ command: "exit 3" }, ctx());
+	expect(failed.ok).toBe(false);
+	expect(failed.text).toContain("Exit code: 3");
+	expect((await runShell.run({ command: "  " }, ctx())).ok).toBe(false);
+});
+
+function fakeModel(replies: string[]) {
+	const requests: unknown[] = [];
+	const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {
+		requests.push(JSON.parse(String(init?.body)));
+		const content = replies[requests.length - 1] ?? "Done.";
+		return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }], usage: { prompt_tokens: 5, completion_tokens: 5 } }), { status: 200, headers: { "content-type": "application/json" } });
+	}) as unknown as typeof fetch;
+	return { fetchFn, requests };
+}
+
+function until(session: Session, test: (event: SessionEvent) => boolean): Promise<SessionEvent> {
+	return new Promise((resolve) => {
+		const seen = session.events.find(test);
+		if (seen) return resolve(seen);
+		const off = session.subscribe((event) => { if (test(event)) { off(); resolve(event); } });
+	});
+}
+
+it("asks before running a shell command when 'ask me before edits' is on, and a rejection stops it", async () => {
+	const agentDir = path.join(root, "agents", "general");
+	const workspace = path.join(root, "work");
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(workspace);
+	await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "General", tools: ["run_shell"] }));
+	await writeFile(path.join(agentDir, "prompt.md"), "You are a helpful assistant.\n");
+	const model = fakeModel(["@tool run_shell\ncommand: echo made > made.txt\n@end", "Stopped."]);
+	const session = await createSession({ id: "s", agentDir, workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir: path.join(root, "runs"), askFirst: true, exec: ctx().exec, fetchFn: model.fetchFn });
+	session.send("make a file");
+	const proposal = await until(session, (e) => e.type === "proposal" && e.state === "pending") as Extract<SessionEvent, { type: "proposal" }>;
+	expect(proposal.path).toBe("run_shell: echo made > made.txt");
+	session.resolve(proposal.id, false);
+	await until(session, (e) => e.type === "proposal" && e.state === "rejected");
+	await until(session, (e) => e.type === "status" && e.state === "idle");
+	const { existsSync } = await import("node:fs");
+	expect(existsSync(path.join(workspace, "made.txt"))).toBe(false);
+}, 30_000);
+
+it("ships a General agent with a plain prompt and edit + shell tools", async () => {
+	const { readFile } = await import("node:fs/promises");
+	const agent = JSON.parse(await readFile(new URL("../agents/general/agent.json", import.meta.url), "utf8")) as { name: string; tools: string[] };
+	expect(agent.name).toBe("General");
+	expect(agent.tools).toEqual(expect.arrayContaining(["read_file", "write_file", "replace_lines", "repo_map", "run_shell"]));
+	const prompt = await readFile(new URL("../agents/general/prompt.md", import.meta.url), "utf8");
+	expect(prompt).not.toMatch(/FPGA|Verilog/i);
+});

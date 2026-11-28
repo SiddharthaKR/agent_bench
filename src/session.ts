@@ -419,10 +419,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					refused.set(toolCall.id, "blocked");
 					return { block: true, reason: refusal };
 				}
-				const delegation = toolCall.name === "ask_agent";
+				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
+				// "Ask me before edits" on, wait for the user like an edit does.
+				const shell = toolCall.name === "run_shell";
+				const delegation = toolCall.name === "ask_agent" || shell;
 				const isEdit = EDIT_TOOLS.has(toolCall.name);
 				if (!delegation && !isEdit) return undefined;
-				const preview = delegation
+				const preview = shell
+					? { path: `run_shell: ${String(typed.command ?? "").trim()}`, before: "", after: String(typed.command ?? "").trim(), isNew: true }
+					: delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
 					: await previewEdit(toolCall.name, typed, ctx.workspace);
 				if (preview && (delegation ? askFirst : true)) {

@@ -6,6 +6,7 @@ import { WorkScreen } from "./work/WorkScreen.tsx";
 import { WorkflowsScreen } from "./workflows/WorkflowsScreen.tsx";
 import { TraceScreen } from "./trace/TraceScreen.tsx";
 import { getEvalPlugin } from "./eval-plugin.ts";
+import { pickAgent } from "./agent-choice.ts";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
 import { TOUR_KEY, shouldShowTour } from "./guide/steps.ts";
@@ -81,7 +82,7 @@ export function App() {
 	const connected = config !== null && !error;
 	const available = config ?? { agents: [], servers: [], defaultFolder: "" };
 
-	const agentId = available.agents.some((a) => a.id === agent) ? agent : (available.agents[0]?.id ?? "");
+	const agentId = pickAgent(available.agents, agent);
 	const serverId = available.servers.some((s) => s.id === server) ? server : (available.servers[0]?.id ?? "");
 	const projectFolder = folder || available.defaultFolder;
 	const projectName = projectFolder.split(/[\\/]/).filter(Boolean).at(-1) ?? projectFolder;
