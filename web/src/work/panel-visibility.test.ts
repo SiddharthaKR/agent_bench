@@ -37,3 +37,10 @@ it("renders a VS Code style header that folds and closes a section", () => {
 	expect(folded).toContain("▸");
 	expect(folded).not.toContain("Refresh");
 });
+
+it("lists closed panels in one dropdown instead of a row of buttons", () => {
+	const bar = renderToStaticMarkup(createElement(ReopenBar, { closed: ["repoMap", "chat", "figures"], onOpen: () => {} }));
+	expect(bar).toContain("<select");
+	expect(bar).toContain("Show closed panel (3)");
+	expect(bar).not.toContain("<button");
+});

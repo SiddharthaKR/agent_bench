@@ -329,3 +329,4 @@
 .work-bottom-tab.btn { text-transform: uppercase; font-size: 11px; letter-spacing: .06em; border-radius: 0; border: 0; border-bottom: 1px solid transparent; }
 .work-bottom-tab.btn[aria-pressed="true"] { border-bottom-color: var(--tintink); color: var(--ink); }
 .work-project-commands.folded, .work-changes.folded, .work-repo-map.folded { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
+.work-reopen-select { width: auto; min-height: 26px; height: 26px; padding: 0 8px; font-size: 12px; }
