@@ -45,7 +45,30 @@ Brief: `briefs/big-models-phase1.md`.
 4. **Terminal panel:** run your commands; the agent's commands show there too.
 5. **Live view:** the existing traces, shown inline while the model works (tokens per second, time to first token, each tool call with its result).
 
-### Phase 3: Skills, MCP and agents, easily imported
+### Phase 2c: Sessions and resizable panels
+
+- **Sessions:**
+  - Several sessions per project, listed in the agent panel: new, switch, rename, delete.
+  - Each session is saved to disk, so it survives a restart and can be resumed.
+  - Today there is one session at a time, kept only in memory.
+- **Resizable panels:** drag the edges of the file tree, the agent panel (chat) and the bottom panel. Sizes are remembered.
+
+### Phase 2d: Context and memory for local models
+
+The problem: a local model has a small context. Today the harness keeps the first message and the last 6 messages whole, and shortens older tool output to 3 lines. There is no budget in tokens, no summary and no memory across sessions. Ideas from *Building Effective Agents* (sections 2.4, 6, 9 and 13.3), each measured before it stays:
+
+1. **A budget in tokens:**
+   - Trim by the server's `contextTokens`, not by message count.
+   - The context figure shows used of max, and warns near the limit.
+2. **Compaction:** near the budget, one model call summarises the older turns (goal, decisions, files changed, open problems) and the summary replaces them. The full history stays in the trace.
+3. **Notes that persist** (structured notes):
+   - A short `.agentbench/NOTES.md` per project, with the goal, decisions, what works and what's open.
+   - The agent reads it at the start of every session and updates it at the end. You can edit it too.
+   - This is the memory across sessions.
+4. **Just-in-time context:** paths and search results instead of whole files; the agent reads only the lines it needs (tools exist; add project search).
+5. **Subagents with a fresh context** for big side jobs (testbench, verifier exist). They return a short summary, not their whole history.
+
+
 
 - **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
 - **MCP:** add a server from a form or a pasted JSON (the same format as Claude Code and VS Code), test the connection, and pick which tools the agent may use (few tools keep local models fast).
