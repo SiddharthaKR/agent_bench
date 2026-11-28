@@ -78,7 +78,7 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 - **Walkthrough at the end of each turn** (from Antigravity): what changed, which checks ran and their results, built from the trace by code.
 - **Project instructions:** `AGENTS.md` in the project root, read at every session start (done in 2d).
 
-### Phase 2f: Desktop app (the priority; being built)
+### Phase 2f: Desktop app (done, commit 4153ce4; Linux build not yet run)
 
 - An Electron app that starts the Agent Bench server inside itself and opens one window with the editor; no terminal or browser needed.
 - **Linux is the office target:** the AppImage is built on the office Linux server from source (`npm install`, then `npm run desktop:dist`). Installers and build output are never committed or pushed; the Windows build is only a local test on the laptop.
@@ -86,7 +86,7 @@ Research and reasons: `docs/research/2026-11-28-harness-features.md`.
 - The model servers and settings stay as they are (`config.json` and `config.local.json`).
 - The browser version keeps working from the same build.
 
-### Phase 3: Skills, MCP and agents, easily imported
+### Phase 3: Skills, MCP and agents, easily imported (being built)
 
 - **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
 - **MCP:** add a server from a form or a pasted JSON (the same format as Claude Code and VS Code), test the connection, and pick which tools the agent may use (few tools keep local models fast).
@@ -151,7 +151,11 @@ Codex does the building from a short brief per step. Claude checks every result 
      ```
    - Each prints the real tokens against the estimate, whether the summary request fits, its time, and the summary.
    - Why: on Gemma 4 E4B (laptop, 2026-11-28) characters ÷ 4 was only 82 % of the real count for code, and the summary request failed at 85 %.
-2. **Phase 1 numbers:** `bash scripts/server_run.sh all raw` then `all harness` per model, then `node scripts/deck_numbers.mjs`.
+2. **Desktop app checks** (from the 2f review):
+   - Build and run the Linux AppImage on the office server (`npm install`, then `npm run desktop:dist`; steps in `docs/usage.md`).
+   - Click **Browse…** and **File → Open Folder…** with the mouse.
+   - Check the installed app's data folder (`~/.config/Agent Bench`: sessions, runs, `config.local.json`, edited agents).
+3. **Phase 1 numbers:** `bash scripts/server_run.sh all raw` then `all harness` per model, then `node scripts/deck_numbers.mjs`.
 
 ## Open questions (one at a time, before each phase)
 
