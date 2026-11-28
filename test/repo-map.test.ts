@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CHARS_PER_TOKEN } from "../src/context.ts";
-import { buildRepoMap, clearRepoMapCache, MAX_REPO_MAP_TOKENS } from "../src/repo-map.ts";
+import { buildRepoMap, clearRepoMapCache, createRepoMapTool, MAX_REPO_MAP_TOKENS } from "../src/repo-map.ts";
 
 const tempDirs: string[] = [];
 
@@ -124,5 +124,39 @@ describe("buildRepoMap", () => {
 
 		const second = await buildRepoMap(dir, { recentFiles: ["z.v"] });
 		expect(second.text).toContain("z_renamed(y2)");
+	});
+
+	it("ranks matching paths, declarations, and use sites before recent files when query is given, while empty query keeps default output", async () => {
+		const dir = await makeTempDir("rm-query-");
+		await mkdir(path.join(dir, "rtl"), { recursive: true });
+		await mkdir(path.join(dir, "py"), { recursive: true });
+		await writeFile(path.join(dir, "aaa_recent.v"), "module aaa_recent(input clk); endmodule\n");
+		await writeFile(path.join(dir, "rtl/gain_reg_dec.sv"), "module gain_reg_dec(input logic clk);\n\tlogic [15:0] gain_reg;\nendmodule\n");
+		await writeFile(path.join(dir, "py/driver.py"), "class Scope:\n\tdef write_reg(self):\n\t\treturn 'gain_reg'\n");
+
+		const baseline = await buildRepoMap(dir, { recentFiles: ["aaa_recent.v"] });
+		const emptyQuery = await buildRepoMap(dir, { recentFiles: ["aaa_recent.v"], query: "   " });
+		expect(emptyQuery.text).toBe(baseline.text);
+
+		const queried = await buildRepoMap(dir, { recentFiles: ["aaa_recent.v"], query: "gain_reg" });
+		expect(queried.text.indexOf("rtl/gain_reg_dec.sv")).toBeLessThan(queried.text.indexOf("aaa_recent.v"));
+		expect(queried.text.indexOf("py/driver.py")).toBeLessThan(queried.text.indexOf("aaa_recent.v"));
+		expect(queried.text).toContain("L2: logic [15:0] gain_reg;");
+		expect(queried.text).toContain("L3: return 'gain_reg'");
+		expect(queried.text.length).toBeLessThanOrEqual(MAX_REPO_MAP_TOKENS * CHARS_PER_TOKEN);
+	});
+
+	it("exposes optional query arg on repo_map tool and passes it through", async () => {
+		const dir = await makeTempDir("rm-tool-");
+		await writeFile(path.join(dir, "a.v"), "module a(input clk); endmodule\n");
+		await writeFile(path.join(dir, "z_target.v"), "module z_target(input rst); endmodule\n");
+
+		const tool = createRepoMapTool(() => ["a.v"]);
+		expect(tool.args).toEqual([
+			expect.objectContaining({ name: "query", required: false }),
+		]);
+		const res = await tool.run({ query: "z_target" }, { workspace: dir, commands: { compile: [], simulate: [] }, exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }) });
+		expect(res.ok).toBe(true);
+		expect(res.text.indexOf("z_target.v")).toBeLessThan(res.text.indexOf("a.v"));
 	});
 });

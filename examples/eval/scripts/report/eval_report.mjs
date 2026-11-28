@@ -67,6 +67,18 @@ async function main(argv) {
 			`${s.suite.padEnd(13)}| ${s.server.padEnd(12)}| ${s.mode.padEnd(8)}| ${first.padEnd(8)}| ${passed.padEnd(14)}| ${s.medianSeconds.toFixed(1).padEnd(6)}| ${ttft.padEnd(7)}| ${gen.padEnd(10)}| ${tokPass.padEnd(9)}| ${runaways.padEnd(9)}| ${String(s.flipCount).padEnd(6)}| ${fixed}`,
 		);
 	}
+	if (res.data.paired.length > 0) {
+		console.log("\nPaired wins & losses (Raw -> Harness):");
+		console.log("Suite        | Split    | Server      | Model            | Paired | Both+ | Both- | Wins | Losses | Net | Unmatched | Skipped");
+		console.log("-------------|----------|-------------|------------------|--------|-------|-------|------|--------|-----|-----------|--------");
+		for (const p of res.data.paired) {
+			const net = p.netDelta > 0 ? `+${p.netDelta}` : String(p.netDelta);
+			const unm = `${p.unmatchedBaseline}/${p.unmatchedCandidate}`;
+			console.log(
+				`${p.suite.padEnd(13)}| ${p.level.padEnd(9)}| ${p.server.padEnd(12)}| ${p.model.padEnd(17)}| ${String(p.pairedTotal).padEnd(7)}| ${String(p.bothPassed).padEnd(6)}| ${String(p.bothFailed).padEnd(6)}| ${String(p.wins).padEnd(5)}| ${String(p.losses).padEnd(7)}| ${net.padEnd(4)}| ${unm.padEnd(10)}| ${p.skipped}`,
+			);
+		}
+	}
 	console.log(`\nHTML: ${res.htmlPath}`);
 	console.log(`CSV:  ${res.csvPath}`);
 }

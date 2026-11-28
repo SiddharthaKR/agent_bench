@@ -181,4 +181,31 @@ describe("buildWalkthrough", () => {
 			seconds: 1,
 		});
 	});
+
+	it("marks checks followed by a successful source edit as ranBeforeLastEdit with the changed path, while a later rerun stays fresh", () => {
+		const events: SessionEvent[] = [
+			{ type: "step", id: "s1", tool: "run_sim", target: "tb.v", status: "ok", thinking: "", call: "", result: "PASS" },
+			{ type: "step", id: "s2", tool: "replace_lines", target: "rtl.v", status: "ok", thinking: "", call: "", result: "Updated rtl.v" },
+			{ type: "proposal", id: "s2", path: "rtl.v", isNew: false, diff: [{ kind: "add", text: "wire x;", line: 3 }], state: "accepted" },
+			{ type: "step", id: "s3", tool: "run_sim", target: "tb.v", status: "ok", thinking: "", call: "", result: "PASS" },
+		];
+		const wt = buildWalkthrough({ id: "w3", events, modelCalls: 1, seconds: 2 });
+		expect(wt?.checks).toEqual([
+			{ tool: "run_sim", target: "tb.v", passed: true, ranBeforeLastEdit: true, editedAfter: "rtl.v" },
+			{ tool: "run_sim", target: "tb.v", passed: true },
+		]);
+	});
+
+	it("does not mark a check as ranBeforeLastEdit when followed only by a rejected or failed edit", () => {
+		const events: SessionEvent[] = [
+			{ type: "step", id: "s1", tool: "compile", target: "rtl.v", status: "ok", thinking: "", call: "", result: "OK" },
+			{ type: "step", id: "s2", tool: "write_file", target: "rtl.v", status: "ok", thinking: "", call: "", result: "Rejected" },
+			{ type: "proposal", id: "s2", path: "rtl.v", isNew: false, diff: [{ kind: "add", text: "x", line: 1 }], state: "rejected" },
+			{ type: "step", id: "s3", tool: "replace_lines", target: "rtl.v", status: "error", thinking: "", call: "", result: "Failed" },
+		];
+		const wt = buildWalkthrough({ id: "w4", events, modelCalls: 1, seconds: 1 });
+		expect(wt?.checks).toEqual([
+			{ tool: "compile", target: "rtl.v", passed: true },
+		]);
+	});
 });

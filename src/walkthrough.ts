@@ -11,6 +11,8 @@ export interface WalkthroughCheck {
 	target: string;
 	passed: boolean;
 	error?: string;
+	ranBeforeLastEdit?: boolean;
+	editedAfter?: string;
 }
 
 export interface WalkthroughEvent {
@@ -64,9 +66,18 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		}
 	};
 
-	for (const step of steps) {
+	let lastEditIndex = -1;
+	let lastEditPath = "";
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i]!;
 		if (!EDIT_TOOLS.has(step.tool) || step.status !== "ok") continue;
 		const proposal = proposalsById.get(step.id);
+		if (proposal && proposal.state !== "accepted") continue;
+		const editedPath = proposal?.path ?? step.target;
+		if (step.tool !== "update_notes" && editedPath) {
+			lastEditIndex = i;
+			lastEditPath = editedPath;
+		}
 		if (proposal && proposal.state === "accepted") {
 			let added = 0;
 			let removed = 0;
@@ -81,15 +92,18 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	}
 
 	const checks: WalkthroughCheck[] = [];
-	for (const step of steps) {
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i]!;
 		if (!(CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)) || step.status === "running" || step.status === "waiting") continue;
 		const passed = step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
+		const stale = lastEditIndex > i;
 		checks.push({
 			tool: step.tool,
 			target: step.target,
 			passed,
 			...(error ? { error } : {}),
+			...(stale ? { ranBeforeLastEdit: true, editedAfter: lastEditPath } : {}),
 		});
 	}
 

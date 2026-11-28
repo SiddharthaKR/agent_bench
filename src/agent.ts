@@ -27,7 +27,7 @@ import { createTrace } from "./trace.ts";
 import { resolveMcpServersEnv } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
 import type { McpServer } from "./mcp.ts";
-import type { CommandConfig, Exec, ToolContext, ToolSpec } from "./types.ts";
+import type { CommandConfig, Exec, ToolContext, ToolHelp, ToolSpec } from "./types.ts";
 
 export interface AgentFile {
 	maxQuestions?: number;
@@ -91,6 +91,8 @@ export interface RunResult {
 	toolCalls: number;
 	toolErrors: number;
 	invalidCalls: number;
+	invalidRetries: number;
+	invalidRetriesParsed: number;
 	blocked: number;
 	/** Characters in the system prompt including the tool instructions. */
 	promptChars: number;
@@ -139,18 +141,58 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 	};
 }
 
+/** Formats the exact `@tool` call skeleton for a tool definition. */
+export function formatToolSkeleton(tool: ToolHelp): string {
+	const lines = [`@tool ${tool.name}`];
+	for (const arg of tool.args) {
+		if (!arg.required) continue;
+		lines.push(`${arg.name}: <${arg.type === "number" ? "number" : "value"}>`);
+	}
+	if (tool.body) {
+		lines.push("---");
+		lines.push(`<${tool.body.help}>`);
+	}
+	lines.push("@end");
+	return lines.join("\n");
+}
+
+function extractToolName(raw: string): string | undefined {
+	for (const line of raw.replace(/\r\n/g, "\n").split("\n")) {
+		const t = line.trim();
+		if (!t.startsWith("@tool")) continue;
+		const next = t.charAt(5);
+		if (next !== "" && next !== " " && next !== "\t" && next !== ":") continue;
+		let name = t.slice("@tool".length).trim();
+		if (name.startsWith(":")) name = name.slice(1).trim();
+		if (/^[A-Za-z0-9_]+$/.test(name)) return name;
+		return undefined;
+	}
+	return undefined;
+}
+
 /** Stands in for a tool call the model wrote wrongly, so it gets a clear error and tries again. */
-export const invalidTool: AgentTool = {
-	name: INVALID_CALL,
-	label: INVALID_CALL,
-	description: "Internal: reports a tool call that could not be read.",
-	parameters: Type.Object({ problem: Type.String(), raw: Type.String() }),
-	execute: async (_id, params) => ({
-		content: [{ type: "text", text: `${(params as { problem: string }).problem}\n${INVALID_HELP}` }],
-		details: { ok: false },
-		isError: true,
-	}),
-};
+export function makeInvalidTool(tools: readonly ToolHelp[]): AgentTool {
+	const byName = new Map(tools.map((t) => [t.name, t]));
+	return {
+		name: INVALID_CALL,
+		label: INVALID_CALL,
+		description: "Internal: reports a tool call that could not be read.",
+		parameters: Type.Object({ problem: Type.String(), raw: Type.String() }),
+		execute: async (_id, params) => {
+			const { problem, raw } = params as { problem: string; raw: string };
+			const name = extractToolName(raw);
+			const spec = name ? byName.get(name) : undefined;
+			const help = spec ? `Use this exact call format for ${spec.name}:\n${formatToolSkeleton(spec)}` : INVALID_HELP;
+			return {
+				content: [{ type: "text", text: `${problem}\n${help}` }],
+				details: { ok: false },
+				isError: true,
+			};
+		},
+	};
+}
+
+export const invalidTool: AgentTool = makeInvalidTool([]);
 
 function short(text: string, max = 110): string {
 	const line = text.split("\n")[0] ?? "";
@@ -224,6 +266,10 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let toolCalls = 0;
 		let toolErrors = 0;
 		let invalidCalls = 0;
+		let invalidRetries = 0;
+		let invalidRetriesParsed = 0;
+		let awaitingInvalidRetry = false;
+		let pendingInvalidTool: string | undefined;
 		let firstPromptTokens = 0;
 		let lastPromptTokens = 0;
 		let outputTokens = 0;
@@ -250,7 +296,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			initialState: {
 				systemPrompt,
 				model: makeModel(options.server),
-				tools: [...specs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
+				tools: [...specs.map((spec) => toAgentTool(spec, ctx)), makeInvalidTool(specs)],
 			},
 			streamFn: createStreamFn({ server: options.server, tools: specs, trace, fetchFn: options.fetchFn }),
 			toolExecution: "sequential",
@@ -311,8 +357,26 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				if (!event.isError && ["compile", "run_sim"].includes(event.toolName)) {
 					for (const file of String(lastArgs.files ?? "").split(/\s+/).filter(Boolean)) uncompiled.delete(file.replace(/\\/g, "/"));
 				}
-				if (event.toolName === INVALID_CALL) invalidCalls++;
-				else if (event.isError) toolErrors++;
+				if (awaitingInvalidRetry) {
+					const parsed = event.toolName !== INVALID_CALL;
+					invalidRetries++;
+					if (parsed) invalidRetriesParsed++;
+					trace.write({
+						type: "invalid_retry",
+						parsed,
+						tool: event.toolName,
+						...(pendingInvalidTool ? { previousTool: pendingInvalidTool } : {}),
+					});
+				}
+				if (event.toolName === INVALID_CALL) {
+					invalidCalls++;
+					awaitingInvalidRetry = true;
+					pendingInvalidTool = extractToolName(String(lastArgs.raw ?? ""));
+				} else {
+					awaitingInvalidRetry = false;
+					pendingInvalidTool = undefined;
+					if (event.isError) toolErrors++;
+				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text });
 				say(`${String(toolCalls).padStart(3)}. ${event.toolName} ${event.isError ? "✗" : "✓"} ${short(text)}`);
 			}
@@ -367,6 +431,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			toolCalls,
 			toolErrors,
 			invalidCalls,
+			invalidRetries,
+			invalidRetriesParsed,
 			blocked: guard.blocked,
 			promptChars: systemPrompt.length,
 			firstPromptTokens,

@@ -12,6 +12,7 @@ import {
 	codeWindow,
 	highlightSignalAssignments,
 	summarizeReport,
+	pairVerdicts,
 	renderHtmlReport,
 	renderTasksCsv,
 	escapeHtml,
@@ -482,5 +483,71 @@ describe("FPGA Horizons metrics", () => {
 			firstTryDelta: 0,
 			tokPerPassRatio: 1, // raw: 200/1 = 200, harness: 400/2 = 200 -> 1.0x
 		});
+	});
+
+	it("pairs verdicts by suite, split, server/model, task and attempt with wins, losses, unmatched and skipped", () => {
+		const raw = [
+			makeTaskRecord({ mode: "raw", level: "dev", model: "qwen-32b", task: "t1", attempt: 1, pass: true, verdict: "PASS" }),
+			makeTaskRecord({ mode: "raw", level: "dev", model: "qwen-32b", task: "t2", attempt: 1, pass: false, verdict: "FAIL" }),
+			makeTaskRecord({ mode: "raw", level: "dev", model: "qwen-32b", task: "t3", attempt: 1, pass: false, verdict: "FAIL" }),
+			makeTaskRecord({ mode: "raw", level: "dev", model: "qwen-32b", task: "t4", attempt: 1, pass: true, verdict: "PASS" }),
+			makeTaskRecord({ mode: "raw", level: "dev", model: "qwen-32b", task: "t5-unmatched-raw", attempt: 1, pass: false, verdict: "FAIL" }),
+			makeTaskRecord({ mode: "raw", level: "dev", model: "qwen-32b", task: "t6-skip", attempt: 1, pass: false, verdict: "SKIP" }),
+		];
+		const harness = [
+			makeTaskRecord({ mode: "harness", level: "dev", model: "qwen-32b", task: "t1", attempt: 1, pass: true, verdict: "PASS" }),   // bothPassed
+			makeTaskRecord({ mode: "harness", level: "dev", model: "qwen-32b", task: "t2", attempt: 1, pass: false, verdict: "FAIL" }),  // bothFailed
+			makeTaskRecord({ mode: "harness", level: "dev", model: "qwen-32b", task: "t3", attempt: 1, pass: true, verdict: "PASS" }),   // win
+			makeTaskRecord({ mode: "harness", level: "dev", model: "qwen-32b", task: "t4", attempt: 1, pass: false, verdict: "FAIL" }),  // loss
+			makeTaskRecord({ mode: "harness", level: "dev", model: "qwen-32b", task: "t6-skip", attempt: 1, pass: true, verdict: "PASS" }), // skipped pair
+			makeTaskRecord({ mode: "harness", level: "dev", model: "qwen-32b", task: "t7-unmatched-har", attempt: 1, pass: true, verdict: "PASS" }),
+		];
+		const rows = pairVerdicts(raw, harness);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			suite: "verilog-eval",
+			level: "dev",
+			server: "local-fast",
+			model: "qwen-32b",
+			bothPassed: 1,
+			bothFailed: 1,
+			wins: 1,
+			losses: 1,
+			pairedTotal: 4,
+			netDelta: 0,
+			unmatchedBaseline: 1,
+			unmatchedCandidate: 1,
+			skipped: 1,
+		});
+		expect(rows[0]!.winTasks).toEqual(["t3#1"]);
+		expect(rows[0]!.lossTasks).toEqual(["t4#1"]);
+		expect(rows[0]!.unmatchedTasks).toEqual(["raw:t5-unmatched-raw#1", "harness:t7-unmatched-har#1"]);
+		expect(rows[0]!.skippedTasks).toEqual(["t6-skip#1"]);
+	});
+
+	it("keeps held-out paired reporting aggregate only (no task names in data or HTML)", () => {
+		const records = [
+			makeTaskRecord({ mode: "raw", level: "held-out", model: "m1", task: "secret_ho_1", attempt: 1, pass: false, verdict: "FAIL" }),
+			makeTaskRecord({ mode: "harness", level: "held-out", model: "m1", task: "secret_ho_1", attempt: 1, pass: true, verdict: "PASS" }),
+			makeTaskRecord({ mode: "raw", level: "held-out", model: "m1", task: "secret_ho_unmatched", attempt: 1, pass: false, verdict: "FAIL" }),
+		];
+		const data = summarizeReport(records);
+		expect(data.paired).toHaveLength(1);
+		expect(data.paired[0]).toMatchObject({
+			level: "held-out",
+			wins: 1,
+			losses: 0,
+			pairedTotal: 1,
+			unmatchedBaseline: 1,
+			unmatchedCandidate: 0,
+		});
+		expect(data.paired[0]!.winTasks).toBeUndefined();
+		expect(data.paired[0]!.lossTasks).toBeUndefined();
+		expect(data.paired[0]!.unmatchedTasks).toBeUndefined();
+		const html = renderHtmlReport(data, { noHeldoutDetails: true });
+		const pairedSection = html.split("Paired wins &amp; losses")[1]?.split("<h2>")[0] ?? "";
+		expect(pairedSection).toContain("held-out");
+		expect(pairedSection).not.toContain("secret_ho_unmatched");
+		expect(pairedSection).not.toContain("secret_ho_1");
 	});
 });

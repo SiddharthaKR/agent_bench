@@ -34,8 +34,9 @@ function AttemptColumn({ label, server, events, changes }: {
 					{wt.checks.length > 0 && (
 						<div className="work-walkthrough-checks">
 							{wt.checks.map((c, idx) => (
-								<div key={idx} className={`small ${c.passed ? "tone-ok" : "tone-warn"}`}>
+								<div key={idx} className={`small ${c.passed && !c.ranBeforeLastEdit ? "tone-ok" : "tone-warn"}`}>
 									{c.passed ? "✓" : "×"} {c.tool}{c.target ? ` (${c.target})` : ""}
+									{c.ranBeforeLastEdit && <> <span className="pill warn">ran before last edit{c.editedAfter ? `: ${c.editedAfter}` : ""}</span></>}
 								</div>
 							))}
 						</div>
