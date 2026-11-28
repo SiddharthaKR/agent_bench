@@ -60,11 +60,11 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 				if (firstTime === undefined) { firstTime = time; info.startedAt = string(event.t); }
 				lastTime = time;
 			}
-			const add = (kind: TraceRow["kind"], direction: TraceRow["direction"], text: string, raw: unknown = event) => {
+			const add = (kind: TraceRow["kind"], direction: TraceRow["direction"], text: string, raw: unknown = event, extra: Partial<TraceRow> = {}) => {
 				let meta = `call #${call} · ${kind} · ${text.length} chars`;
 				if (direction === "received") meta += ` · ${number(event.promptTokens)} tokens context`;
 				if (typeof event.ms === "number" && Number.isFinite(event.ms)) meta += ` · ${event.ms} ms`;
-				detail.rows.push({ id: `${lines}-${detail.rows.length}`, call, direction, kind, title: (text.split(/\r?\n/).find((part) => part.trim()) ?? "").trim().slice(0, 140), text, meta, raw });
+				detail.rows.push({ id: `${lines}-${detail.rows.length}`, call, direction, kind, title: (text.split(/\r?\n/).find((part) => part.trim()) ?? "").trim().slice(0, 140), text, meta, raw, ...extra });
 				if (kind === "tool error") info.toolErrors++;
 			};
 			switch (event.type) {
@@ -85,13 +85,22 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 						add(kind, "sent", text, { request: call, role: message.role, content: text });
 					}
 					break;
-				case "response":
+				case "response": {
 					call = number(event.request) || call;
 					detail.contextTokens = number(event.promptTokens);
 					detail.outputTokens += number(event.outputTokens);
-					if (string(event.reasoning).trim()) add("thinking", "received", string(event.reasoning));
-					add(event.kind === "call" ? "tool call" : ["malformed", "invalid", "empty"].includes(string(event.kind)) ? "bad tool call" : "reply", "received", string(event.text));
+					const stopReason = typeof event.stopReason === "string" ? event.stopReason : typeof event.finish === "string" ? event.finish : undefined;
+					const runaway = event.runaway === true || (stopReason !== undefined && /^(?:length|max_tokens)$/i.test(stopReason));
+					const metrics: Partial<TraceRow> = {
+						...(typeof event.ttftMs === "number" && Number.isFinite(event.ttftMs) ? { ttftMs: event.ttftMs } : {}),
+						...(typeof event.genTokPerSec === "number" && Number.isFinite(event.genTokPerSec) ? { genTokPerSec: event.genTokPerSec } : {}),
+						...(stopReason !== undefined ? { stopReason } : {}),
+						...(runaway ? { runaway: true } : {}),
+					};
+					if (string(event.reasoning).trim()) add("thinking", "received", string(event.reasoning), event, metrics);
+					add(event.kind === "call" ? "tool call" : ["malformed", "invalid", "empty"].includes(string(event.kind)) ? "bad tool call" : "reply", "received", string(event.text), event, metrics);
 					break;
+				}
 				case "question": add("question", "received", [string(event.question), event.assumption ? `Assumption: ${string(event.assumption)}` : "", event.answer === null ? "Unanswered" : `Answer: ${string(event.answer)}`, `Waited ${number(event.seconds)} s`].filter(Boolean).join("\n")); break;
 				case "guard": add("guard", "sent", string(event.reason)); break;
 				case "model_error":

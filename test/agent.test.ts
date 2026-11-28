@@ -456,3 +456,69 @@ it("uses the unavailable result without a code API hook", async () => {
 	expect(model.requests[1]!.messages.at(-1)!.content).toContain("No one can answer now. Continue with your assumption and state it in your final summary.");
 	expect(JSON.parse(await readFile(path.join(result.traceDir, "summary.json"), "utf8"))).toMatchObject({ questions: 1, unanswered: 1 });
 });
+
+describe("trace streaming metrics and stopReason", () => {
+	it("records ttftMs and genTokPerSec from a streaming model with set delays", async () => {
+		const encoder = new TextEncoder();
+		const fetchFn = (async () => {
+			const body = new ReadableStream<Uint8Array>({
+				async start(controller) {
+					await new Promise((r) => setTimeout(r, 60));
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "Done" } }] })}\n\n`));
+					await new Promise((r) => setTimeout(r, 100));
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: "." }, finish_reason: "stop" }] })}\n\n`));
+					controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 15, completion_tokens: 20, total_tokens: 35 } })}\n\n`));
+					controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+					controller.close();
+				},
+			});
+			return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+		}) as unknown as typeof fetch;
+
+		const result = await runAgent({
+			agentDir,
+			workspace,
+			task: "Write a gain block.",
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir,
+			exec: okExec,
+			fetchFn,
+		});
+		const events = await traceEvents(result.traceDir);
+		const resp = events.find((e) => e.type === "response");
+		expect(resp).toBeDefined();
+		expect(typeof resp!.ttftMs).toBe("number");
+		expect(resp!.ttftMs as number).toBeGreaterThanOrEqual(40);
+		expect(resp!.ttftMs as number).toBeLessThan(300);
+		expect(typeof resp!.genTokPerSec).toBe("number");
+		expect(resp!.genTokPerSec as number).toBeGreaterThan(50);
+		expect(resp!.genTokPerSec as number).toBeLessThan(400);
+		expect(resp!.stopReason).toBe("stop");
+		expect(resp!.runaway).toBeUndefined();
+	});
+
+	it("records stopReason and runaway when stopped by length", async () => {
+		const fetchFn = (async () => new Response(
+			JSON.stringify({
+				choices: [{ message: { role: "assistant", content: "Partial output" }, finish_reason: "length" }],
+				usage: { prompt_tokens: 50, completion_tokens: 100, total_tokens: 150 },
+			}),
+			{ status: 200, headers: { "content-type": "application/json" } },
+		)) as unknown as typeof fetch;
+
+		const result = await runAgent({
+			agentDir,
+			workspace,
+			task: "Write a gain block.",
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir,
+			exec: okExec,
+			fetchFn,
+		});
+		const events = await traceEvents(result.traceDir);
+		const resp = events.find((e) => e.type === "response");
+		expect(resp).toMatchObject({ type: "response", stopReason: "length", runaway: true });
+	});
+});

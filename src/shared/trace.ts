@@ -22,6 +22,10 @@ export interface TraceRow {
 	text: string;
 	meta: string;
 	raw: unknown;
+	ttftMs?: number;
+	genTokPerSec?: number;
+	stopReason?: string;
+	runaway?: boolean;
 }
 
 export interface TraceDetail {
