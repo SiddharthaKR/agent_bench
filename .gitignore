@@ -11,3 +11,7 @@ external/cvdp/
 # Desktop app build output: never committed (installers are built locally; Linux on the office server)
 dist-desktop/
 desktop/server-bundle.mjs
+
+# Python bytecode
+__pycache__/
+*.pyc
