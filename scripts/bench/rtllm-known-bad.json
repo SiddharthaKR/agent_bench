@@ -1,0 +1,7 @@
+{
+	"asyn_fifo": "Icarus Verilog does not support break statements in testbench.v:102.",
+	"clkgenerator": "Upstream verified_clkgenerator.v fails its own testbench (20/20 failures).",
+	"freq_divbyeven": "Upstream testbench.v:24 has a syntax error / invalid module instantiation.",
+	"radix2_div": "Upstream verified_radix2_div.v fails 3/8 testbench cases.",
+	"ring_counter": "Icarus Verilog does not support assignment to an entire array or array slice in testbench.v:20."
+}
