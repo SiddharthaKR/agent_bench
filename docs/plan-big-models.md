@@ -32,7 +32,7 @@ Improve the current app step by step (its screens, engine and server stay); no r
 
 Brief: `briefs/big-models-phase1.md`.
 
-### Phase 2: Editor core, the professional UI (mock-up approved; 2a being built)
+### Phase 2: Editor core, the professional UI (2a done, 81aa80f; 2b done, 283c21c)
 
 1. **Mock-up, approved 2026-11-28** (https://claude.ai/artifact/AWw4ZKYFdVNiL6zBXsdw4z): one window with:
    - Left: a file tree and search.
@@ -45,14 +45,14 @@ Brief: `briefs/big-models-phase1.md`.
 4. **Terminal panel:** run your commands; the agent's commands show there too.
 5. **Live view:** the existing traces, shown inline while the model works (tokens per second, time to first token, each tool call with its result).
 
-### Phase 2c: Sessions and resizable panels
+### Phase 2c: Sessions and resizable panels (done, f1442a2)
 
 - **Sessions:**
   - Several sessions per project, listed in the agent panel: new, switch, rename, delete.
   - Each session is saved to disk, so it survives a restart and can be resumed.
   - Today there is one session at a time, kept only in memory.
 - **Resizable panels:** drag the edges of the file tree, the agent panel (chat) and the bottom panel. Sizes are remembered.
-### Phase 2d: Context and memory for local models
+### Phase 2d: Context and memory for local models (done, 282d0a0; chars/3 fix 755b67e)
 
 The problem: a local model has a small context. Today the harness keeps the first message and the last 6 messages whole, and shortens older tool output to 3 lines. There is no budget in tokens, no summary and no memory across sessions. Ideas from *Building Effective Agents* (sections 2.4, 6, 9 and 13.3), each measured before it stays:
 
@@ -68,6 +68,25 @@ The problem: a local model has a small context. Today the harness keeps the firs
 5. **Subagents with a fresh context** for big side jobs (testbench, verifier exist). They return a short summary, not their whole history.
 
 
+
+### Phase 2e: Safety and review for real project work (done, commit a9ee468)
+
+Research and reasons: `docs/research/2026-11-28-harness-features.md`.
+
+- **Checkpoints** (from Cline): the previous content of files the agent writes is saved per turn. You can restore the files, the chat, or both, to any turn. This is separate from your git commits.
+- **Plan and Act modes** (from Cline and Antigravity): Plan mode is read-only. The agent writes a numbered plan; you approve it, and then it acts. Off by default.
+- **Walkthrough at the end of each turn** (from Antigravity): what changed, which checks ran and their results, built from the trace by code.
+- **Project instructions:** `AGENTS.md` in the project root, read at every session start (done in 2d).
+
+### Phase 2f: Desktop app (the priority; being built)
+
+- An Electron app that starts the Agent Bench server inside itself and opens one window with the editor; no terminal or browser needed.
+- **Linux is the office target:** the AppImage is built on the office Linux server from source (`npm install`, then `npm run desktop:dist`). Installers and build output are never committed or pushed; the Windows build is only a local test on the laptop.
+- Native menus, the window title shows the project, "Open folder" uses the system dialog (no more typed paths), and the last project is remembered.
+- The model servers and settings stay as they are (`config.json` and `config.local.json`).
+- The browser version keeps working from the same build.
+
+### Phase 3: Skills, MCP and agents, easily imported
 
 - **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
 - **MCP:** add a server from a form or a pasted JSON (the same format as Claude Code and VS Code), test the connection, and pick which tools the agent may use (few tools keep local models fast).
