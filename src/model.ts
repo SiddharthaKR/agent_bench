@@ -203,12 +203,28 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 		emit("text", pending);
 		pending = "";
 	};
+	// Some models (Gemma on Ollama / LM Studio) send a call through the server's own tool_calls field
+	// instead of writing an @tool block. Collect it, and if the text has no @tool block, add one.
+	const native = { name: "", args: "" };
+	const collect = (calls: unknown) => {
+		const first = Array.isArray(calls) ? calls.find((c: any) => (c?.index ?? 0) === 0) as any : undefined;
+		if (!first?.function) return;
+		if (typeof first.function.name === "string") native.name += first.function.name;
+		if (typeof first.function.arguments === "string") native.args += first.function.arguments;
+		else if (first.function.arguments && typeof first.function.arguments === "object") native.args = JSON.stringify(first.function.arguments);
+	};
+	const addNativeCall = () => {
+		if (!native.name || /^\s*@tool\b/m.test(reply.text)) return;
+		emit("text", `${reply.text && !reply.text.endsWith("\n") ? "\n" : ""}${nativeCallText(native.name, native.args)}`);
+	};
 	const type = response.headers.get("content-type") ?? "";
 	if (!type.includes("text/event-stream") || !response.body) {
 		const data = (await response.json()) as any;
 		const choice = data?.choices?.[0];
 		emit("thinking", choice?.message?.reasoning || choice?.message?.reasoning_content || "");
 		content(typeof choice?.message?.content === "string" ? choice.message.content : "", true);
+		collect(choice?.message?.tool_calls);
+		addNativeCall();
 		reply.usage = data?.usage;
 		reply.finish = choice?.finish_reason ?? null;
 		return reply;
@@ -230,6 +246,7 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 		const thought = delta?.reasoning || delta?.reasoning_content;
 		if (typeof thought === "string") emit("thinking", thought);
 		if (typeof delta?.content === "string") content(delta.content);
+		collect(delta?.tool_calls);
 		if (choice?.finish_reason) reply.finish = choice.finish_reason;
 		if (data?.usage) reply.usage = data.usage;
 	};
@@ -244,7 +261,29 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	}
 	takeLine(buffer.trim());
 	content("", true);
+	addNativeCall();
 	return reply;
+}
+
+/** Writes a native tool call (name + JSON arguments) as an @tool block. Multi-line text becomes the --- body. */
+export function nativeCallText(name: string, argsJson: string): string {
+	let args: Record<string, unknown> = {};
+	try {
+		const parsed = JSON.parse(argsJson || "{}") as unknown;
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) args = parsed as Record<string, unknown>;
+	} catch {
+		// Unreadable arguments: send the call without them; the tool then says what is missing.
+	}
+	const lines = [`@tool ${name.trim()}`];
+	let body: string | undefined;
+	for (const [key, value] of Object.entries(args)) {
+		const text = typeof value === "string" ? value : JSON.stringify(value);
+		if (body === undefined && (text.includes("\n") || ["content", "text", "body"].includes(key))) body = text;
+		else lines.push(`${key}: ${text.replace(/\r?\n/g, " ")}`);
+	}
+	if (body !== undefined) lines.push("---", body);
+	lines.push("@end");
+	return lines.join("\n");
 }
 
 export function createStreamFn(options: StreamFnOptions): StreamFn {
@@ -340,6 +379,18 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					id: `call_${n}`,
 					name: INVALID_CALL,
 					arguments: { problem: "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.", raw: "(empty reply)" },
+				});
+			} else if (parsed.kind === "final" && reply.finish === "tool_calls") {
+				// The server says the model made a tool call, but none came through (not as an @tool block
+				// and not in tool_calls). Ending here would stop the turn silently, so ask for the block.
+				kind = "lost_call";
+				final = false;
+				if (parsed.text) content.push({ type: "text", text: parsed.text });
+				content.push({
+					type: "toolCall",
+					id: `call_${n}`,
+					name: INVALID_CALL,
+					arguments: { problem: "Your tool call did not come through. Write it as an @tool block, as in the examples.", raw: text },
 				});
 			} else if (parsed.kind === "final") {
 				content.push({ type: "text", text: parsed.text });

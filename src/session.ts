@@ -500,7 +500,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return;
 					}
 					const answer = text.join("\n").trim();
-					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
+					const thought = reasoning.join("\n\n").trim();
+					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(thought ? { thinking: thought } : {}), ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
+					// A reply that hit the reply-token limit looks finished but is not: say so.
+					const raw = (message as { rawStopReason?: string }).rawStopReason;
+					if (raw && /^(?:length|max_tokens)$/i.test(raw)) note("The answer was cut off at the reply-token limit (max_tokens for this model server). Ask it to continue, or raise the limit.", "bad");
 				}
 			} else if (event.type === "tool_execution_start") {
 				const args = (event.args ?? {}) as Record<string, unknown>;

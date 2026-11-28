@@ -153,6 +153,7 @@ export function Feed({
 	}
 	if (item.type === "agent") {
 		return <div className="work-agent-wrap">
+			{item.thinking && <details className="work-thinking"><summary>Thinking</summary><div className="work-thinking-text">{item.thinking}</div></details>}
 			<div className="work-agent">{item.text}</div>
 			{showPlanActions && <div className="work-plan-actions">
 				<button type="button" className="btn btn-primary" onClick={() => void onApprovePlan?.()}>Approve and act</button>

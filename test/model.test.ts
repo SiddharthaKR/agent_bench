@@ -130,3 +130,36 @@ describe("toChatMessages", () => {
 		]);
 	});
 });
+
+describe("native tool calls", () => {
+	// Gemma on Ollama/LM Studio sometimes answers with the server's own tool_calls instead of an @tool
+	// block (finish_reason "tool_calls"); that call used to be dropped and the turn ended.
+	it("turns a streamed native tool call into an @tool block", async () => {
+		const reply = await readReply(sse([
+			delta({ content: "I will read it.\n" }),
+			delta({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "read_file", arguments: "" } }] }),
+			delta({ tool_calls: [{ index: 0, function: { arguments: "{\"path\": \"docs/" } }] }),
+			delta({ tool_calls: [{ index: 0, function: { arguments: "ARCHITECTURE.md\"}" } }] }, { finish_reason: "tool_calls" }),
+			"data: [DONE]\n\n",
+		]));
+		expect(reply.finish).toBe("tool_calls");
+		const parsed = parseReply(reply.text);
+		expect(parsed.kind).toBe("call");
+		expect(parsed.kind === "call" && parsed.call).toMatchObject({ name: "read_file", args: { path: "docs/ARCHITECTURE.md" } });
+	});
+
+	it("puts multi-line text in the --- body and handles a plain JSON reply", async () => {
+		const json = new Response(JSON.stringify({ choices: [{ message: { content: "", tool_calls: [{ function: { name: "write_file", arguments: JSON.stringify({ path: "a.txt", content: "one\ntwo" }) } }] }, finish_reason: "tool_calls" }] }), { headers: { "content-type": "application/json" } });
+		const parsed = parseReply((await readReply(json)).text);
+		expect(parsed.kind === "call" && parsed.call).toMatchObject({ name: "write_file", args: { path: "a.txt" }, body: "one\ntwo" });
+	});
+
+	it("keeps an @tool block the model wrote itself and ignores the native call then", async () => {
+		const reply = await readReply(sse([
+			delta({ content: "@tool read_file\npath: a.v\n@end" }),
+			delta({ tool_calls: [{ index: 0, function: { name: "read_file", arguments: "{\"path\":\"b.v\"}" } }] }),
+			"data: [DONE]\n\n",
+		]));
+		expect(reply.text).toBe("@tool read_file\npath: a.v\n@end");
+	});
+});

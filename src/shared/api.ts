@@ -92,7 +92,7 @@ export type SessionEvent =
 	/** An edit that waits for the user. Answer with POST .../resolve. */
 	| { type: "proposal"; id: string; path: string; isNew: boolean; diff: DiffLine[]; state: "pending" | "accepted" | "rejected" }
 	/** The agent's message to the user. */
-	| { type: "agent"; id: string; text: string }
+	| { type: "agent"; id: string; text: string; /** What the model thought before this answer, if it said. */ thinking?: string }
 	/** A line from the app itself: stopped, error, loop guard. */
 	| { type: "note"; id: string; text: string; tone: "info" | "bad" }
 	/** A file in the project changed (by the agent). */

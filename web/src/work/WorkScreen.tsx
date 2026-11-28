@@ -760,7 +760,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							/>;
 						});
 					})()}
-					{state.status === "working" && <div role="status">Agent is working…</div>}
+					{state.status === "working" && <div role="status" className="work-live">Agent is working…{state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
 				</div>
 				<div className="work-compose"><div className="work-quick">{["Fix the failing tests", "Run the simulation again"].map((text) => <button type="button" className="btn btn-chip" key={text} disabled={sending || opening} onClick={() => void send(text)}>{text}</button>)}</div>
 					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
