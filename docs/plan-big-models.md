@@ -157,7 +157,13 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
   - fixed point (instead of fxpmath), CORDIC, CRC with HDL output, number bases, bit growth, clock/FIFO, RF/DSP, BRAM sizing
   - register map: YAML → AXI-Lite SV, C header, PYNQ MMIO Python and an HTML table (instead of PeakRDL/corsair)
   - golden compare: two CSVs with a tolerance in LSBs, first mismatch shown in Problems
-  - VCD reader: list the signals and print the value changes in a time window as text the agent can read (no waveform GUI)
+  - Waveform debugging for the agent (text, since local models read text far better than pictures):
+    - `wave_signals`: the signal tree with widths
+    - `wave_window`: chosen signals between t0 and t1 as a compact table (one row per change, hex values, a row cap)
+    - `wave_find`: the first time a condition holds (e.g. `valid && !ready`, `dout != 0x3F`, X or Z on a bus)
+    - `wave_diff`: two VCDs (good run vs bad run) or a signal vs a golden CSV, giving the first divergence and the signals around it
+    - xsim writes VCD with `open_vcd; log_vcd [get_objects -r /*]; run all; close_vcd` (a template in the sim command); Icarus with `$dumpfile`
+  - Waveform viewer for you: a simple SVG wave view of chosen signals in the preview tab, which also opens at the time `wave_find` reported. GTKWave/Surfer open instead if installed.
   - WaveDrom-style timing picture as SVG from a small JSON, shown in the image preview
   - SV/VHDL testbench skeleton from a module's ports (uses the repo-map parser)
   - simple lint rules on the repo-map parse: unused ports, width mismatch on instances, missing default in case
