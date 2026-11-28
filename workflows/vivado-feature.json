@@ -1,0 +1,72 @@
+{
+	"id": "vivado-feature",
+	"name": "Vivado feature: RTL, testbench, sim, synth, timing",
+	"description": "Write or update Vivado RTL and its testbench, simulate, synthesize, and check timing (loops back to RTL on sim or negative-WNS timing failure).",
+	"task": "Describe the RTL feature to implement or update.",
+	"vars": {
+		"rtl": "src/top.sv",
+		"tb": "tb/tb_top.sv"
+	},
+	"steps": [
+		{
+			"id": "rtl",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Write or update RTL",
+			"skills": ["vivado-batch"],
+			"task": "{task}\n\nWrite or update the RTL in {rtl}. Keep the testbench untouched in this step.",
+			"maxSeconds": 240
+		},
+		{
+			"id": "tb",
+			"type": "agent",
+			"agent": "testbench",
+			"name": "Write or update testbench",
+			"once": true,
+			"protect": ["{rtl}"],
+			"task": "{task}\n\nWrite or update the testbench {tb} for {rtl}.",
+			"maxSeconds": 180
+		},
+		{
+			"id": "sim",
+			"type": "command",
+			"name": "Simulate (project.json sim)",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.sim;if(!c){console.error('Missing project.json command: sim');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "rtl",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "synth",
+			"type": "command",
+			"name": "Synthesize (project.json synth)",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.synth;if(!c){console.error('Missing project.json command: synth');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 3600
+		},
+		{
+			"id": "timing",
+			"type": "command",
+			"name": "Check timing (project.json timing)",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.timing;if(!c){console.error('Missing project.json command: timing');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});if((r.status??1)!==0)process.exit(r.status??1);for(const p of ['reports/timing_summary.rpt','timing.rpt']){if(fs.existsSync(p)){const t=fs.readFileSync(p,'utf8');const m=/WNS\\(ns\\)[\\s\\S]*?\\n\\s*([-\\d.]+)/.exec(t);if(m&&Number(m[1])<0){console.error('Negative WNS in '+p+': '+m[1]+' ns');console.error(t.slice(0,2000));process.exit(1);}}}"
+			],
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "rtl",
+				"maxRounds": 2
+			}
+		}
+	]
+}

@@ -21,6 +21,7 @@ import { Separator, usePanel } from "./Separator.tsx";
 import { rememberedSession } from "./preferences.ts";
 import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
+import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
@@ -119,6 +120,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [addCmdAgentTool, setAddCmdAgentTool] = useState(false);
 	const [addCmdBusy, setAddCmdBusy] = useState(false);
 	const [addCmdError, setAddCmdError] = useState("");
+	const [starterMode, setStarterMode] = useState<"setup" | "new-project" | null>(null);
 	const [repoMap, setRepoMap] = useState<RepoMapResponse | null>(null);
 	const [repoMapBusy, setRepoMapBusy] = useState(false);
 	const [repoMapError, setRepoMapError] = useState("");
@@ -449,6 +451,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					) : projectCommands && !projectCommands.exists ? (
 						<div className="work-cmd-empty">
 							<span className="small muted">No project.json yet.</span>
+							<button type="button" className="btn btn-primary small" onClick={() => setStarterMode("setup")}>Set up this project</button>
 							<button type="button" className="btn small" onClick={() => {
 								void createProjectTemplate(props.folder).then((next) => {
 									setProjectCommands(next);
@@ -620,7 +623,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								)) : <p className="muted work-padding">No diff against HEAD.</p>}</div></>
 						: <><div className="work-edit-heading"><span className="work-path">Editing {file.document.path}</span><span className={`pill ${dirty ? "warn" : ""}`}>{dirty ? "Unsaved" : "Saved"}</span><span className="small muted work-save-hint">Saves on its own. Ctrl+S saves now.</span></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
-					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <p className="muted work-padding">Open a file from the list.</p>}
+					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} /></> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
 				</div>
 				{bottomOpen && <Separator {...bottomPanel} />}
 				<BottomPanel
@@ -757,5 +760,19 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				</div>
 			</section>
 		</div>
+		{starterMode && <StarterDialog
+			mode={starterMode}
+			initialFolder={props.folder}
+			onClose={() => setStarterMode(null)}
+			onApplied={(target) => {
+				if (target !== props.folder) {
+					setFolderInput(target);
+					props.setFolder(target);
+				} else {
+					void loadTree();
+					void loadProjectCommands();
+				}
+			}}
+		/>}
 	</div>;
 }

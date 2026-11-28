@@ -1,0 +1,213 @@
+import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { detectStarter } from "./detect.ts";
+import {
+	buildGitHdlRepo,
+	buildVitisApp,
+	buildVitisHlsNew,
+	buildVivadoBdRef,
+	buildVivadoExisting,
+	buildVivadoNew,
+} from "./templates.ts";
+import {
+	PART_PRESETS,
+	type ApplyStarterResult,
+	type PlannedFile,
+	type StarterFileEntry,
+	type StarterId,
+	type StarterInfo,
+} from "./types.ts";
+
+export { detectStarter } from "./detect.ts";
+export { BOARD_PRESETS, PART_PRESETS } from "./types.ts";
+export type * from "./types.ts";
+
+const STARTERS: StarterInfo[] = [
+	{
+		id: "vivado-new",
+		label: "New Vivado project",
+		summary: "SV/Verilog/VHDL skeleton, testbench, XDC, Tcl scripts, project.json, AGENTS.md, .gitignore.",
+		fields: [
+			{ name: "name", label: "Project name", kind: "text", defaultValue: "fpga_proj", required: true },
+			{ name: "part", label: "Part preset", kind: "select", defaultValue: PART_PRESETS[0]!.value, options: PART_PRESETS },
+			{ name: "customPart", label: "Custom part (if selected)", kind: "text", defaultValue: "", placeholder: "e.g. xczu7ev-ffvc1156-2-e" },
+			{ name: "top", label: "Top module", kind: "text", defaultValue: "fpga_top", required: true },
+			{
+				name: "language",
+				label: "Language",
+				kind: "select",
+				defaultValue: "sv",
+				options: [
+					{ value: "sv", label: "SystemVerilog" },
+					{ value: "verilog", label: "Verilog" },
+					{ value: "vhdl", label: "VHDL" },
+				],
+			},
+		],
+	},
+	{
+		id: "vivado-existing",
+		label: "Existing Vivado project",
+		summary: "Detects .xpr or Tcl; adds missing project.json, export_bd.tcl, AGENTS.md, .gitignore.",
+		fields: [
+			{ name: "top", label: "Top module (optional override)", kind: "text", defaultValue: "" },
+			{ name: "part", label: "Part (optional override)", kind: "text", defaultValue: "" },
+		],
+	},
+	{
+		id: "vivado-bd-ref",
+		label: "Vivado BD (Tcl) reference",
+		summary: "Any Vivado block design kept in Tcl: detects build/timing scripts, makefile, IPs, and free address range.",
+		fields: [],
+	},
+	{
+		id: "vitis-hls-new",
+		label: "New Vitis HLS kernel",
+		summary: "C++ kernel + header, golden testbench, hls.tcl, hls_config.cfg, project.json, AGENTS.md.",
+		fields: [
+			{ name: "name", label: "Project name", kind: "text", defaultValue: "hls_proj", required: true },
+			{ name: "top", label: "Top function", kind: "text", defaultValue: "kernel_top", required: true },
+			{ name: "part", label: "Part preset", kind: "select", defaultValue: PART_PRESETS[0]!.value, options: PART_PRESETS },
+			{ name: "customPart", label: "Custom part (if selected)", kind: "text", defaultValue: "", placeholder: "e.g. xczu7ev-ffvc1156-2-e" },
+			{ name: "clock", label: "Clock period (ns)", kind: "text", defaultValue: "10", required: true },
+			{
+				name: "interfaceMode",
+				label: "Data interface",
+				kind: "select",
+				defaultValue: "axis",
+				options: [
+					{ value: "axis", label: "AXI4-Stream (axis)" },
+					{ value: "m_axi", label: "AXI4 Master (m_axi)" },
+				],
+			},
+		],
+	},
+	{
+		id: "vitis-app",
+		label: "Vitis application",
+		summary: "Bare-metal or Linux app on an XSA: unified Python API + xsct scripts, main.c, project.json.",
+		fields: [
+			{ name: "xsa", label: "XSA path (relative)", kind: "text", defaultValue: "hw/base.xsa", required: true },
+			{
+				name: "processor",
+				label: "Processor",
+				kind: "select",
+				defaultValue: "psu_cortexa53_0",
+				options: [
+					{ value: "psu_cortexa53_0", label: "psu_cortexa53_0" },
+					{ value: "psu_cortexr5_0", label: "psu_cortexr5_0" },
+				],
+			},
+			{
+				name: "os",
+				label: "OS",
+				kind: "select",
+				defaultValue: "standalone",
+				options: [
+					{ value: "standalone", label: "standalone (bare-metal)" },
+					{ value: "linux", label: "linux" },
+				],
+			},
+		],
+	},
+	{
+		id: "git-hdl-repo",
+		label: "Git HDL repository",
+		summary: "Any existing Git HDL repo: detects HDL/TB folders and build scripts; writes sim and lint commands.",
+		fields: [
+			{ name: "module", label: "Module under test", kind: "text", defaultValue: "top" },
+		],
+	},
+];
+
+export function listStarters(): StarterInfo[] {
+	return STARTERS;
+}
+
+export function isStarterId(value: string): value is StarterId {
+	return STARTERS.some((s) => s.id === value);
+}
+
+async function resolveTargetPath(folder: string, relPath: string): Promise<string> {
+	const rootReal = await realpath(folder);
+	const resolved = path.resolve(rootReal, relPath);
+	const rel = path.relative(rootReal, resolved);
+	if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) {
+		throw new Error(`Path "${relPath}" is outside the project folder.`);
+	}
+	return resolved;
+}
+
+async function fileExists(targetPath: string): Promise<boolean> {
+	try {
+		await lstat(targetPath);
+		return true;
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+		throw error;
+	}
+}
+
+export async function applyStarter(
+	folder: string,
+	starter: StarterId,
+	answers: Record<string, string> = {},
+	options: { dryRun?: boolean } = {},
+): Promise<ApplyStarterResult> {
+	const dryRun = Boolean(options.dryRun);
+	let planned: PlannedFile[];
+
+	switch (starter) {
+		case "vivado-new":
+			planned = buildVivadoNew(answers);
+			break;
+		case "vivado-existing": {
+			const det = await detectStarter(folder);
+			planned = buildVivadoExisting(answers, det.detected);
+			break;
+		}
+		case "vivado-bd-ref": {
+			const det = await detectStarter(folder);
+			planned = buildVivadoBdRef(det.detected);
+			break;
+		}
+		case "vitis-hls-new":
+			planned = buildVitisHlsNew(answers);
+			break;
+		case "vitis-app":
+			planned = buildVitisApp(answers);
+			break;
+		case "git-hdl-repo": {
+			const det = await detectStarter(folder);
+			planned = buildGitHdlRepo(answers, det.detected);
+			break;
+		}
+	}
+
+	const files: StarterFileEntry[] = [];
+	for (const entry of planned) {
+		const target = await resolveTargetPath(folder, entry.path);
+		const exists = await fileExists(target);
+		if (dryRun) {
+			files.push({ path: entry.path, status: exists ? "exists" : "create" });
+			continue;
+		}
+		if (exists) {
+			files.push({ path: entry.path, status: "skipped" });
+			continue;
+		}
+		await mkdir(path.dirname(target), { recursive: true });
+		try {
+			await writeFile(target, entry.content, { encoding: "utf8", flag: "wx" });
+			files.push({ path: entry.path, status: "written" });
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+				files.push({ path: entry.path, status: "skipped" });
+			} else {
+				throw error;
+			}
+		}
+	}
+
+	return { starter, dryRun, files };
+}

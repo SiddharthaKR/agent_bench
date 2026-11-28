@@ -1,0 +1,33 @@
+{
+	"id": "vitis-app",
+	"name": "Vitis application: edit main.c and build",
+	"description": "Write or update the Vitis C application in src/main.c and run the project build command, looping back on build errors.",
+	"task": "Describe the bare-metal or Linux application behavior to implement in src/main.c.",
+	"vars": {},
+	"steps": [
+		{
+			"id": "code",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Write or update src/main.c",
+			"skills": ["vitis-app"],
+			"task": "{task}\n\nUpdate src/main.c using xparameters.h and Xil_In32/Xil_Out32 where appropriate.",
+			"maxSeconds": 240
+		},
+		{
+			"id": "build",
+			"type": "command",
+			"name": "Build Vitis app (project.json build)",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.build;if(!c){console.error('Missing project.json command: build');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 3600,
+			"onFail": {
+				"goTo": "code",
+				"maxRounds": 3
+			}
+		}
+	]
+}
