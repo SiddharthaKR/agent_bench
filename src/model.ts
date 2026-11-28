@@ -294,6 +294,11 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			if (options.server.temperature !== undefined) body.temperature = options.server.temperature;
 
 			let reply: Reply;
+			let firstTokenAt: number | undefined;
+			const onDelta: DeltaListener = (kind, delta) => {
+				if (firstTokenAt === undefined) firstTokenAt = Date.now();
+				options.onDelta?.(kind, delta);
+			};
 			try {
 				const response = await doFetch(`${options.server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
 					method: "POST",
@@ -308,11 +313,12 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					const detail = (await response.text()).slice(0, 500);
 					return fail("error", `Model server answered ${response.status}: ${detail}`);
 				}
-				reply = await readReply(response, options.onDelta);
+				reply = await readReply(response, onDelta);
 			} catch (error) {
 				if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
 				return fail("error", `Could not reach the model server at ${options.server.baseUrl}: ${(error as Error).message}`);
 			}
+			const ended = Date.now();
 
 			const text = reply.text;
 			const reasoning = reply.reasoning;
@@ -359,16 +365,26 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				stopReason: final ? "stop" : "toolUse",
 				...(reply.finish ? { rawStopReason: reply.finish } : {}),
 			};
+			const ttftMs = firstTokenAt !== undefined ? Math.max(0, firstTokenAt - started) : undefined;
+			const genSeconds = firstTokenAt !== undefined && ended > firstTokenAt ? (ended - firstTokenAt) / 1000 : undefined;
+			const genTokPerSec = genSeconds !== undefined && usage.output > 0 ? usage.output / genSeconds : undefined;
+			const stopReason = reply.finish ?? undefined;
+			const runaway = stopReason !== undefined && /^(?:length|max_tokens)$/i.test(stopReason);
+
 			options.trace.write({
 				type: "response",
 				request: n,
-				ms: Date.now() - started,
+				ms: ended - started,
 				kind,
 				text,
 				...(reasoning ? { reasoning } : {}),
 				promptTokens: usage.input,
 				outputTokens: usage.output,
 				finish: reply.finish,
+				...(ttftMs !== undefined ? { ttftMs } : {}),
+				...(genTokPerSec !== undefined ? { genTokPerSec } : {}),
+				...(stopReason !== undefined ? { stopReason } : {}),
+				...(runaway ? { runaway: true } : {}),
 			});
 
 			stream.push({ type: "start", partial: { ...base } });

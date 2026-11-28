@@ -228,3 +228,25 @@ For the Qwen model, replace `mac-gptoss` with `mac-qwen`. For Gemma on the A100 
 - **CVDP example subset:** ~5–15 minutes raw; full HuggingFace dataset takes several hours depending on model speed and Docker container overhead.
 - **VerilogEval held-out (117 problems, 3 repeats):** ~2–3 hours raw, ~6–10 hours harness.
 
+## Evaluation report
+
+Generate a single self-contained HTML report (`runs/reports/<time>/report.html`) and per-task CSV (`runs/reports/<time>/tasks.csv`) across VerilogEval, RTLLM, project tasks, and CVDP:
+
+```bash
+# Newest run of each suite, server, and mode
+node scripts/report/eval_report.mjs
+
+# Omit held-out failure details (for sharing or inspection)
+node scripts/report/eval_report.mjs --no-heldout-details
+
+# Per-model reports
+node scripts/report/eval_report.mjs --server mac-gptoss
+node scripts/report/eval_report.mjs --server mac-qwen
+node scripts/report/eval_report.mjs --server office
+
+# Filter by suite, mode, date, or explicit run folder
+node scripts/report/eval_report.mjs --suite verilog-eval --mode raw --mode harness --since 2026-11-01
+node scripts/report/eval_report.mjs --run runs/verilog-eval/<time>
+```
+
+
