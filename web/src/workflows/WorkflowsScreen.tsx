@@ -8,6 +8,7 @@ import type { RunView } from "./logic.ts";
 import { runsApi, type SavedRunDetail, type SavedRunSummary } from "./runs-api.ts";
 import { StepCard } from "./StepCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
+import { showsEvalPanel } from "../eval-panel.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
 import "./workflows.css";
 
@@ -338,7 +339,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				</div>
 			</section>
 		)}
-		{evalPlugin && workflow && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
+		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
 				const next = { ...previous };

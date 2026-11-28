@@ -23,3 +23,4 @@ const found = import.meta.glob<EvalWebPlugin>("../../examples/eval/web/plugin.ts
 export function getEvalPlugin(): EvalWebPlugin | null {
 	return Object.values(found)[0] ?? null;
 }
+

@@ -12,3 +12,9 @@ it.runIf(existsSync(pluginPath))("the eval web plug-in exports its screens witho
 	for (const line of source.split("\n").filter((l) => l.startsWith("import") && l.includes("eval-plugin"))) expect(line).toMatch(/^import type /);
 	expect(readFileSync(new URL("./eval-plugin.ts", import.meta.url), "utf8")).toContain('import: "evalPlugin"');
 });
+
+it("shows the VerilogEval panel only for workflows that have a judge step", async () => {
+	const { showsEvalPanel } = await import("./eval-panel.ts");
+	expect(showsEvalPanel({ steps: [{ type: "agent" }, { type: "command" }] })).toBe(false);
+	expect(showsEvalPanel({ steps: [{ type: "agent" }, { type: "judge" }] })).toBe(true);
+});
