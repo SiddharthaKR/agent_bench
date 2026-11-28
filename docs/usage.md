@@ -162,3 +162,69 @@ npm run desktop:dist
 The AppImage (and a .deb) land in `dist-desktop/`. Make it runnable with `chmod +x "dist-desktop/Agent Bench-<version>.AppImage"` and start it. Installers and `dist-desktop/` are never committed or pushed.
 
 Where the installed app keeps your data: `~/.config/Agent Bench` on Linux (`%APPDATA%\Agent Bench` on Windows): sessions and runs, your `config.local.json`, and agents you create or edit. Put the server addresses and model IDs in that `config.local.json`.
+
+## More benchmarks: RTLLM and CVDP
+
+### RTLLM 2.0
+
+RTLLM 2.0 has 50 RTL design tasks under `external/rtllm/` (5 are excluded in `scripts/bench/rtllm-known-bad.json` due to Icarus Verilog or upstream testbench issues, leaving 45 active tasks). If the benchmark clones live outside the repo, pass `--root <path>` or set `BENCH_ROOT` / `RTLLM_ROOT`.
+
+```bash
+# List tasks
+node scripts/bench/rtllm.ts --list
+
+# Run RTLLM raw or harness on the Mac models (already defined in config.json)
+node scripts/bench/rtllm.ts --server mac-gptoss --mode raw
+node scripts/bench/rtllm.ts --server mac-gptoss --mode harness
+
+node scripts/bench/rtllm.ts --server mac-qwen --mode raw
+node scripts/bench/rtllm.ts --server mac-qwen --mode harness
+
+# Quick 3-task check
+node scripts/bench/rtllm.ts --server mac-qwen --mode raw --limit 3
+
+# Side-by-side report (newest raw vs newest harness per server)
+node scripts/bench/report.mjs --suite rtllm
+```
+
+### CVDP (NVIDIA)
+
+**Machine requirements:**
+- **Python 3** (3.12 recommended) with CVDP's dependencies installed in a virtual environment (`python3 -m venv cvdp_env && source cvdp_env/bin/activate && pip install -r external/cvdp/requirements.txt`).
+- **Docker CE** with the open-source simulation image built once from `external/cvdp/`:
+  ```bash
+  docker build -f docker/Dockerfile.sim -t nvidia/cvdp-sim:v1.0.0 .
+  ```
+- **Dataset:** The bundled `example_dataset/` works out of the box. For the full benchmark, download `nvidia/cvdp-benchmark-dataset` from HuggingFace (public, not gated — no login required) and pass `--dataset <path.jsonl>`. Commercial subsets (`*_commercial.jsonl` without `_no_commercial`) require commercial EDA simulators and are skipped automatically.
+- **Network reachability:** The Mac's LM Studio (`mac-gptoss` / `mac-qwen` in `config.json`) must be reachable from the Docker host (and from inside containers in agentic mode; use the Mac's LAN IP or `host.docker.internal`, not `127.0.0.1`).
+
+```bash
+# Non-agentic (raw) CVDP on the default no-commercial code-generation subset
+bash scripts/bench/cvdp.sh --server mac-gptoss
+bash scripts/bench/cvdp.sh --server mac-qwen
+
+# Single problem or custom dataset
+bash scripts/bench/cvdp.sh --server mac-qwen --dataset /path/to/cvdp_nonagentic.jsonl --id <problem_id>
+```
+
+For **harness (agentic)** CVDP, build the Agent Bench CVDP container image once with `bash scripts/bench/cvdp_agent/build.sh`, then use `--mode harness` (it uses the agentic no-commercial set by default).
+
+Each server and mode writes to its own folder, `runs/bench/cvdp/work_<server>-<mode>/`. NVIDIA's report for a run: `python external/cvdp/run_reporter.py runs/bench/cvdp/work_<server>-<mode>/report.json`.
+
+### One benchmark, one model, one mode at a time
+
+Every benchmark runs on its own, with one model and one mode per command, so you choose exactly what to run. Results never mix: each command records its own run.
+
+| Benchmark | Raw | Harness | Report |
+|---|---|---|---|
+| VerilogEval | `SERVER=mac-gptoss bash scripts/server_run.sh all raw` | `SERVER=mac-gptoss bash scripts/server_run.sh all harness` | `node scripts/deck_numbers.mjs` |
+| RTLLM | `node scripts/bench/rtllm.ts --server mac-gptoss --mode raw` | `node scripts/bench/rtllm.ts --server mac-gptoss --mode harness` | `node scripts/bench/report.mjs --suite rtllm` |
+| CVDP | `bash scripts/bench/cvdp.sh --server mac-gptoss --mode raw` | `bash scripts/bench/cvdp.sh --server mac-gptoss --mode harness` | `python external/cvdp/run_reporter.py runs/bench/cvdp/work_mac-gptoss-<mode>/report.json` |
+
+For the Qwen model, replace `mac-gptoss` with `mac-qwen`. For Gemma on the A100 server, use `office`. VerilogEval also has `cheap` mode (Phase 5).
+
+**Rough time on the Mac Studio:**
+- **RTLLM (45 tasks):** ~15–25 minutes raw, ~45–90 minutes harness.
+- **CVDP example subset:** ~5–15 minutes raw; full HuggingFace dataset takes several hours depending on model speed and Docker container overhead.
+- **VerilogEval held-out (117 problems, 3 repeats):** ~2–3 hours raw, ~6–10 hours harness.
+
