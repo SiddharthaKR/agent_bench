@@ -71,6 +71,10 @@ const READ_ONLY_TOOLS = new Set([
 	"calc_float",
 	"calc_sizing",
 	"golden_compare",
+	"wave_signals",
+	"wave_window",
+	"wave_find",
+	"wave_diff",
 ]);
 const MEMORY_CAP = 6000;
 

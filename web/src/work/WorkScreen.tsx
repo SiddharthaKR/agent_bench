@@ -4,6 +4,8 @@ import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
 import { api, listen, sessionEventsUrl } from "../api.ts";
 import { BottomPanel, type BottomTab } from "./BottomPanel.tsx";
 import { Editor } from "./Editor.tsx";
+import { WaveView } from "./WaveView.tsx";
+import { RegisterMenu } from "./RegisterMenu.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { Feed } from "./Feed.tsx";
 import { fetchGitStatus, parseUnifiedDiff, type GitStatusResponse } from "./git.ts";
@@ -108,6 +110,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [commandResults, setCommandResults] = useState<CommandResults>({});
 	const [externalRun, setExternalRun] = useState<{ key: number; name: string; command: string } | null>(null);
 	const externalRunKey = useRef(0);
+	const [preset,setPreset] = useState("");
 	const [addCmdOpen, setAddCmdOpen] = useState(false);
 	const [addCmdName, setAddCmdName] = useState("");
 	const [addCmdRun, setAddCmdRun] = useState("");
@@ -473,6 +476,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						setAddCmdBusy(true);
 						setAddCmdError("");
 						void addProjectCommand(props.folder, {
+							preset: preset || undefined,
 							name: addCmdName,
 							run: addCmdRun,
 							label: addCmdLabel || undefined,
@@ -482,6 +486,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							setProjectCommands(next);
 							setCommandResults(initialCommandResults(next.commands.map((c) => c.name)));
 							setAddCmdOpen(false);
+							setPreset("");
 							setAddCmdName("");
 							setAddCmdRun("");
 							setAddCmdLabel("");
@@ -490,6 +495,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							void loadTree();
 						}).catch((err: unknown) => setAddCmdError(err instanceof Error ? err.message : String(err))).finally(() => setAddCmdBusy(false));
 					}}>
+						<select aria-label="Command preset" className="input" value={preset} onChange={e=>{
+							setPreset(e.target.value);
+							const p = projectCommands?.templates?.find(p=>p.name===e.target.value);
+							if (p) { setAddCmdName(p.name); setAddCmdRun(p.run); setAddCmdLabel(p.label); }
+						}}><option value="">Custom command</option>{projectCommands?.templates?.map(p=><option key={p.name} value={p.name}>{p.label}</option>)}</select>
 						<input className="input mono small" placeholder="name (e.g. sim)" required value={addCmdName} onChange={(e) => setAddCmdName(e.target.value)} />
 						<input className="input mono small" placeholder="shell command" required value={addCmdRun} onChange={(e) => setAddCmdRun(e.target.value)} />
 						<div className="work-cmd-form-row">
@@ -505,7 +515,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					</form>}
 				</div>
 				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
-				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} />}</div>
+				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} /></RegisterMenu>}</div>
 				{gitStatus?.repo && <div className="work-changes" aria-label="Changes">
 					<div className="work-section-head">
 						<span className="label">Changes</span>
@@ -595,7 +605,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					{tryBothId ? <TryBothView id={tryBothId} onError={report} onDone={(kept) => {
 						setTryBothId(null);
 						if (kept) { void loadTree(); void loadGitStatus(); }
-					}} /> : file.document ? file.document.kind === "image"
+					}} /> : file.document ? file.document.kind === "wave"
+						? <WaveView key={props.folder + file.document.path + (file.document.revision ?? 0)} folder={props.folder} path={file.document.path} focus={file.document.focus} />
+						: file.document.kind === "image"
 						? <ImagePreview folder={props.folder} path={file.document.path} revision={file.document.revision ?? 0} onReload={() => void file.reload()} />
 						: file.document.kind === "diff"
 							? <><div className="work-edit-heading"><span className="work-path">Diff {file.document.diffTarget ?? file.document.path}</span><span className="pill">Read-only</span></div>

@@ -604,6 +604,11 @@ describe("pickTools", () => {
 			"calc_float",
 			"calc_sizing",
 			"golden_compare",
+			"wave_signals",
+			"wave_window",
+			"wave_find",
+			"wave_diff",
+			"regmap_generate",
 		]);
 	});
 	it("throws on an unknown name", () => {

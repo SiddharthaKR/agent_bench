@@ -1,0 +1,14 @@
+.wave-view { display:flex; flex-direction:column; min-height:0; height:100%; }
+.wave-body { display:flex; min-height:0; flex:1; }
+.wave-body aside { width:clamp(8rem,24%,18rem); padding:.5rem; border-right:1px solid currentColor; overflow:auto; }
+.wave-body aside input.input { width:100%; }
+.wave-body label { display:flex; gap:.4rem; align-items:center; margin-top:.4rem; overflow-wrap:anywhere; }
+.wave-plot { flex:1; min-width:0; overflow:auto; padding:.5rem; }
+.wave-plot > svg { width:100%; min-width:26rem; overflow:hidden; }
+.wave-plot text { fill:currentColor; font:12px monospace; }
+.wave-grid { stroke:currentColor; opacity:.16; }
+.wave-value { color:#318f70; }
+.wave-unknown { color:#d54d4d; }
+.wave-value path,.wave-value rect,.wave-unknown rect { stroke:currentColor; fill:none; }
+.wave-cursor { stroke:#bd841a; stroke-dasharray:4 2; }
+

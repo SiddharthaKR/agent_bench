@@ -3,8 +3,9 @@ export interface TabDoc {
 	text: string;
 	saved: string;
 	conflict: boolean;
-	kind?: "text" | "image" | "diff";
+	kind?: "text" | "image" | "diff" | "wave";
 	diffTarget?: string;
+	focus?: number;
 	revision?: number;
 }
 
