@@ -38,13 +38,26 @@ export function outputLines(...parts: string[]): string[] {
 
 export type CompileOutcome = ToolOutput & { files: string[] };
 
+function parseFileArgs(filesArg: unknown): string[] {
+	if (Array.isArray(filesArg)) {
+		return filesArg.map((s) => String(s ?? "").trim()).filter(Boolean);
+	}
+	const raw = String(filesArg ?? "");
+	const names: string[] = [];
+	for (const m of raw.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
+		const token = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+		if (token) names.push(token);
+	}
+	return names;
+}
+
 /** Shared by compile and run_sim. */
 export async function compileFiles(filesArg: unknown, ctx: ToolContext & { smallFileLines?: number }, diagnosticsOnly = false): Promise<CompileOutcome> {
 	ctx.specTexts ??= new Map();
 	let hintedFiles = driverHints.get(ctx.specTexts);
 	if (!hintedFiles) { hintedFiles = new Set(); driverHints.set(ctx.specTexts, hintedFiles); }
 	const fail = (text: string): CompileOutcome => ({ ok: false, text, files: [] });
-	const names = String(filesArg ?? "").split(/\s+/).filter((s) => s !== "");
+	const names = parseFileArgs(filesArg);
 	if (names.length === 0) return fail("Give at least one file to compile.");
 
 	const rels: string[] = [];

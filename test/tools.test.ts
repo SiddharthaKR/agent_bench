@@ -438,6 +438,14 @@ describe("compile", () => {
 		});
 		expect((await fs.stat(path.join(ws, ".build"))).isDirectory()).toBe(true);
 	});
+	it("accepts an array of filenames and quoted legacy strings with spaces", async () => {
+		await put("counter top.v", "module top(input unused); endmodule\n");
+		const { ctx, calls } = fakeCtx([res(), res()]);
+		expect(await compile.run({ files: ["counter top.v", "tb/t.v"] }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
+		expect(calls[0]!.args).toEqual(["-Wall", "-o", ".build/sim.out", "counter top.v", "tb/t.v"]);
+		expect(await compile.run({ files: '"counter top.v" tb/t.v' }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
+		expect(calls[1]!.args).toEqual(["-Wall", "-o", ".build/sim.out", "counter top.v", "tb/t.v"]);
+	});
 	it("expandCommand handles {out} inside an entry", () => {
 		expect(expandCommand(["c", "--out={out}", "{files}", "-x"], ["a", "b"], "o")).toEqual({
 			program: "c",
