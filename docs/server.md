@@ -53,13 +53,13 @@ Open http://172.20.1.126:4600. Anyone who can reach this port can read and chang
 
 Run scoring from the repository root. Each H attempt prepares a fresh old-harness workspace and replaces its previous workspace. The model server must be running. The H limit defaults to 600 seconds per run:
 ```bash
-bash scripts/h_task.sh <path-to-ai_demo> easy office <model-id> -n 3 -t 600
+bash examples/eval/scripts/h_task.sh <path-to-ai_demo> easy office <model-id> -n 3 -t 600
 ```
 ```bash
-bash scripts/h_task.sh <path-to-ai_demo> medium office <model-id> -n 3 -t 600
+bash examples/eval/scripts/h_task.sh <path-to-ai_demo> medium office <model-id> -n 3 -t 600
 ```
 ```bash
-bash scripts/eval_local.sh -s office -m <model-id> -n 3 -t 600
+bash examples/eval/scripts/eval_local.sh -s office -m <model-id> -n 3 -t 600
 ```
 Scores append to runs/results.jsonl. In the browser, enable Lab tools and open Results, then Reload. H traces remain in the old harness's run folder; local evaluation traces remain under runs/.
 
