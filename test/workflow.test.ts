@@ -492,3 +492,75 @@ describe("command step failure detection", () => {
 		}
 	});
 });
+
+describe("projectCommand steps (C1)", () => {
+	it("validates projectCommand vs command", () => {
+		expect(validateWorkflow(workflow([{ id: "s1", name: "Sim", type: "command", projectCommand: "sim" }]))).toEqual([]);
+		const both = validateWorkflow(workflow([{ id: "s1", name: "Both", type: "command", command: ["echo"], projectCommand: "sim" }]));
+		expect(both).toHaveLength(1);
+		expect(both[0]).toContain("both");
+		const neither = validateWorkflow(workflow([{ id: "s1", name: "Empty", type: "command", projectCommand: "  " }]));
+		expect(neither).toHaveLength(1);
+		expect(neither[0]).toContain("needs a command");
+	});
+
+	it("resolves project.json command, preserves timeout and onFail", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-projcmd-"));
+		try {
+			await writeFile(join(ws, "project.json"), JSON.stringify({
+				commands: {
+					csim: { run: "vitis_hls -f csim.tcl", seconds: 420 },
+					csynth: "vitis_hls -f csynth.tcl",
+				},
+			}), "utf8");
+			const calls: { cmd: string; args: string[]; timeoutMs: number }[] = [];
+			let agentRuns = 0;
+			const d = deps({
+				workspace: ws,
+				runAgent: async () => {
+					agentRuns++;
+					return { ok: true, text: `Agent round ${agentRuns}` };
+				},
+				exec: async (cmd, args, opts) => {
+					calls.push({ cmd, args, timeoutMs: opts.timeoutMs });
+					if (calls.length === 1) return { code: 1, stdout: "FAIL: csim mismatch", stderr: "", timedOut: false, notFound: false };
+					return { code: 0, stdout: "PASS", stderr: "", timedOut: false, notFound: false };
+				},
+			});
+			const w = workflow([
+				{ id: "k", name: "Kernel", type: "agent", agent: "fpga", task: "Fix" },
+				{ id: "s1", name: "C sim", type: "command", projectCommand: "csim", onFail: { goTo: "k", maxRounds: 2 } },
+				{ id: "s2", name: "C synth", type: "command", projectCommand: "csynth", timeoutSec: 90 },
+			]);
+			const run = createWorkflowRun("r-proj", w, "Go", d);
+			await settle(run, () => run.start());
+			expect(run.state.status).toBe("done");
+			expect(run.state.round).toBe(2);
+			expect(calls).toHaveLength(3);
+			expect(calls[0]!.args.at(-1)).toBe("vitis_hls -f csim.tcl");
+			expect(calls[0]!.timeoutMs).toBe(420_000);
+			expect(calls[2]!.args.at(-1)).toBe("vitis_hls -f csynth.tcl");
+			expect(calls[2]!.timeoutMs).toBe(90_000);
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+
+	it("fails cleanly when project.json or the named command is missing", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-projcmd-missing-"));
+		try {
+			const runMissingFile = createWorkflowRun("r-nofile", workflow([{ id: "s1", name: "Sim", type: "command", projectCommand: "sim" }]), "", deps({ workspace: ws }));
+			await settle(runMissingFile, () => runMissingFile.start());
+			expect(runMissingFile.state.status).toBe("failed");
+			expect(runMissingFile.state.steps[0]!.text).toContain("project.json");
+
+			await writeFile(join(ws, "project.json"), JSON.stringify({ commands: { other: "echo hi" } }), "utf8");
+			const runMissingCmd = createWorkflowRun("r-nocmd", workflow([{ id: "s1", name: "Sim", type: "command", projectCommand: "sim" }]), "", deps({ workspace: ws }));
+			await settle(runMissingCmd, () => runMissingCmd.start());
+			expect(runMissingCmd.state.status).toBe("failed");
+			expect(runMissingCmd.state.steps[0]!.text).toContain("Missing project.json command: sim");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+});

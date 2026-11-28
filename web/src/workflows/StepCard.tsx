@@ -83,9 +83,23 @@ export function StepCard(props: Props) {
 					<label>Model<input className="input" placeholder="server default" value={rawStep.model ?? ""} onChange={(event) => { const { model: _, ...rest } = rawStep; change(event.target.value.trim() ? { ...rest, model: event.target.value } : rest); }} /></label>
 					<label>Time limit, seconds<input className="input" type="number" min={1} placeholder="120" value={rawStep.maxSeconds ?? ""} onChange={(event) => { const { maxSeconds: _, ...rest } = rawStep; change(event.target.value ? { ...rest, maxSeconds: Number(event.target.value) } : rest); }} /></label>
 					<div className="small muted wf-wide">One request with the benchmark's own prompt; no tools, no retries. Only in a VerilogEval run.</div>
-				</>; })() : (() => { const cmdStep = step as CommandStep; return <>
-					<CommandField command={cmdStep.command} change={(command) => change({ ...cmdStep, command })} />
+				</>; })() : (() => { const cmdStep = step as CommandStep; const usingProject = cmdStep.projectCommand !== undefined; return <>
+					<label>Run<select className="input" value={usingProject ? "project" : "inline"} onChange={(event) => {
+						if (event.target.value === "project") {
+							const { command: _, ...rest } = cmdStep;
+							change({ ...rest, projectCommand: "" });
+						} else {
+							const { projectCommand: _, ...rest } = cmdStep;
+							change({ ...rest, command: [] });
+						}
+					}}>
+						<option value="inline">Custom command</option>
+						<option value="project">Command from project.json</option>
+					</select></label>
 					<label>Time limit, seconds<input className="input" type="number" min={1} value={cmdStep.timeoutSec ?? ""} onChange={(event) => change({ ...cmdStep, timeoutSec: event.target.value ? Number(event.target.value) : undefined })} /></label>
+					{usingProject
+						? <label className="wf-wide">Project command name<input className="input mono" placeholder="sim" value={cmdStep.projectCommand ?? ""} onChange={(event) => { const { command: _, ...rest } = cmdStep; change({ ...rest, projectCommand: event.target.value }); }} /></label>
+						: <CommandField command={cmdStep.command ?? []} change={(command) => { const { projectCommand: _, ...rest } = cmdStep; change({ ...rest, command }); }} />}
 				</>; })()}
 				{step.type !== "judge" && <label>If it fails<select className="input" value={step.onFail?.goTo ?? ""} onChange={(event) => {
 					if (event.target.value) change({ ...step, onFail: { goTo: event.target.value, maxRounds: step.onFail?.maxRounds ?? 3 } });

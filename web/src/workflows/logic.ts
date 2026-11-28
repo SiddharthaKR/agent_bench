@@ -116,7 +116,8 @@ export function stepDetail(step: WorkflowStep): string {
 	if (step.type === "agent") return (step as AgentStep).agent;
 	if (step.type === "command") {
 		const cmd = step as CommandStep;
-		return cmd.command[0] ? commandToText(cmd.command) : "No command";
+		if (cmd.projectCommand?.trim()) return `project.json: ${cmd.projectCommand.trim()}`;
+		return cmd.command?.[0] ? commandToText(cmd.command) : "No command";
 	}
 	return (step as SpecialStep).file ?? "{design}";
 }

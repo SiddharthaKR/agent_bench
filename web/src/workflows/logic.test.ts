@@ -64,4 +64,7 @@ describe("Workflow helpers", () => {
 		expect(canResumePastRun("stopped")).toBe(false);
 		expect(runStatus({ status: "interrupted" as unknown as "stopped", current: "a", round: 1, steps: [], log: [] }, [{ id: "a" }])).toEqual({ text: "Interrupted", tone: "warn" });
 	});
+	it("formats projectCommand step detail", () => {
+		expect(stepDetail({ id: "s", name: "Sim", type: "command", projectCommand: "csim" })).toBe("project.json: csim");
+	});
 });

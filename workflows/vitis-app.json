@@ -18,11 +18,7 @@
 			"id": "build",
 			"type": "command",
 			"name": "Build Vitis app (project.json build)",
-			"command": [
-				"node",
-				"-e",
-				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.build;if(!c){console.error('Missing project.json command: build');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
-			],
+			"projectCommand": "build",
 			"timeoutSec": 3600,
 			"onFail": {
 				"goTo": "code",
