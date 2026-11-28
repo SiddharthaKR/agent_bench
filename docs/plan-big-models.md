@@ -23,7 +23,7 @@ Improve the current app step by step (its screens, engine and server stay); no r
 
 ## Phases
 
-### Phase 1: Big models work well (running now, Codex)
+### Phase 1: Big models work well (done, commit 7a6857d; not yet measured on the servers)
 
 - Per-server time limit, reply cap and context size.
 - Entries for the Mac Studio models.
@@ -32,9 +32,9 @@ Improve the current app step by step (its screens, engine and server stay); no r
 
 Brief: `briefs/big-models-phase1.md`.
 
-### Phase 2: Editor core, the professional UI (design first)
+### Phase 2: Editor core, the professional UI (mock-up approved; 2a being built)
 
-1. **Mock-up for your approval** before any build: one window with:
+1. **Mock-up, approved 2026-11-28** (https://claude.ai/artifact/AWw4ZKYFdVNiL6zBXsdw4z): one window with:
    - Left: a file tree and search.
    - Centre: editor tabs, with a diff view for AI changes.
    - Right: the agent panel, with chat, live steps and tool calls, tokens per second, time and context use.
@@ -73,13 +73,17 @@ Brief: `briefs/big-models-phase1.md`.
 
 ## Order
 
-Phase 1 is running. Next comes the Phase 2 mock-up for your approval, then the Phase 2 build. Phases 3 and 4 can run in parallel after that. Phase 5 continues alongside.
+1. Phase 1: done.
+2. Phase 2a, shell and Work screen layout with live figures: being built (`briefs/editor-2a-shell.md`).
+3. Phase 2b: terminal and problems panel, editor tabs, find in files, hunk-level accept and reject.
+4. Phases 3 and 4 after that, in either order.
+5. Phase 5 alongside, as soon as server numbers for the big models exist.
+6. Newcomer docs (`ARCHITECTURE.md`, glossary, how-tos) with each phase.
 
-Codex does the building from a short brief per step. Claude checks every result (types, tests, build, a live run in the browser) before a commit.
+Codex does the building from a short brief per step. Claude checks every result (types, tests, build, a live run in the browser) and commits each change on its own, with a message that says why, what changed and how it was checked.
 
 ## Open questions (one at a time, before each phase)
 
-- Phase 2: the mock-up itself (layout, colours, dark or light).
 - Phase 4: which DPU and GPU tools and versions you use (Vitis AI? Vivado version? CUDA version?).
 - Phase 5: which real project tasks to use as the project task set.
 - The Mac Studio address and model IDs (you fill them in on the server).
