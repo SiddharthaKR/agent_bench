@@ -70,3 +70,22 @@ The theme: **the local model writes and repairs, and tools and a stronger agent 
 - SmallCode: https://github.com/giveen/smallcode
 - little-coder: https://github.com/itayinbarr/little-coder
 - Earlier notes: `docs/research/2026-11-22-rtl-agents.md` (VRank, MAGE, VerilogCoder)
+
+## 6. What to take from the earlier ZCU208 harness (`Study/ZCU208/engineering-knowledge`, Oct to Nov 2026)
+
+Measured or built there, missing or partial in Agent Bench:
+
+| Item there | Evidence there | Use in Agent Bench |
+|---|---|---|
+| IP reference: real interface and pin names from the installed IP catalog (`engkb/catalog.py`) | removed guessed-pin errors BD 5-235 and 41-701 on dma and gpio_fifo; held-out net effect a tie | a `ip_pins` tool for block-design edits |
+| IP reference trim: only the interfaces the request names | task card 61-65% smaller | same tool, trimmed by default |
+| Native Tcl error header plus nearby context in repair feedback | built in v4, not measured | hint extractor for Vivado batch failures |
+| "Model only writes code, orchestrator does the rest" | E4B: tool-using session failed, one-shot spec passed (`meas_counter`, n=1) | a one-shot design step for small models in workflows |
+| Held-out task `asg_scope_rf` (reference 1.0, testbench mutation score 35/38, base 0.029) | grader private, leak checks | the first office-track task, scored without reading its traces |
+| PyRPL-style `asg_scope_pyrpl` design (tb 11/11 and 12/12, OOC 250 MHz met) | your own reference | a not-held-out office task to tune on |
+| `packs/zcu208.json`: SDT Device ID, bare-metal ELF build, RFDC clocking topics | authored | a personal ZCU208 skill |
+| `tools/rfdc_explore`: RFDC clocking rules | authored | a command tool or a skill |
+| `checks/`: `bd_validate.tcl`, `vitis_elf.py`, `project_vitis.py` | used by the coordinator | project.json commands for the ZCU208 workflow |
+| One Vivado job at a time (grade lock) | fixed hung grades in the aborted asg_scope_rf run | a lock around Vivado command tools |
+| Experience library: candidate → probe → held-out → confirmed or rejected | in use | the rule for the verified skill notes in section 5 |
+| PLAN_V5 S1 to S8 gates (only S1 has gate results) | most not run | S3 (best-of-N), S4 (failure summary), S6 (waveform slice) match Agent Bench's open ideas; don't build them twice |
