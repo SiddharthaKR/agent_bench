@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { McpServer } from "./mcp.ts";
+import type { McpLibraryInfo } from "./shared/agents.ts";
 import type { ServerConfig } from "./model.ts";
 import type { CommandConfig } from "./types.ts";
 import type { QualityCommands } from "./shared/api.ts";
@@ -52,11 +53,21 @@ export interface ConnectorsConfig {
 	learnHarness?: LearnHarnessConfig;
 }
 
+export interface McpLibraryServer {
+	name: string;
+	command: string;
+	args?: string[];
+	env?: Record<string, string>;
+	envKeys?: string[];
+	enabled?: boolean;
+}
+
 export interface Config {
 	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
 	commands: CommandConfig & QualityCommands;
 	mcpEnv?: McpEnvStore;
+	mcpServers?: McpLibraryServer[];
 	connectors?: ConnectorsConfig;
 }
 
@@ -132,6 +143,54 @@ async function readLocalConfig(filePath: string): Promise<Partial<Config>> {
 	}
 }
 
+function mergeMcpServers(
+	shared: readonly McpLibraryServer[] = [],
+	local: readonly Partial<McpLibraryServer>[] = [],
+): McpLibraryServer[] {
+	const merged: McpLibraryServer[] = shared.map((entry) => ({
+		...entry,
+		args: entry.args ?? [],
+		enabled: entry.enabled ?? true,
+	}));
+	for (const item of local) {
+		if (!item.name) continue;
+		const index = merged.findIndex((existing) => existing.name === item.name);
+		if (index >= 0) {
+			const prev = merged[index]!;
+			const env = item.env || prev.env ? { ...prev.env, ...item.env } : undefined;
+			const envKeys = item.envKeys ?? prev.envKeys;
+			merged[index] = {
+				...prev,
+				...item,
+				args: item.args ?? prev.args ?? [],
+				...(env ? { env } : {}),
+				...(envKeys ? { envKeys } : {}),
+				enabled: item.enabled ?? prev.enabled ?? true,
+			};
+		} else {
+			merged.push({
+				...item,
+				args: item.args ?? [],
+				enabled: item.enabled ?? true,
+			} as McpLibraryServer);
+		}
+	}
+	return merged;
+}
+
+export function sanitizeMcpLibrary(servers: readonly McpLibraryServer[] = []): McpLibraryInfo[] {
+	return servers.map((server) => {
+		const keys = [...new Set([...(server.envKeys ?? []), ...Object.keys(server.env ?? {})])];
+		return {
+			name: server.name,
+			command: server.command,
+			args: server.args ?? [],
+			enabled: server.enabled ?? true,
+			...(keys.length > 0 ? { envKeys: keys } : {}),
+		};
+	});
+}
+
 export async function loadConfig(root: string, configLocal?: string): Promise<Config> {
 	const shared = JSON.parse(await readFile(path.join(root, "config.json"), "utf8")) as Config;
 	const local = await readLocalConfig(configLocal ?? path.join(root, "config.local.json"));
@@ -141,8 +200,22 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 		servers,
 		commands: { ...shared.commands, ...local.commands },
 		...(local.mcpEnv ? { mcpEnv: local.mcpEnv } : {}),
+		mcpServers: mergeMcpServers(shared.mcpServers, local.mcpServers),
 		connectors: mergeConnectors(shared.connectors, local.connectors),
 	};
+}
+
+export async function loadMcpLibrary(root?: string, configLocal?: string): Promise<McpLibraryServer[]> {
+	if (root) {
+		try {
+			return (await loadConfig(root, configLocal)).mcpServers ?? [];
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	if (!configLocal) return [];
+	const local = await readLocalConfig(configLocal);
+	return mergeMcpServers([], local.mcpServers);
 }
 
 export async function readAgentMcpEnv(configLocalPath: string, agentId: string): Promise<Record<string, Record<string, string>>> {
@@ -175,6 +248,34 @@ async function writeTextAtomic(filePath: string, content: string): Promise<void>
 		await rm(tmp, { force: true }).catch(() => {});
 		throw error;
 	}
+}
+
+export async function saveMcpLibraryServer(configLocalPath: string, server: McpLibraryServer): Promise<McpLibraryServer> {
+	if (typeof server.name !== "string" || !/^[a-z0-9][a-z0-9_]{0,23}$/.test(server.name)) {
+		throw new Error("MCP server names must be 1 to 24 lowercase letters, digits or underscores, starting with a letter or digit.");
+	}
+	if (typeof server.command !== "string" || !server.command.trim()) {
+		throw new Error("MCP server command must not be empty.");
+	}
+	const args = Array.isArray(server.args) ? server.args.filter((a): a is string => typeof a === "string") : [];
+	const entry: McpLibraryServer = {
+		name: server.name,
+		command: server.command.trim(),
+		args,
+		...(server.env && Object.keys(server.env).length > 0 ? { env: server.env } : {}),
+		...(server.envKeys && server.envKeys.length > 0 ? { envKeys: server.envKeys } : {}),
+		enabled: server.enabled ?? true,
+	};
+	await serializePerFile(configLocalPath, async () => {
+		const local = await readLocalConfig(configLocalPath);
+		const existing = Array.isArray(local.mcpServers) ? [...local.mcpServers] : [];
+		const index = existing.findIndex((item) => item.name === entry.name);
+		if (index >= 0) existing[index] = entry;
+		else existing.push(entry);
+		const updated: Partial<Config> = { ...local, mcpServers: existing };
+		await writeTextAtomic(configLocalPath, JSON.stringify(updated, null, "\t") + "\n");
+	});
+	return entry;
 }
 
 export async function saveMcpEnv(configLocalPath: string, agentId: string, serverName: string, env: Record<string, string>): Promise<void> {
