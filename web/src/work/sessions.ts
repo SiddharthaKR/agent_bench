@@ -45,7 +45,7 @@ export async function compactSession(id: string): Promise<{ ok: true }> {
 }
 
 export async function createSessionWithMode(
-	request: CreateSessionRequest & { mode: SessionMode },
+	request: CreateSessionRequest & { mode: SessionMode; branch?: boolean },
 ): Promise<CreateSessionResponse> {
 	return sessionPost<CreateSessionResponse>("", request);
 }

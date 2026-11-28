@@ -16,6 +16,7 @@ export interface WalkthroughCheck {
 export interface WalkthroughEvent {
 	type: "walkthrough";
 	id: string;
+	branch?: string;
 	files: WalkthroughFile[];
 	checks: WalkthroughCheck[];
 	modelCalls: number;

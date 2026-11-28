@@ -106,6 +106,7 @@ export interface CreateSessionRequest {
 	server: string;
 	model?: string;
 	askFirst: boolean;
+	branch?: boolean;
 }
 
 export interface CreateSessionResponse {
@@ -129,6 +130,8 @@ interface StepBase {
 	pause?: boolean;
 	/** Run only in the first round; later rounds keep the result. */
 	once?: boolean;
+	/** Consecutive steps with the same group run at the same time. */
+	parallel?: string;
 }
 
 /** The model works on a task with a fresh context. */

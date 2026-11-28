@@ -12,7 +12,9 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, EvalRunHandle, Session, WorkflowRun } from "../shared/engine.ts";
 import type { CreateSessionRequest, RunWorkflowRequest, StartEvalRequest, Workflow } from "../shared/api.ts";
-import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic } from "./files.ts";
+import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic, filePath } from "./files.ts";
+import { changedFilesWithStats, currentBranch, fileDiff, isRepo } from "../git.ts";
+import { collectTryBothChanges, createTryBothRun, discardTryBoth, keepTryBoth, type TryBothRun } from "../try-both.ts";
 import { killTree, spawnShell } from "../tools/exec.ts";
 import { createPtyManager, PtyError, type PtyFactory } from "../pty.ts";
 import { booleanField, HttpError, readJson, record, sendJson, stringField } from "./responses.ts";
@@ -129,6 +131,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	}
 	const runs = new Map<string, WorkflowRun>();
 	const evalRuns = new Map<string, EvalRunHandle>();
+	const tryBothRuns = new Map<string, TryBothRun>();
 	const skillPreviews = new Map<string, SkillCandidate[]>();
 	const ptyManager = createPtyManager({ ptyFactory: options.ptyFactory });
 	type TerminalEvent = { type: "data"; stream: "stdout" | "stderr"; text: string } | { type: "exit"; code: number | null };
@@ -336,6 +339,89 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			method(request, "GET");
 			return sendJson(response, await readTree(await projectFolder(query.get("folder"))));
 		}
+		if (pathname === "/api/git/status") {
+			method(request, "GET");
+			const folder = await projectFolder(query.get("folder"));
+			if (!(await isRepo(folder))) return sendJson(response, { repo: false });
+			const [branch, files] = await Promise.all([currentBranch(folder), changedFilesWithStats(folder)]);
+			return sendJson(response, { repo: true, branch, files });
+		}
+		if (pathname === "/api/git/diff") {
+			method(request, "GET");
+			const folder = await projectFolder(query.get("folder"));
+			const target = filePath(folder, query.get("path"));
+			if (!(await isRepo(folder))) throw new HttpError(400, "Folder is not a git repository.");
+			return sendJson(response, { path: target.rel, diff: await fileDiff(folder, target.rel) });
+		}
+		if (pathname === "/api/try-both") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const agent = stringField(body.agent, "Agent");
+			const folder = await projectFolder(body.folder);
+			const serverA = stringField(body.serverA, "Server A");
+			const serverB = stringField(body.serverB, "Server B");
+			const text = stringField(body.text, "Text");
+			try {
+				const run = await createTryBothRun({
+					agent,
+					folder,
+					serverA,
+					serverB,
+					text,
+					runsDir: options.runsDirs?.[0] ?? path.join(folder, "runs"),
+					createSession: (req) => engine.createSession(req),
+				});
+				tryBothRuns.set(run.id, run);
+				return sendJson(response, { id: run.id });
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
+		}
+		const tryBothRoute = /^\/api\/try-both\/([^/]+)(?:\/(keep|discard))?$/.exec(pathname);
+		if (tryBothRoute) {
+			const [, id, action] = tryBothRoute;
+			const run = tryBothRuns.get(id!);
+			if (!run) throw new HttpError(404, "No such try-both run.");
+			if (!action) {
+				method(request, "GET");
+				const isDone = (events: readonly { type: string; state?: string }[]) => {
+					let worked = false;
+					for (const e of events) {
+						if (e.type === "status" && e.state !== "idle") worked = true;
+						else if (worked && e.type === "status" && e.state === "idle") return true;
+					}
+					return false;
+				};
+				const [changesA, changesB] = await Promise.all([
+					collectTryBothChanges(run, "a"),
+					collectTryBothChanges(run, "b"),
+				]);
+				return sendJson(response, {
+					id: run.id,
+					serverA: run.serverA,
+					serverB: run.serverB,
+					sessionAId: run.sessionA.id,
+					sessionBId: run.sessionB.id,
+					eventsA: run.sessionA.events,
+					eventsB: run.sessionB.events,
+					changesA,
+					changesB,
+					done: isDone(run.sessionA.events) && isDone(run.sessionB.events),
+				});
+			}
+			method(request, "POST");
+			if (action === "discard") {
+				await readJson(request, true);
+				await discardTryBoth(run);
+				tryBothRuns.delete(run.id);
+				return sendJson(response, { ok: true });
+			}
+			const body = record(await readJson(request));
+			if (body.choice !== "a" && body.choice !== "b") throw new HttpError(400, "Choice must be a or b.");
+			const result = await keepTryBoth(run, body.choice);
+			tryBothRuns.delete(run.id);
+			return sendJson(response, { ok: true, copied: result.copied });
+		}
 		if (pathname === "/api/search") {
 			method(request, "GET");
 			return sendJson(response, await searchFiles(await projectFolder(query.get("folder")), stringField(query.get("q"), "Query"), query.get("regex") === "true"));
@@ -481,6 +567,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			stringField(body.folder, "Folder");
 			stringField(body.server, "Server");
 			booleanField(body.askFirst, "Ask first");
+			if (body.branch !== undefined && typeof body.branch !== "boolean") throw new HttpError(400, "Branch must be true or false.");
 			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
 			const mode = body.mode === "plan" ? "plan" : "act";
 			let session: Session;

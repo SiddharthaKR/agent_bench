@@ -112,6 +112,7 @@ export function Feed({
 		return <div className="work-walkthrough" aria-label="Turn walkthrough">
 			<div className="small muted">
 				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}
+				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
 			{item.files.length > 0 && <div className="work-walkthrough-files">
 				{item.files.map((f) => <div key={f.path} className="work-walkthrough-row">
