@@ -87,6 +87,26 @@ describe("project command agent tools", () => {
 		expect(problemsSection).toContain("this name is not declared in this module.");
 	});
 
+	it("marks ok false when an error appears after 10 warnings even with exit code 0", async () => {
+		const dir = await makeTempDir("proj-11th-");
+		const script = [
+			"for (let i = 1; i <= 10; i++) console.log(`a.v:${i}: warning: w${i}`);",
+			"console.log('a.v:11: error: fatal');",
+		].join(" ");
+		await writeFile(path.join(dir, "project.json"), JSON.stringify({
+			commands: {
+				sim: { run: `node -e "${script}"`, label: "Sim", seconds: 30 },
+			},
+			agentTools: ["sim"],
+		}));
+		const loaded = await loadProjectConfig(dir);
+		const [tool] = buildProjectCommandTools(loaded.config);
+		const out = await tool!.run({}, makeCtx(dir));
+		expect(out.ok).toBe(false);
+		const problemsSection = out.text.split("\nProblems:\n")[1] ?? "";
+		expect(problemsSection.match(/^- (?:warning|error):/gm)?.length).toBe(10);
+	});
+
 	it("kills the whole process tree when the command exceeds its seconds limit", async () => {
 		const dir = await makeTempDir("proj-timeout-");
 		const childCmd = "const { spawn } = require('node:child_process'); spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' }); setInterval(()=>{},1000);";

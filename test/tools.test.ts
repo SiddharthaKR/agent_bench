@@ -1,10 +1,12 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { EventEmitter } from "node:events";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Exec, ExecResult, ToolContext } from "../src/types.ts";
 import { ALL_TOOLS, pickTools, realExec, resolveInWorkspace } from "../src/tools/index.ts";
 import { compile, expandCommand } from "../src/tools/compile.ts";
+import { killTree, runShellCommand } from "../src/tools/exec.ts";
 import { readFile } from "../src/tools/read_file.ts";
 import { replaceLines } from "../src/tools/replace_lines.ts";
 import { runSim } from "../src/tools/run_sim.ts";
@@ -438,6 +440,14 @@ describe("compile", () => {
 		});
 		expect((await fs.stat(path.join(ws, ".build"))).isDirectory()).toBe(true);
 	});
+	it("accepts an array of filenames and quoted legacy strings with spaces", async () => {
+		await put("counter top.v", "module top(input unused); endmodule\n");
+		const { ctx, calls } = fakeCtx([res(), res()]);
+		expect(await compile.run({ files: ["counter top.v", "tb/t.v"] as unknown as string }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
+		expect(calls[0]!.args).toEqual(["-Wall", "-o", ".build/sim.out", "counter top.v", "tb/t.v"]);
+		expect(await compile.run({ files: '"counter top.v" tb/t.v' }, ctx)).toEqual({ ok: true, text: "Compiled, 0 errors." });
+		expect(calls[1]!.args).toEqual(["-Wall", "-o", ".build/sim.out", "counter top.v", "tb/t.v"]);
+	});
 	it("expandCommand handles {out} inside an entry", () => {
 		expect(expandCommand(["c", "--out={out}", "{files}", "-x"], ["a", "b"], "o")).toEqual({
 			program: "c",
@@ -632,4 +642,58 @@ describe("realExec", () => {
 		const r = await realExec(process.execPath, ["-e", "setTimeout(()=>{},60000)"], { cwd: ws, timeoutMs: 300 });
 		expect(r.timedOut).toBe(true);
 	}, 30_000);
+});
+
+describe("killTree and runShellCommand", () => {
+	it("reports taskkill failure and falls back to child.kill()", async () => {
+		let killed = false;
+		const fakeSpawn = () => {
+			const proc = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => boolean };
+			proc.stdout = new EventEmitter();
+			proc.stderr = new EventEmitter();
+			proc.kill = () => true;
+			queueMicrotask(() => {
+				proc.stderr.emit("data", "ERROR: Access is denied.\r\n");
+				proc.emit("close", 1);
+			});
+			return proc as never;
+		};
+		const res = await killTree({ pid: 99999, kill: () => { killed = true; return true; } }, { platform: "win32", spawnFn: fakeSpawn });
+		expect(killed).toBe(true);
+		expect(res).toEqual({ ok: false, error: expect.stringContaining("Access is denied") });
+	});
+
+	it("returns a bounded error if taskkill hangs", async () => {
+		let killed = false;
+		let killerKilled = false;
+		const fakeSpawn = () => {
+			const proc = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: () => boolean };
+			proc.stdout = new EventEmitter();
+			proc.stderr = new EventEmitter();
+			proc.kill = () => { killerKilled = true; return true; };
+			return proc as never;
+		};
+		const res = await killTree({ pid: 99999, kill: () => { killed = true; return true; } }, { platform: "win32", spawnFn: fakeSpawn, timeoutMs: 50 });
+		expect(killerKilled).toBe(true);
+		expect(killed).toBe(true);
+		expect(res).toEqual({ ok: false, error: expect.stringMatching(/timed out/i) });
+	});
+
+	it("finishes within a bounded time and reports when killTree fails on timeout", async () => {
+		const started = Date.now();
+		let captured: Parameters<typeof killTree>[0] | undefined;
+		const res = await runShellCommand(`"${process.execPath}" -e "setTimeout(()=>{},10000)"`, {
+			cwd: os.tmpdir(),
+			timeoutMs: 200,
+			killGraceMs: 150,
+			killTreeFn: async (child) => {
+				captured = child;
+				return { ok: false, error: "ERROR: Access is denied." };
+			},
+		});
+		expect(Date.now() - started).toBeLessThan(1500);
+		expect(res.timedOut).toBe(true);
+		expect(res.stderr).toContain("Access is denied.");
+		if (captured) await killTree(captured);
+	});
 });

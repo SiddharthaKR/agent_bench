@@ -119,6 +119,14 @@ function hasRepairStep(step: WorkflowStep, steps: WorkflowStep[]): boolean {
 		!step.parallel && next?.type === "agent" && !next.parallel && next.id === step.onFail?.goTo;
 }
 
+const ZERO_SUMMARY = /\b(?:(?:error(?:s|\(s\))?|fail(?:ed|ure|ures)?|mismatch(?:es)?)(?:\s+count)?\s*[:=]\s*0|0\s+(?:error(?:s|\(s\))?|fail(?:ed|ure|ures)?|mismatch(?:es)?))\b/gi;
+const FAILURE_WORD = /\b(?:FAIL(?:ED|URE|URES)?|ERROR(?:S)?|MISMATCH(?:ES)?)\b/i;
+
+function isFailureLine(line: string): boolean {
+	// Strip zero-count summaries (e.g. "Error count: 0", "0 mismatches") before checking for failure words.
+	return FAILURE_WORD.test(line.replace(ZERO_SUMMARY, ""));
+}
+
 async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
 	if (step.command.length === 1 && step.command[0] === "problem-check") {
 		if (deps.checkProblem) return deps.checkProblem();
@@ -131,7 +139,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	if (output.notFound) return { ok: false, text: `The program "${program}" is not installed on this machine.` };
 	if (output.timedOut) return { ok: false, text: `Timed out after ${seconds} s.` };
 	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
-	const failures = lines.filter((line) => /\b(?:FAIL|FAILED|ERROR|MISMATCH)\b/i.test(line));
+	const failures = lines.filter(isFailureLine);
 	const ok = output.code === 0 && failures.length === 0;
 	const selected = ok ? lines.slice(-5) : failures.length ? failures.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");

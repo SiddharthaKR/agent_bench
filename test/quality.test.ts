@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readFile, readdir, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -97,13 +97,14 @@ describe("quality report", () => {
 	it("uses repository configuration when no command override is supplied", async () => {
 		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-repo-"));
 		try {
+			await writeFile(path.join(cwd, "config.json"), await readFile("config.json", "utf8"));
 			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); assign y=a; endmodule");
 			const calls: string[] = [];
 			const exec: Exec = async command => {
 				calls.push(command);
 				return { code: null, stdout: "", stderr: "", timedOut: false, notFound: true };
 			};
-			await qualityReport(["m.v"], { cwd, exec, print: () => {} });
+			await qualityReport(["m.v"], { cwd, configRoot: cwd, exec, print: () => {} });
 			expect(calls).toContain("verilator");
 			expect(calls).toContain("yosys");
 		} finally { await rm(cwd, { recursive: true, force: true }); }
@@ -155,6 +156,31 @@ describe("quality report", () => {
 			expect(report.pass).toBe(false);
 			expect(report.findings.map(f => [f.rule, f.severity])).toEqual([["verilator:WIDTH", "error"], ["verilator:UNUSEDSIGNAL", "note"], ["synth", "error"], ["iverilog", "note"]]);
 			expect(report.ran).toEqual(["verilator", "synth", "iverilog"]);
+		} finally { await rm(cwd, { recursive: true, force: true }); }
+	});
+	it("fails on non-zero exit or timeout from iverilog or verilator", async () => {
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-compile-fail-"));
+		try {
+			await writeFile(path.join(cwd, "m.v"), "module top( ; endmodule");
+			const iverilogFail: Exec = async () => ({ code: 2, stdout: "", stderr: "m.v:1: syntax error\nm.v:1: error: invalid module item.", timedOut: false, notFound: false });
+			const r1 = await qualityReport(["m.v"], { cwd, exec: iverilogFail, commands: { lint: [], synth: [] }, print: () => {} });
+			expect(r1.pass).toBe(false);
+			expect(r1.findings).toContainEqual(expect.objectContaining({ rule: "iverilog", severity: "error", message: expect.stringContaining("syntax error") }));
+
+			const iverilogTimeout: Exec = async () => ({ code: null, stdout: "", stderr: "", timedOut: true, notFound: false });
+			const r2 = await qualityReport(["m.v"], { cwd, exec: iverilogTimeout, commands: { lint: [], synth: [] }, print: () => {} });
+			expect(r2.pass).toBe(false);
+			expect(r2.findings).toContainEqual(expect.objectContaining({ rule: "iverilog", severity: "error" }));
+
+			const verilatorFail: Exec = async command => ({ code: command === "lint" ? 1 : 0, stdout: "", stderr: command === "lint" ? "%Error: m.v:1:10: syntax error, unexpected ';'" : "", timedOut: false, notFound: false });
+			const r3 = await qualityReport(["m.v"], { cwd, exec: verilatorFail, commands: { lint: ["lint", "{files}"], synth: [] }, print: () => {} });
+			expect(r3.pass).toBe(false);
+			expect(r3.findings).toContainEqual(expect.objectContaining({ rule: "verilator", severity: "error", message: expect.stringContaining("syntax error") }));
+
+			const verilatorTimeout: Exec = async command => ({ code: command === "lint" ? null : 0, stdout: "", stderr: "", timedOut: command === "lint", notFound: false });
+			const r4 = await qualityReport(["m.v"], { cwd, exec: verilatorTimeout, commands: { lint: ["lint", "{files}"], synth: [] }, print: () => {} });
+			expect(r4.pass).toBe(false);
+			expect(r4.findings).toContainEqual(expect.objectContaining({ rule: "verilator", severity: "error" }));
 		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 });

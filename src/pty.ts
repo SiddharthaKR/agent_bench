@@ -86,6 +86,7 @@ export interface PtyManager {
 
 export function createPtyManager(options: { ptyFactory?: PtyFactory } = {}): PtyManager {
 	const shells = new Map<string, PtyEntry>();
+	let pendingCreates = 0;
 	let cachedFactory: PtyFactory | null = options.ptyFactory ?? null;
 
 	async function resolveFactory(): Promise<PtyFactory> {
@@ -118,64 +119,69 @@ export function createPtyManager(options: { ptyFactory?: PtyFactory } = {}): Pty
 	return {
 		async create(folder: string, cols?: unknown, rows?: unknown): Promise<{ id: string }> {
 			const liveCount = [...shells.values()].filter((s) => s.alive).length;
-			if (liveCount >= MAX_SHELLS) {
+			if (liveCount + pendingCreates >= MAX_SHELLS) {
 				throw new PtyError(429, `Too many open terminals (limit is ${MAX_SHELLS}).`);
 			}
-			const factory = await resolveFactory();
-			const shell = defaultShell();
-			const c = clampPtySize(cols, 80);
-			const r = clampPtySize(rows, 24);
-			let pty: PtyProcess;
+			pendingCreates++;
 			try {
-				pty = factory(shell.file, shell.args, {
-					name: "xterm-256color",
-					cols: c,
-					rows: r,
-					cwd: folder,
-					env: { ...process.env, TERM: "xterm-256color" },
+				const factory = await resolveFactory();
+				const shell = defaultShell();
+				const c = clampPtySize(cols, 80);
+				const r = clampPtySize(rows, 24);
+				let pty: PtyProcess;
+				try {
+					pty = factory(shell.file, shell.args, {
+						name: "xterm-256color",
+						cols: c,
+						rows: r,
+						cwd: folder,
+						env: { ...process.env, TERM: "xterm-256color" },
+					});
+				} catch (error) {
+					const reason = error instanceof Error ? error.message : String(error);
+					throw new PtyError(501, `Real terminal unavailable: ${reason}`);
+				}
+
+				const id = randomUUID();
+				let buffer = "";
+				const listeners = new Set<(event: PtyEvent) => void>();
+				const entry: PtyEntry = {
+					id,
+					folder,
+					title: path.basename(shell.file),
+					alive: true,
+					exitCode: null,
+					pty,
+					source: {
+						get events() {
+							const out: PtyEvent[] = [];
+							if (buffer.length > 0) out.push({ type: "data", data: buffer });
+							if (!entry.alive) out.push({ type: "exit", code: entry.exitCode });
+							return out;
+						},
+						subscribe(listener) {
+							listeners.add(listener);
+							return () => { listeners.delete(listener); };
+						},
+					},
+				};
+
+				pty.onData((data) => {
+					buffer = (buffer + data).slice(-MAX_BUFFER_CHARS);
+					for (const listener of listeners) listener({ type: "data", data });
 				});
-			} catch (error) {
-				const reason = error instanceof Error ? error.message : String(error);
-				throw new PtyError(501, `Real terminal unavailable: ${reason}`);
+				pty.onExit((event) => {
+					if (!entry.alive) return;
+					entry.alive = false;
+					entry.exitCode = event.exitCode ?? null;
+					for (const listener of listeners) listener({ type: "exit", code: entry.exitCode });
+				});
+
+				shells.set(id, entry);
+				return { id };
+			} finally {
+				pendingCreates--;
 			}
-
-			const id = randomUUID();
-			let buffer = "";
-			const listeners = new Set<(event: PtyEvent) => void>();
-			const entry: PtyEntry = {
-				id,
-				folder,
-				title: path.basename(shell.file),
-				alive: true,
-				exitCode: null,
-				pty,
-				source: {
-					get events() {
-						const out: PtyEvent[] = [];
-						if (buffer.length > 0) out.push({ type: "data", data: buffer });
-						if (!entry.alive) out.push({ type: "exit", code: entry.exitCode });
-						return out;
-					},
-					subscribe(listener) {
-						listeners.add(listener);
-						return () => { listeners.delete(listener); };
-					},
-				},
-			};
-
-			pty.onData((data) => {
-				buffer = (buffer + data).slice(-MAX_BUFFER_CHARS);
-				for (const listener of listeners) listener({ type: "data", data });
-			});
-			pty.onExit((event) => {
-				if (!entry.alive) return;
-				entry.alive = false;
-				entry.exitCode = event.exitCode ?? null;
-				for (const listener of listeners) listener({ type: "exit", code: entry.exitCode });
-			});
-
-			shells.set(id, entry);
-			return { id };
 		},
 
 		list(): PtyInfo[] {

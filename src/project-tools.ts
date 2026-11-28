@@ -28,8 +28,9 @@ export function buildProjectCommandTools(config: ProjectConfig): ToolSpec[] {
 				const allLines = combined.replace(/\r\n/g, "\n").split("\n");
 				if (allLines.length > 0 && allLines[allLines.length - 1] === "") allLines.pop();
 				const tail = allLines.slice(-MAX_OUTPUT_LINES);
-				const problems = parseProblems(combined, cmd.name).slice(0, MAX_PROBLEMS);
-				const hasErrorProblem = problems.some((p) => p.severity === "error");
+				const allProblems = parseProblems(combined, cmd.name);
+				const hasErrorProblem = allProblems.some((p) => p.severity === "error");
+				const problems = allProblems.slice(0, MAX_PROBLEMS);
 				const ok = !result.timedOut && !result.notFound && result.code === 0 && !hasErrorProblem;
 
 				const parts: string[] = [];

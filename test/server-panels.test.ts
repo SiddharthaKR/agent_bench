@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Session, WorkflowRun } from "../src/shared/engine.ts";
 import type { Workflow } from "../src/shared/api.ts";
 import { createAppServer } from "../src/server/http.ts";
+import { killTree as realKillTree } from "../src/tools/exec.ts";
 
 const workflow: Workflow = { id: "build", name: "Build", task: "Compile", vars: {}, steps: [] };
 
@@ -165,5 +166,48 @@ describe("terminal routes (/api/terminal)", () => {
 		await reader.cancel();
 		expect(text).toContain('"type":"exit"');
 		expect(Date.now() - began).toBeLessThan(5000);
+	}, 15000);
+
+	it("reports when stopping a terminal process tree fails and finishes within a bounded time", async () => {
+		let captured: Parameters<typeof realKillTree>[0] | undefined;
+		const localServer = createAppServer(fakeEngine(), {
+			killTree: async (child) => {
+				captured = child;
+				return { ok: false, error: "ERROR: Access is denied." };
+			},
+			stopGraceMs: 100,
+		});
+		await new Promise<void>((resolve) => localServer.listen(0, "127.0.0.1", () => resolve()));
+		try {
+			const addr = localServer.address() as { port: number };
+			const localBase = `http://127.0.0.1:${addr.port}`;
+			const start = await fetch(`${localBase}/api/terminal`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ folder, command: `${process.execPath} -e "setTimeout(() => {}, 10000)"` }),
+			});
+			const { id } = await start.json() as { id: string };
+			const started = Date.now();
+			const stop = await fetch(`${localBase}/api/terminal/${id}/stop`, { method: "POST" });
+			expect(Date.now() - started).toBeLessThan(3000);
+			expect(stop.status).toBe(500);
+			const body = await stop.json() as { ok?: boolean; error?: string };
+			expect(body.error).toContain("Access is denied.");
+
+			const reader = (await fetch(`${localBase}/api/terminal/${id}/events`)).body!.getReader();
+			const decoder = new TextDecoder();
+			let text = "";
+			while (!text.includes('"type":"exit"')) {
+				const { value, done } = await reader.read();
+				if (done) break;
+				text += decoder.decode(value, { stream: true });
+			}
+			await reader.cancel();
+			expect(text).toContain("Access is denied.");
+			expect(text).toContain('"type":"exit"');
+		} finally {
+			if (captured) await realKillTree(captured);
+			await new Promise<void>((resolve) => localServer.close(() => resolve()));
+		}
 	}, 15000);
 });
