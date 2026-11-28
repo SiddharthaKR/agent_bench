@@ -1,5 +1,5 @@
 import { AgentStoreError, createAgent, deleteAgent, listAgentDetails, readAgentDetail, readAgentSkill, saveAgent, saveAgentSkill, writableAgentDir } from "../agent-store.ts";
-import { loadMcpLibrary, readAgentMcpEnv, sanitizeMcpLibrary, saveMcpLibraryServer } from "../config.ts";
+import { loadConnectors, loadMcpLibrary, readAgentMcpEnv, sanitizeMcpLibrary, saveMcpLibraryServer } from "../config.ts";
 import { parseMcpJson, testMcpConnection } from "../mcp.ts";
 import { discoverSkillsFromGit, discoverSkillsFromPath, importSkills, type SkillCandidate } from "../skill-import.ts";
 import { saveLearnedSkill } from "../skill-learn.ts";
@@ -291,13 +291,21 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
 			try {
 				const mcpLibrary = await loadMcpLibrary(options.root, options.configLocalPath);
+				const connectors = await loadConnectors(options.root, options.configLocalPath);
+				const folderParam = query.get("folder");
+				const projectTools = folderParam
+					? (await loadProjectConfig(await projectFolder(folderParam))).config.commands
+						.filter((cmd) => cmd.agentTool)
+						.map((cmd) => ({ name: cmd.name, summary: `Runs the project's ${cmd.label} command: ${cmd.run}.` }))
+					: undefined;
+				const storeOptions = { mcpLibrary, connectors, ...(projectTools ? { projectTools } : {}) };
 				if (id === undefined) {
-					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs, { mcpLibrary }));
+					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs, storeOptions));
 					const body = record(await readJson(request));
 					return sendJson(response, await createAgent(agentsDirs, stringField(body.id, "Id"), stringField(body.name, "Name")));
 				}
-				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id, { mcpLibrary }));
-				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath, { mcpLibrary }));
+				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id, storeOptions));
+				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate, options.configLocalPath, storeOptions));
 				await readJson(request, true);
 				await deleteAgent(agentsDirs, id);
 				return sendJson(response, { ok: true });

@@ -172,9 +172,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		sessionBranch = `agent/${shortId}`;
 		await createBranch(ws, sessionBranch);
 	}
+	const project = await loadProjectConfig(options.workspace);
+	const projectCommandToolNames = !project.error
+		? project.config.commands.filter((cmd) => cmd.agentTool).map((cmd) => cmd.name)
+		: [];
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
+		projectToolNames: projectCommandToolNames,
 	});
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
 	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
@@ -233,7 +238,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
 		}
-		const project = await loadProjectConfig(options.workspace);
 		const existingNames = new Set([INVALID_CALL, ...specs.map((spec) => spec.name)]);
 		const projectTools = !project.error
 			? buildProjectCommandTools(project.config).filter((spec) => !existingNames.has(spec.name))

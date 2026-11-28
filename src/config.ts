@@ -222,6 +222,19 @@ export async function loadMcpLibrary(root?: string, configLocal?: string): Promi
 	return mergeMcpServers([], local.mcpServers);
 }
 
+export async function loadConnectors(root?: string, configLocal?: string): Promise<ConnectorsConfig | undefined> {
+	if (root) {
+		try {
+			return (await loadConfig(root, configLocal)).connectors;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	if (!configLocal) return undefined;
+	const local = await readLocalConfig(configLocal);
+	return mergeConnectors(undefined, local.connectors);
+}
+
 export async function readAgentMcpEnv(configLocalPath: string, agentId: string): Promise<Record<string, Record<string, string>>> {
 	const local = await readLocalConfig(configLocalPath);
 	return local.mcpEnv?.[agentId] ?? {};

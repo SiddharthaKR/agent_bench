@@ -25,10 +25,10 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString();
 
 export const api = {
-	agents: () => call<AgentDetail[]>("GET", "/api/agents"),
+	agents: (folder?: string) => call<AgentDetail[]>("GET", `/api/agents${folder ? `?${q({ folder })}` : ""}`),
 	agent: (id: string) => call<AgentDetail>("GET", `/api/agents/${encodeURIComponent(id)}`),
 	createAgent: (id: string, name: string) => call<AgentDetail>("POST", "/api/agents", { id, name }),
-	saveAgent: (id: string, update: AgentUpdate) => call<AgentDetail>("PUT", `/api/agents/${encodeURIComponent(id)}`, update),
+	saveAgent: (id: string, update: AgentUpdate, folder?: string) => call<AgentDetail>("PUT", `/api/agents/${encodeURIComponent(id)}${folder ? `?${q({ folder })}` : ""}`, update),
 	deleteAgent: (id: string) => call<{ ok: true }>("DELETE", `/api/agents/${encodeURIComponent(id)}`),
 	traces: () => call<TraceInfo[]>("GET", "/api/traces"),
 	trace: (id: string) => call<TraceDetail>("GET", `/api/traces/${encodeURIComponent(id)}`),

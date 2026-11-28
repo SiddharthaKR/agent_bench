@@ -1,6 +1,6 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
-import type { AgentDetail, McpServerInfo } from "../../../src/shared/agents.ts";
+import type { AgentDetail, McpServerInfo, ToolInfo } from "../../../src/shared/agents.ts";
 import { api } from "../api.ts";
 import { agentExtraApi, type SkillPreviewCandidate } from "./api.ts";
 import { agentUpdate, allMcpToolsEnabled, formatMcpArguments, parseMcpArguments, toggleMcpTool, type McpServerWithTools } from "./logic.ts";
@@ -8,6 +8,41 @@ import "./agents.css";
 
 const snapshot = (agent: AgentDetail) => JSON.stringify(agentUpdate(agent));
 const sentence = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+export function ToolsCard({ tools, onChange }: { tools: ToolInfo[]; onChange: (tools: ToolInfo[]) => void }) {
+	const available = tools.filter((tool) => !tool.enabled);
+	const builtIn = available.filter((tool) => !tool.group || tool.group === "built-in");
+	const research = available.filter((tool) => tool.group === "research");
+	const project = available.filter((tool) => tool.group === "project");
+	const enabled = tools.filter((tool) => tool.enabled);
+
+	return <section className="card agents-card"><div className="agents-card-head"><h2>Tools</h2>
+		{/* Only the tools this agent uses are listed; "+ Add tool" offers the rest. */}
+		{available.length > 0 && <select className="input agents-add" aria-label="Add a tool" value="" onChange={(event) => {
+			const name = event.target.value;
+			if (name) onChange(tools.map((item) => item.name === name ? { ...item, enabled: true } : item));
+		}}>
+			<option value="">+ Add tool</option>
+			{builtIn.length > 0 && <optgroup label="Built-in">
+				{builtIn.map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
+			</optgroup>}
+			{research.length > 0 && <optgroup label="Research">
+				{research.map((tool) => {
+					const off = tool.connectorEnabled === false;
+					return <option key={tool.name} value={tool.name} className={off ? "muted" : undefined}>{tool.name}{off ? " (connector off)" : ""}: {tool.summary}</option>;
+				})}
+			</optgroup>}
+			{project.length > 0 && <optgroup label="Project">
+				{project.map((tool) => <option key={tool.name} value={tool.name}>{tool.name} (project): {tool.summary}</option>)}
+			</optgroup>}
+		</select>}</div>
+		{enabled.map((tool) => <div className="agents-item" key={tool.name}>
+			<span><span className="mono agents-tool">{tool.name}</span>{tool.group === "project" ? <span className="small muted"> (project)</span> : tool.group === "research" && tool.connectorEnabled === false ? <span className="small muted"> (connector off)</span> : null}<span className="small muted agents-description">{tool.summary}</span></span>
+			<button type="button" className="btn btn-ghost small" aria-label={`Remove tool ${tool.name}`} title="Remove from this agent" onClick={() => onChange(tools.map((item) => item.name === tool.name ? { ...item, enabled: false } : item))}>×</button>
+		</div>)}
+		{enabled.length === 0 && <p className="muted small">No tools: this agent can only chat.</p>}
+	</section>;
+}
 
 function McpCard({ agentId, servers, onChange }: { agentId: string; servers: McpServerWithTools[]; onChange: (servers: McpServerWithTools[]) => void }) {
 	const [mode, setMode] = useState<"closed" | "form" | "json">("closed");
@@ -146,7 +181,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 	}
 	function save(item: AgentDetail): Promise<void> {
 		const pending = (saves.current.get(item.id) ?? Promise.resolve()).catch(() => {}).then(async () => {
-			const result = await api.saveAgent(item.id, agentUpdate(item));
+			const result = await api.saveAgent(item.id, agentUpdate(item), props.folder);
 			if (!mounted.current) return;
 			setSaved((old) => ({ ...old, [item.id]: snapshot(item) }));
 			setErrors((old) => ({ ...old, [item.id]: "" }));
@@ -172,7 +207,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 	useEffect(() => {
 		mounted.current = true;
 		let cancelled = false;
-		void api.agents().then((items) => {
+		void api.agents(props.folder).then((items) => {
 			if (cancelled) return;
 			replace(items);
 			setSaved(Object.fromEntries(items.map((item) => [item.id, snapshot(item)])));
@@ -183,7 +218,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 			mounted.current = false;
 			for (const timer of timers.current.values()) clearTimeout(timer);
 		};
-	}, []);
+	}, [props.folder]);
 
 	async function create() {
 		setBusy(true);
@@ -249,21 +284,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						<label className="field">Rewrite whole file under this many lines<input className="input" type="number" min={0} max={2000} value={agent.smallFileLines} onChange={(event) => edit({ ...agent, smallFileLines: Number(event.target.value) })} /></label>
 						<label className="check"><input type="checkbox" checked={agent.trimContext} onChange={(event) => edit({ ...agent, trimContext: event.target.checked })} />Trim old tool output from the context</label>
 					</section>
-					<section className="card agents-card"><div className="agents-card-head"><h2>Tools</h2>
-						{/* Only the tools this agent uses are listed; "+ Add tool" offers the rest. */}
-						{agent.tools.some((tool) => !tool.enabled) && <select className="input agents-add" aria-label="Add a tool" value="" onChange={(event) => {
-							const name = event.target.value;
-							if (name) edit({ ...agent, tools: agent.tools.map((item) => item.name === name ? { ...item, enabled: true } : item) });
-						}}>
-							<option value="">+ Add tool</option>
-							{agent.tools.filter((tool) => !tool.enabled).map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
-						</select>}</div>
-						{agent.tools.filter((tool) => tool.enabled).map((tool) => <div className="agents-item" key={tool.name}>
-							<span><span className="mono agents-tool">{tool.name}</span><span className="small muted agents-description">{tool.summary}</span></span>
-							<button type="button" className="btn btn-ghost small" aria-label={`Remove tool ${tool.name}`} title="Remove from this agent" onClick={() => edit({ ...agent, tools: agent.tools.map((item) => item.name === tool.name ? { ...item, enabled: false } : item) })}>×</button>
-						</div>)}
-						{!agent.tools.some((tool) => tool.enabled) && <p className="muted small">No tools: this agent can only chat.</p>}
-					</section>
+					<ToolsCard tools={agent.tools} onChange={(tools) => edit({ ...agent, tools })} />
 					<section className="card agents-card"><div className="agents-card-head"><h2>Skills</h2>
 						<button type="button" className="btn btn-ghost small" onClick={() => { setSkillError(""); setNewSkill(true); setEditingSkill({ name: "", description: "", always: false, text: "" }); }}>+ New skill</button></div>
 						{agent.skills.length ? agent.skills.map((skill) => <div className="agents-mcp-row" key={skill.name}>

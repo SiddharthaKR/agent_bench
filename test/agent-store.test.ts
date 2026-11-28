@@ -126,3 +126,21 @@ it("reads and saves MCP library use entries without copying library command/args
 		{ name: "docs", use: "docs", command: "", args: [], enabled: true, tools: ["echo"], missing: true },
 	]);
 });
+
+it("groups built-in and research tools with connectorEnabled status and allows project tools when listed", async () => {
+	await createAgent(dir, "one", "One");
+	const detail = await readAgentDetail(dir, "one", {
+		connectors: { searxng: { enabled: true, url: "http://127.0.0.1:8080" }, webFetch: { enabled: false } },
+	});
+	const readTool = detail.tools.find((t) => t.name === "read_file");
+	const repoMap = detail.tools.find((t) => t.name === "repo_map");
+	const webSearch = detail.tools.find((t) => t.name === "web_search");
+	const webFetch = detail.tools.find((t) => t.name === "web_fetch");
+	expect(readTool?.group).toBe("built-in");
+	expect(repoMap?.group).toBe("built-in");
+	expect(webSearch).toMatchObject({ group: "research", connectorEnabled: true });
+	expect(webFetch).toMatchObject({ group: "research", connectorEnabled: false });
+
+	const saved = await saveAgent(dir, "one", { ...update(), tools: ["read_file", "sim"] }, undefined, { extraToolNames: ["sim"] });
+	expect(saved.tools.some((t) => t.name === "read_file" && t.enabled)).toBe(true);
+});

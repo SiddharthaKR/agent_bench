@@ -1,11 +1,11 @@
 import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { loadAgent } from "./agent.ts";
-import { saveMcpEnv, type McpLibraryServer } from "./config.ts";
+import { saveMcpEnv, type ConnectorsConfig, type McpLibraryServer } from "./config.ts";
 import { isValidSkillName } from "./skill-import.ts";
 import { loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
-import { RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
+import { isResearchToolEnabled, RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
 
 /** Tools the session builds itself (not in ALL_TOOLS) that an agent can still switch on. */
 const SESSION_TOOLS: { name: string; summary: string }[] = [
@@ -65,6 +65,9 @@ async function entries(dirs: AgentDirs): Promise<{ id: string; file: Record<stri
 }
 export interface AgentStoreOptions {
 	mcpLibrary?: readonly McpLibraryServer[];
+	connectors?: ConnectorsConfig;
+	projectTools?: readonly { name: string; summary: string }[];
+	extraToolNames?: readonly string[];
 }
 
 export async function listAgentDetails(agentsDirs: AgentDirs, options?: AgentStoreOptions): Promise<AgentDetail[]> {
@@ -72,7 +75,8 @@ export async function listAgentDetails(agentsDirs: AgentDirs, options?: AgentSto
 }
 export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options?: AgentStoreOptions): Promise<AgentDetail> {
 	const folder = await existing(agentsDirs, id);
-	const { agentFile: file, systemPrompt } = await loadAgent(folder);
+	const projectToolNames = [...(options?.projectTools?.map((tool) => tool.name) ?? []), ...(options?.extraToolNames ?? [])];
+	const { agentFile: file, systemPrompt } = await loadAgent(folder, { projectToolNames });
 	const raw = JSON.parse(await readFile(path.join(folder, "agent.json"), "utf8")) as Record<string, unknown>;
 	const library = options?.mcpLibrary ?? [];
 	const mcp: McpServerInfo[] = (file.mcp ?? []).map((entry) => {
@@ -97,9 +101,33 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 			...(envKeys !== undefined ? { envKeys } : {}),
 		};
 	});
+	const listedNames = new Set(LISTED_TOOLS.map((tool) => tool.name));
+	const tools: import("./shared/agents.ts").ToolInfo[] = [
+		...[...ALL_TOOLS, ...SESSION_TOOLS].map((tool) => ({
+			name: tool.name,
+			summary: tool.summary,
+			enabled: file.tools.includes(tool.name),
+			group: "built-in" as const,
+		})),
+		...RESEARCH_TOOL_LIST.map((tool) => ({
+			name: tool.name,
+			summary: tool.summary,
+			enabled: file.tools.includes(tool.name),
+			group: "research" as const,
+			connectorEnabled: isResearchToolEnabled(tool.name, options?.connectors),
+		})),
+		...(options?.projectTools ?? [])
+			.filter((tool) => !listedNames.has(tool.name))
+			.map((tool) => ({
+				name: tool.name,
+				summary: tool.summary,
+				enabled: file.tools.includes(tool.name),
+				group: "project" as const,
+			})),
+	];
 	return {
 		id, name: file.name, prompt: await readFile(path.join(folder, "prompt.md"), "utf8"),
-		tools: LISTED_TOOLS.map((tool) => ({ name: tool.name, summary: tool.summary, enabled: file.tools.includes(tool.name) })),
+		tools,
 		skills: (await loadSkills(folder)).map(({ name, description, always }) => ({ name, description, always, enabled: !file.skills || file.skills.includes(name) })),
 		subagents: (await entries(agentsDirs)).filter((entry) => entry.id !== id).map((entry) => ({ id: entry.id, name: String(entry.file.name), enabled: Array.isArray(raw.subagents) && raw.subagents.includes(entry.id) })),
 		mcp,
@@ -139,7 +167,11 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 			if (typeof server.enabled !== "boolean") invalid("MCP server enabled must be a boolean.");
 		}
 	}
-	for (const name of update.tools) if (!LISTED_TOOLS.some((tool) => tool.name === name)) invalid(`No such tool: ${name}.`);
+	for (const name of update.tools) {
+		const isListed = LISTED_TOOLS.some((tool) => tool.name === name);
+		const isExtra = options?.extraToolNames?.includes(name) || options?.projectTools?.some((tool) => tool.name === name);
+		if (!isListed && !isExtra) invalid(`No such tool: ${name}.`);
+	}
 	const skills = await loadSkills(source);
 	for (const name of update.skills) if (!skills.some((skill) => skill.name === name)) invalid(`No such skill: ${name}.`);
 	const agents = await entries(agentsDirs);
