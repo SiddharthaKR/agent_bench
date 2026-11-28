@@ -73,6 +73,11 @@ The problem: a local model has a small context. Today the harness keeps the firs
 - **Skills:** import a folder, a git URL or a `SKILL.md` file (Claude style); list, turn on or off, and edit them.
 - **MCP:** add a server from a form or a pasted JSON (the same format as Claude Code and VS Code), test the connection, and pick which tools the agent may use (few tools keep local models fast).
 - **Agents:** a prompt, skills and tools per agent (exists; give it a clear screen).
+- **Skills learned from sessions** (a guarded version of Hermes Agent's loop):
+  - After a session whose check passed, the agent proposes a new skill or a patch to one, built from the trace.
+  - You approve, edit or decline it.
+  - It goes live only if the dev or project task score does not drop.
+  - Unused skills are listed for you to remove; none are removed automatically.
 
 ### Phase 4: Your toolchains
 
