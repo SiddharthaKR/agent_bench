@@ -153,6 +153,15 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
   - project build: FuseSoC and Edalize (drive Vivado from one core file), hdl-make
   - board: openFPGALoader (programming), PYNQ and PyRPL Python APIs
   - IP libraries to read from: alexforencich verilog-axis / verilog-ethernet, ZipCPU cores (CORDIC, FFT)
+- **Our own small versions instead of foreign packages** (decided 2026-11-28; plain TypeScript, tests first, no new dependencies):
+  - fixed point (instead of fxpmath), CORDIC, CRC with HDL output, number bases, bit growth, clock/FIFO, RF/DSP, BRAM sizing
+  - register map: YAML → AXI-Lite SV, C header, PYNQ MMIO Python and an HTML table (instead of PeakRDL/corsair)
+  - golden compare: two CSVs with a tolerance in LSBs, first mismatch shown in Problems
+  - VCD reader: list the signals and print the value changes in a time window as text the agent can read (no waveform GUI)
+  - WaveDrom-style timing picture as SVG from a small JSON, shown in the image preview
+  - SV/VHDL testbench skeleton from a module's ports (uses the repo-map parser)
+  - simple lint rules on the repo-map parse: unused ports, width mismatch on instances, missing default in case
+  - Not rewritten (too big; use only if already installed): cocotb, Verible, Verilator, FuseSoC, openFPGALoader.
 - **DPU (DOCA):** `meson setup build`, `ninja -C build`, run the built app.
 - **Housekeeping:** clean Vivado output (`.Xil`, `*.runs`, `*.cache`), tail the newest `vivado.log`, git diff of the BD tcl.
 - **Import your own:** from a tcl or Python script, a folder of scripts, or another project's `project.json`, with the same preview-then-import step as skills. Imported tools are project-only unless marked global.
