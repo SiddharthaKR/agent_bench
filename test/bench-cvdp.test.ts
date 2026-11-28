@@ -43,8 +43,10 @@ describe("CVDP shell runner and server helper", () => {
 		expect(env.CVDP_SERVER_NAME).toBe("mac-gptoss");
 		expect(env.CVDP_SERVER_MODEL).toBeTruthy();
 		expect(env.CVDP_SERVER_BASE_URL).toContain("/v1");
-		expect(env.CVDP_SERVER_MAX_TOKENS).toBe("16384");
-		expect(env.CVDP_SERVER_TIMEOUT).toBe("300");
+		// The values come straight from config.json, whatever the owner sets there.
+		const entry = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "config.json"), "utf8")).servers["mac-gptoss"];
+		expect(env.CVDP_SERVER_MAX_TOKENS).toBe(String(entry.maxTokens));
+		expect(env.CVDP_SERVER_TIMEOUT).toBe(String(entry.seconds));
 
 		const cvdpSh = path.join(REPO_ROOT, "scripts", "bench", "cvdp.sh");
 		expect(fs.existsSync(cvdpSh)).toBe(true);

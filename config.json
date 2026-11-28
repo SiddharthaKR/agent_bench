@@ -9,24 +9,24 @@
 			"baseUrl": "http://172.20.1.126:1234/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
 			"temperature": 0.2,
-			"seconds": 300
+			"seconds": 1800
 		},
 		"mac-gptoss": {
-			"baseUrl": "http://SET-MAC-STUDIO-ADDRESS:1234/v1",
+			"baseUrl": "http://172.20.1.187:1234/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
 			"temperature": 0.2,
-			"seconds": 300,
-			"maxTokens": 16384,
+			"seconds": 3600,
+			"maxTokens": 32768,
 			"extra": {
-				"reasoning_effort": "medium"
+				"reasoning_effort": "high"
 			}
 		},
 		"mac-qwen": {
-			"baseUrl": "http://SET-MAC-STUDIO-ADDRESS:1234/v1",
+			"baseUrl": "http://172.20.1.187:1234/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
 			"temperature": 0.2,
-			"seconds": 300,
-			"maxTokens": 16384
+			"seconds": 3600,
+			"maxTokens": 32768
 		},
 		"office-shim": {
 			"baseUrl": "http://127.0.0.1:8088/v1",
@@ -43,8 +43,18 @@
 		}
 	},
 	"commands": {
-		"lint": ["verilator", "--lint-only", "-Wall", "{files}"],
-		"synth": ["yosys", "-q", "-p", "read_verilog -sv {files}; synth; check -assert"],
+		"lint": [
+			"verilator",
+			"--lint-only",
+			"-Wall",
+			"{files}"
+		],
+		"synth": [
+			"yosys",
+			"-q",
+			"-p",
+			"read_verilog -sv {files}; synth; check -assert"
+		],
 		"compile": [
 			"iverilog",
 			"-g2012",
