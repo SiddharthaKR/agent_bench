@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { expect, it } from "vitest";
-import { trimContext } from "../src/context.ts";
+import { COMPACT_PROMPT, compactContext, createSummarizer, DEFAULT_CONTEXT_TOKENS, estimateMessagesTokens, estimateTokens, fitContext, trimContext } from "../src/context.ts";
 
 function transcript(): AgentMessage[] {
 	return [
@@ -48,3 +48,127 @@ it("measures all result text together and preserves older system messages", () =
 	expect(result[3]).not.toBe(resultMessage);
 	expect(result.at(-1)).toBe(messages.at(-1));
 });
+
+it("estimates tokens as characters / 4", () => {
+	expect(estimateTokens("")).toBe(0);
+	expect(estimateTokens("abcd")).toBe(1);
+	expect(estimateTokens("abcde")).toBe(2);
+	expect(DEFAULT_CONTEXT_TOKENS).toBe(32768);
+	const messages: AgentMessage[] = [
+		{ role: "user", content: "a".repeat(40), timestamp: 1 },
+		{ role: "assistant", content: [{ type: "text", text: "b".repeat(20) }], timestamp: 2 } as AgentMessage,
+	];
+	expect(estimateMessagesTokens(messages, "s".repeat(20))).toBe(20);
+});
+
+it("leaves messages unchanged when under 70% of budget", () => {
+	const messages = transcript();
+	const budget = 10_000;
+	const result = fitContext(messages, { budget });
+	expect(result).toBe(messages);
+});
+
+it("keeps protected messages, never splits pairs, and fits 70% of budget when over", () => {
+	const messages: AgentMessage[] = [
+		{ role: "system", content: "System", timestamp: 1 },
+		{ role: "user", content: "First task", timestamp: 2 },
+		{ role: "assistant", content: [{ type: "toolCall", id: "c1", name: "read_file", arguments: { path: "a.v" } }], timestamp: 3 },
+		{ role: "toolResult", toolCallId: "c1", toolName: "read_file", content: [{ type: "text", text: "x".repeat(400) }], isError: false, timestamp: 4 },
+		{ role: "assistant", content: [{ type: "toolCall", id: "c2", name: "read_file", arguments: { path: "b.v" } }], timestamp: 5 },
+		{ role: "toolResult", toolCallId: "c2", toolName: "read_file", content: [{ type: "text", text: "y".repeat(400) }], isError: false, timestamp: 6 },
+		{ role: "user", content: "Recent 1", timestamp: 7 },
+		{ role: "assistant", content: [{ type: "text", text: "Recent 2" }], timestamp: 8 },
+		{ role: "user", content: "Recent 3", timestamp: 9 },
+		{ role: "assistant", content: [{ type: "text", text: "Recent 4" }], timestamp: 10 },
+	] as AgentMessage[];
+	// Budget = 200 tokens -> 70% = 140 tokens (~560 chars).
+	const result = fitContext(messages, { budget: 200 });
+	expect(estimateMessagesTokens(result)).toBeLessThanOrEqual(140);
+	// Protected messages stay whole: system, first user, last 4.
+	expect(result[0]).toBe(messages[0]);
+	expect(result[1]).toBe(messages[1]);
+	expect(result.slice(-4)).toEqual(messages.slice(-4));
+	// Every toolResult still has its matching toolCall.
+	const callIds = new Set(
+		result.flatMap((m) => (m.role === "assistant" ? m.content.filter((b) => b.type === "toolCall").map((b) => b.id) : [])),
+	);
+	for (const m of result) {
+		if (m.role === "toolResult") expect(callIds.has(m.toolCallId)).toBe(true);
+	}
+});
+
+it("compacts only middle messages above 85% using the injected summarizer at most once", async () => {
+	expect(COMPACT_PROMPT).toContain("goal");
+	expect(COMPACT_PROMPT).toContain("decisions");
+	expect(COMPACT_PROMPT).toContain("files changed");
+	expect(COMPACT_PROMPT).toContain("open problems");
+
+	const messages: AgentMessage[] = [
+		{ role: "system", content: "System", timestamp: 1 },
+		{ role: "user", content: "First task", timestamp: 2 },
+		{ role: "user", content: "Middle one " + "a".repeat(300), timestamp: 3 },
+		{ role: "assistant", content: [{ type: "text", text: "Middle two " + "b".repeat(300) }], timestamp: 4 },
+		{ role: "user", content: "Recent 1", timestamp: 5 },
+		{ role: "assistant", content: [{ type: "text", text: "Recent 2" }], timestamp: 6 },
+		{ role: "user", content: "Recent 3", timestamp: 7 },
+		{ role: "assistant", content: [{ type: "text", text: "Recent 4" }], timestamp: 8 },
+	] as AgentMessage[];
+
+	let calls = 0;
+	let summarizedRoles: string[] = [];
+	const result = await compactContext(messages, {
+		budget: 180,
+		summarizer: async (middle) => {
+			calls++;
+			summarizedRoles = middle.map((m) => m.role);
+			return "Goal: test\nDecisions: none\nFiles changed: none\nOpen problems: none";
+		},
+	});
+	expect(calls).toBe(1);
+	expect(summarizedRoles).toEqual(["user", "assistant"]);
+	expect(result.compacted).toBe(true);
+	expect(result.messages[0]).toBe(messages[0]);
+	expect(result.messages[1]).toBe(messages[1]);
+	expect(result.messages[2]).toMatchObject({ role: "user", content: expect.stringMatching(/^Summary of earlier work:/) });
+	expect(result.messages.slice(-4)).toEqual(messages.slice(-4));
+});
+
+it("falls back to trimming when the summarizer fails", async () => {
+	const messages: AgentMessage[] = [
+		{ role: "system", content: "System", timestamp: 1 },
+		{ role: "user", content: "First task", timestamp: 2 },
+		{ role: "user", content: "Middle " + "a".repeat(400), timestamp: 3 },
+		{ role: "user", content: "Recent 1", timestamp: 4 },
+		{ role: "assistant", content: [{ type: "text", text: "Recent 2" }], timestamp: 5 },
+		{ role: "user", content: "Recent 3", timestamp: 6 },
+		{ role: "assistant", content: [{ type: "text", text: "Recent 4" }], timestamp: 7 },
+	] as AgentMessage[];
+
+	const result = await compactContext(messages, {
+		budget: 120,
+		summarizer: async () => { throw new Error("Server down"); },
+	});
+	expect(result.compacted).toBe(false);
+	expect(result.failed).toBe(true);
+	expect(result.messages.some((m) => m.role === "user" && typeof m.content === "string" && m.content.includes("Middle"))).toBe(false);
+	expect(result.messages[0]).toBe(messages[0]);
+	expect(result.messages[1]).toBe(messages[1]);
+	expect(result.messages.slice(-4)).toEqual(messages.slice(-4));
+});
+
+const server = { baseUrl: "http://fake/v1", model: "m" };
+const reply = (content: string) => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+const middle = [{ role: "user", content: "old work", timestamp: 1 }] as AgentMessage[];
+
+it("drops a leading think block from the summary", async () => {
+	const summarize = createSummarizer(server, async () => reply("<think>long private reasoning</think>\nSummary of earlier work:\ngoal: x"));
+	expect(await summarize(middle)).toBe("Summary of earlier work:\ngoal: x");
+});
+
+it("gives up on a summary that takes longer than the server's time limit", async () => {
+	const hang: typeof fetch = (_url, init) => new Promise((_resolve, reject) => {
+		init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+	});
+	const summarize = createSummarizer({ ...server, seconds: 0.05 }, hang);
+	await expect(summarize(middle)).rejects.toThrow();
+}, 5000);

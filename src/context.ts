@@ -1,8 +1,41 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import type { ServerConfig } from "./model.ts";
+import { toChatMessages } from "./model.ts";
+
+export const DEFAULT_CONTEXT_TOKENS = 32768;
+
+export const COMPACT_PROMPT =
+	"Summarize the earlier conversation in at most 300 words. Start with \"Summary of earlier work:\" and use these four headings: goal, decisions, files changed, open problems.";
 
 export interface TrimOptions {
 	keepRecent?: number;
 	maxOldResultChars?: number;
+}
+
+export interface FitOptions {
+	budget?: number;
+	systemPrompt?: string;
+}
+
+export function estimateTokens(text: string): number {
+	return Math.ceil(text.length / 4);
+}
+
+function messageChars(message: AgentMessage): number {
+	if (typeof message.content === "string") return message.content.length;
+	if (!Array.isArray(message.content)) return 0;
+	let total = 0;
+	for (const block of message.content) {
+		if (block.type === "text") total += block.text.length;
+		else if (block.type === "toolCall") total += block.name.length + JSON.stringify(block.arguments ?? {}).length;
+	}
+	return total;
+}
+
+export function estimateMessagesTokens(messages: readonly AgentMessage[], systemPrompt = ""): number {
+	let chars = systemPrompt.length;
+	for (const message of messages) chars += messageChars(message);
+	return Math.ceil(chars / 4);
 }
 
 export function trimContext(messages: AgentMessage[], options: TrimOptions = {}): AgentMessage[] {
@@ -30,4 +63,166 @@ export function trimContext(messages: AgentMessage[], options: TrimOptions = {})
 		}
 		return message;
 	});
+}
+
+function isProtected(message: AgentMessage, index: number, firstUser: number, recentStart: number): boolean {
+	return message.role === "system" || index === firstUser || index >= recentStart;
+}
+
+function messageGroups(messages: readonly AgentMessage[]): number[][] {
+	const groups: number[][] = [];
+	for (let i = 0; i < messages.length; i++) {
+		const message = messages[i]!;
+		if (message.role === "assistant" && Array.isArray(message.content) && message.content.some((b) => b.type === "toolCall")) {
+			const group = [i];
+			while (i + 1 < messages.length && messages[i + 1]!.role === "toolResult") {
+				group.push(++i);
+			}
+			groups.push(group);
+		} else {
+			groups.push([i]);
+		}
+	}
+	return groups;
+}
+
+export function fitContext(messages: AgentMessage[], options: FitOptions = {}): AgentMessage[] {
+	const budget = options.budget ?? DEFAULT_CONTEXT_TOKENS;
+	const limit = Math.floor(budget * 0.7);
+	const systemPrompt = options.systemPrompt ?? "";
+	if (estimateMessagesTokens(messages, systemPrompt) <= limit) return messages;
+
+	let working = trimContext(messages, { keepRecent: 4 });
+	if (estimateMessagesTokens(working, systemPrompt) <= limit) return working;
+
+	const firstUser = working.findIndex((message) => message.role === "user");
+	const recentStart = Math.max(0, working.length - 4);
+	const dropped = new Set<number>();
+	let currentChars = systemPrompt.length + working.reduce((sum, m) => sum + messageChars(m), 0);
+
+	for (const group of messageGroups(working)) {
+		if (Math.ceil(currentChars / 4) <= limit) break;
+		if (group.some((index) => isProtected(working[index]!, index, firstUser, recentStart))) continue;
+		for (const index of group) {
+			dropped.add(index);
+			currentChars -= messageChars(working[index]!);
+		}
+	}
+	return dropped.size === 0 ? working : working.filter((_, index) => !dropped.has(index));
+}
+
+export type Summarizer = (messages: readonly AgentMessage[]) => Promise<string>;
+
+export interface CompactOptions extends FitOptions {
+	summarizer: Summarizer;
+	force?: boolean;
+}
+
+export interface CompactResult {
+	messages: AgentMessage[];
+	compacted: boolean;
+	failed?: boolean;
+	beforeTokens: number;
+	afterTokens: number;
+	summaryMessage?: AgentMessage;
+	tailStart?: number;
+}
+
+export function createSummarizer(server: ServerConfig, fetchFn: typeof fetch = fetch): Summarizer {
+	return async (messages) => {
+		const chat = toChatMessages([...messages] as never[]);
+		const transcript = chat.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+		const response = await fetchFn(`${server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+			method: "POST",
+			// A hung server or a long reasoning reply must not stall the session; the caller falls back to trimming.
+			signal: AbortSignal.timeout((server.seconds ?? 120) * 1000),
+			headers: {
+				"content-type": "application/json",
+				...(server.apiKey ? { authorization: `Bearer ${server.apiKey}` } : {}),
+			},
+			body: JSON.stringify({
+				...server.extra,
+				model: server.model,
+				stream: false,
+				...(server.temperature !== undefined ? { temperature: server.temperature } : {}),
+				messages: [
+					{ role: "system", content: COMPACT_PROMPT },
+					{ role: "user", content: transcript },
+				],
+			}),
+		});
+		if (!response.ok) throw new Error(`Model server answered ${response.status}.`);
+		const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+		// Qwen-style models put their reasoning in a leading <think> block; it does not belong in the summary.
+		const text = (data.choices?.[0]?.message?.content ?? "").replace(/^\s*<think>[\s\S]*?<\/think>/, "").trim();
+		if (!text) throw new Error("Summary response was empty.");
+		return text;
+	};
+}
+
+export async function compactContext(messages: AgentMessage[], options: CompactOptions): Promise<CompactResult> {
+	const budget = options.budget ?? DEFAULT_CONTEXT_TOKENS;
+	const systemPrompt = options.systemPrompt ?? "";
+	const trimmed = trimContext(messages, { keepRecent: 4 });
+	const beforeTokens = estimateMessagesTokens(trimmed, systemPrompt);
+	const threshold = Math.floor(budget * 0.85);
+
+	if (!options.force && beforeTokens <= threshold) {
+		const fitted = fitContext(trimmed, { budget, systemPrompt });
+		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
+	}
+
+	const firstUser = trimmed.findIndex((message) => message.role === "user");
+	const recentStart = Math.max(0, trimmed.length - 4);
+	const middleSet = new Set<number>();
+	for (const group of messageGroups(trimmed)) {
+		if (group.some((index) => isProtected(trimmed[index]!, index, firstUser, recentStart))) continue;
+		for (const index of group) middleSet.add(index);
+	}
+
+	if (middleSet.size === 0) {
+		const fitted = fitContext(trimmed, { budget, systemPrompt });
+		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
+	}
+
+	const middle = trimmed.filter((_, index) => middleSet.has(index));
+	try {
+		const raw = (await options.summarizer(middle)).trim();
+		if (!raw) throw new Error("Summary response was empty.");
+		const summaryText = raw.startsWith("Summary of earlier work:") ? raw : `Summary of earlier work:\n${raw}`;
+		const summaryMessage = { role: "user", content: summaryText, timestamp: Date.now() } as AgentMessage;
+		const firstDropped = Math.min(...middleSet);
+		const compacted: AgentMessage[] = [];
+		let inserted = false;
+		let tailStart = trimmed.length;
+		for (let i = 0; i < trimmed.length; i++) {
+			if (middleSet.has(i)) {
+				if (!inserted && i >= firstDropped) {
+					compacted.push(summaryMessage);
+					inserted = true;
+				}
+				continue;
+			}
+			if (i > firstDropped && i >= recentStart && tailStart === trimmed.length) tailStart = i;
+			compacted.push(trimmed[i]!);
+		}
+		if (!inserted) compacted.push(summaryMessage);
+		return {
+			messages: compacted,
+			compacted: true,
+			beforeTokens,
+			afterTokens: estimateMessagesTokens(compacted, systemPrompt),
+			summaryMessage,
+			tailStart,
+		};
+	} catch {
+		const fallback = fitContext(trimmed, { budget, systemPrompt });
+		return {
+			messages: fallback,
+			compacted: false,
+			failed: true,
+			beforeTokens,
+			afterTokens: estimateMessagesTokens(fallback, systemPrompt),
+		};
+	}
 }

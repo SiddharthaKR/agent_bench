@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { initialFigures, recordFigure, readFigures } from "./figures.ts";
+import { formatContextCell, initialFigures, recordFigure, readFigures } from "./figures.ts";
 
 const working = { type: "status", state: "working" } as const;
 const stream = { type: "stream", kind: "text", delta: "abcd" } as const;
@@ -33,4 +33,11 @@ it("uses cumulative usage deltas and starts a fresh timer on the next turn", () 
 	state = recordFigure(state, { type: "status", state: "idle" }, 5000);
 	state = recordFigure(state, working, 7000);
 	expect(readFigures(state, 7000)).toMatchObject({ speed: null, first: null, elapsed: 0, steps: 0 });
+});
+
+it("formats context cell as used / budget with default 32768 and warns above 70%", () => {
+	expect(formatContextCell(null, null)).toEqual({ text: "—", warn: false, title: "Estimated as characters / 4" });
+	expect(formatContextCell(700, 1000)).toEqual({ text: "700 / 1,000", warn: false, title: "Estimated as characters / 4" });
+	expect(formatContextCell(701, 1000)).toEqual({ text: "701 / 1,000", warn: true, title: "Estimated as characters / 4" });
+	expect(formatContextCell(1000, null)).toEqual({ text: "1,000 / 32,768", warn: false, title: "Estimated as characters / 4" });
 });

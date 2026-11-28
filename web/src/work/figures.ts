@@ -47,3 +47,12 @@ export function readFigures(state: Figures, time: number) {
 		elapsed: start === null ? null : Math.max(0, (end ?? time) - start) / 1000,
 	};
 }
+
+export function formatContextCell(used: number | null, budget: number | null): { text: string; warn: boolean; title: string } {
+	const limit = budget ?? 32768;
+	return {
+		text: used === null ? "—" : `${used.toLocaleString()} / ${limit.toLocaleString()}`,
+		warn: used !== null && used > limit * 0.7,
+		title: "Estimated as characters / 4",
+	};
+}

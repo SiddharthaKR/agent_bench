@@ -296,7 +296,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			sessions.delete(id);
 			return sendJson(response, { ok: true });
 		}
-		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer)$/.exec(pathname);
+		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
 			method(request, action === "events" ? "GET" : "POST");
@@ -305,8 +305,10 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (action === "stop") {
 				await readJson(request, true);
 				session.stop();
-			}
-			else {
+			} else if (action === "compact") {
+				await readJson(request, true);
+				await (session as Partial<ResumableSession>).compact?.();
+			} else {
 				const body = record(await readJson(request));
 				if (action === "answer" && !session.answer?.(stringField(body.questionId, "Question id"), stringField(body.text, "Text"))) throw new HttpError(409, "This question is no longer waiting for an answer.");
 				if (action === "message") {

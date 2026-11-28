@@ -9,10 +9,10 @@ import { initialState, reduce } from "./reduce.ts";
 import { SearchBox } from "./SearchBox.tsx";
 import { isDirty } from "./tabs.ts";
 import { useFile } from "./useFile.ts";
-import { initialFigures, readFigures, recordFigure } from "./figures.ts";
+import { formatContextCell, initialFigures, readFigures, recordFigure } from "./figures.ts";
 import { Separator, usePanel } from "./Separator.tsx";
 import { rememberedSession } from "./preferences.ts";
-import { lastSession, sessionRequest, type SessionInfo } from "./sessions.ts";
+import { compactSession, lastSession, sessionRequest, type SessionInfo } from "./sessions.ts";
 import "./work.css";
 
 function hasPath(nodes: TreeNode[], path: string): boolean {
@@ -69,11 +69,12 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const figures = readFigures(metrics, now);
 	const server = props.config.servers.find((candidate) => candidate.id === (active?.server ?? props.server));
 	const limit = server && "contextTokens" in server && typeof server.contextTokens === "number" ? server.contextTokens : null;
-	const cells = [
-		["Speed", figures.speed === null || state.status !== "working" ? "—" : `${figures.speed.toFixed(1)} ~tok/s`],
-		["First token", figures.first === null ? "—" : `${figures.first.toFixed(2)} s`],
-		["Context", figures.context === null ? "—" : `${figures.context.toLocaleString()}${limit ? " / " + limit.toLocaleString() : ""}`],
-		["Step and time", figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s`],
+	const contextCell = formatContextCell(figures.context, limit);
+	const cells: { label: string; value: string; warn?: boolean; title?: string }[] = [
+		{ label: "Speed", value: figures.speed === null || state.status !== "working" ? "—" : `${figures.speed.toFixed(1)} ~tok/s` },
+		{ label: "First token", value: figures.first === null ? "—" : `${figures.first.toFixed(2)} s` },
+		{ label: "Context", value: contextCell.text, warn: contextCell.warn, title: contextCell.title },
+		{ label: "Step and time", value: figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s` },
 	];
 	const [folderInput, setFolderInput] = useState(props.folder);
 	const [tree, setTree] = useState<TreeNode[]>([]);
@@ -87,6 +88,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [message, setMessage] = useState("");
 	const [sending, setSending] = useState(false);
 	const [resolving, setResolving] = useState(false);
+	const [compacting, setCompacting] = useState(false);
 	const [confirmClose, setConfirmClose] = useState<string | null>(null);
 	const [jump, setJump] = useState<{ line: number; key: number } | null>(null);
 	const session = useRef<string | null>(null);
@@ -392,9 +394,14 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					{active && <><option value="rename">Rename this session…</option><option value="delete">Delete this session…</option></>}
 				</select>
 				{active && (active.agent !== props.agent || active.server !== props.server) && <div className="small muted">Session uses {active.agent} · {active.server}</div>}
-				<dl className="live-figures">{cells.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+				<dl className="live-figures">{cells.map((cell) => <div key={cell.label} title={cell.title}><dt>{cell.label}</dt><dd className={cell.warn ? "tone-warn" : undefined}>{cell.value}</dd></div>)}</dl>
 				<div className="work-heading">
 					<span className={`pill ${state.status === "working" ? "warn" : state.status === "waiting" ? "tint" : ""}`}>{state.status === "working" ? "Working" : state.status === "waiting" ? "Waiting for you" : "Idle"}</span>
+					<button type="button" className="btn" disabled={state.status !== "idle" || !session.current || compacting} onClick={() => {
+						if (!session.current) return;
+						setCompacting(true);
+						void compactSession(session.current).catch(report).finally(() => setCompacting(false));
+					}}>Compact</button>
 					<label className="check work-ask"><input type="checkbox" checked={askFirst} onChange={(event) => {
 						const next = event.target.checked;
 						setAskFirst(next);

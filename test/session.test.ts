@@ -95,6 +95,68 @@ describe("session", () => {
 		expect(model.requests).toHaveLength(1);
 	});
 
+	it("compacts context above 85%, keeps full history in snapshot, and handles manual compact and failure", async () => {
+		const model = fakeModel(["Done 1.", "Done 2.", "Done 3.", "Done 4."]);
+		let summaryCalls = 0;
+		const session = await createSession({
+			id: "s-compact",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake", contextTokens: 160 },
+			commands: { compile: ["iverilog"], simulate: ["vvp"] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+			summarizer: async () => {
+				summaryCalls++;
+				return "Goal: build\nDecisions: none\nFiles changed: none\nOpen problems: none";
+			},
+		});
+		for (const msg of ["First task", "Middle " + "a".repeat(400), "Turn 3", "Turn 4"]) {
+			const done = idleAfterWork(session);
+			session.send(msg);
+			await done;
+		}
+		// Full history stays in snapshot.
+		expect(session.snapshot().messages.length).toBeGreaterThanOrEqual(8);
+		expect(summaryCalls).toBeGreaterThanOrEqual(1);
+		expect(session.events).toContainEqual(expect.objectContaining({
+			type: "note",
+			text: expect.stringMatching(/^Context compacted: \d+ → \d+ tokens$/),
+		}));
+
+		const beforeCount = summaryCalls;
+		await session.compact();
+		expect(summaryCalls).toBe(beforeCount + 1);
+	});
+
+	it("falls back and emits a note when compaction fails", async () => {
+		const model = fakeModel(["Done 1.", "Done 2.", "Done 3.", "Done 4."]);
+		const session = await createSession({
+			id: "s-compact-fail",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake", contextTokens: 160 },
+			commands: { compile: ["iverilog"], simulate: ["vvp"] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+			summarizer: async () => { throw new Error("Summary failed"); },
+		});
+		for (const msg of ["First task", "Middle " + "a".repeat(400), "Turn 3", "Turn 4"]) {
+			const done = idleAfterWork(session);
+			session.send(msg);
+			await done;
+		}
+		expect(session.events).toContainEqual(expect.objectContaining({
+			type: "note",
+			tone: "bad",
+			text: expect.stringContaining("Context compaction failed"),
+		}));
+	});
+
 	it("shows the repaired range edit in its proposal", async () => {
 		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Writer", tools: ["replace_lines"], smallFileLines: 0 }));
 		await writeFile(path.join(workspace, "a.v"), "/*\ncomment\n*/\nold\n");

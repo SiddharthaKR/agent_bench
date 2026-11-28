@@ -24,3 +24,7 @@ export function lastSession(folder: string, id?: string) {
 		return localStorage.getItem(key);
 	} catch { return null; }
 }
+
+export async function compactSession(id: string): Promise<{ ok: true }> {
+	return sessionRequest<{ ok: true }>(`/${encodeURIComponent(id)}/compact`, "POST");
+}

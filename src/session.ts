@@ -13,7 +13,7 @@ import { hasUnsavedCode, invalidTool, loadAgent, SAVE_REMINDER, toAgentTool } fr
 import { autofixVerilog } from "./tools/autofix.ts";
 import { lineDiff } from "./diff.ts";
 import { LoopGuard } from "./guard.ts";
-import { trimContext } from "./context.ts";
+import { compactContext, createSummarizer, DEFAULT_CONTEXT_TOKENS, estimateMessagesTokens, fitContext, trimContext, type Summarizer } from "./context.ts";
 import type { ProtectedContext } from "./tools/edit_policy.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
@@ -23,6 +23,7 @@ import { connectMcp } from "./mcp.ts";
 import type { SessionEvent, StepStatus } from "./shared/api.ts";
 import type { Session } from "./shared/engine.ts";
 import { realExec, resolveInWorkspace } from "./tools/index.ts";
+import { MAX_NOTES_CHARS, NOTES_PATH, updateNotes } from "./tools/update_notes.ts";
 import { createTrace } from "./trace.ts";
 import { createSubagentRunner } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
@@ -39,10 +40,24 @@ export interface SessionOptions {
 	askFirst: boolean;
 	exec?: Exec;
 	fetchFn?: typeof fetch;
+	summarizer?: Summarizer;
 }
 
 /** Tools that change a file. Their calls can wait for the user. */
-const EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
+const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
+const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
+const MEMORY_CAP = 6000;
+
+async function readMemoryFile(filePath: string): Promise<string | null> {
+	try {
+		const raw = (await readFile(filePath, "utf8")).replace(/\r\n/g, "\n").trim();
+		if (!raw) return null;
+		if (raw.length <= MEMORY_CAP) return raw;
+		return `${raw.slice(0, MEMORY_CAP)}\n(truncated to ${MEMORY_CAP} characters)`;
+	} catch {
+		return null;
+	}
+}
 
 interface Preview {
 	path: string;
@@ -53,7 +68,8 @@ interface Preview {
 
 /** Works out what an edit would do, without doing it. Null when the tool itself will report an error. */
 async function previewEdit(tool: string, args: Record<string, unknown>, workspace: string): Promise<Preview | null> {
-	const resolved = resolveInWorkspace(workspace, String(args.path ?? ""));
+	if (tool === "update_notes" && (typeof args.content !== "string" || args.content.replace(/\r\n?/g, "\n").length > MAX_NOTES_CHARS)) return null;
+	const resolved = resolveInWorkspace(workspace, tool === "update_notes" ? NOTES_PATH : String(args.path ?? ""));
 	if (!resolved.ok) return null;
 	let before = "";
 	let isNew = false;
@@ -64,7 +80,7 @@ async function previewEdit(tool: string, args: Record<string, unknown>, workspac
 	}
 	const text = typeof args.content === "string" ? args.content.replace(/\r\n/g, "\n") : "";
 	const repair = (value: string) => /\.(v|sv|vh|svh)$/i.test(resolved.rel) ? autofixVerilog(value).text : value;
-	if (tool === "write_file") return { path: resolved.rel, before, after: repair(text), isNew };
+	if (tool === "write_file" || tool === "update_notes") return { path: resolved.rel, before, after: repair(text), isNew };
 	if (isNew) return null;
 	const lines = before.split("\n");
 	if (lines[lines.length - 1] === "") lines.pop();
@@ -96,6 +112,7 @@ export interface SessionSnapshot {
 export interface ResumableSession extends Session {
 	snapshot(): SessionSnapshot;
 	restore(saved: SessionSnapshot): void;
+	compact(): Promise<void>;
 	close(): void;
 	onHistoryChange?: () => void;
 }
@@ -108,10 +125,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 	const mcp = agentFile.mcp?.some((server) => server.enabled) ? await connectMcp(agentFile.mcp, { cwd: options.agentDir, closeOnExit: true, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
 	try {
+		if (!specs.some((spec) => spec.name === updateNotes.name)) {
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, updateNotes]));
+			specs.push(updateNotes);
+		}
 		if (mcp?.tools.length) {
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...mcp.tools]));
 			specs.push(...mcp.tools);
 		}
+		const projectInstructions = await readMemoryFile(path.join(options.workspace, "AGENTS.md"));
+		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
+		const projectNotes = await readMemoryFile(path.join(options.workspace, NOTES_PATH));
+		if (projectNotes) systemPrompt += `\n\n## Project notes\n${projectNotes}`;
 		const ctx: ProtectedContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands };
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: systemPrompt.length, systemPrompt });
@@ -127,7 +152,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let outputTokens = 0;
 		let saved = false;
 		let reminded = false;
-		const canWrite = specs.some((spec) => EDIT_TOOLS.has(spec.name));
+		const summarizer = options.summarizer ?? createSummarizer(options.server, options.fetchFn);
+		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
+		const applyCompaction = (messages: AgentMessage[]): AgentMessage[] => {
+			if (!compaction || messages.length <= compaction.upToCount) return messages;
+			const firstUser = messages.findIndex((m) => m.role === "user");
+			const prefix = messages.slice(0, compaction.upToCount).filter((m, idx) => m.role === "system" || idx === firstUser);
+			return [...prefix, compaction.summary, ...messages.slice(compaction.upToCount)];
+		};
+		const canWrite = specs.some((spec) => CODE_EDIT_TOOLS.has(spec.name));
 		/** Reasoning and notes of the reply that made the current tool call. */
 		let thinking = "";
 		const waiting = new Map<string, (accept: boolean) => void>();
@@ -205,7 +238,28 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				onDelta: (kind, delta) => emit({ type: "stream", kind, delta }),
 			}),
 			toolExecution: "sequential",
-			transformContext: agentFile.trimContext === false ? undefined : async (messages) => trimContext(messages),
+			transformContext: agentFile.trimContext === false
+				? undefined
+				: async (messages) => {
+					const base = applyCompaction(trimContext(messages));
+					const budget = options.server.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+					if (estimateMessagesTokens(base, systemPrompt) <= Math.floor(budget * 0.85)) {
+						return fitContext(base, { budget, systemPrompt });
+					}
+					const result = await compactContext(base, { budget, systemPrompt, summarizer });
+					if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
+						const keptTail = base.length - result.tailStart;
+						compaction = { upToCount: Math.max(0, messages.length - keptTail), summary: result.summaryMessage };
+						const text = `Context compacted: ${result.beforeTokens} → ${result.afterTokens} tokens`;
+						note(text);
+						trace.write({ type: "note", text });
+					} else if (result.failed) {
+						const text = "Context compaction failed; trimmed older messages.";
+						note(text, "bad");
+						trace.write({ type: "note", text });
+					}
+					return result.messages;
+				},
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
 				const text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
@@ -320,7 +374,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const step = steps.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
-				if (status === "ok" && EDIT_TOOLS.has(event.toolName)) saved = true;
+				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) saved = true;
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result });
 				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}) });
 				const proposal = proposals.get(event.toolCallId);
@@ -379,6 +433,26 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 			},
 			close() { void mcp?.close(); },
+			async compact() {
+				if (busy) return;
+				const base = applyCompaction(trimContext([...agent.state.messages]));
+				const budget = options.server.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+				const result = await compactContext(base, { budget, systemPrompt, summarizer, force: true });
+				if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
+					const keptTail = base.length - result.tailStart;
+					compaction = { upToCount: Math.max(0, agent.state.messages.length - keptTail), summary: result.summaryMessage };
+					const text = `Context compacted: ${result.beforeTokens} → ${result.afterTokens} tokens`;
+					note(text);
+					trace.write({ type: "note", text });
+					emit({ type: "usage", modelCalls, contextTokens: result.afterTokens, outputTokens });
+				} else if (result.failed) {
+					const text = "Context compaction failed.";
+					note(text, "bad");
+					trace.write({ type: "note", text });
+				} else {
+					note("Nothing to compact yet.");
+				}
+			},
 			get events() {
 				return events;
 			},

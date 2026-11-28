@@ -13,7 +13,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { LoopGuard } from "./guard.ts";
-import { trimContext } from "./context.ts";
+import { fitContext, trimContext } from "./context.ts";
 import { loadSkills, skillTool, validateSkillNames } from "./skills.ts";
 import { createSubagentRunner, subagentTool } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
@@ -245,7 +245,9 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			},
 			streamFn: createStreamFn({ server: options.server, tools: specs, trace, fetchFn: options.fetchFn }),
 			toolExecution: "sequential",
-			transformContext: agentFile.trimContext === false ? undefined : async (messages) => trimContext(messages),
+			transformContext: agentFile.trimContext === false
+				? undefined
+				: async (messages) => fitContext(trimContext(messages), { budget: options.server.contextTokens, systemPrompt }),
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
 				const text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
