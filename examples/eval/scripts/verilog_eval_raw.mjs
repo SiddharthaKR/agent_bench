@@ -149,7 +149,7 @@ async function run(argv) {
 		const row = { when: new Date().toISOString(), suite: "verilog-eval", level: split.dev.includes(name) ? "dev" : "heldout", task: name, server: options.server, model: server.model, setup: "raw", pass: verdict === "PASS", verdict, toolCalls: 0, seconds: (Date.now() - start) / 1000, trace: folder, endedByTime: result.timedOut, attempt };
 		save(path.join(folder, "result.json"), row);
 		rows.push(row);
-		const recorded = execute([process.execPath, "src/cli-result.ts", "--suite", row.suite, "--level", row.level, "--task", name, "--server", row.server, "--model", row.model, "--setup", "raw", "--verdict", verdict, "--tool-calls", "0", "--seconds", String(row.seconds), "--trace", folder], root);
+		const recorded = execute([process.execPath, "examples/eval/src/cli-result.ts", "--suite", row.suite, "--level", row.level, "--task", name, "--server", row.server, "--model", row.model, "--setup", "raw", "--verdict", verdict, "--tool-calls", "0", "--seconds", String(row.seconds), "--trace", folder], root);
 		if (recorded.status !== 0) throw new Error(`Could not record result: ${outputOf(recorded)}. Results saved in ${destination}.`);
 		console.log(`${name}${options.runs > 1 ? ` #${attempt}` : ""}: ${verdict}, 0 tool calls, ${row.seconds.toFixed(1)} s`);
 	}

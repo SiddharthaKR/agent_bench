@@ -251,7 +251,7 @@ async function run(argv) {
 			row.qualityFindings = quality?.findings.length ?? 0;
 			save(path.join(folder, "result.json"), row);
 			rows.push(row);
-			const recorded = execute([process.execPath, "src/cli-result.ts", "--suite", row.suite, "--level", row.level, "--task", name, "--server", row.server, "--model", model, "--setup", setup, "--verdict", verdict, ...(row.toolCalls === null ? [] : ["--tool-calls", String(row.toolCalls)]), "--seconds", String(row.seconds), "--trace", traces], root);
+			const recorded = execute([process.execPath, "examples/eval/src/cli-result.ts", "--suite", row.suite, "--level", row.level, "--task", name, "--server", row.server, "--model", model, "--setup", setup, "--verdict", verdict, ...(row.toolCalls === null ? [] : ["--tool-calls", String(row.toolCalls)]), "--seconds", String(row.seconds), "--trace", traces], root);
 			if (recorded.status !== 0) throw new Error(`Could not record result: ${outputOf(recorded)}`);
 			console.log(`${name}${options.runs > 1 ? ` #${attempt}` : ""}: ${verdict}, ${row.toolCalls ?? "unknown"} tool calls, ${row.seconds.toFixed(1)} s`);
 		} finally { fs.rmSync(project, { recursive: true, force: true }); }
