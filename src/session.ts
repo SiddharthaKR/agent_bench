@@ -66,6 +66,7 @@ const READ_ONLY_TOOLS = new Set([
 	"calc_cordic",
 	"calc_crc",
 	"calc_numbers",
+	"calc_float",
 	"calc_sizing",
 	"golden_compare",
 ]);

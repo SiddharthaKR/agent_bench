@@ -601,6 +601,7 @@ describe("pickTools", () => {
 			"calc_cordic",
 			"calc_crc",
 			"calc_numbers",
+			"calc_float",
 			"calc_sizing",
 			"golden_compare",
 		]);

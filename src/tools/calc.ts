@@ -1,3 +1,4 @@
+import { bitsToFloat, floatToBits } from "../calc/ieee.ts";
 import * as fs from "node:fs/promises";
 import { cordicRotation, cordicVectoring } from "../calc/cordic.ts";
 import { computeCrc, CRC_PRESETS, generateCrcVerilog, generateCrcVhdl, parseInputBytes, type CrcConfig } from "../calc/crc.ts";
@@ -421,4 +422,27 @@ export const goldenCompare: ToolSpec = {
 	},
 };
 
-export const CALC_TOOLS: ToolSpec[] = [calcFixed, calcCordic, calcCrc, calcNumbers, calcSizing, goldenCompare];
+export const calcFloat: ToolSpec = {
+	name: "calc_float",
+	summary: "Convert a number to float32/float16/bfloat16 bits, or bits back to a number.",
+	args: [
+		{ name: "format", type: "string", required: true, help: "float32, float16 or bfloat16" },
+		{ name: "value", type: "number", required: false, help: "number to encode" },
+		{ name: "bits", type: "string", required: false, help: "bit pattern to decode: hex (3F800000), 0x..., 0b... or 32'h..." },
+	],
+	async run(args) {
+		try {
+			const kind = String(args.format ?? "");
+			if (kind !== "float32" && kind !== "float16" && kind !== "bfloat16") throw new Error("format must be float32, float16 or bfloat16.");
+			if (args.bits === undefined && args.value === undefined) throw new Error("Give value (to encode) or bits (to decode).");
+			const res = args.bits !== undefined ? bitsToFloat(String(args.bits), kind) : floatToBits(numArg(args.value, "value"), kind);
+			const lines = [`${kind}: ${res.hex}`, `Sign|exp|mantissa: ${res.fields}`, `Value: ${res.value}`, `Class: ${res.kind}`];
+			if (args.bits === undefined) lines.push(`Error: ${res.error}`);
+			return { ok: true, text: lines.join("\n") };
+		} catch (error) {
+			return { ok: false, text: error instanceof Error ? error.message : String(error) };
+		}
+	},
+};
+
+export const CALC_TOOLS: ToolSpec[] = [calcFixed, calcCordic, calcCrc, calcNumbers, calcFloat, calcSizing, goldenCompare];

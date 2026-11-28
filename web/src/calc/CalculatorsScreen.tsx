@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { cordicRotation, cordicVectoring } from "../../../src/calc/cordic.ts";
 import { computeCrc, CRC_PRESETS, generateCrcVerilog, generateCrcVhdl, parseInputBytes, type CrcConfig } from "../../../src/calc/crc.ts";
+import { bitsToFloat, FIXED_PRESETS, floatToBits, type FloatKind } from "../../../src/calc/ieee.ts";
 import { fixedToFloat, floatToFixed, type CodeBase, type OverflowMode, type RoundingMode } from "../../../src/calc/fixed.ts";
 import { compareCsv } from "../../../src/calc/golden.ts";
 import { bitSlice, convertNumber, parseIntegerInput, signExtend } from "../../../src/calc/numbers.ts";
@@ -24,13 +25,14 @@ import { api } from "../api.ts";
 import { flattenTreeFiles, parseColumnList, parseCsvHeaders, parseFiniteNumber, parseIntInRange } from "./calc-helpers.ts";
 import "./calculators.css";
 
-type Section = "fixed" | "cordic" | "crc" | "numbers" | "sizing" | "golden";
+type Section = "fixed" | "float" | "cordic" | "crc" | "numbers" | "sizing" | "golden";
 
 const SECTIONS: Array<{ id: Section; label: string }> = [
 	{ id: "fixed", label: "Fixed point" },
 	{ id: "cordic", label: "CORDIC" },
 	{ id: "crc", label: "CRC" },
 	{ id: "numbers", label: "Numbers" },
+	{ id: "float", label: "Float bits" },
 	{ id: "sizing", label: "Sizing" },
 	{ id: "golden", label: "Golden compare" },
 ];
@@ -71,6 +73,7 @@ export function CalculatorsScreen({ folder }: { folder: string }) {
 			{section === "cordic" && <CordicSection />}
 			{section === "crc" && <CrcSection />}
 			{section === "numbers" && <NumbersSection />}
+			{section === "float" && <FloatSection />}
 			{section === "sizing" && <SizingSection />}
 			{section === "golden" && <GoldenSection folder={folder} />}
 		</div>
@@ -100,6 +103,13 @@ function FixedSection() {
 				<button type="button" className="btn" aria-pressed={dir === "q2f"} onClick={() => setDir("q2f")}>Fixed to float</button>
 			</div>
 			<div className="calc-grid">
+				<label className="field">
+					Preset
+					<select className="input" value={FIXED_PRESETS.some((p) => p.format === format) ? format : ""} onChange={(e) => { if (e.target.value) setFormat(e.target.value); }}>
+						<option value="">Custom</option>
+						{FIXED_PRESETS.map((p) => <option key={p.format} value={p.format} title={p.use}>{p.label}</option>)}
+					</select>
+				</label>
 				<label className="field">
 					Format (Q&lt;m&gt;.&lt;n&gt; or UQ)
 					<input className="input mono" value={format} onChange={(e) => setFormat(e.target.value)} />
@@ -154,6 +164,52 @@ function FixedSection() {
 						<div className="calc-kv"><span>Error</span><strong className="mono">{res.data.error}</strong></div>
 						<div className="calc-kv"><span>Saturated</span><strong>{res.data.saturated ? "Yes" : "No"}</strong></div>
 					</>}
+				</div>
+			)}
+		</div>
+	);
+}
+
+function FloatSection() {
+	const [dir, setDir] = useState<"f2b" | "b2f">("f2b");
+	const [kind, setKind] = useState<FloatKind>("float32");
+	const [value, setValue] = useState("1.0");
+	const [bits, setBits] = useState("3F800000");
+	const res = useMemo(() => tryRun(() => dir === "f2b"
+		? floatToBits(parseFiniteNumber(value, "Value"), kind)
+		: bitsToFloat(bits, kind)), [dir, kind, value, bits]);
+	const use: Record<FloatKind, string> = {
+		float32: "IEEE single: Vitis HLS float, Floating-Point IP, PS side",
+		float16: "IEEE half: 1 sign, 5 exponent, 10 mantissa bits",
+		bfloat16: "bfloat16: float32 range with 7 mantissa bits, used in ML (AIE, DPU)",
+	};
+	return (
+		<div className="card calc-card">
+			<div className="calc-actions">
+				<button type="button" className="btn" aria-pressed={dir === "f2b"} onClick={() => setDir("f2b")}>Value to bits</button>
+				<button type="button" className="btn" aria-pressed={dir === "b2f"} onClick={() => setDir("b2f")}>Bits to value</button>
+			</div>
+			<div className="calc-grid">
+				<label className="field">
+					Format
+					<select className="input" value={kind} onChange={(e) => setKind(e.target.value as FloatKind)}>
+						<option value="float32">float32</option>
+						<option value="float16">float16 (half)</option>
+						<option value="bfloat16">bfloat16</option>
+					</select>
+				</label>
+				{dir === "f2b"
+					? <label className="field">Value<input className="input mono" value={value} onChange={(e) => setValue(e.target.value)} /></label>
+					: <label className="field">Bits (hex, 0b..., 32'h...)<input className="input mono" value={bits} onChange={(e) => setBits(e.target.value)} /></label>}
+			</div>
+			<p className="muted small">{use[kind]}</p>
+			{!res.ok ? <div className="calc-error">{res.error}</div> : (
+				<div className="calc-result">
+					<div className="calc-kv"><span>Hex</span><strong className="mono">{res.data.hex}</strong></div>
+					<div className="calc-kv"><span>Sign | exponent | mantissa</span><strong className="mono">{res.data.fields}</strong></div>
+					<div className="calc-kv"><span>Value stored</span><strong className="mono">{String(res.data.value)}</strong></div>
+					<div className="calc-kv"><span>Class</span><strong>{res.data.kind}</strong></div>
+					{dir === "f2b" && <div className="calc-kv"><span>Error</span><strong className="mono">{res.data.error}</strong></div>}
 				</div>
 			)}
 		</div>

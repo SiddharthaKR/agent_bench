@@ -11,6 +11,7 @@ import {
 	calcNumbers,
 	calcSizing,
 	goldenCompare,
+	CALC_TOOLS,
 } from "../src/tools/calc.ts";
 import type { ToolContext } from "../src/types.ts";
 
@@ -120,8 +121,19 @@ describe("FPGA agent tools", () => {
 	it("includes all 6 calculator and golden_compare tools by default", async () => {
 		const loaded = await loadAgent(path.resolve("agents/fpga"));
 		const names = loaded.specs.map((s) => s.name);
-		for (const expected of ["calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_sizing", "golden_compare"]) {
+		for (const expected of ["calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "golden_compare"]) {
 			expect(names).toContain(expected);
 		}
+	});
+
+	it("calc_float encodes and decodes float32/float16/bfloat16", async () => {
+		const tool = CALC_TOOLS.find((t) => t.name === "calc_float")!;
+		const enc = await tool.run({ format: "float32", value: 1 }, {} as never);
+		expect(enc.ok).toBe(true);
+		expect(enc.text).toContain("0x3F800000");
+		const dec = await tool.run({ format: "float16", bits: "3C00" }, {} as never);
+		expect(dec.text).toContain("Value: 1");
+		const bad = await tool.run({ format: "float64", value: 1 }, {} as never);
+		expect(bad.ok).toBe(false);
 	});
 });
