@@ -13,6 +13,7 @@ import { formatContextCell, initialFigures, readFigures, recordFigure } from "./
 import { Separator, usePanel } from "./Separator.tsx";
 import { rememberedSession } from "./preferences.ts";
 import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
+import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import "./work.css";
 
@@ -318,7 +319,13 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					const next = folderInput.trim();
 					if (!next) return;
 					void file.flush().then(() => { props.setFolder(next); if (next === props.folder) void loadTree(); }).catch(report);
-				}}><label className="field"><span className="label">Folder</span><input className="input" value={folderInput} onChange={(event) => setFolderInput(event.target.value)} /></label><button className="btn" type="submit">Open</button></form>
+				}}><label className="field"><span className="label">Folder</span><input className="input" value={folderInput} onChange={(event) => setFolderInput(event.target.value)} /></label><button className="btn" type="submit">Open</button>{hasFolderBridge() && <button className="btn" type="button" onClick={() => {
+					void pickFolder().then((chosen) => {
+						if (!chosen) return;
+						setFolderInput(chosen);
+						return file.flush().then(() => { props.setFolder(chosen); if (chosen === props.folder) void loadTree(); });
+					}).catch(report);
+				}}>Browse…</button>}</form>
 				<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				<div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} />}</div>
 				<div className="small muted work-padding">M marks files the agent changed.</div>

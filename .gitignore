@@ -5,3 +5,7 @@ runs/
 web/dist/
 config.local.json
 external/verilog-eval/
+
+# Desktop app build output: never committed (installers are built locally; Linux on the office server)
+dist-desktop/
+desktop/server-bundle.mjs

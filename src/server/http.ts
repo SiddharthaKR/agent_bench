@@ -21,6 +21,7 @@ export interface ServerOptions {
 	webDir?: string;
 	runsDirs?: string[];
 	agentsDir?: string;
+	agentsDirs?: string[];
 	allowedHosts?: string[];
 }
 
@@ -172,17 +173,18 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (id === undefined) {
 				if (request.method !== "GET" && request.method !== "POST") throw new HttpError(405, "Method not allowed.");
 			} else if (!["GET", "PUT", "DELETE"].includes(request.method ?? "")) throw new HttpError(405, "Method not allowed.");
-			if (!options.agentsDir) throw new HttpError(500, "Agents folder is not configured.");
+			const agentsDirs = options.agentsDirs ?? (options.agentsDir ? [options.agentsDir] : undefined);
+			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
 			try {
 				if (id === undefined) {
-					if (request.method === "GET") return sendJson(response, await listAgentDetails(options.agentsDir));
+					if (request.method === "GET") return sendJson(response, await listAgentDetails(agentsDirs));
 					const body = record(await readJson(request));
-					return sendJson(response, await createAgent(options.agentsDir, stringField(body.id, "Id"), stringField(body.name, "Name")));
+					return sendJson(response, await createAgent(agentsDirs, stringField(body.id, "Id"), stringField(body.name, "Name")));
 				}
-				if (request.method === "GET") return sendJson(response, await readAgentDetail(options.agentsDir, id));
-				if (request.method === "PUT") return sendJson(response, await saveAgent(options.agentsDir, id, record(await readJson(request)) as unknown as AgentUpdate));
+				if (request.method === "GET") return sendJson(response, await readAgentDetail(agentsDirs, id));
+				if (request.method === "PUT") return sendJson(response, await saveAgent(agentsDirs, id, record(await readJson(request)) as unknown as AgentUpdate));
 				await readJson(request, true);
-				await deleteAgent(options.agentsDir, id);
+				await deleteAgent(agentsDirs, id);
 				return sendJson(response, { ok: true });
 			} catch (error) {
 				if (error instanceof AgentStoreError) throw new HttpError(error.status, error.message);

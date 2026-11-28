@@ -76,6 +76,23 @@ export function App() {
 	const agentId = available.agents.some((a) => a.id === agent) ? agent : (available.agents[0]?.id ?? "");
 	const serverId = available.servers.some((s) => s.id === server) ? server : (available.servers[0]?.id ?? "");
 	const projectFolder = folder || available.defaultFolder;
+	const projectName = projectFolder.split(/[\\/]/).filter(Boolean).at(-1) ?? projectFolder;
+
+	useEffect(() => {
+		document.title = projectName ? `Agent Bench — ${projectName}` : "Agent Bench";
+	}, [projectName]);
+
+	useEffect(() => {
+		const onOpenFolder = (event: Event) => {
+			const next = (event as CustomEvent<string>).detail;
+			if (typeof next === "string" && next) {
+				setFolderState(next);
+				store("ab.folder", next);
+			}
+		};
+		window.addEventListener("agent-bench:open-folder", onOpenFolder);
+		return () => window.removeEventListener("agent-bench:open-folder", onOpenFolder);
+	}, []);
 	const current = available.servers.find((s) => s.id === serverId);
 	const props: ScreenProps = {
 		config: available,

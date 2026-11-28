@@ -15,11 +15,11 @@ export interface Config {
 	commands: CommandConfig & QualityCommands;
 }
 
-export async function loadConfig(root: string): Promise<Config> {
+export async function loadConfig(root: string, configLocal?: string): Promise<Config> {
 	const shared = JSON.parse(await readFile(path.join(root, "config.json"), "utf8")) as Config;
 	let local: Partial<Config> = {};
 	try {
-		local = JSON.parse(await readFile(path.join(root, "config.local.json"), "utf8")) as Partial<Config>;
+		local = JSON.parse(await readFile(configLocal ?? path.join(root, "config.local.json"), "utf8")) as Partial<Config>;
 	} catch (error) {
 		// A missing file is normal. A file that is there but broken should not be ignored silently.
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`config.local.json could not be read: ${(error as Error).message}`);

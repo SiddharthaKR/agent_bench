@@ -21,6 +21,10 @@ import { createEvalRun, evalProblems } from "./eval-run.ts";
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
 	root: string;
+	/** Writable folder for runs/ and config.local.json (defaults to root). */
+	dataDir?: string;
+	/** Agent folders in precedence order (defaults to dataDir/agents then root/agents). */
+	agentsDirs?: string[];
 	/** Project folder offered when the user has not chosen one. */
 	defaultFolder: string;
 	exec?: Exec;
@@ -30,12 +34,17 @@ export interface EngineOptions {
 }
 
 export function createEngine(options: EngineOptions): Engine {
-	const agentsDir = path.join(options.root, "agents");
+	const dataDir = options.dataDir ?? options.root;
+	const agentsDirs = options.agentsDirs ?? (
+		path.resolve(dataDir) === path.resolve(options.root)
+			? [path.join(options.root, "agents")]
+			: [path.join(dataDir, "agents"), path.join(options.root, "agents")]
+	);
 	const workflowsDir = path.join(options.root, "workflows");
-	const runsDir = path.join(options.root, "runs");
+	const runsDir = path.join(dataDir, "runs");
 	const exec = options.exec ?? realExec;
 
-	const readConfig = () => loadConfig(options.root);
+	const readConfig = () => loadConfig(options.root, path.join(dataDir, "config.local.json"));
 
 	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; commands: CommandConfig }> => {
 		const config = await readConfig();
@@ -53,26 +62,30 @@ export function createEngine(options: EngineOptions): Engine {
 
 	const agentDirOf = async (id: string): Promise<string> => {
 		if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`"${id}" is not a valid agent name.`);
-		const dir = path.join(agentsDir, id);
-		const info = await stat(path.join(dir, "agent.json")).catch(() => null);
-		if (!info) throw new Error(`There is no agent named "${id}".`);
-		return dir;
+		for (const agentsDir of agentsDirs) {
+			const dir = path.join(agentsDir, id);
+			const info = await stat(path.join(dir, "agent.json")).catch(() => null);
+			if (info) return dir;
+		}
+		throw new Error(`There is no agent named "${id}".`);
 	};
 
 	return {
 		async config() {
 			const config = await readConfig();
-			const agents: AgentInfo[] = [];
-			for (const entry of await readdir(agentsDir, { withFileTypes: true }).catch(() => [])) {
-				if (!entry.isDirectory()) continue;
-				try {
-					const file = JSON.parse(await readFile(path.join(agentsDir, entry.name, "agent.json"), "utf8")) as AgentFile;
-					agents.push({ id: entry.name, name: file.name, tools: file.tools });
-				} catch {
-					// A folder without a readable agent.json is not an agent.
+			const byId = new Map<string, AgentInfo>();
+			for (const agentsDir of agentsDirs) {
+				for (const entry of await readdir(agentsDir, { withFileTypes: true }).catch(() => [])) {
+					if (!entry.isDirectory() || byId.has(entry.name)) continue;
+					try {
+						const file = JSON.parse(await readFile(path.join(agentsDir, entry.name, "agent.json"), "utf8")) as AgentFile;
+						byId.set(entry.name, { id: entry.name, name: file.name, tools: file.tools });
+					} catch {
+						// A folder without a readable agent.json is not an agent.
+					}
 				}
 			}
-			agents.sort((a, b) => a.name.localeCompare(b.name));
+			const agents = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 			return {
 				agents,
 				servers: Object.entries(config.servers).map(([id, server]) => ({ id, baseUrl: server.baseUrl, model: server.model })),
