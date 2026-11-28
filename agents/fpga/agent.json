@@ -32,6 +32,10 @@
 		"verilog-rules",
 		"fixed-point",
 		"bus-registers",
-		"reset-and-state"
+		"reset-and-state",
+		"block-design-address-map",
+		"vivado-batch",
+		"vitis-hls",
+		"vitis-app"
 	]
 }

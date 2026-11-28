@@ -1,0 +1,55 @@
+{
+	"id": "pyrpl-change",
+	"name": "PyRPL RTL + register map + Python change",
+	"description": "Update PyRPL Verilog RTL, register map, and Python hardware_modules attribute together, lint and simulate with Icarus, and show git diff without committing.",
+	"task": "Describe the PyRPL DSP module or register change.",
+	"vars": {},
+	"steps": [
+		{
+			"id": "edit",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Update RTL, register map, and Python attribute",
+			"skills": ["pyrpl-fpga"],
+			"task": "{task}\n\nUpdate the Verilog RTL under rtl/, the register map, and the matching Python attribute in ../hardware_modules/ together.",
+			"maxSeconds": 240
+		},
+		{
+			"id": "lint",
+			"type": "command",
+			"name": "Lint RTL (project.json lint)",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.lint;if(!c){console.error('Missing project.json command: lint');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 300,
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "sim",
+			"type": "command",
+			"name": "Simulate (project.json sim)",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.sim;if(!c){console.error('Missing project.json command: sim');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 300,
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "diff",
+			"type": "command",
+			"name": "Show git diff (no commit)",
+			"command": ["git", "diff"],
+			"timeoutSec": 60
+		}
+	]
+}

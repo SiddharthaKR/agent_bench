@@ -28,6 +28,7 @@ import { realExec } from "../tools/exec.ts";
 import { installPreset, templates } from "../command-presets.ts";
 import { loadProjectConfig, projectTemplateJson, upsertProjectCommand } from "../project.ts";
 import { buildRepoMap } from "../repo-map.ts";
+import { applyStarter, detectStarter, isStarterId, listStarters } from "../starters/index.ts";
 
 export interface ServerOptions {
 	/** Folder holding the built browser app (index.html, assets). Optional. */
@@ -482,6 +483,35 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			}
 			const loaded = await loadProjectConfig(folder);
 			return sendJson(response, { templates, exists: loaded.exists, commands: loaded.config.commands, agentTools: loaded.config.agentTools, ...(loaded.error ? { error: loaded.error } : {}) });
+		}
+		if (pathname === "/api/starters") {
+			method(request, "GET");
+			const folder = await projectFolder(query.get("folder"));
+			const det = await detectStarter(folder);
+			return sendJson(response, { ...det, starters: listStarters() });
+		}
+		if (pathname === "/api/starters/apply") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			const starter = stringField(body.starter, "Starter");
+			if (!isStarterId(starter)) throw new HttpError(400, `Unknown starter "${starter}".`);
+			const rawAnswers = body.answers;
+			const answers: Record<string, string> = {};
+			if (rawAnswers !== undefined) {
+				if (!rawAnswers || typeof rawAnswers !== "object" || Array.isArray(rawAnswers)) {
+					throw new HttpError(400, "Answers must be an object.");
+				}
+				for (const [k, v] of Object.entries(rawAnswers as Record<string, unknown>)) {
+					if (typeof v === "string") answers[k] = v;
+				}
+			}
+			const dryRun = body.dryRun === true;
+			try {
+				return sendJson(response, await applyStarter(folder, starter, answers, { dryRun }));
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
 		}
 		if (pathname === "/api/repo-map") {
 			method(request, "GET");

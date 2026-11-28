@@ -1,0 +1,81 @@
+{
+	"id": "zcu208-update",
+	"name": "ZCU208 base design update",
+	"description": "Edit the ZCU208 block design Tcl and HDL, validate the BD, build the bitstream, check timing, export XSA/.bit/.hwh, and export the BD SVG.",
+	"task": "Describe the IP, port, or HDL change to make in the ZCU208 base design.",
+	"vars": {},
+	"steps": [
+		{
+			"id": "edit",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Edit BD Tcl and HDL",
+			"skills": ["zcu208-base-design", "vivado-batch"],
+			"task": "{task}\n\nUpdate base.tcl and any HDL sources safely while keeping the AXI address map non-overlapping.",
+			"maxSeconds": 300
+		},
+		{
+			"id": "validate_bd",
+			"type": "command",
+			"name": "Validate block design",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.validate_bd;if(!c){console.error('Missing project.json command: validate_bd');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "build",
+			"type": "command",
+			"name": "Build bitstream",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.build;if(!c){console.error('Missing project.json command: build');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 7200
+		},
+		{
+			"id": "timing",
+			"type": "command",
+			"name": "Check timing",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.timing;if(!c){console.error('Missing project.json command: timing');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "edit",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "xsa",
+			"type": "command",
+			"name": "Export XSA, .bit, and .hwh",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.xsa;if(!c){console.error('Missing project.json command: xsa');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 600
+		},
+		{
+			"id": "bd_image",
+			"type": "command",
+			"name": "Export BD SVG image",
+			"command": [
+				"node",
+				"-e",
+				"const cp=require('child_process'),fs=require('fs');const c=JSON.parse(fs.readFileSync('project.json','utf8')).commands.bd_image;if(!c){console.error('Missing project.json command: bd_image');process.exit(1);}const r=cp.spawnSync(c.run||c,{shell:true,stdio:'inherit'});process.exit(r.status??1);"
+			],
+			"timeoutSec": 600
+		}
+	]
+}

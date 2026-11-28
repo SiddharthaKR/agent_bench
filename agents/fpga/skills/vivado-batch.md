@@ -1,0 +1,19 @@
+---
+name: vivado-batch
+description: Running Vivado in batch Tcl mode, exporting block designs with write_bd_tcl, and reading timing/utilization reports.
+always: false
+---
+Always drive Vivado non-interactively with `vivado -mode batch -source <script.tcl> -notrace`.
+
+## Project vs Non-Project Mode
+- Project mode: `create_project` / `open_project`, `launch_runs synth_1 -jobs 4`, `wait_on_run synth_1`, `launch_runs impl_1 -to_step write_bitstream -jobs 4`, `wait_on_run impl_1`.
+- Non-project mode: `read_verilog` / `read_sv` / `read_xdc`, `synth_design -top <top> -part <part>`, `opt_design`, `place_design`, `route_design`, `write_bitstream`.
+
+## Block Designs in Git
+- Open the BD with `open_bd_design [get_files <name>.bd]`.
+- Run `validate_bd_design` before synthesis or export.
+- Export to text with `write_bd_tcl -force bd/<name>.tcl` so block design changes stay reviewable in git.
+
+## Reports and Timing
+- Write reports explicitly to `reports/`: `report_timing_summary -file reports/timing_summary.rpt` and `report_utilization -file reports/utilization.rpt`.
+- In `timing_summary.rpt`, check WNS (Worst Negative Slack) and TNS (Total Negative Slack) under Design Timing Summary. Any negative WNS means setup timing failed; fix the critical path or pipeline before generating a bitstream.
