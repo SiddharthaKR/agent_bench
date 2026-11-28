@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<s:component xmlns:s="http://www.spiritconsortium.org/XMLSchema/SPIRIT/1685-2009" xmlns:x="http://www.xilinx.com">
+	<s:vendor>xilinx.com</s:vendor><s:library>ip</s:library><s:name>axi_gpio</s:name><s:version>2.0</s:version>
+	<s:displayName>AXI GPIO</s:displayName>
+	<s:busInterfaces><s:busInterface><s:name>GPIO</s:name><s:busType s:name="gpio"/><s:master/></s:busInterface></s:busInterfaces>
+</s:component>

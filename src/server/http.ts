@@ -23,6 +23,8 @@ import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
 import type { TraceInfo } from "../shared/trace.ts";
 import { wavePage } from "../wave/tools.ts";
+import { findGtkWave, openGtkWave } from "./gtkwave.ts";
+import { loadConfig } from "../config.ts";
 import { regmapTool } from "../regmap/generate.ts";
 import { realExec } from "../tools/exec.ts";
 import { installPreset, templates } from "../command-presets.ts";
@@ -564,6 +566,16 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const folder = await projectFolder(query.get("folder"));
 			try { return sendJson(response, await wavePage(folder, query)); }
 			catch (error) { throw new HttpError(400, (error as Error).message); }
+		}
+		if (pathname === "/api/gtkwave") {
+			const config = options.root ? await loadConfig(options.root, options.configLocalPath) : undefined;
+			const viewer = await findGtkWave(config?.gtkwave);
+			if (request.method === "GET") return sendJson(response, { available: Boolean(viewer) });
+			method(request, "POST");
+			if (!viewer) throw new HttpError(404, "GTKWave was not found.");
+			const body = record(await readJson(request));
+			await openGtkWave(viewer, await projectFolder(body.folder), body.path);
+			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/regmap") {
 			method(request, "POST");

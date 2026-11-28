@@ -17,6 +17,12 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 4. For a reusable Vivado/HLS Tcl preset, add it to `PRESET_DEFINITIONS` in [`src/command-presets.ts`](../src/command-presets.ts).
 5. **Test:** Add a test in [`test/project-tools.test.ts`](../test/project-tools.test.ts) or [`test/project.test.ts`](../test/project.test.ts).
 
+## Set the Vivado install root (`vivado.root`)
+
+1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the desktop app; `config.json` has `"vivado": { "root": "" }`).
+2. Set `"vivado": { "root": "C:/AMDDesignTools/2025.2" }` (either the parent install folder containing `Vivado/` or the `Vivado` folder itself).
+3. When `vivado.root` is empty, [`src/tools/ip/discovery.ts`](../src/tools/ip/discovery.ts) checks `XILINX_VIVADO`, `vivado` on `PATH`, and the newest version under `C:/AMDDesignTools`, `C:/Xilinx`, `/tools/Xilinx`, or `/opt/Xilinx`.
+
 ## Add a built-in tool (`ToolSpec`)
 
 1. Create `src/tools/<name>.ts` exporting a `ToolSpec` object (`name`, `summary`, `args`, optional `body`, and `run(args, ctx)`), keeping paths inside `ctx.workspace` with `resolveInWorkspace` from [`src/tools/paths.ts`](../src/tools/paths.ts).

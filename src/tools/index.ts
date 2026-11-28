@@ -1,4 +1,5 @@
 import type { ToolSpec } from "../types.ts";
+import { ipTools } from "./ip/tools.ts";
 import { compile } from "./compile.ts";
 import { askUser } from "./ask_user.ts";
 import { readFile } from "./read_file.ts";
@@ -16,11 +17,12 @@ import { regmapTool } from "../regmap/generate.ts";
 export { realExec } from "./exec.ts";
 export { resolveInWorkspace } from "./paths.ts";
 
-export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, compile, runSim, askUser, tbSkeleton, tbChecks, ...CALC_TOOLS, ...waveTools, regmapTool];
+export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, compile, runSim, askUser, tbSkeleton, tbChecks, ...CALC_TOOLS, ...waveTools, regmapTool, ...ipTools()];
 
-export function pickTools(names: string[]): ToolSpec[] {
+export function pickTools(names: string[], vivadoRoot?: string): ToolSpec[] {
+	const configured = vivadoRoot ? ipTools(vivadoRoot) : [];
 	return names.map((name) => {
-		const tool = ALL_TOOLS.find((t) => t.name === name);
+		const tool = configured.find((t) => t.name === name) ?? ALL_TOOLS.find((t) => t.name === name);
 		if (!tool) throw new Error(`Unknown tool: ${name}`);
 		return tool;
 	});

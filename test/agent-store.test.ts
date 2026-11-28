@@ -144,3 +144,12 @@ it("groups built-in and research tools with connectorEnabled status and allows p
 	const saved = await saveAgent(dir, "one", { ...update(), tools: ["read_file", "sim"] }, undefined, { extraToolNames: ["sim"] });
 	expect(saved.tools.some((t) => t.name === "read_file" && t.enabled)).toBe(true);
 });
+
+it("defaults IP pins by agent id and saves the switch independently of its tools", async () => {
+	expect(await createAgent(dir, "one", "One")).toHaveProperty("ipPins", false);
+	expect(await createAgent(dir, "fpga", "FPGA")).toHaveProperty("ipPins", true);
+	const detail = await saveAgent(dir, "fpga", { ...update(), ipPins: false, tools: ["ip_pins"] });
+	expect(detail.ipPins).toBe(false);
+	expect(detail.tools.filter(tool => tool.enabled).map(tool => tool.name)).toEqual(["ip_pins"]);
+	expect(JSON.parse(await readFile(path.join(dir, "fpga", "agent.json"), "utf8")).ipPins).toBe(false);
+});

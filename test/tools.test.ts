@@ -620,6 +620,9 @@ describe("pickTools", () => {
 			"wave_find",
 			"wave_diff",
 			"regmap_generate",
+			"ip_search",
+			"ip_pins",
+			"ip_params",
 		]);
 	});
 	it("throws on an unknown name", () => {

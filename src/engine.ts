@@ -59,11 +59,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	const configLocalPath = path.join(dataDir, "config.local.json");
 	const readConfig = () => loadConfig(options.root, configLocalPath);
 
-	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; mcpServers?: import("./config.ts").McpLibraryServer[] }> => {
+	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; vivadoRoot?: string; mcpServers?: import("./config.ts").McpLibraryServer[] }> => {
 		const config = await readConfig();
 		const server = config.servers[id];
 		if (!server) throw new Error(`No model server named "${id}" in config.json.`);
-		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, mcpServers: config.mcpServers };
+		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, vivadoRoot: config.vivado?.root, mcpServers: config.mcpServers };
 	};
 
 	const checkFolder = async (folder: string): Promise<string> => {
@@ -108,7 +108,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async createSession(request) {
-			const { server, servers, commands, mcpServers } = await pickServer(request.server, request.model);
+			const { server, servers, commands, vivadoRoot, mcpServers } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
 			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
 			return createSession({
@@ -117,6 +117,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				workspace,
 				server,
 				commands,
+				vivadoRoot,
 				runsDir,
 				askFirst: request.askFirst,
 				mode: reqExtra.mode,
@@ -270,7 +271,10 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						temperature: step.temperature ?? baseServer.temperature,
 						extra: { ...baseServer.extra, ...step.extra },
 					};
+					const config = await readConfig();
 					const result = await runAgent({
+						ipPins: step.ipPins,
+						vivadoRoot: config.vivado?.root,
 						questionBudget,
 						agentDir: await agentDirOf(step.agent),
 						skills: step.skills,
@@ -282,7 +286,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
 						commands,
-						connectors: (await readConfig()).connectors,
+						connectors: config.connectors,
 						runsDir,
 						exec,
 						fetchFn: options.fetchFn,

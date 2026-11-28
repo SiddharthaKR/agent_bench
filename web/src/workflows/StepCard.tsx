@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { AgentInfo, AgentStep, CommandStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
 import { getEvalPlugin } from "../eval-plugin.ts";
-import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
+import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
 
 interface Props {
 	step: WorkflowStep;
@@ -34,7 +34,7 @@ function CommandField({ command, change }: { command: string[]; change: (command
 
 export function StepCard(props: Props) {
 	const { step, index, steps, result, change } = props;
-	const status = stepStatus(result?.status);
+	const status = stepStatus(result?.status, step.enabled);
 	const target = steps.findIndex((item) => item.id === step.onFail?.goTo);
 	const editorId = `wf-editor-${step.id}`;
 	return <section ref={props.register} className={`card wf-step wf-step-${result?.status ?? "waiting"}`}>
@@ -48,11 +48,12 @@ export function StepCard(props: Props) {
 		<div className="wf-step-body">
 			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.pause ? " · pauses for me after" : ""}</div>
 			{(result?.server || result?.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
-			{result?.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
+			{result?.text && result.text !== status.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
 			{result?.status === "running" && props.line && <div className="small muted wf-live">{props.line}</div>}
 			{props.canResume && <button type="button" className="btn" disabled={props.busy} onClick={props.resume}>Run from this step</button>}
 			{props.open && <fieldset id={editorId} className="wf-editor" disabled={props.busy} aria-label={`Edit step ${index + 1}`}>
 				<label>Step name<input className="input" value={step.name} onChange={(event) => change({ ...step, name: event.target.value })} /></label>
+				<label className="check"><input type="checkbox" checked={step.enabled !== false} onChange={event => change(setStepSwitch(step, "enabled", event.target.checked))} />Step enabled</label>
 				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option>{(getEvalPlugin() !== null || step.type === "raw" || step.type === "judge") && <><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></>}</select></label>
 				{step.type === "agent" ? (() => { const agentStep = step as AgentStep; return <>
 					<label>Agent<select className="input" value={agentStep.agent} onChange={(event) => change(setStepTools({ ...agentStep, agent: event.target.value }, []))}>
@@ -60,6 +61,7 @@ export function StepCard(props: Props) {
 						{props.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} ({agent.id})</option>)}
 					</select></label>
 					<div className="wf-wide label">Settings for this step</div>
+					<label className="check wf-wide"><input type="checkbox" checked={step.ipPins !== false} onChange={event => change(setStepSwitch(step, "ipPins", event.target.checked))} />Allow IP pins up front</label>
 					<label>Server<select className="input" value={agentStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = agentStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
 						<option value="">(run's server)</option>
 						{agentStep.server && !props.servers.some((s) => s.id === agentStep.server) && <option value={agentStep.server}>{agentStep.server}</option>}

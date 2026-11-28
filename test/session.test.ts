@@ -68,9 +68,10 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec = okExec) {
+function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec = okExec, vivadoRoot?: string) {
 	return createSession({
 		id: "s1",
+		vivadoRoot,
 		agentDir: path.join(root, "agents", "fpga"),
 		workspace,
 		server: { baseUrl: "http://fake/v1", model: "fake" },
@@ -508,4 +509,25 @@ it("replays saved events and gives the next turn the same message history", asyn
 	expect(model.requests[1]!.messages.map((message) => message.content)).toEqual([
 		model.requests[0]!.messages[0]!.content, "First question", "First reply.", "Continue",
 	]);
+});
+
+it.each(["starter", "fallback"])("adds IP reference to the first model message from %s block-design Tcl", async (source) => {
+	await mkdir(path.join(workspace, "design"));
+	await writeFile(path.join(workspace, "design", "active.tcl"), "create_bd_cell -type ip -vlnv xilinx.com:ip:axi_gpio:2.0 gpio");
+	if (source === "starter") {
+		await writeFile(path.join(workspace, "project.json"), JSON.stringify({ commands: { block_design: { run: "vivado -source design/active.tcl" } } }));
+		await writeFile(path.join(workspace, "unused.tcl"), "create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma:7.1 unused");
+	}
+	const model = fakeModel(["Done.", "Done."]);
+	const session = await open(model, false, okExec, path.resolve("test/fixtures/vivado"));
+	for (const task of ["Connect AXI DMA to S_AXI on gpio.", "Next task"]) {
+		const done = idleAfterWork(session);
+		session.send(task);
+		await done;
+	}
+	const first = model.requests[0]!.messages.find(m => m.role === "user")!.content;
+	expect(first).toContain("IP reference");
+	expect(first).toContain("xilinx.com:ip:axi_gpio");
+	expect(first).toContain("xilinx.com:ip:axi_dma");
+	expect(model.requests[1]!.messages.at(-1)!.content).toBe("Next task");
 });

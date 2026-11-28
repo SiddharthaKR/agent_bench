@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<s:component xmlns:s="http://www.spiritconsortium.org/XMLSchema/SPIRIT/1685-2009" xmlns:x="http://www.xilinx.com">
+	<s:vendor>xilinx.com</s:vendor><s:library>ip</s:library><s:name>axi_dma</s:name><s:version>7.1</s:version>
+	<s:busInterfaces>
+		<s:busInterface><s:name>M_AXI</s:name><s:busType s:name="aximm"/><s:master/><s:portMaps><s:portMap><s:physicalPort><s:name>m_axi_data</s:name></s:physicalPort></s:portMap></s:portMaps></s:busInterface>
+		<s:busInterface><s:name>CLK</s:name><s:busType s:name="clock"/><s:slave/><s:portMaps><s:portMap><s:physicalPort><s:name>aclk</s:name></s:physicalPort></s:portMap></s:portMaps><s:parameters><s:parameter><s:name>ASSOCIATED_BUSIF</s:name><s:value>M_AXI</s:value></s:parameter></s:parameters></s:busInterface>
+	</s:busInterfaces>
+	<s:model><s:ports>
+		<s:port><s:name>m_axi_data</s:name><s:wire><s:direction>out</s:direction></s:wire></s:port>
+		<s:port><s:name>aclk</s:name><s:wire><s:direction>in</s:direction></s:wire><s:vendorExtensions><x:isEnabled x:dependency="(spirit:decode(id(&apos;MODELPARAM_VALUE.USE_CLK&apos;)) = 1)">true</x:isEnabled></s:vendorExtensions></s:port>
+		<s:port><s:name>irq</s:name><s:wire><s:direction>out</s:direction></s:wire></s:port>
+	</s:ports></s:model>
+	<s:description>Scatter gather controller</s:description>
+	<s:parameters>
+		<s:parameter><s:name>USE_CLK</s:name><s:value>1</s:value></s:parameter>
+		<s:parameter><s:name>DATA_WIDTH</s:name><s:value>32</s:value></s:parameter>
+	</s:parameters>
+	<s:vendorExtensions><x:coreExtensions><x:displayName>AXI Direct Memory Access</x:displayName></x:coreExtensions></s:vendorExtensions>
+</s:component>

@@ -58,6 +58,7 @@ async function main(): Promise<number> {
 		task,
 		server: chosen,
 		commands: config.commands,
+		vivadoRoot: config.vivado?.root,
 		connectors: config.connectors,
 		runsDir: args.runs ?? path.join(ROOT, "runs"),
 		onStep: (line) => console.log(line),

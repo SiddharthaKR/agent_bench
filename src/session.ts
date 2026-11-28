@@ -36,6 +36,8 @@ import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
 import { loadProjectConfig } from "./project.ts";
 import { buildProjectCommandTools } from "./project-tools.ts";
 import { createRepoMapTool } from "./repo-map.ts";
+import { withIpReference } from "./tools/ip/bd.ts";
+import { ipPinsEnabled } from "./tools/ip/settings.ts";
 
 export type SessionMode = "act" | "plan";
 
@@ -46,6 +48,7 @@ export interface SessionOptions {
 	workspace: string;
 	server: ServerConfig;
 	commands: CommandConfig;
+	vivadoRoot?: string;
 	runsDir: string;
 	askFirst: boolean;
 	mode?: SessionMode;
@@ -78,6 +81,9 @@ const READ_ONLY_TOOLS = new Set([
 	"golden_compare",
 	"wave_signals",
 	"wave_window",
+	"ip_search",
+	"ip_pins",
+	"ip_params",
 	"wave_find",
 	"wave_diff",
 ]);
@@ -180,6 +186,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
 		projectToolNames: projectCommandToolNames,
+		vivadoRoot: options.vivadoRoot,
 	});
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
 	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
@@ -590,7 +597,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			deadline.resume();
 			try {
 				await pendingCheckpointInit;
-				await agent.prompt(text);
+				const useIpPins = turn === 1 && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
+				const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
+				if (promptText !== text) {
+					const entry = queued.find((m) => m.role === "user" && m.content === text);
+					if (entry) entry.content = promptText;
+				}
+				await agent.prompt(promptText);
 			} catch (error) {
 				note((error as Error).message, "bad");
 			} finally {

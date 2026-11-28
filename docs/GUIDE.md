@@ -19,19 +19,19 @@ Type a task in the Work chat. The open file goes with your message as its path, 
 The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send to agent** puts the selected text (or the last 60 lines) into the message box. Errors from Vivado, XSIM, HLS and Python appear in Problems, so you can jump to the line.
 
 ## 5. Run a workflow
-**Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Run one from this screen, or let the agent start one with its `run_workflow` tool. Saved runs keep each result. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
+**Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Run one from this screen, or let the agent start one with its `run_workflow` tool. Saved runs keep each result. You can uncheck **Step enabled** on any step to skip it in a run. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
 
 ## 6. See what happened
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
 
 ## 7. Change agents and skills
-**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**), skills (**+ New skill**, **Import skill**) and MCP servers.
+**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**), skills (**+ New skill**, **Import skill**), MCP servers, and **IP pins up front** (on by default for `fpga`).
 
 ## 8. Calculators
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.
 
 ## 9. Settings
-The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, and the **Theme** (dark or light). Your choices are saved for you.
+The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **GTKWave button** (shows **Open in GTKWave** in the wave viewer when GTKWave is installed), **Beginner guides**, and the **Theme** (dark or light). Your choices are saved for you.
 
 ## 10. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.

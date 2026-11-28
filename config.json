@@ -1,4 +1,6 @@
 {
+	"vivado": { "root": "" },
+	"gtkwave": "",
 	"servers": {
 		"local": {
 			"baseUrl": "http://localhost:11434/v1",

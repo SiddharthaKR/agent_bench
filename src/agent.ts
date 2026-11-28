@@ -29,8 +29,11 @@ import type { AgentMcpEntry, ConnectorsConfig, McpLibraryServer } from "./config
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv } from "./config.ts";
 import { connectMcp } from "./mcp.ts";
 import type { CommandConfig, Exec, ToolContext, ToolHelp, ToolSpec } from "./types.ts";
+import { withIpReference } from "./tools/ip/bd.ts";
+import { ipPinsEnabled } from "./tools/ip/settings.ts";
 
 export interface AgentFile {
+	ipPins?: boolean;
 	maxQuestions?: number;
 	name: string;
 	tools: string[];
@@ -44,6 +47,8 @@ export interface AgentFile {
 }
 
 export interface RunOptions {
+	ipPins?: boolean;
+	vivadoRoot?: string;
 	/** Shared across the fresh agent contexts in a workflow run. */
 	questionBudget?: { used: number };
 	onQuestion?: (question: Question) => Promise<string | undefined>;
@@ -75,6 +80,7 @@ export interface RunOptions {
 }
 
 export interface LoadAgentOptions {
+	vivadoRoot?: string;
 	skills?: string[];
 	depth?: number;
 	overrides?: RunOptions["overrides"];
@@ -220,7 +226,7 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const researchNames = new Set(RESEARCH_TOOL_LIST.map((tool) => tool.name));
 	const projectNames = new Set(options.projectToolNames ?? []);
 	const requestedTools = selected ?? agentFile.tools;
-	const specs = pickTools(requestedTools.filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)));
+	const specs = pickTools(requestedTools.filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
 	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
 		if (requestedTools.includes(tool.name)) specs.push(tool);
 	}
@@ -245,6 +251,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
 		depth: options.depth,
+		vivadoRoot: options.vivadoRoot,
 		skills: options.skills,
 		overrides: options.overrides,
 		runSubagent: (...args) => runSubagent(...args),
@@ -404,7 +411,9 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 
 		let error: string | undefined;
 		try {
-			if (!options.signal?.aborted) await agent.prompt(options.task);
+			const useIpPins = options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
+			const initialPrompt = useIpPins ? await withIpReference(options.task, ctx.workspace, options.vivadoRoot) : options.task;
+			if (!options.signal?.aborted) await agent.prompt(initialPrompt);
 			// A run may not end on Verilog that was never compiled: the harness compiles it and hands back a failure.
 			const compileSpec = specs.find((spec) => spec.name === "compile");
 			for (let round = 0; compileSpec && round < 3; round++) {

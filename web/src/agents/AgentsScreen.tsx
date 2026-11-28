@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
-import type { AgentDetail, McpLibraryInfo, McpServerInfo, ToolInfo } from "../../../src/shared/agents.ts";
+import { ipPinsEnabled, type IpAgentDetail as AgentDetail } from "../../../src/tools/ip/settings.ts";
+import type { McpLibraryInfo, McpServerInfo, ToolInfo } from "../../../src/shared/agents.ts";
 import { api } from "../api.ts";
 import { agentExtraApi, type SkillPreviewCandidate } from "./api.ts";
 import { agentUpdate, allMcpToolsEnabled, formatMcpArguments, parseMcpArguments, toggleMcpTool, type McpServerWithTools } from "./logic.ts";
@@ -361,6 +362,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						<label className="field">Most tool calls per run<input className="input" type="number" min={1} max={200} value={agent.maxTurns} onChange={(event) => edit({ ...agent, maxTurns: Number(event.target.value) })} /></label>
 						<label className="field">Time limit, seconds<input className="input" type="number" min={30} max={7200} placeholder="No limit" value={agent.maxSeconds ?? ""} onChange={(event) => edit({ ...agent, maxSeconds: event.target.value === "" ? null : Number(event.target.value) })} /></label>
 						<label className="field">Rewrite whole file under this many lines<input className="input" type="number" min={0} max={2000} value={agent.smallFileLines} onChange={(event) => edit({ ...agent, smallFileLines: Number(event.target.value) })} /></label>
+						<label className="check"><input type="checkbox" checked={ipPinsEnabled(agent.id, agent.ipPins)} onChange={(event) => edit({ ...agent, ipPins: event.target.checked })} />IP pins up front</label>
 						<label className="check"><input type="checkbox" checked={agent.trimContext} onChange={(event) => edit({ ...agent, trimContext: event.target.checked })} />Trim old tool output from the context</label>
 					</section>
 					<ToolsCard tools={agent.tools} onChange={(tools) => edit({ ...agent, tools })} />
