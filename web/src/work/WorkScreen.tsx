@@ -412,6 +412,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				mode: modeRef.current,
 				loadNotes: props.settings.loadNotes,
 				notesLimit: props.settings.notesLimit,
+				ipPins: props.settings.ipPins,
+				compileAfterEdit: props.settings.compileAfterEdit,
 				vivadoLogDigest: props.settings.vivadoLogDigest,
 				...(branchRef.current ? { branch: true } : {}),
 				continueFrom: row.id,

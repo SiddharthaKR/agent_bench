@@ -57,6 +57,8 @@ export interface SessionOptions {
 	branch?: boolean;
 	loadNotes?: boolean;
 	notesLimit?: number;
+	ipPins?: boolean;
+	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
 	continueFrom?: { title: string; summary: string };
 	exec?: Exec;
@@ -434,7 +436,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					text = `${text}\nNote: ${target} is over 5 MB and is not restorable by checkpoints.`;
 					changed = true;
 				}
-				if (compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit)) {
+				if (options.compileAfterEdit !== false && compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit)) {
 					const compiled = await compileAfterEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, isError, ctx);
 					if (compiled) {
 						text = `${text}\n${compiled.text}`;
@@ -612,7 +614,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			deadline.resume();
 			try {
 				await pendingCheckpointInit;
-				const useIpPins = turn === 1 && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
+				const useIpPins = turn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
 				const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
 				if (promptText !== text) {
 					const entry = queued.find((m) => m.role === "user" && m.content === text);

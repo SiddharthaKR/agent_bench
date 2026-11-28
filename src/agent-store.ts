@@ -13,9 +13,9 @@ const SESSION_TOOLS: { name: string; summary: string }[] = [
 	{ name: "run_workflow", summary: "Run a saved workflow on this project and wait for its result." },
 ];
 const LISTED_TOOLS = [...ALL_TOOLS, ...SESSION_TOOLS, ...RESEARCH_TOOL_LIST];
-import { ipPinsEnabled, type IpAgentDetail as AgentDetail, type IpAgentUpdate as AgentUpdate } from "./tools/ip/settings.ts";
+import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
-import type { McpServerInfo } from "./shared/agents.ts";
+import type { AgentDetail, AgentUpdate, McpServerInfo } from "./shared/agents.ts";
 
 export interface McpServerUpdate extends McpServerInfo {
 	tools?: string[];

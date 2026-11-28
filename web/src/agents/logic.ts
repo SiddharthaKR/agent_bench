@@ -1,6 +1,4 @@
-import type { IpAgentDetail as AgentDetail, IpAgentUpdate as AgentUpdate } from "../../../src/tools/ip/settings.ts";
-import "../../../src/tools/compile_settings.ts";
-import type { McpServerInfo } from "../../../src/shared/agents.ts";
+import type { AgentDetail, AgentUpdate, McpServerInfo } from "../../../src/shared/agents.ts";
 
 export type McpServerWithTools = McpServerInfo & {
 	tools?: string[];

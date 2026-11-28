@@ -15,6 +15,8 @@ export interface AgentDetail {
 	maxSeconds: number | null;
 	smallFileLines: number;
 	trimContext: boolean;
+	ipPins?: boolean;
+	compileAfterEdit?: boolean;
 	promptChars: number;
 }
 export interface AgentUpdate {
@@ -28,4 +30,6 @@ export interface AgentUpdate {
 	maxSeconds: number | null;
 	smallFileLines: number;
 	trimContext: boolean;
+	ipPins?: boolean;
+	compileAfterEdit?: boolean;
 }

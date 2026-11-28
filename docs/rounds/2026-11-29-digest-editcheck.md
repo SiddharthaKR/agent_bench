@@ -53,3 +53,11 @@
 ## What was not checked
 - Interactive browser rendering of the Agents screen, Workflow step card, and Settings gear menu in a live browser (covered by TypeScript checks, `web:build`, and `web/src/settings.test.ts` SSR markup assertions).
 - `g++ -fsyntax-only` in `test/starters.test.ts` (skipped because `g++` is not on `PATH`).
+
+## Switches moved to settings
+- Moved all four harness switches (`ipPins`, `compileAfterEdit`, `vivadoLogDigest`, `gtkwaveButton`, all default on) into one **Harness** group in `web/src/settings.tsx`.
+- Removed the per-agent "IP pins up front" and "Compile after every edit" checkboxes from `web/src/agents/AgentsScreen.tsx` and the per-step "Allow IP pins up front" and "Allow compile after edit" checkboxes from `web/src/workflows/StepCard.tsx` (keeping "Step enabled").
+- Passed `ipPins` and `compileAfterEdit` from `web/src/work/WorkScreen.tsx` and `web/src/workflows/WorkflowsScreen.tsx` through `src/server/http.ts`, `src/engine.ts`, and `src/session.ts`, so a global switch off always wins over `fpga` defaults and any `agent.json` / workflow step JSON overrides, while hand-edited `agent.json` and step JSON still work when the global switch is on.
+- Moved the augmented fields (`ipPins`, `compileAfterEdit`, `enabled`, `vivadoLogDigest`) into `src/shared/api.ts` and `src/shared/agents.ts` and removed the `declare module` augmentations and `IpAgentDetail` / `IpAgentUpdate` wrappers from `src/workflow-settings.ts`, `src/tools/compile_settings.ts`, and `src/tools/ip/settings.ts`.
+- Updated `docs/GUIDE.md`, `web/src/guide/steps.ts`, `web/src/settings.test.ts`, and added `test/harness-switches.test.ts`.
+- Checks: `npx.cmd tsc --noEmit`, `npx.cmd tsc --noEmit -p web/tsconfig.json`, `npm.cmd run web:build`, and `npx.cmd vitest run --testTimeout=60000 --hookTimeout=60000` (with `C:/iverilog/bin` on `PATH`): 157 test files passed, 1097 tests passed.

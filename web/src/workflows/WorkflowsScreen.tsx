@@ -227,6 +227,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 				folder: props.folder,
 				server: props.server,
 				task: currentWorkflow.task,
+				ipPins: props.settings.ipPins,
+				compileAfterEdit: props.settings.compileAfterEdit,
 				vivadoLogDigest: props.settings.vivadoLogDigest,
 				...(fromStep ? { fromStep } : {}),
 				...(toStep ? { toStep } : {}),

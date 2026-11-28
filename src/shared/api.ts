@@ -111,6 +111,9 @@ export interface CreateSessionRequest {
 	branch?: boolean;
 	loadNotes?: boolean;
 	notesLimit?: number;
+	ipPins?: boolean;
+	compileAfterEdit?: boolean;
+	vivadoLogDigest?: boolean;
 	continueFrom?: string;
 }
 
@@ -130,6 +133,7 @@ export interface OnFail {
 interface StepBase {
 	id: string;
 	name: string;
+	enabled?: boolean;
 	onFail?: OnFail;
 	/** Stop after this step until the user continues. */
 	pause?: boolean;
@@ -164,6 +168,8 @@ export interface AgentStep extends StepBase {
 	retry?: { task?: string; skills?: string[]; protect?: string[]; model?: string; temperature?: number; maxTurns?: number; maxSeconds?: number; extra?: Record<string, unknown> };
 	/** Tool names this step may use; a subset of the agent's tools. */
 	tools?: string[];
+	ipPins?: boolean;
+	compileAfterEdit?: boolean;
 }
 
 /** A program runs; no model. Passes on exit code 0 with no failure line in its output. */
@@ -245,6 +251,9 @@ export interface RunWorkflowRequest {
 	fromStep?: string | number;
 	/** Optional last step (id or 1-based index). Steps after it do not run. */
 	toStep?: string | number;
+	ipPins?: boolean;
+	compileAfterEdit?: boolean;
+	vivadoLogDigest?: boolean;
 }
 
 export interface RunWorkflowResponse {

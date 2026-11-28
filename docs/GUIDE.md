@@ -25,13 +25,13 @@ The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
 
 ## 7. Change agents and skills
-**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**), skills (**+ New skill**, **Import skill**), MCP servers, **IP pins up front**, and **Compile after every edit** (both on by default for `fpga`).
+**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**), skills (**+ New skill**, **Import skill**), and MCP servers.
 
 ## 8. Calculators
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.
 
 ## 9. Settings
-The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **GTKWave button** (shows **Open in GTKWave** in the wave viewer when GTKWave is installed), **Beginner guides**, **Load project notes in new sessions**, **Vivado log digest** (summarizes long Xilinx tool logs and saves the full log to `.agentbench/logs/`), and the **Theme** (dark or light). Your choices are saved for you.
+The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, **Load project notes in new sessions**, **Notes limit**, and the **Theme** (dark or light), plus the **Harness** group: **IP pins up front**, **Compile after every edit** (both apply to `fpga` by default), **Vivado log digest** (summarizes long Xilinx tool logs and saves the full log to `.agentbench/logs/`), and **GTKWave button** (shows **Open in GTKWave** in the wave viewer when GTKWave is installed). Your choices are saved for you.
 
 ## 10. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
