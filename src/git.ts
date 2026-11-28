@@ -108,8 +108,11 @@ function mapStatusKind(x: string, y: string): ChangeKind {
 
 /** Lists changed and untracked files using git status --porcelain. */
 export async function changedFiles(folder: string): Promise<ChangedFile[]> {
-	const { stdout } = await runGit(folder, ["status", "--porcelain=v1", "-z", "-uall"]);
+	// The project may be a subfolder of a bigger repo (a Vivado project inside a monorepo): list only its
+	// changes, with paths relative to it, because porcelain paths are always relative to the repo root.
+	const { stdout } = await runGit(folder, ["status", "--porcelain=v1", "-z", "-uall", "--", "."]);
 	if (!stdout) return [];
+	const prefix = (await runGit(folder, ["rev-parse", "--show-prefix"])).stdout.trim().replace(/\\/g, "/");
 	const parts = stdout.split("\0");
 	const out: ChangedFile[] = [];
 	for (let i = 0; i < parts.length; i++) {
@@ -117,9 +120,10 @@ export async function changedFiles(folder: string): Promise<ChangedFile[]> {
 		if (!entry || entry.length < 4) continue;
 		const x = entry[0]!;
 		const y = entry[1]!;
-		const rel = entry.slice(3).replace(/\\/g, "/");
+		const repoRel = entry.slice(3).replace(/\\/g, "/");
 		if (x === "R" || x === "C") i++; // Skip original path for rename/copy.
-		out.push({ path: rel, kind: mapStatusKind(x, y) });
+		if (!repoRel.startsWith(prefix)) continue;
+		out.push({ path: repoRel.slice(prefix.length), kind: mapStatusKind(x, y) });
 	}
 	return out;
 }
@@ -147,7 +151,7 @@ export async function changedFilesWithStats(folder: string): Promise<ChangedFile
 	const files = await changedFiles(folder);
 	if (files.length === 0) return [];
 	const headExists = await hasHead(folder);
-	const numstatArgs = headExists ? ["diff", "--numstat", "HEAD"] : ["diff", "--numstat", "--cached"];
+	const numstatArgs = headExists ? ["diff", "--numstat", "--relative", "HEAD"] : ["diff", "--numstat", "--relative", "--cached"];
 	const stats = new Map<string, { added: number; removed: number }>();
 	try {
 		const { stdout } = await runGit(folder, numstatArgs);
@@ -223,7 +227,7 @@ export async function createBranch(folder: string, name: string): Promise<void> 
 
 /** Stages all changes and commits them with the given message. */
 export async function commitAll(folder: string, message: string): Promise<void> {
-	await runGit(folder, ["add", "-A"]);
+	await runGit(folder, ["add", "-A", "--", "."]);
 	await runGit(folder, ["commit", "-m", message]);
 }
 

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	addWorktree,
 	changedFiles,
+	changedFilesWithStats,
 	commitAll,
 	createBranch,
 	currentBranch,
@@ -50,6 +51,26 @@ afterEach(() => {
 		const dir = tempDirs.pop()!;
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+describe("git helpers in a project that is a subfolder of a repo", () => {
+	it.skipIf(!gitAvailable)("lists only the subfolder's changes, with paths relative to it", async () => {
+		const repo = initRepo();
+		mkdirSync(path.join(repo, "fpga"));
+		writeFileSync(path.join(repo, "fpga", "top.v"), "module top;\nendmodule\n", "utf8");
+		execFileSync("git", ["add", "-A"], { cwd: repo, stdio: "ignore" });
+		execFileSync("git", ["commit", "-m", "sub"], { cwd: repo, stdio: "ignore" });
+		writeFileSync(path.join(repo, "fpga", "top.v"), "module top;\nwire a;\nendmodule\n", "utf8");
+		writeFileSync(path.join(repo, "fpga", "new.v"), "module n; endmodule\n", "utf8");
+		writeFileSync(path.join(repo, "a.txt"), "changed outside\n", "utf8");
+
+		const sub = path.join(repo, "fpga");
+		const files = await changedFiles(sub);
+		expect(files.map((f) => f.path).sort()).toEqual(["new.v", "top.v"]);
+		const stats = await changedFilesWithStats(sub);
+		expect(stats.find((f) => f.path === "top.v")).toMatchObject({ added: 1, removed: 0 });
+		expect(await fileDiff(sub, "top.v")).toContain("+wire a;");
+	});
 });
 
 describe("git helpers", () => {
