@@ -9,6 +9,7 @@ import { simHints } from "./tools/sim_hints.ts";
 import { loadSkills, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
 import { realExec, runShellCommand } from "./tools/exec.ts";
+import { checkTimingReport } from "./fpga/timing-paths.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>): Promise<Workflow> {
@@ -136,10 +137,15 @@ function isFailureLine(line: string): boolean {
 }
 
 async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
-	if (!step.projectCommand && step.command?.length === 1 && step.command[0] === "problem-check") {
-		if (deps.checkProblem) return deps.checkProblem();
-		if (deps.runSpecial) return deps.runSpecial({ id: step.id, type: "judge", name: step.name }, vars, signal);
-		return { ok: false, text: "A problem runner is required." };
+	if (!step.projectCommand && step.command?.length === 1) {
+		if (step.command[0] === "problem-check") {
+			if (deps.checkProblem) return deps.checkProblem();
+			if (deps.runSpecial) return deps.runSpecial({ id: step.id, type: "judge", name: step.name }, vars, signal);
+			return { ok: false, text: "A problem runner is required." };
+		}
+		if (step.command[0] === "fpga-timing-check") {
+			return checkTimingReport(deps.workspace);
+		}
 	}
 	let seconds = step.timeoutSec ?? 120;
 	let output;
