@@ -22,6 +22,7 @@ import { rememberedSession } from "./preferences.ts";
 import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
+import { RepoMapTree } from "./RepoMapTree.tsx";
 import { compactSession, createSessionWithMode, lastSession, listCheckpoints, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
@@ -544,12 +545,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					</div>
 					{repoMapError && <p className="small tone-bad">{repoMapError}</p>}
 					{repoMap && <div className="work-repo-map-list mono small">
-						{repoMap.entries.map((entry) => (
-							<button key={entry.path} type="button" className="btn btn-ghost work-repo-map-row" title={entry.summary || entry.path} onClick={() => { void file.open(entry.path); }}>
-								<span className="work-repo-map-path">{entry.path}</span>
-								{entry.summary && <span className="muted work-repo-map-summary">{entry.summary}</span>}
-							</button>
-						))}
+						<RepoMapTree entries={repoMap.entries} open={(path) => { void file.open(path); }} />
 						{repoMap.totalFiles > repoMap.shownFiles && <div className="muted">… {repoMap.totalFiles - repoMap.shownFiles} more files</div>}
 					</div>}
 				</div>
