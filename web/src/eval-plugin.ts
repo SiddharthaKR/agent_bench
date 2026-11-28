@@ -16,15 +16,10 @@ export interface EvalWebPlugin {
 	EvalPanel: ComponentType<EvalPanelProps>;
 }
 
-let registered: EvalWebPlugin | null = null;
-
-export function registerEval(plugin: EvalWebPlugin): void {
-	registered = plugin;
-}
-
 // Vite resolves this at build time; when examples/eval/ is absent it matches nothing and builds cleanly.
-import.meta.glob("../../examples/eval/web/plugin.tsx", { eager: true });
+// The plug-in only exports a value (no call back into this file), so there is no import cycle to run out of order.
+const found = import.meta.glob<EvalWebPlugin>("../../examples/eval/web/plugin.tsx", { eager: true, import: "evalPlugin" });
 
 export function getEvalPlugin(): EvalWebPlugin | null {
-	return registered;
+	return Object.values(found)[0] ?? null;
 }
