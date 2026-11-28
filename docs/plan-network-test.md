@@ -11,7 +11,8 @@ Goal: the agent runs a network test across several servers (for example iperf3 s
 ## Phases (each one: brief, build, test, try in the app, commit)
 
 ### N1. Hosts and remote processes
-- Config: `hosts: { "<name>": { "ssh": "<alias>", "role"?: "...", "allow"?: [extra commands] } }`.
+- Config: `hosts: { "<name>": { "ssh": "<alias>", "role"?: "...", "allow"?: [extra commands] } }`. A host without `ssh` runs on the machine Agent Bench runs on, so a test can use one server only (same tools, same safety rules), or mix that server with remote ones.
+- One server, two NIC ports cabled together: the plan's example shows putting one port in a network namespace (`ip netns`), because otherwise Linux routes the traffic internally and it never crosses the wire. Commands inside the namespace (`ip netns exec <ns> iperf3 ...`) count as measurement when the inner command does.
 - Tools: `host_run(host, cmd)` (short command, output digested), `host_start(host, cmd, name, ready?)` (long-running, optional "ready" line to wait for), `host_stop(name)`, `host_logs(name)`, `host_fetch(host, path)` (copy a pcap or log back, size-capped). Every started process is stopped when the session or workflow ends.
 - The safety classifier above, with tests for every blocked and allowed form (pipes, `&&`, `sudo`, `bash -c`).
 
