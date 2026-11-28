@@ -53,6 +53,11 @@ Brief: `briefs/big-models-phase1.md`.
 
 ### Phase 4: Your toolchains
 
+- **Your own tools for the agent, without code:**
+  - A command tool: a name, a one-line description, and a command such as `yosys -p "synth; stat" {files}` or a Vivado batch script, defined in `project.json`. The agent can call it, gets the output trimmed with a hint, and it shows as a step in the feed.
+  - Anything that has an MCP server (code-graph and visualizer tools, docs search and others) is added on the MCP screen, as Phase 3 describes.
+  - Each agent turns on only the tools it needs, because every extra tool makes the prompt longer and local models slower.
+
 - A `project.json` per project: build, sim, lint and synth commands, used as one-click buttons and by the agent's checks. Examples for:
   - Icarus, Verilator, Yosys and Vivado batch (FPGA)
   - Vitis HLS / DPU flow
