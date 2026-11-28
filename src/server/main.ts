@@ -36,17 +36,25 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 	const extraRoutes: RouteHandler[] = [];
 	let engineRef: CoreEngine | undefined;
 	const evalPluginPath = path.join(options.root, "examples", "eval", "plugin.ts");
+	// examples/eval is an optional add-on. If it is present but cannot load (for example a packaged desktop
+	// app that cannot import .ts), the app starts without it and says why, rather than failing to start.
 	if (existsSync(evalPluginPath)) {
-		const mod = await import(pathToFileURL(evalPluginPath).href) as {
-			registerEval?: (opts: {
-				root: string;
-				dataDir: string;
-				extraWorkflowDirs: string[];
-				extraRoutes: RouteHandler[];
-				getEngine: () => CoreEngine;
-			}) => void;
-		};
-		mod.registerEval?.({ root: options.root, dataDir, extraWorkflowDirs, extraRoutes, getEngine: () => engineRef! });
+		try {
+			const mod = await import(pathToFileURL(evalPluginPath).href) as {
+				registerEval?: (opts: {
+					root: string;
+					dataDir: string;
+					extraWorkflowDirs: string[];
+					extraRoutes: RouteHandler[];
+					getEngine: () => CoreEngine;
+				}) => void;
+			};
+			mod.registerEval?.({ root: options.root, dataDir, extraWorkflowDirs, extraRoutes, getEngine: () => engineRef! });
+		} catch (error) {
+			extraRoutes.length = 0;
+			extraWorkflowDirs.length = 0;
+			console.warn(`The eval example (examples/eval) could not load, so the app starts without it: ${error instanceof Error ? error.message : String(error)}`);
+		}
 	}
 
 	const engine = createEngine({ root: options.root, dataDir, agentsDirs, extraWorkflowDirs, defaultFolder: options.folder });
