@@ -14,6 +14,9 @@ Goal: the agent runs a network test across several servers (for example iperf3 s
 - Config: `hosts: { "<name>": { "ssh": "<alias>", "role"?: "...", "allow"?: [extra commands] } }`. A host without `ssh` runs on the machine Agent Bench runs on, so a test can use one server only (same tools, same safety rules), or mix that server with remote ones.
 - One server, two NIC ports cabled together: the plan's example shows putting one port in a network namespace (`ip netns`), because otherwise Linux routes the traffic internally and it never crosses the wire. Commands inside the namespace (`ip netns exec <ns> iperf3 ...`) count as measurement when the inner command does.
 - Tools: `host_run(host, cmd)` (short command, output digested), `host_start(host, cmd, name, ready?)` (long-running, optional "ready" line to wait for), `host_stop(name)`, `host_logs(name)`, `host_fetch(host, path)` (copy a pcap or log back, size-capped). Every started process is stopped when the session or workflow ends.
+- General building blocks (idea from the Rex multiplexer: start, read, send, wait): also `host_send(name, text)` (input to a running program) and `host_wait(name, until)` (a "ready"/"done" line, or exit, with a time limit). iperf3, the DOCA app or `testpmd` are just commands on top; the agent can also watch another agent's output.
+- Remote processes survive a dropped connection: started detached on the host (`tmux`/`screen` when present, else `nohup` with a PID file and a log file on the host), and reattached by name after the laptop sleeps or the app restarts.
+- Built as Agent Bench tools, not MCP (they need the safety prompts, results cards and workflow steps). An optional MCP wrapper for Claude Code or Codex can come later.
 - The safety classifier above, with tests for every blocked and allowed form (pipes, `&&`, `sudo`, `bash -c`).
 
 ### N2. Measurement and digests
@@ -31,10 +34,14 @@ Goal: the agent runs a network test across several servers (for example iperf3 s
 ### N4. Example workflow (deletable, in `examples/`)
 DOCA Flow test: start capture on B → start the DOCA app on the BlueField and wait for its ready line → run iperf3 for N seconds → stop all → counters, capture digest and expected-vs-observed → the agent fixes the app and the workflow loops back (at most 2 rounds).
 
+### Later (separate briefs, after N4)
+- **Local model as a helper for other tools:** an option on `npm run agent` that prints only the final answer, so Claude Code or Codex can hand cheap jobs (boilerplate, TCL, Vivado log reading) to the local model on the Mac Studio and save cloud tokens.
+- **Agent status in terminal tabs (OSC 7501):** the terminal panel shows whether an agent running in a tab is working or waiting. Low priority.
+
 ## Known limits
 - At 100 Gbit/s a tcpdump capture drops packets: rates and drops come from iperf3 and counters; the capture only checks headers and flows.
 - Latency across two servers needs synchronised clocks for one-way numbers; v1 reports round-trip only.
-- "REX by Superlogical": not found in a web search; not part of v1 until we know what it is and how it reports results.
+- Rex (Superlogical) is a terminal multiplexer in closed beta, not a traffic tool; only its ideas are used, no dependency.
 
 ## Open questions (one at a time, before each phase)
 - The exact counter names on your NICs and BlueField (we read them from a real host in N2).
