@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkCall, readReply, toChatMessages } from "../src/model.ts";
 import { parseReply } from "../src/protocol.ts";
-import { extractCode } from "../scripts/verilog_eval_raw.mjs";
 import type { ToolHelp } from "../src/types.ts";
 
 function sse(chunks: string[]): Response {
@@ -49,7 +48,7 @@ describe("readReply", () => {
 		const answer = "[BEGIN]\nmodule TopModule; endmodule\n[DONE]";
 		const reply = await readReply(Response.json({ choices: [{ message: { content: "<think>" + draft + "</think>\n" + answer } }] }));
 		expect(reply.reasoning).toBe(draft);
-		expect(extractCode(reply.text)).toBe("module TopModule; endmodule\n");
+		expect(reply.text.trim()).toBe(answer);
 	});
 
 	it("handles an event split across network chunks and a missing final newline", async () => {

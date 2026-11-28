@@ -1,0 +1,134 @@
+import { parseArgs } from "node:util";
+import path from "node:path";
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { loadConfig } from "../../../src/config.ts";
+import { runAgent } from "../../../src/agent.ts";
+import { createWorkflowRun } from "../../../src/workflow.ts";
+import { realExec } from "../../../src/tools/index.ts";
+import type { Workflow } from "../../../src/shared/api.ts";
+import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
+import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
+import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
+
+const evalRoot = path.resolve(import.meta.dirname, "..");
+
+const {values} = parseArgs({options:{
+	source:{type:"string",multiple:true}, server:{type:"string"}, mode:{type:"string"},
+	task:{type:"string",multiple:true}, repeats:{type:"string",short:"r",default:"1"},
+	verilog:{type:"string"},seconds:{type:"string",short:"t"},limit:{type:"string",short:"n"},
+}});
+const mode = values.mode;
+const repeats = Number(values.repeats);
+const serverName = values.server ?? "";
+const config = await loadConfig(root);
+const server = config.servers[serverName];
+if (!server || !mode || !["raw","harness","cheap"].includes(mode)) throw Error("Select a configured --server and --mode raw|harness|cheap.");
+if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count.");
+const sources = new Map<string,string>();
+for (const item of values.source ?? []) {
+	const match = /^(pyrpl|zcu208)=(.+)$/.exec(item);
+	if (!match) throw Error("Expected --source project=path.");
+	sources.set(match[1]!,path.resolve(match[2]!));
+}
+const suite = values.verilog ? "verilog-eval" : "project";
+const parent = path.join(root,"runs",values.verilog ? "verilog-eval-cheap" : "project-tasks");
+await mkdir(parent,{recursive:true});
+const run = await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
+const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
+
+async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:{modelCalls:number;toolCalls:number;tokens:number}) {
+	const traces = path.join(path.dirname(workspace),"traces");
+	await mkdir(traces,{recursive:true});
+	const deadline = Date.now()+1000*seconds;
+	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
+	const agent = async (task:string,signal?:AbortSignal) => {
+		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:path.join(root,"agents/fpga"),runsDir:traces,maxSeconds:remaining(),signal});
+		usage.modelCalls += result.modelCalls;
+		usage.toolCalls += result.toolCalls;
+		usage.tokens += result.outputTokens;
+		return {ok:result.reason === "done",text:result.error ?? result.finalText};
+	};
+	const raw = async () => {
+		let messages;
+		if (!values.verilog) {
+			const parts = await Promise.all(files.map(async file => file+"\n"+await readFile(path.join(workspace,file),"utf8")));
+			messages = [{role:"system",content:"Return a JSON object mapping changed file paths to their complete new contents."},{role:"user",content:[prompt,...parts].join("\n\n")}];
+		}
+		const question = values.verilog ? await readFile(path.join(workspace,"spec.md"),"utf8") : prompt;
+		usage.modelCalls++;
+		const reply = await requestReply(server!,question,remaining(),traces,messages);
+		usage.tokens += reply.reply.usage?.completion_tokens ?? 0;
+		if (reply.error) return {ok:false,text:reply.error};
+		if (values.verilog) {
+			const code = extractCode(reply.reply.text);
+			if (!code) return {ok:false,text:"No module returned."};
+			await writeFile(path.join(workspace,files[0]!),code);
+		} else {
+			let edits;
+			try { edits = JSON.parse(reply.reply.text.trim().replace(/^\x60\x60\x60(?:json)?\s*|\s*\x60\x60\x60$/g,"")); }
+			catch { return {ok:false,text:"Invalid JSON answer."}; }
+			if (!edits || typeof edits !== "object" || Array.isArray(edits) || !Object.keys(edits).every(file => files.includes(file) && typeof edits[file] === "string")) return {ok:false,text:"Invalid file edits."};
+			for (const file of Object.keys(edits)) await writeFile(path.join(workspace,file),edits[file]);
+		}
+		return {ok:true,text:"Answer saved."};
+	};
+	if (mode === "harness") { await agent(prompt); return; }
+	if (mode === "raw") { await raw(); return; }
+	// Final scoring belongs to the caller, after agent access has ended.
+	const workflow = {...flow,steps:flow.steps.filter(step=>step.type !== "judge")};
+	const handle = createWorkflowRun("cheap",workflow,prompt,{
+		workspace,exec:realExec,checkProblem:check,runSpecial:raw,runAgent:(_step,task,signal)=>agent(task,signal),
+	});
+	await new Promise<void>((resolve,reject)=>{
+		handle.subscribe(event=>{
+			if(event.type !== "state") return;
+			if(event.state.status === "done") resolve();
+			if(event.state.status === "failed") reject(Error(event.state.log.join("\n")));
+		});
+		handle.start();
+	});
+}
+
+const ids: {project:string; id:string; level:string}[] = [];
+if (values.verilog) {
+	const names = problemNames();
+	const splits = ensureSplits(names);
+	const level = values.verilog;
+	if (level !== "all" && level !== "heldout" && level !== "dev") throw Error("Invalid split.");
+	for (const id of (level === "all" ? names : splits[level]).slice(0,Number(values.limit ?? Infinity))) ids.push({project:"verilog",id,level:splits.dev.includes(id)?"dev":"heldout"});
+} else {
+	for (const project of sources.keys()) for (const item of await readdir(path.join(evalRoot,"tasks",project),{withFileTypes:true})) {
+		if (item.isDirectory() && (!values.task || values.task.includes(item.name))) ids.push({project,id:item.name,level:project});
+	}
+	if (values.task?.some(id=>!ids.some(item=>item.id === id))) throw Error("Unknown task or missing --source.");
+}
+if (!ids.length) throw Error("No tasks selected.");
+const tsv = path.join(run,"results.tsv");
+const columns = ["suite","level","task","server","model","mode","attempt","verdict","modelCalls","seconds","tokens","toolCalls"] as const;
+await writeFile(tsv,columns.join("\t")+"\n");
+for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt++) {
+	const folder = path.join(run,repeats===1?id:id+"-"+attempt);
+	const usage = {modelCalls:0,toolCalls:0,tokens:0};
+	let result;
+	if (values.verilog) {
+		const workspace = path.join(folder,"work");
+		await mkdir(path.join(workspace,"rtl"),{recursive:true});
+		await copyFile(path.join(dataset,id+"_prompt.txt"),path.join(workspace,"spec.md"));
+		const check = async () => {
+			const text = judge(path.join(workspace,"rtl/TopModule.sv"),path.join(dataset,id+"_test.sv"),path.join(dataset,id+"_ref.sv"),path.join(folder,"judge"),config.commands as unknown as Record<string,string[]>);
+			return {ok:text==="PASS",text};
+		};
+		const start = Date.now();
+		await solve(workspace,evalPrompt,["rtl/TopModule.sv"],Number(values.seconds ?? server.seconds ?? 120),check,usage);
+		const scored = await check();
+		result = {verdict:scored.text,seconds:(Date.now()-start)/1000,text:scored.text};
+	} else {
+		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
+			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,task.seconds,check,usage));
+	}
+	const row = {suite,level,task:id,server:serverName,model:server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
+	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
+	await appendFile(tsv,columns.map(k=>row[k]).join("\t")+"\n");
+	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s");
+}
+console.log(run);

@@ -3,11 +3,12 @@
  *
  *   npm run app -- [--port 4600] [--folder <project folder>] [--host 127.0.0.1]
  */
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostname, networkInterfaces } from "node:os";
-import { createEngine } from "../engine.ts";
-import { createAppServer } from "./http.ts";
+import { createEngine, type CoreEngine } from "../engine.ts";
+import { createAppServer, type RouteHandler } from "./http.ts";
 
 export interface StartServerOptions {
 	root: string;
@@ -31,13 +32,32 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 		? [path.join(options.root, "agents")]
 		: [path.join(dataDir, "agents"), path.join(options.root, "agents")];
 
-	const engine = createEngine({ root: options.root, dataDir, agentsDirs, defaultFolder: options.folder });
+	const extraWorkflowDirs: string[] = [];
+	const extraRoutes: RouteHandler[] = [];
+	let engineRef: CoreEngine | undefined;
+	const evalPluginPath = path.join(options.root, "examples", "eval", "plugin.ts");
+	if (existsSync(evalPluginPath)) {
+		const mod = await import(pathToFileURL(evalPluginPath).href) as {
+			registerEval?: (opts: {
+				root: string;
+				dataDir: string;
+				extraWorkflowDirs: string[];
+				extraRoutes: RouteHandler[];
+				getEngine: () => CoreEngine;
+			}) => void;
+		};
+		mod.registerEval?.({ root: options.root, dataDir, extraWorkflowDirs, extraRoutes, getEngine: () => engineRef! });
+	}
+
+	const engine = createEngine({ root: options.root, dataDir, agentsDirs, extraWorkflowDirs, defaultFolder: options.folder });
+	engineRef = engine;
 	const server = createAppServer(engine, {
 		allowedHosts,
 		agentsDirs,
 		webDir: path.join(options.root, "web", "dist"),
 		runsDirs: [path.join(dataDir, "runs")],
 		configLocalPath: path.join(dataDir, "config.local.json"),
+		extraRoutes,
 	});
 
 	await new Promise<void>((resolve, reject) => {

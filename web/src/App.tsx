@@ -5,7 +5,7 @@ import { api } from "./api.ts";
 import { WorkScreen } from "./work/WorkScreen.tsx";
 import { WorkflowsScreen } from "./workflows/WorkflowsScreen.tsx";
 import { TraceScreen } from "./trace/TraceScreen.tsx";
-import { ResultsScreen } from "./results/ResultsScreen.tsx";
+import { getEvalPlugin } from "./eval-plugin.ts";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 
 /** What every screen is given: the configuration and the user's current choices. */
@@ -47,12 +47,13 @@ const views = [
 ] as const;
 
 export function App() {
+	const evalPlugin = getEvalPlugin();
 	const [config, setConfig] = useState<AppConfig | null>(null);
 	const [error, setError] = useState("");
 	const [lab, setLab] = useState(() => stored("ab.lab", "true") !== "false");
 	const [view, setView] = useState<View>(() => {
 		const saved = stored("ab.view", "work");
-		if (saved === "results" && lab) return "results";
+		if (saved === "results" && lab && evalPlugin) return "results";
 		return saved === "workflows" || saved === "trace" || saved === "agents" || saved === "calc" ? saved : "work";
 	});
 	const [dark, setDark] = useState(() => stored("ab.theme", "dark") === "dark");
@@ -155,7 +156,7 @@ export function App() {
 				<button type="button" className="btn" onClick={() => setDark(!dark)}>
 					{dark ? "Light theme" : "Dark theme"}
 				</button>
-				<label className="check">
+				{evalPlugin && <label className="check">
 					<input type="checkbox" checked={lab} onChange={(event) => {
 						const enabled = event.target.checked;
 						setLab(enabled);
@@ -163,10 +164,10 @@ export function App() {
 						if (!enabled && view === "results") go("work");
 					}} />
 					Lab tools
-				</label>
+				</label>}
 			</header>
 			<nav aria-label="Views" className="activity-bar">
-				{views.filter(({ id }) => id !== "results" || lab).map(({ id, label, icon }) =>
+				{views.filter(({ id }) => id !== "results" || (evalPlugin !== null && lab)).map(({ id, label, icon }) =>
 					<button type="button" key={id} className="btn btn-ghost" title={label} aria-label={label} aria-pressed={view === id} onClick={() => go(id)}>
 						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d={icon} /></svg>
 					</button>)}
@@ -186,7 +187,7 @@ export function App() {
 				<div hidden={view !== "agents"} style={{ height: "100%" }}>
 					<AgentsScreen {...props} onChanged={reloadConfig} />
 				</div>
-				{lab && view === "results" && <ResultsScreen />}
+				{evalPlugin && lab && view === "results" && <evalPlugin.ResultsScreen />}
 				<div hidden={view !== "calc"} style={{ height: "100%" }}>
 					<CalculatorsScreen folder={projectFolder} />
 				</div>

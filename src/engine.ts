@@ -10,13 +10,12 @@ import { loadConfig } from "./config.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
 import { createSession } from "./session.ts";
-import type { AgentInfo, Workflow } from "./shared/api.ts";
-import type { Engine } from "./shared/engine.ts";
+import type { AgentInfo, RunWorkflowRequest, Workflow } from "./shared/api.ts";
+import type { Engine, WorkflowRun } from "./shared/engine.ts";
 import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import type { WorkflowDeps } from "./workflow.ts";
-import { createEvalRun, evalProblems } from "./eval-run.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
 
 export interface EngineOptions {
@@ -26,6 +25,8 @@ export interface EngineOptions {
 	dataDir?: string;
 	/** Agent folders in precedence order (defaults to dataDir/agents then root/agents). */
 	agentsDirs?: string[];
+	/** Additional workflow folders registered by example plug-ins. */
+	extraWorkflowDirs?: string[];
 	/** Project folder offered when the user has not chosen one. */
 	defaultFolder: string;
 	exec?: Exec;
@@ -34,7 +35,11 @@ export interface EngineOptions {
 	maxSeconds?: number;
 }
 
-export function createEngine(options: EngineOptions): Engine {
+export interface CoreEngine extends Engine {
+	createSpecialWorkflowRun(request: RunWorkflowRequest, runSpecial: WorkflowDeps["runSpecial"]): Promise<WorkflowRun>;
+}
+
+export function createEngine(options: EngineOptions): CoreEngine {
 	const dataDir = options.dataDir ?? options.root;
 	const agentsDirs = options.agentsDirs ?? (
 		path.resolve(dataDir) === path.resolve(options.root)
@@ -183,12 +188,14 @@ export function createEngine(options: EngineOptions): Engine {
 
 		async listWorkflows() {
 			const out: Workflow[] = [];
-			for (const name of await readdir(workflowsDir).catch(() => [])) {
-				if (!name.endsWith(".json")) continue;
-				try {
-					out.push(JSON.parse(await readFile(path.join(workflowsDir, name), "utf8")) as Workflow);
-				} catch {
-					// An unreadable file is skipped; the others still load.
+			for (const dir of [workflowsDir, ...(options.extraWorkflowDirs ?? [])]) {
+				for (const name of await readdir(dir).catch(() => [])) {
+					if (!name.endsWith(".json")) continue;
+					try {
+						out.push(JSON.parse(await readFile(path.join(dir, name), "utf8")) as Workflow);
+					} catch {
+						// An unreadable file is skipped; the others still load.
+					}
 				}
 			}
 			return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -203,19 +210,11 @@ export function createEngine(options: EngineOptions): Engine {
 			await rm(path.join(workflowsDir, `${id}.json`), { force: true });
 		},
 
-		async evalProblems() {
-			return evalProblems();
-		},
-
-		async createEvalRun(request) {
-			const { server, servers, commands } = await pickServer(request.server);
-			const workflow = (await this.listWorkflows()).find((item) => item.id === request.workflowId);
-			if (!workflow) throw new Error(`There is no workflow named "${request.workflowId}".`);
-			const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf);
-			return createEvalRun(randomUUID(), prepared, request.problems, request.repeats ?? 1, {
-				runsDir, server, serverId: request.server, commands,
-				makeRun: async (workspace, wired, task, runSpecial) => workflowRun(wired, task, workspace, request.server, server, servers, commands, runSpecial),
-			});
+		async createSpecialWorkflowRun(request, runSpecial) {
+			const { server, servers, commands } = await pickServer(request.server, request.model);
+			const workspace = await checkFolder(request.folder);
+			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, runSpecial);
 		},
 
 		async createWorkflowRun(request) {

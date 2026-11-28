@@ -1,0 +1,86 @@
+import { execFile } from "node:child_process";
+import { cp, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Workflow } from "../src/shared/api.ts";
+import { createWorkflowRun } from "../src/workflow.ts";
+
+const execFileAsync = promisify(execFile);
+const tempDirs: string[] = [];
+
+afterEach(async () => {
+	for (const dir of tempDirs.splice(0)) {
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+describe("core without examples/eval", () => {
+	it("fails a special step cleanly with 'This step type needs the eval example.' when no plugin is registered", async () => {
+		const workflow: Workflow = {
+			id: "special-only",
+			name: "Special only",
+			task: "Check special step",
+			vars: {},
+			steps: [{ id: "j1", name: "Judge", type: "judge" }],
+		};
+		const run = createWorkflowRun("r1", workflow, "task", {
+			workspace: process.cwd(),
+			exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }),
+			runAgent: async () => ({ ok: true, text: "done" }),
+		});
+		const done = new Promise<void>((resolve) => {
+			run.subscribe((event) => {
+				if (event.type === "state" && (event.state.status === "failed" || event.state.status === "done")) resolve();
+			});
+		});
+		run.start();
+		await done;
+		expect(run.state.status).toBe("failed");
+		expect(run.state.steps[0]?.status).toBe("failed");
+		expect(run.state.steps[0]?.text).toContain("This step type needs the eval example");
+	});
+
+	if (!process.env.EVAL_ISOLATION_CHILD) {
+		it("passes root tsc, web tsc, web:build, and core vitest in a temporary copy with examples/eval deleted", async () => {
+			const copyDir = await mkdtemp(path.join(os.tmpdir(), "core-no-eval-"));
+			tempDirs.push(copyDir);
+			const root = process.cwd();
+			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "test", "examples", "scripts", "desktop"];
+			const evalEx = path.join(root, "examples", "eval");
+			for (const entry of copyTargets) {
+				await cp(path.join(root, entry), path.join(copyDir, entry), {
+					recursive: true,
+					filter: (src) => {
+						if (src === evalEx || src.startsWith(evalEx + path.sep)) return false;
+						if (src.includes(`${path.sep}node_modules`) || src.endsWith(`${path.sep}dist`)) return false;
+						return true;
+					},
+				});
+			}
+			const linkType = process.platform === "win32" ? "junction" : "dir";
+			await symlink(path.join(root, "node_modules"), path.join(copyDir, "node_modules"), linkType);
+			try {
+				await stat(path.join(root, "web", "node_modules"));
+				await symlink(path.join(root, "web", "node_modules"), path.join(copyDir, "web", "node_modules"), linkType);
+			} catch {
+				// web uses root node_modules if web/node_modules does not exist
+			}
+
+			await expect(stat(path.join(copyDir, "examples", "eval"))).rejects.toThrow();
+
+			const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
+			const env = { ...process.env, EVAL_ISOLATION_CHILD: "1", STARTERS_ISOLATION_CHILD: "1" };
+
+			await execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env });
+			await execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "-p", path.join(copyDir, "web/tsconfig.json"), "--noEmit"], { cwd: copyDir, env });
+			await execFileAsync(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" });
+			await execFileAsync(
+				process.execPath,
+				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "--testTimeout=60000", "--hookTimeout=60000", "test/eval-isolation.test.ts", "test/workflow.test.ts", "test/server.test.ts"],
+				{ cwd: copyDir, env },
+			);
+		}, 120_000);
+	}
+});

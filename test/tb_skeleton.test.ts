@@ -85,8 +85,12 @@ it("respects protected targets and rejects paths outside the workspace", async (
 	expect((await run({ design: "../outside.v" })).ok).toBe(false);
 });
 
-it.skipIf(!available).each(["accum", "counter", "fifo", "fir4", "gain", "pwm", "regbank", "seqdet", "uart_tx"])("compiles and runs the generated skeleton for reference %s", async name => {
-	await writeFile(join(workspace, "dut.v"), await readFile(new URL(`../evals-ref/${name}/${name}.v`, import.meta.url), "utf8"));
+it.skipIf(!available).each([
+	["counter", "module counter(input clk, input rst, input en, output reg [7:0] count); always @(posedge clk) if (rst) count <= 0; else if (en) count <= count + 1; endmodule"],
+	["gain", "module gain #(parameter W = 12)(input clk, input rst, input signed [W-1:0] din, input signed [7:0] k, output reg signed [W-1:0] dout); always @(posedge clk) if (rst) dout <= 0; else dout <= din * k; endmodule"],
+	["comb", "module comb(input [3:0] a, input [3:0] b, output [4:0] sum); assign sum = a + b; endmodule"],
+])("compiles and runs the generated skeleton for %s", async (_name, source) => {
+	await writeFile(join(workspace, "dut.v"), source);
 	expect((await run()).ok).toBe(true);
 	const compiled = await realExec(icarus, ["-g2001", "-s", "tb", "-o", "sim.out", "dut.v", "tb.v"], { cwd: workspace, timeoutMs: 10000 });
 	expect(compiled.stderr).toBe("");

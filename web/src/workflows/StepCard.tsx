@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { AgentInfo, ServerInfo, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
+import type { AgentInfo, AgentStep, CommandStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
+import { getEvalPlugin } from "../eval-plugin.ts";
 import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
 
 interface Props {
@@ -52,40 +53,40 @@ export function StepCard(props: Props) {
 			{props.canResume && <button type="button" className="btn" disabled={props.busy} onClick={props.resume}>Run from this step</button>}
 			{props.open && <fieldset id={editorId} className="wf-editor" disabled={props.busy} aria-label={`Edit step ${index + 1}`}>
 				<label>Step name<input className="input" value={step.name} onChange={(event) => change({ ...step, name: event.target.value })} /></label>
-				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></select></label>
-				{step.type === "agent" ? <>
-					<label>Agent<select className="input" value={step.agent} onChange={(event) => change(setStepTools({ ...step, agent: event.target.value }, []))}>
-						{!props.agents.some((agent) => agent.id === step.agent) && <option value={step.agent}>{step.agent || "Choose an agent"}</option>}
+				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option>{(getEvalPlugin() !== null || step.type === "raw" || step.type === "judge") && <><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></>}</select></label>
+				{step.type === "agent" ? (() => { const agentStep = step as AgentStep; return <>
+					<label>Agent<select className="input" value={agentStep.agent} onChange={(event) => change(setStepTools({ ...agentStep, agent: event.target.value }, []))}>
+						{!props.agents.some((agent) => agent.id === agentStep.agent) && <option value={agentStep.agent}>{agentStep.agent || "Choose an agent"}</option>}
 						{props.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} ({agent.id})</option>)}
 					</select></label>
 					<div className="wf-wide label">Settings for this step</div>
-					<label>Server<select className="input" value={step.server ?? ""} onChange={(event) => { const { server: _, ...rest } = step; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
+					<label>Server<select className="input" value={agentStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = agentStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
 						<option value="">(run's server)</option>
-						{step.server && !props.servers.some((s) => s.id === step.server) && <option value={step.server}>{step.server}</option>}
+						{agentStep.server && !props.servers.some((s) => s.id === agentStep.server) && <option value={agentStep.server}>{agentStep.server}</option>}
 						{props.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
 					</select></label>
-					<label>Model<input className="input" placeholder="server default" value={step.model ?? ""} onChange={(event) => change(setAgentSetting(step, "model", event.target.value))} /></label>
-					<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={step.temperature ?? ""} onChange={(event) => change(setAgentSetting(step, "temperature", event.target.value))} /></label>
-					<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={step.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(step, "maxTurns", event.target.value))} /></label>
-					<div className="wf-wide"><span className="label">Tools</span>{(props.agents.find((agent) => agent.id === step.agent)?.tools ?? []).map((tool) => <label className="check" key={tool}><input type="checkbox" checked={step.tools?.includes(tool) ?? false} onChange={(event) => change(setStepTools(step, event.target.checked ? [...(step.tools ?? []), tool] : (step.tools ?? []).filter((name) => name !== tool)))} /><span className="mono">{tool}</span></label>)}<div className="small muted">All unchecked uses the agent's own tools.</div></div>
-					<label className="wf-wide">Task<textarea className="input" rows={3} value={step.task} onChange={(event) => change({ ...step, task: event.target.value })} /></label>
-				</> : step.type === "judge" ? <>
-					<label>File to judge<input className="input mono" placeholder="{design}" value={step.file ?? ""} onChange={(event) => { const { file: _, ...rest } = step; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>
-					<label>Server<select className="input" value={step.server ?? ""} onChange={(event) => { const { server: _, ...rest } = step; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
+					<label>Model<input className="input" placeholder="server default" value={agentStep.model ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "model", event.target.value))} /></label>
+					<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={agentStep.temperature ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "temperature", event.target.value))} /></label>
+					<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={agentStep.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "maxTurns", event.target.value))} /></label>
+					<div className="wf-wide"><span className="label">Tools</span>{(props.agents.find((agent) => agent.id === agentStep.agent)?.tools ?? []).map((tool) => <label className="check" key={tool}><input type="checkbox" checked={agentStep.tools?.includes(tool) ?? false} onChange={(event) => change(setStepTools(agentStep, event.target.checked ? [...(agentStep.tools ?? []), tool] : (agentStep.tools ?? []).filter((name) => name !== tool)))} /><span className="mono">{tool}</span></label>)}<div className="small muted">All unchecked uses the agent's own tools.</div></div>
+					<label className="wf-wide">Task<textarea className="input" rows={3} value={agentStep.task} onChange={(event) => change({ ...agentStep, task: event.target.value })} /></label>
+				</>; })() : step.type === "judge" ? (() => { const judgeStep = step as SpecialStep; return <>
+					<label>File to judge<input className="input mono" placeholder="{design}" value={judgeStep.file ?? ""} onChange={(event) => { const { file: _, ...rest } = judgeStep; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>
+					<label>Server<select className="input" value={judgeStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = judgeStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
 						<option value="">(run's server)</option>
-						{step.server && !props.servers.some((s) => s.id === step.server) && <option value={step.server}>{step.server}</option>}
+						{judgeStep.server && !props.servers.some((s) => s.id === judgeStep.server) && <option value={judgeStep.server}>{judgeStep.server}</option>}
 						{props.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
 					</select></label>
 					<div className="small muted wf-wide">Runs the problem's hidden test in a folder the agents never see. Only in a VerilogEval run.</div>
-				</> : step.type === "raw" ? <>
-					<label>Write the answer to<input className="input mono" placeholder="{design}" value={step.file ?? ""} onChange={(event) => { const { file: _, ...rest } = step; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>
-					<label>Model<input className="input" placeholder="server default" value={step.model ?? ""} onChange={(event) => { const { model: _, ...rest } = step; change(event.target.value.trim() ? { ...rest, model: event.target.value } : rest); }} /></label>
-					<label>Time limit, seconds<input className="input" type="number" min={1} placeholder="120" value={step.maxSeconds ?? ""} onChange={(event) => { const { maxSeconds: _, ...rest } = step; change(event.target.value ? { ...rest, maxSeconds: Number(event.target.value) } : rest); }} /></label>
+				</>; })() : step.type === "raw" ? (() => { const rawStep = step as SpecialStep; return <>
+					<label>Write the answer to<input className="input mono" placeholder="{design}" value={rawStep.file ?? ""} onChange={(event) => { const { file: _, ...rest } = rawStep; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>
+					<label>Model<input className="input" placeholder="server default" value={rawStep.model ?? ""} onChange={(event) => { const { model: _, ...rest } = rawStep; change(event.target.value.trim() ? { ...rest, model: event.target.value } : rest); }} /></label>
+					<label>Time limit, seconds<input className="input" type="number" min={1} placeholder="120" value={rawStep.maxSeconds ?? ""} onChange={(event) => { const { maxSeconds: _, ...rest } = rawStep; change(event.target.value ? { ...rest, maxSeconds: Number(event.target.value) } : rest); }} /></label>
 					<div className="small muted wf-wide">One request with the benchmark's own prompt; no tools, no retries. Only in a VerilogEval run.</div>
-				</> : <>
-					<CommandField command={step.command} change={(command) => change({ ...step, command })} />
-					<label>Time limit, seconds<input className="input" type="number" min={1} value={step.timeoutSec ?? ""} onChange={(event) => change({ ...step, timeoutSec: event.target.value ? Number(event.target.value) : undefined })} /></label>
-				</>}
+				</>; })() : (() => { const cmdStep = step as CommandStep; return <>
+					<CommandField command={cmdStep.command} change={(command) => change({ ...cmdStep, command })} />
+					<label>Time limit, seconds<input className="input" type="number" min={1} value={cmdStep.timeoutSec ?? ""} onChange={(event) => change({ ...cmdStep, timeoutSec: event.target.value ? Number(event.target.value) : undefined })} /></label>
+				</>; })()}
 				{step.type !== "judge" && <label>If it fails<select className="input" value={step.onFail?.goTo ?? ""} onChange={(event) => {
 					if (event.target.value) change({ ...step, onFail: { goTo: event.target.value, maxRounds: step.onFail?.maxRounds ?? 3 } });
 					else { const { onFail: _, ...rest } = step; change(rest); }

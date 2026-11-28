@@ -1,4 +1,4 @@
-import type { AgentStep, EvalRunState, StepRun, StepRunStatus, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "../../../src/shared/api.ts";
+import type { AgentStep, CommandStep, SpecialStep, StepRun, StepRunStatus, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "../../../src/shared/api.ts";
 
 export interface RunView {
 	question?: Extract<WorkflowEvent, { type: "question" }>;
@@ -108,14 +108,17 @@ export function runStatus(state: WorkflowRunState | undefined, steps: readonly {
 
 /** Short word for a step's kind, for cards and the graph. */
 export function stepKind(step: WorkflowStep): string {
-	return { agent: "Agent", command: "Command", judge: "VerilogEval judge", raw: "Raw model" }[step.type];
+	return { agent: "Agent", command: "Command", judge: "VerilogEval judge", raw: "Raw model" }[step.type] ?? "Special";
 }
 
 /** The second line under a step's name. */
 export function stepDetail(step: WorkflowStep): string {
-	if (step.type === "agent") return step.agent;
-	if (step.type === "command") return step.command[0] ? commandToText(step.command) : "No command";
-	return step.file ?? "{design}";
+	if (step.type === "agent") return (step as AgentStep).agent;
+	if (step.type === "command") {
+		const cmd = step as CommandStep;
+		return cmd.command[0] ? commandToText(cmd.command) : "No command";
+	}
+	return (step as SpecialStep).file ?? "{design}";
 }
 
 /** A blank step of the given type that keeps the shared fields. A judge has no onFail. */
@@ -141,20 +144,4 @@ export function setStepTools(step: AgentStep, tools: string[]): AgentStep {
 	if (tools.length) next.tools = tools;
 	else delete next.tools;
 	return next;
-}
-
-/** Problems a VerilogEval run covers for a choice in the picker. */
-export function pickProblems(problems: { dev: string[]; heldout: string[] }, choice: "dev" | "heldout" | "all" | "pick", ticked: readonly string[]): string[] {
-	if (choice === "dev") return [...problems.dev];
-	if (choice === "heldout") return [...problems.heldout];
-	const all = [...problems.dev, ...problems.heldout].sort();
-	return choice === "all" ? all : all.filter((name) => ticked.includes(name));
-}
-
-/** Passes and judged problems per judge step. */
-export function evalTotals(state: EvalRunState): { id: string; name: string; pass: number; judged: number }[] {
-	return state.judges.map((judge) => {
-		const verdicts = state.problems.map((item) => item.verdicts[judge.id]).filter((verdict): verdict is string => !!verdict);
-		return { ...judge, pass: verdicts.filter((verdict) => verdict === "PASS").length, judged: verdicts.length };
-	});
 }

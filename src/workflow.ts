@@ -1,6 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentStep, CommandStep, JudgeStep, RawStep, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { AgentStep, CommandStep, SpecialStep, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
 import { randomUUID } from "node:crypto";
 import type { Question } from "./types.ts";
@@ -34,9 +34,8 @@ export interface WorkflowDeps {
 	workspace: string;
 	exec: Exec;
 	checkProblem?: () => Promise<{ ok: boolean; text: string }>;
-	/** Runs an agent with fresh context and reports one line per tool call. */
-	/** VerilogEval runs only: carries out judge and raw steps. Without it those steps fail. */
-	runSpecial?(step: JudgeStep | RawStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
+	/** Optional hook for special step types handled by a plug-in (for example "judge" or "raw"). Without it those steps fail. */
+	runSpecial?(step: SpecialStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
 	knownServers?: readonly string[] | ReadonlySet<string>;
 	defaultServer?: string;
 	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<{ ok: boolean; text: string; limit?: "time" | "turns"; server?: string; model?: string }>;
@@ -78,29 +77,31 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			currentGroup = undefined;
 			groupServers = new Set<string>();
 		}
-		if ((step.type === "agent" || step.type === "judge") && step.server !== undefined) {
+		if (step.type !== "command" && step.server !== undefined) {
 			if (!step.server.trim() || (servers && !servers.has(step.server))) {
 				problems.push(`Step "${step.id}" uses unknown server "${step.server}".`);
 			}
 		}
 		if (step.type === "agent") {
-			if (!step.agent.trim()) problems.push(`Step "${step.id}" needs an agent.`);
-			if (!step.task.trim()) problems.push(`Step "${step.id}" needs a task.`);
-			if (step.retry?.task !== undefined && !step.retry.task.trim()) problems.push(`Step "${step.id}" needs a retry task.`);
-			for (const settings of [step, step.retry]) {
+			const agentStep = step as AgentStep;
+			if (!agentStep.agent.trim()) problems.push(`Step "${step.id}" needs an agent.`);
+			if (!agentStep.task.trim()) problems.push(`Step "${step.id}" needs a task.`);
+			if (agentStep.retry?.task !== undefined && !agentStep.retry.task.trim()) problems.push(`Step "${step.id}" needs a retry task.`);
+			for (const settings of [agentStep, agentStep.retry]) {
 				if (!settings) continue;
 				if (settings.protect?.some(entry => typeof entry !== "string" || !entry.trim())) problems.push(`Step "${step.id}" protection entries must not be blank.`);
 				if (settings.temperature !== undefined && (!Number.isFinite(settings.temperature) || settings.temperature < 0 || settings.temperature > 2)) problems.push(`Step "${step.id}" needs a temperature between 0 and 2.`);
 				if (settings.maxTurns !== undefined && (!Number.isInteger(settings.maxTurns) || settings.maxTurns < 1)) problems.push(`Step "${step.id}" needs at least one turn.`);
 				if (settings.maxSeconds !== undefined && (!Number.isFinite(settings.maxSeconds) || settings.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
 			}
-			if (step.tools !== undefined && step.tools.length === 0) problems.push(`Step "${step.id}" needs at least one tool.`);
+			if (agentStep.tools !== undefined && agentStep.tools.length === 0) problems.push(`Step "${step.id}" needs at least one tool.`);
 		} else if (step.type === "command") {
-			if (!step.command.length || !step.command[0]?.trim()) problems.push(`Step "${step.id}" needs a command.`);
-		} else if (step.type === "judge") {
-			if (step.onFail) problems.push(`Step "${step.id}" is a VerilogEval judge; it never sends its result back, so it cannot have "if it fails".`);
-		} else if (step.type === "raw") {
-			if (step.maxSeconds !== undefined && (!Number.isFinite(step.maxSeconds) || step.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
+			const cmdStep = step as CommandStep;
+			if (!cmdStep.command.length || !cmdStep.command[0]?.trim()) problems.push(`Step "${step.id}" needs a command.`);
+		} else if (step.type === "judge" || step.type === "raw") {
+			const specialStep = step as SpecialStep;
+			if (step.type === "judge" && step.onFail) problems.push(`Step "${step.id}" is a judge step; it never sends its result back, so it cannot have "if it fails".`);
+			if (specialStep.maxSeconds !== undefined && (!Number.isFinite(specialStep.maxSeconds) || specialStep.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
 		} else {
 			problems.push(`Step "${(step as { id: string }).id}" has an unknown type.`);
 		}
@@ -282,15 +283,15 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				outcome = { ok: result.ok || checksDecide, text: result.text, ...(result.server ? { server: result.server } : {}), ...(result.model ? { model: result.model } : {}) };
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
-			} else if (step.type === "judge" || step.type === "raw") {
-				outcome = deps.runSpecial ? await deps.runSpecial(step, vars, owner.signal) : { ok: false, text: "Only in a VerilogEval run." };
-			} else {
+			} else if (step.type === "command") {
 				if (!buildCreated) {
 					await mkdir(join(deps.workspace, ".build"), { recursive: true }).catch(() => {});
 					if (!active(owner)) return { kept: false, outcome: { ok: false, text: "Stopped." }, special: false };
 					buildCreated = true;
 				}
-				outcome = await runCommand(step, vars, deps, owner.signal);
+				outcome = await runCommand(step as CommandStep, vars, deps, owner.signal);
+			} else {
+				outcome = deps.runSpecial ? await deps.runSpecial(step as SpecialStep, vars, owner.signal) : { ok: false, text: "This step type needs the eval example." };
 			}
 		} catch (error) {
 			outcome = { ok: false, text: error instanceof Error ? error.message : String(error) };
@@ -311,7 +312,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			if (failure?.name === step.name) failure = undefined;
 		}
 		emitState();
-		const special = (step.type === "judge" || step.type === "raw") && deps.runSpecial !== undefined;
+		const special = step.type !== "agent" && step.type !== "command" && deps.runSpecial !== undefined;
 		return { kept: false, outcome, special };
 	}
 

@@ -231,7 +231,7 @@ Codex does the building from a short brief per step. Claude checks every result 
    - Build and run the Linux AppImage on the office server (`npm install`, then `npm run desktop:dist`; steps in `docs/usage.md`).
    - Click **Browse…** and **File → Open Folder…** with the mouse.
    - Check the installed app's data folder (`~/.config/Agent Bench`: sessions, runs, `config.local.json`, edited agents).
-3. **Phase 1 numbers:** `bash scripts/server_run.sh all raw` then `all harness` per model, then `node scripts/deck_numbers.mjs`.
+3. **Phase 1 numbers:** `bash examples/eval/scripts/server_run.sh all raw` then `all harness` per model, then `node examples/eval/scripts/deck_numbers.mjs`.
 
 ## Open questions (one at a time, before each phase)
 

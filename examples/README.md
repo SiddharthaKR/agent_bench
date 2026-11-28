@@ -1,4 +1,8 @@
-# Run workflows from code
+# Examples
+
+Examples are task-specific add-ons; deleting a folder here never breaks the app.
+
+## Run workflows from code
 Run these examples from the repository root with dependencies already installed.
 Configure the `local` model server in `config.json` or `config.local.json`.
 Start that model server before running an agent step.

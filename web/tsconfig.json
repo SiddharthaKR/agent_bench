@@ -11,7 +11,11 @@
 		"isolatedModules": true,
 		"verbatimModuleSyntax": true,
 		"skipLibCheck": true,
-		"noUncheckedIndexedAccess": true
+		"noUncheckedIndexedAccess": true,
+		"paths": {
+			"react": ["./node_modules/@types/react/index.d.ts"],
+			"react/*": ["./node_modules/@types/react/*"]
+		}
 	},
-	"include": ["src", "vite.config.ts", "../src/shared"]
+	"include": ["src", "vite.config.ts", "../src/shared", "../examples/eval/web"]
 }

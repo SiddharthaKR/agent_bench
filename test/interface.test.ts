@@ -46,19 +46,6 @@ describe("spec interfaces", () => {
 	])("ignores incomplete or nonconsecutive prose interfaces: %s", text => {
 		expect(specHeaders(text)).toEqual([]);
 	});
-	it.each([
-		["accum", "input clk, rst, clear, in_valid, input signed [11:0] din, output signed [15:0] sum, output overflow"],
-		["counter", "input clk, rst, load, input [7:0] din, input en, up, output [7:0] count, output wrap"],
-		["fifo", "input clk, rst, wr_en, rd_en, input [7:0] din, output [7:0] dout, output full, empty, output [3:0] count"],
-		["fir4", "input clk, rst, in_valid, input signed [15:0] din, input signed [7:0] c0, c1, c2, c3, output out_valid, output signed [15:0] dout"],
-		["gain", "input clk, rst, input signed [W-1:0] din, input signed [7:0] k, output signed [W-1:0] dout"],
-		["pwm", "input clk, rst, input [7:0] duty, output pwm_out"],
-		["regbank", "input clk, rst, wr_en, input [1:0] wr_addr, input signed [11:0] wr_data, input [2:0] rd_addr, output signed [15:0] rd_data"],
-		["seqdet", "input clk, rst, bit_in, output hit"],
-		["uart_tx", "input clk, rst, start, input [7:0] data, output tx, busy"],
-	])("keeps the existing %s eval interface", (name, ports) => {
-		expect(specHeaders(readFileSync(`evals/${name}/spec.md`, "utf8"))).toEqual(specHeaders(spec(`module ${name}(${ports});`)));
-	});
 	it("reads several fenced headers without endmodule and ignores prose", () => {
 		expect(specHeaders("module ignored(input x);\n" + spec(header + "\nmodule n(input clk);"))).toEqual([
 			{ name: "m", ports: [{ direction: "input", signed: true, range: "[13:0]", name: "a" }, { direction: "input", signed: true, range: "[13:0]", name: "b" }, { direction: "output", signed: false, range: "[W-1:0]", name: "y" }] },

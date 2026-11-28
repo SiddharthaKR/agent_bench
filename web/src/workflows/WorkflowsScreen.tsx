@@ -7,7 +7,7 @@ import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStat
 import type { RunView } from "./logic.ts";
 import { runsApi, type SavedRunDetail, type SavedRunSummary } from "./runs-api.ts";
 import { StepCard } from "./StepCard.tsx";
-import { EvalPanel } from "./EvalPanel.tsx";
+import { getEvalPlugin } from "../eval-plugin.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
 import "./workflows.css";
 
@@ -16,6 +16,7 @@ function sentence(error: unknown): string {
 }
 
 export function WorkflowsScreen(props: ScreenProps) {
+	const evalPlugin = getEvalPlugin();
 	const [workflows, setWorkflows] = useState<Workflow[]>([]);
 	const drafts = useRef<Workflow[]>([]);
 	const [selected, setSelected] = useState("");
@@ -337,7 +338,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				</div>
 			</section>
 		)}
-		{workflow && <EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
+		{evalPlugin && workflow && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
 				const next = { ...previous };

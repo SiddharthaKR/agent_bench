@@ -7,12 +7,12 @@ import type { AgentUpdate } from "../shared/agents.ts";
 import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { attachEvalRunSaver, attachWorkflowRunSaver, listSavedEvalRuns, listSavedWorkflowRuns, readSavedEvalRun, readSavedWorkflowRun, safeStoreDir, writeJsonAtomic } from "../run-store.ts";
+import { attachWorkflowRunSaver, listSavedWorkflowRuns, readSavedWorkflowRun, safeStoreDir, writeJsonAtomic } from "../run-store.ts";
 import type { ResumableSession, SessionSnapshot } from "../session.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import type { Engine, EvalRunHandle, Session, WorkflowRun } from "../shared/engine.ts";
-import type { CreateSessionRequest, RunWorkflowRequest, StartEvalRequest, Workflow } from "../shared/api.ts";
+import type { Engine, Session, WorkflowRun } from "../shared/engine.ts";
+import type { CreateSessionRequest, RunWorkflowRequest, Workflow } from "../shared/api.ts";
 import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic, filePath } from "./files.ts";
 import { changedFilesWithStats, currentBranch, fileDiff, isRepo } from "../git.ts";
 import { collectTryBothChanges, createTryBothRun, discardTryBoth, keepTryBoth, type TryBothRun } from "../try-both.ts";
@@ -22,7 +22,6 @@ import { booleanField, HttpError, readJson, record, sendJson, stringField } from
 import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
 import type { TraceInfo } from "../shared/trace.ts";
-import { readResults } from "../results.ts";
 import { wavePage } from "../wave/tools.ts";
 import { regmapTool } from "../regmap/generate.ts";
 import { realExec } from "../tools/exec.ts";
@@ -30,6 +29,23 @@ import { installPreset, templates } from "../command-presets.ts";
 import { loadProjectConfig, projectTemplateJson, upsertProjectCommand } from "../project.ts";
 import { buildRepoMap } from "../repo-map.ts";
 import { applyStarter, detectStarter, isStarterId, listStarters } from "../starters/index.ts";
+
+export interface RouteContext {
+	request: IncomingMessage;
+	response: ServerResponse;
+	pathname: string;
+	query: URLSearchParams;
+	runsDir: string | undefined;
+	runsDirs: string[] | undefined;
+	sendJson: typeof sendJson;
+	readJson: typeof readJson;
+	streamEvents: typeof streamEvents;
+	method: (request: IncomingMessage, expected: string) => void;
+	record: typeof record;
+	stringField: typeof stringField;
+}
+
+export type RouteHandler = (context: RouteContext) => Promise<boolean> | boolean;
 
 export interface ServerOptions {
 	/** Folder holding the built browser app (index.html, assets). Optional. */
@@ -40,6 +56,8 @@ export interface ServerOptions {
 	allowedHosts?: string[];
 	configLocalPath?: string;
 	ptyFactory?: PtyFactory;
+	/** Optional route handlers registered by example plug-ins. */
+	extraRoutes?: RouteHandler[];
 }
 
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -135,8 +153,6 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	const runsDir = options.runsDirs?.[0] ? path.resolve(options.runsDirs[0]) : undefined;
 	const runs = new Map<string, WorkflowRun>();
 	const runMeta = new Map<string, { startedAt: string; getEndedAt: () => string | undefined; unsubscribe: () => void }>();
-	const evalRuns = new Map<string, EvalRunHandle>();
-	const evalMeta = new Map<string, { startedAt: string; getState: () => import("../shared/api.ts").EvalRunState | undefined; getEndedAt: () => string | undefined; unsubscribe: () => void }>();
 	const tryBothRuns = new Map<string, TryBothRun>();
 	const skillPreviews = new Map<string, SkillCandidate[]>();
 	const ptyManager = createPtyManager({ ptyFactory: options.ptyFactory });
@@ -184,9 +200,24 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		try { pathname = decodeURIComponent(rawUrl.split("?")[0] ?? "/"); }
 		catch { throw new HttpError(400, "Invalid URL."); }
 		const query = new URL(rawUrl, "http://localhost").searchParams;
-		if (pathname === "/api/results") {
-			method(request, "GET");
-			return sendJson(response, options.runsDirs?.[0] ? await readResults(options.runsDirs[0]) : []);
+		if (options.extraRoutes?.length) {
+			const ctx: RouteContext = {
+				request,
+				response,
+				pathname,
+				query,
+				runsDir,
+				runsDirs: options.runsDirs,
+				sendJson,
+				readJson,
+				streamEvents,
+				method,
+				record,
+				stringField,
+			};
+			for (const handler of options.extraRoutes) {
+				if (await handler(ctx)) return;
+			}
 		}
 		if (pathname === "/api/agents" || /^\/api\/agents\/[^/]+$/.test(pathname)) {
 			const id = pathname === "/api/agents" ? undefined : pathname.slice("/api/agents/".length);
@@ -738,83 +769,6 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			}
 			return sendJson(response, { ok: true });
 		}
-		if (pathname === "/api/verilog-eval/problems") {
-			method(request, "GET");
-			if (!engine.evalProblems) throw new HttpError(400, "VerilogEval is not available in this app.");
-			try { return sendJson(response, await engine.evalProblems()); }
-			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
-		}
-		if (pathname === "/api/verilog-eval/runs") {
-			if (request.method === "GET") {
-				if (!runsDir) return sendJson(response, []);
-				const live = new Map(
-					[...evalRuns.entries()].map(([id]) => {
-						const meta = evalMeta.get(id);
-						return [id, { state: meta?.getState(), startedAt: meta?.startedAt ?? new Date().toISOString(), endedAt: meta?.getEndedAt() }];
-					}),
-				);
-				return sendJson(response, listSavedEvalRuns(runsDir, live));
-			}
-			method(request, "POST");
-			if (!engine.createEvalRun) throw new HttpError(400, "VerilogEval is not available in this app.");
-			const body = record(await readJson(request));
-			const problems = Array.isArray(body.problems) && body.problems.every((name) => typeof name === "string") ? body.problems as string[] : undefined;
-			if (!problems) throw new HttpError(400, "Problems must be a list of names.");
-			if (body.repeats !== undefined && typeof body.repeats !== "number") throw new HttpError(400, "Repeats must be a number.");
-			const evalRequest: StartEvalRequest = { workflowId: stringField(body.workflowId, "Workflow id"), server: stringField(body.server, "Server"), problems, repeats: body.repeats as number | undefined };
-			let run: EvalRunHandle;
-			try { run = await engine.createEvalRun(evalRequest); }
-			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
-			evalRuns.set(run.id, run);
-			if (runsDir) {
-				const workflows = await engine.listWorkflows().catch(() => []);
-				const wf = workflows.find((w) => w.id === evalRequest.workflowId);
-				const saver = attachEvalRunSaver(runsDir, {
-					workflowId: evalRequest.workflowId,
-					workflowName: wf?.name || evalRequest.workflowId,
-					server: evalRequest.server,
-					repeats: evalRequest.repeats ?? 1,
-				}, run);
-				evalMeta.set(run.id, saver);
-			}
-			run.start();
-			return sendJson(response, { id: run.id });
-		}
-		const evalSavedRoute = /^\/api\/verilog-eval\/runs\/([^/]+)$/.exec(pathname);
-		if (evalSavedRoute) {
-			const id = evalSavedRoute[1]!;
-			if (request.method === "GET") {
-				const meta = evalMeta.get(id);
-				const live = evalRuns.has(id) ? { state: meta?.getState(), startedAt: meta?.startedAt ?? new Date().toISOString(), endedAt: meta?.getEndedAt() } : undefined;
-				const saved = runsDir ? readSavedEvalRun(runsDir, id, live) : null;
-				if (!saved) throw new HttpError(404, "No such run.");
-				return sendJson(response, saved);
-			}
-			method(request, "DELETE");
-			await readJson(request, true);
-			const meta = evalMeta.get(id);
-			if (evalRuns.has(id) && meta?.getState()?.status === "running") throw new HttpError(409, "Stop this run before deleting it.");
-			const dir = runsDir ? safeStoreDir(path.join(runsDir, "eval-runs"), id) : null;
-			if (!dir || !lstatSync(path.join(dir, "run.json"), { throwIfNoEntry: false })?.isFile()) {
-				if (!evalRuns.has(id)) throw new HttpError(404, "No such run.");
-			}
-			if (dir) rmSync(dir, { recursive: true, force: true });
-			meta?.unsubscribe();
-			evalMeta.delete(id);
-			evalRuns.delete(id);
-			return sendJson(response, { ok: true });
-		}
-		const evalRoute = /^\/api\/verilog-eval\/runs\/([^/]+)\/(events|stop)$/.exec(pathname);
-		if (evalRoute) {
-			const [, id, action] = evalRoute;
-			method(request, action === "events" ? "GET" : "POST");
-			const run = evalRuns.get(id!);
-			if (!run) throw new HttpError(404, "No such run.");
-			if (action === "events") return streamEvents(response, run);
-			await readJson(request, true);
-			run.stop();
-			return sendJson(response, { ok: true });
-		}
 		if (pathname === "/api/runs") {
 			if (request.method === "GET") {
 				if (!runsDir) return sendJson(response, []);
@@ -959,7 +913,6 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	server.on("close", () => {
 		ptyManager.killAll();
 		for (const meta of runMeta.values()) meta.unsubscribe();
-		for (const meta of evalMeta.values()) meta.unsubscribe();
 	});
 	return server;
 }

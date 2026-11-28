@@ -67,17 +67,6 @@ describe("quality lint", () => {
 		expect(qualityLint(design("always @* y=a;") + "\n" + design("always @* y=b;"))).toEqual([]);
 		expect(qualityLint("module tb; reg a; initial #2 a=0; endmodule").filter(f => f.severity === "error")).toEqual([]);
 	});
-	it("accepts all nine references", async () => {
-		let count = 0;
-		for (const name of await readdir("evals-ref")) {
-			for (const file of await readdir(`evals-ref/${name}`)) {
-				if (!file.endsWith(".v")) continue;
-				expect(qualityLint(await readFile(`evals-ref/${name}/${file}`, "utf8")).filter(f => f.severity === "error"), name).toEqual([]);
-				count++;
-			}
-		}
-		expect(count).toBe(9);
-	});
 	it.each(["fixed-point", "pipelining", "reset-and-state"])("accepts code blocks in %s", async name => {
 		const text = await readFile(`agents/fpga/skills/${name}.md`, "utf8");
 		const blocks = [...text.matchAll(/```verilog\s*\n([\s\S]*?)```/g)];
@@ -106,45 +95,66 @@ describe("quality report", () => {
 		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 	it("uses repository configuration when no command override is supplied", async () => {
-		const calls: string[] = [];
-		const exec: Exec = async command => {
-			calls.push(command);
-			return { code: null, stdout: "", stderr: "", timedOut: false, notFound: true };
-		};
-		await qualityReport(["evals-ref/gain/gain.v"], { exec, print: () => {} });
-		expect(calls).toContain("verilator");
-		expect(calls).toContain("yosys");
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-repo-"));
+		try {
+			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); assign y=a; endmodule");
+			const calls: string[] = [];
+			const exec: Exec = async command => {
+				calls.push(command);
+				return { code: null, stdout: "", stderr: "", timedOut: false, notFound: true };
+			};
+			await qualityReport(["m.v"], { cwd, exec, print: () => {} });
+			expect(calls).toContain("verilator");
+			expect(calls).toContain("yosys");
+		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 	it("keeps warnings without locations and classifies every failing Verilator code", async () => {
-		const codes = ["LATCH", "MULTIDRIVEN", "BLKSEQ", "COMBDLY", "WIDTH", "UNDRIVEN", "CASEINCOMPLETE"];
-		const exec: Exec = async command => ({ code: 0, stdout: "", stderr: command === "lint" ? codes.map(code => `%Warning-${code}: Warning without location`).join("\n") : "warning: Missing timescale", timedOut: false, notFound: false });
-		const report = await qualityReport(["evals-ref/gain/gain.v"], { exec, commands: { lint: ["lint"] }, print: () => {} });
-		expect(report.findings.filter(f => f.severity === "error").map(f => f.rule)).toEqual(codes.map(code => `verilator:${code}`));
-		expect(report.findings.at(-1)?.rule).toBe("iverilog");
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-codes-"));
+		try {
+			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); assign y=a; endmodule");
+			const codes = ["LATCH", "MULTIDRIVEN", "BLKSEQ", "COMBDLY", "WIDTH", "UNDRIVEN", "CASEINCOMPLETE"];
+			const exec: Exec = async command => ({ code: 0, stdout: "", stderr: command === "lint" ? codes.map(code => `%Warning-${code}: Warning without location`).join("\n") : "warning: Missing timescale", timedOut: false, notFound: false });
+			const report = await qualityReport(["m.v"], { cwd, exec, commands: { lint: ["lint"] }, print: () => {} });
+			expect(report.findings.filter(f => f.severity === "error").map(f => f.rule)).toEqual(codes.map(code => `verilator:${code}`));
+			expect(report.findings.at(-1)?.rule).toBe("iverilog");
+		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 	it("keeps notes nonfatal and expands paths as separate arguments", async () => {
-		const calls: string[][] = [];
-		const exec: Exec = async (command, args) => {
-			calls.push([command, ...args]);
-			return { code: 0, stdout: "", stderr: "%Warning-UNUSEDSIGNAL: x.v:2:1: Unused", timedOut: false, notFound: false };
-		};
-		const report = await qualityReport(["evals-ref/gain/gain.v", "evals-ref/counter/counter.v"], { exec, commands: { lint: ["lint", "{files}"], synth: [] }, print: () => {} });
-		expect(report.pass).toBe(true);
-		expect(calls[0]).toEqual(["lint", "evals-ref/gain/gain.v", "evals-ref/counter/counter.v"]);
-		expect(calls[1]).toContain("-Wall");
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-args-"));
+		try {
+			await writeFile(path.join(cwd, "a.v"), "module a(input x, output y); assign y=x; endmodule");
+			await writeFile(path.join(cwd, "b.v"), "module b(input x, output y); assign y=x; endmodule");
+			const calls: string[][] = [];
+			const exec: Exec = async (command, args) => {
+				calls.push([command, ...args]);
+				return { code: 0, stdout: "", stderr: "%Warning-UNUSEDSIGNAL: x.v:2:1: Unused", timedOut: false, notFound: false };
+			};
+			const report = await qualityReport(["a.v", "b.v"], { cwd, exec, commands: { lint: ["lint", "{files}"], synth: [] }, print: () => {} });
+			expect(report.pass).toBe(true);
+			expect(calls[0]).toEqual(["lint", "a.v", "b.v"]);
+			expect(calls[1]).toContain("-Wall");
+		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 	it("skips absent tools and reports notes without failing", async () => {
-		const exec: Exec = async () => ({ code: null, stdout: "", stderr: "", timedOut: false, notFound: true });
-		const report = await qualityReport(["evals-ref/gain/gain.v"], { exec, commands: { lint: ["missing"], synth: ["missing"] } });
-		expect(report.pass).toBe(true);
-		expect(report.ran).toEqual([]);
-		expect(report.text).toContain("QUALITY PASS");
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-missing-"));
+		try {
+			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); assign y=a; endmodule");
+			const exec: Exec = async () => ({ code: null, stdout: "", stderr: "", timedOut: false, notFound: true });
+			const report = await qualityReport(["m.v"], { cwd, exec, commands: { lint: ["missing"], synth: ["missing"] } });
+			expect(report.pass).toBe(true);
+			expect(report.ran).toEqual([]);
+			expect(report.text).toContain("QUALITY PASS");
+		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 	it("classifies external warnings and synthesis errors", async () => {
-		const exec: Exec = async command => ({ code: command === "synth" ? 1 : 0, stdout: "", stderr: command === "lint" ? "%Warning-WIDTH: x.v:3:2: Width mismatch\n%Warning-UNUSEDSIGNAL: x.v:4:2: Unused" : command === "synth" ? "ERROR: Cannot synthesize" : "x.v:5: warning: floating input", timedOut: false, notFound: false });
-		const report = await qualityReport(["evals-ref/gain/gain.v"], { exec, commands: { lint: ["lint", "{files}"], synth: ["synth"] } });
-		expect(report.pass).toBe(false);
-		expect(report.findings.map(f => [f.rule, f.severity])).toEqual([["verilator:WIDTH", "error"], ["verilator:UNUSEDSIGNAL", "note"], ["synth", "error"], ["iverilog", "note"]]);
-		expect(report.ran).toEqual(["verilator", "synth", "iverilog"]);
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-fail-"));
+		try {
+			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); assign y=a; endmodule");
+			const exec: Exec = async command => ({ code: command === "synth" ? 1 : 0, stdout: "", stderr: command === "lint" ? "%Warning-WIDTH: x.v:3:2: Width mismatch\n%Warning-UNUSEDSIGNAL: x.v:4:2: Unused" : command === "synth" ? "ERROR: Cannot synthesize" : "x.v:5: warning: floating input", timedOut: false, notFound: false });
+			const report = await qualityReport(["m.v"], { cwd, exec, commands: { lint: ["lint", "{files}"], synth: ["synth"] } });
+			expect(report.pass).toBe(false);
+			expect(report.findings.map(f => [f.rule, f.severity])).toEqual([["verilator:WIDTH", "error"], ["verilator:UNUSEDSIGNAL", "note"], ["synth", "error"], ["iverilog", "note"]]);
+			expect(report.ran).toEqual(["verilator", "synth", "iverilog"]);
+		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
 });

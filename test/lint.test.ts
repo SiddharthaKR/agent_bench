@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { lintVerilog } from "../src/tools/lint.ts";
-import { readFile } from "node:fs/promises";
 
 const undriven = "Hint: output dout is never assigned, so it reads x. Assign dout itself.";
 
 describe("lintVerilog", () => {
-	it.each(["counter/counter.v", "fir4/fir4.v", "gain/gain.v"])("gives no hints for reference %s", async (file) => {
-		expect(lintVerilog(await readFile(new URL(`../evals-ref/${file}`, import.meta.url), "utf8"))).toEqual([]);
+	it("gives no hints for clean synchronous Verilog", () => {
+		const clean = `module counter(input clk, input rst, output reg [7:0] count);
+			always @(posedge clk) begin
+				if (rst) count <= 8'd0;
+				else count <= count + 8'd1;
+			end
+		endmodule`;
+		expect(lintVerilog(clean)).toEqual([]);
 	});
 	it("explains unsigned saturation limits", () => {
 		const source = `module m(input clk, output reg signed [15:0] dout);

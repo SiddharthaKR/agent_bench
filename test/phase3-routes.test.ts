@@ -142,7 +142,11 @@ describe("Phase 3 server routes", () => {
 		const localRaw = JSON.parse(await readFile(localConfigPath, "utf8"));
 		expect(localRaw.mcpEnv.one.docs).toEqual({ SECRET: "val" });
 		const agentRaw = await readFile(path.join(dir, "agents", "one", "agent.json"), "utf8");
-		expect(agentRaw).not.toContain("val");
+		// The secret's value must stay in config.local.json; agent.json keeps only the key names (envKeys).
+		// Look for the quoted value: a bare "val" would also match folder names in the stored server path
+		// (for example a checkout called "Harness-noeval").
+		expect(agentRaw).not.toContain('"val"');
+		expect(agentRaw).toContain('"SECRET"');
 
 		const testRes = await call("/api/agents/one/mcp/test", "POST", {
 			name: "docs",
