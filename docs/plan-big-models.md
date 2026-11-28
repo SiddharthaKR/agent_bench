@@ -133,6 +133,14 @@ Asked for by Siddhartha on 2026-11-28. A built-in library of ready commands. You
 - **Vitis HLS:** csim, csynth, cosim, export IP; latency and resource summary from the report.
 - **Board and runtime (ZCU208, RFSoC-PYNQ, PyRPL):** copy the bitstream and `.hwh` to the board over ssh/scp, run a PYNQ overlay or PyRPL script remotely, program over JTAG (`hw_server`, `program_hw_devices`), read ILA/VIO data.
 - **Data and plots:** Python scripts that plot sim CSV, compare with a golden model, or show an FFT/spectrum for RF data, shown with the 4b image preview.
+- **Calculators (built in, no toolchain needed; a small panel and also agent tools):**
+  - float ↔ fixed point (Qm.n, signed/unsigned, rounding and saturation modes, shows the error), for one value or a whole CSV column
+  - hex / binary / decimal / two's complement, bit slicing and sign extension
+  - bit growth for adds and multiplies, accumulator width for N terms
+  - clock: period ↔ frequency, MMCM/PLL ratios, CDC and FIFO depth from burst and rate
+  - RF and DSP: SNR and ENOB from bit width, dB conversions, NCO frequency word, decimation and sample rates (RFSoC)
+  - memory: BRAM/URAM count for a width × depth, AXI address ranges
+- **Simulation and checking flow:** testbench writes CSV → Python plot (image preview) → golden-model compare (Python/NumPy model, tolerance in LSBs, first mismatch shown in Problems) → a fixed-point-vs-float error report.
 - **DPU (DOCA):** `meson setup build`, `ninja -C build`, run the built app.
 - **Housekeeping:** clean Vivado output (`.Xil`, `*.runs`, `*.cache`), tail the newest `vivado.log`, git diff of the BD tcl.
 - **Import your own:** from a tcl or Python script, a folder of scripts, or another project's `project.json`, with the same preview-then-import step as skills. Imported tools are project-only unless marked global.
