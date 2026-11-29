@@ -238,7 +238,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Gear switch in the Harness group, off by default; per agent or step: an ordered list of fallback servers/models.
    - A model that is not loaded or not reachable is skipped with one log line; an empty list means no escalation.
    - The trace and the results card show which model finished the task.
-   - Open questions (one at a time, before the brief): what counts as a failed check (compile, simulation, lint, any project check), the default N (proposed 2), whether the bigger model keeps the full history or gets a short summary, and whether it may hand back to the small model after it passes.
+   - Decided (2026-11-29): any failed check counts (compile, simulation, lint, timing, any project command); after 2 failed checks the run moves to the bigger model; it gets the full history (trimmed the usual way); once there it stays on the bigger model to the end of the run.
    - Measure on the Mac Studio (VerilogEval dev, time does not matter there): big alone, small alone, small then big after N failures, and big with speculative decoding (a small draft model from the same family, set up in LM Studio, no harness change).
 
 7. **Draft a workflow with AI** (asked for on 2026-11-29; build after item 6). You describe the goal; the model writes the workflow; you review and save it. It never saves or runs a workflow by itself.
@@ -261,7 +261,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - `csv_plot` as a tool and as a workflow step: pick a CSV, the columns, and the plot type you want (line, step, scatter, bar, histogram; FFT magnitude later), optional golden overlay and fixed-point Q format per column. The plot shows as a card in the chat or the workflow step, like the network results card.
    - **Save as PNG** on every plot (CSV plots, the network results charts, the wave view), for reports. Saved into the project (`plots/<name>.png`), name asked once.
    - Plain SVG in the existing theme, no new screen; works in light and dark.
-   - Open questions (one at a time, before the brief): the exact list of plot types for v1, whether opening a `.csv` in the editor should also offer the plot view, and whether PNG export uses the light or the current theme.
+   - Decided (2026-11-29): v1 plot types are line, step and scatter/XY (histogram and FFT later); opening a `.csv` shows the text with a Plot / Table toggle in the heading (like the Markdown Preview toggle); Save as PNG always uses light colours (white background) for reports.
 
 10. **Cloud and local working together, both directions** (asked for on 2026-11-29). Cloud providers at the office: **GitHub Copilot** and the **Gemini API** (no Claude or Codex); both directions work with both.
    - **Mode A, local main, cloud helper (private).** Agent Bench with the local model holds the project and does all file work. A tool `ask_cloud(question)` asks the chosen cloud model when the local model is stuck. Before anything leaves: redaction (module and signal names, register and IP addresses, paths, part numbers, and your own confidential word list in `config.local.json` become placeholders), a preview you approve or edit, and a log of every outbound message in the project; placeholders in the reply are mapped back. Policy per project: never / ask each time (default) / automatic with redaction.
@@ -281,7 +281,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Slash commands: `/new`, `/agent`, `/server`, `/plan`, `/act`, `/compact`, `/stop` (or Esc), `/sessions`, `/continue`, `/exit`.
    - Sessions are shared with the app: a terminal session can be continued in the chat panel and the other way round.
    - Inside the app's terminal it uses the running app; elsewhere (ssh on a server) it runs on its own.
-   - Open questions (one at a time, before the brief): the command name (`bench`, `ab` or another), and whether a terminal session also shows live in the app's chat panel.
+   - Decided (2026-11-29): the command is `bench`; a terminal session is saved and shows in the app's session list afterwards, not live in the chat panel.
 
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
