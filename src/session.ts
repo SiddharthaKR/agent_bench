@@ -335,7 +335,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
-		trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: "", running: true });
+		trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: "" });
 		const events: SessionEvent[] = [];
 		const listeners = new Set<(event: SessionEvent) => void>();
 		let askFirst = options.askFirst;
@@ -371,9 +371,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const steps = new Map<string, Extract<SessionEvent, { type: "step" }>>();
 		const proposals = new Map<string, Extract<SessionEvent, { type: "proposal" }>>();
 
+		/** True while restore() feeds saved events back: they already happened and are not traced again. */
+		let replaying = false;
 		const emit = (event: SessionEvent) => {
 			// Approvals are kept in the trace too, small: no diff.
-			if (event.type === "proposal") trace.write({ type: "proposal", id: event.id, kind: event.kind ?? "edit", path: event.path, ...(event.label ? { label: event.label } : {}), ...(event.command ? { command: event.command.slice(0, 500) } : {}), state: event.state, isNew: event.isNew });
+			if (event.type === "proposal" && !replaying) trace.write({ type: "proposal", id: event.id, kind: event.kind ?? "edit", path: event.path, ...(event.label ? { label: event.label } : {}), ...(event.command ? { command: event.command.slice(0, 500) } : {}), state: event.state, isNew: event.isNew });
 			// Live text is not kept: a browser that connects later only needs the results.
 			if (event.type !== "stream") {
 				// An update replaces the earlier event with the same key and keeps its place,
@@ -855,6 +857,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (snapshot.mode) applyMode(snapshot.mode);
 				if (snapshot.turn !== undefined) turn = snapshot.turn;
 				events.length = 0;
+				replaying = true;
 				for (const event of snapshot.events) {
 					if (event.type === "status") emit({ ...event, state: "idle" });
 					else if (event.type === "question" && event.pending) emit({ ...event, pending: false });
@@ -866,6 +869,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						outputTokens = event.outputTokens;
 					}
 				}
+				replaying = false;
 			},
 			close() { void mcp?.close(); void hostManager.stopAll(ctx); },
 			setMode(next) { applyMode(next); },

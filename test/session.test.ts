@@ -1,5 +1,5 @@
 import { SAVE_REMINDER } from "../src/agent.ts";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -498,6 +498,19 @@ it("replays saved events and gives the next turn the same message history", asyn
 	expect(model.requests[1]!.messages.map((message) => message.content)).toEqual([
 		model.requests[0]!.messages[0]!.content, "First question", "First reply.", "Continue",
 	]);
+});
+
+it("does not trace restored approvals, and an idle reopened session is not running", async () => {
+	const session = await open(fakeModel(["Hi."]), false);
+	session.restore({
+		events: [{ type: "proposal", id: "p1", kind: "edit", path: "counter.v", state: "accepted", isNew: false } as SessionEvent],
+		messages: [], counter: 1, turn: 1,
+	});
+	const dirs = (await readdir(path.join(root, "runs"))).filter((d) => d.endsWith("-session"));
+	expect(dirs).toHaveLength(1);
+	const dir = path.join(root, "runs", dirs[0]!);
+	expect(await readFile(path.join(dir, "trace.jsonl"), "utf8")).not.toContain('"proposal"');
+	expect(JSON.parse(await readFile(path.join(dir, "summary.json"), "utf8")).running).toBeUndefined();
 });
 
 it.each(["starter", "fallback"])("adds IP reference to the first model message from %s block-design Tcl", async (source) => {
