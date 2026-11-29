@@ -15,3 +15,4 @@ desktop/server-bundle.mjs
 # Python bytecode
 __pycache__/
 *.pyc
+!test/fixtures/**/*.log

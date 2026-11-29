@@ -1,0 +1,110 @@
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/pkg_types.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/alu_defs.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/reg_file.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module reg_file
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/decoder.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module decoder
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/shifter.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module shifter
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/multiplier.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module multiplier
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/divider.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module divider
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/uart_tx.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module uart_tx
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/uart_rx.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module uart_rx
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/spi_master.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module spi_master
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/i2c_ctrl.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module i2c_ctrl
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/pwm_gen.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module pwm_gen
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/timer.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module timer
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/gpio.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module gpio
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/crc32.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module crc32
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/dma_engine.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module dma_engine
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/arbiter.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module arbiter
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/fifo_async.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module fifo_async
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/axi_lite.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module axi_lite
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/axi_stream.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module axi_stream
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/clk_div.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module clk_div
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/reset_sync.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module reset_sync
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/debounce.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module debounce
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/edge_detect.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module edge_detect
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/gray_cnt.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module gray_cnt
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/bram_dp.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module bram_dp
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/rom_lut.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module rom_lut
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/watchdog.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module watchdog
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/wdt_regs.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module wdt_regs
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/irq_ctrl.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module irq_ctrl
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/counter.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module counter
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/bus_mux.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module bus_mux
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/parity.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module parity
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/ecc_enc.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module ecc_enc
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/ecc_dec.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module ecc_dec
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/mac_unit.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module mac_unit
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/fir_filter.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module fir_filter
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/cordic.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module cordic
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/top.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module top
+ERROR: [VRFC 10-4982] syntax error near 'endmodule' [C:/proj/src/top.sv:45]
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/tb_top.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module tb_top
+WARNING: [VRFC 10-3455] module 'tb_top' is ignored due to previous errors [C:/proj/src/tb_top.sv:1]
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_a.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_b.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_c.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_d.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_e.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_f.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_g.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_h.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_i.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_j.sv" into library xil_defaultlib
+ERROR: [VRFC 10-4982] syntax error near ';' [C:/proj/src/extra_j.sv:12]
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_k.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_l.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_m.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_n.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_o.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_p.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_q.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_r.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_s.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_t.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_u.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_v.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_w.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_x.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_y.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/extra_z.sv" into library xil_defaultlib
+INFO: [VRFC 10-2263] Analyzing SystemVerilog file "C:/proj/src/final_top.sv" into library xil_defaultlib
+INFO: [VRFC 10-311] analyzing module final_top
+xvlog: 2 error(s), 1 warning(s)

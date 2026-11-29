@@ -1,0 +1,111 @@
+****** Vivado v2025.2 (64-bit)
+  **** SW Build 1234567 on Mon Oct 20 12:00:00 MDT 2025
+  **** IP Build 1234560 on Mon Oct 20 12:30:00 MDT 2025
+    ** Copyright 1986-2025 Xilinx, Inc. All Rights Reserved.
+    ** Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+
+source synth.tcl -notrace
+Command: synth_design -top top_module -part xc7a100tcsg324-1
+Starting synth_design
+Attempting to get a license for feature 'Synthesis' and/or device 'xc7a100t'
+INFO: [Common 17-349] Got license for feature 'Synthesis' and/or device 'xc7a100t'
+INFO: [Device 21-403] Loading part xc7a100tcsg324-1
+INFO: [Synth 8-7079] Multithreading enabled for synth_design using a maximum of 2 processes.
+INFO: [Synth 8-7078] Launching helper process for spawning children vivado processes
+INFO: [Synth 8-6157] synthesizing module 'top_module' [C:/proj/src/top.v:1]
+INFO: [Synth 8-6157] synthesizing module 'uart_rx' [C:/proj/src/uart_rx.v:1]
+INFO: [Synth 8-6155] done synthesizing module 'uart_rx' (0#1) [C:/proj/src/uart_rx.v:1]
+INFO: [Synth 8-6157] synthesizing module 'fifo_sync' [C:/proj/src/fifo_sync.v:1]
+INFO: [Synth 8-6155] done synthesizing module 'fifo_sync' (0#1) [C:/proj/src/fifo_sync.v:1]
+INFO: [Synth 8-6155] done synthesizing module 'top_module' (0#1) [C:/proj/src/top.v:1]
+INFO: [Synth 8-7129] Port btn_unused in module top_module is either unconnected or has no load
+INFO: [Synth 8-7129] Port led_debug[3] in module top_module is either unconnected or has no load
+INFO: [Synth 8-7129] Port led_debug[2] in module top_module is either unconnected or has no load
+INFO: [Synth 8-7129] Port led_debug[1] in module top_module is either unconnected or has no load
+INFO: [Synth 8-7129] Port led_debug[0] in module top_module is either unconnected or has no load
+INFO: [Common 17-14] Message 'Synth 8-7129' appears 100 times and further instances of the messages will be disabled.
+---------------------------------------------------------------------------------
+Starting RTL Elaboration : Time (s): cpu = 00:00:05 ; elapsed = 00:00:06 . Memory (MB): peak = 1420.125 ; gain = 540.312
+---------------------------------------------------------------------------------
+INFO: [Synth 8-3354] encoded FSM with state register 'state_reg' using encoding 'one-hot' in module 'uart_rx'
+WARNING: [Synth 8-3332] Sequential element (u_rx/rx_shift_reg[0]) is unused and will be removed from module top_module.
+WARNING: [Synth 8-3332] Sequential element (u_rx/rx_shift_reg[1]) is unused and will be removed from module top_module.
+CRITICAL WARNING: [Synth 8-3352] multi-driven net Q with 1st driver pin 'u_fifo/mem_reg_0/Q' [C:/proj/src/fifo_sync.v:42]
+Resolution: Check the RTL for multiple drivers on the same signal.
+Context: net 'dout[0]' driven by both always_ff and assign.
+INFO: [Synth 8-6014] Unused sequential element rx_err_reg was removed. [C:/proj/src/uart_rx.v:88]
+CRITICAL WARNING: [Synth 8-3352] multi-driven net Q with 1st driver pin 'u_fifo/mem_reg_0/Q' [C:/proj/src/fifo_sync.v:42]
+Resolution: Check the RTL for multiple drivers on the same signal.
+Context: net 'dout[0]' driven by both always_ff and assign.
+CRITICAL WARNING: [Synth 8-6859] multi-driven net on pin Q of sequential element 'tx_busy_reg' [C:/proj/src/top.v:95]
+Resolution: Remove one of the drivers on 'tx_busy_reg'.
+---------------------------------------------------------------------------------
+Finished RTL Elaboration : Time (s): cpu = 00:00:07 ; elapsed = 00:00:08 . Memory (MB): peak = 1510.250 ; gain = 630.438
+---------------------------------------------------------------------------------
+INFO: [Synth 8-5546] ROM "baud_cnt" won't be mapped to RAM because it is too sparse
+INFO: [Synth 8-5546] ROM "rx_state" won't be mapped to RAM because it is too sparse
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[0]' (FDRE) to 'u_rx/baud_div_reg[1]'
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[1]' (FDRE) to 'u_rx/baud_div_reg[2]'
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[2]' (FDRE) to 'u_rx/baud_div_reg[3]'
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[3]' (FDRE) to 'u_rx/baud_div_reg[4]'
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[4]' (FDRE) to 'u_rx/baud_div_reg[5]'
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[5]' (FDRE) to 'u_rx/baud_div_reg[6]'
+INFO: [Synth 8-3886] merging instance 'u_rx/baud_div_reg[6]' (FDRE) to 'u_rx/baud_div_reg[7]'
+INFO: [Synth 8-3333] propagating constant 0 across sequential element (\u_rx/baud_div_reg[7] )
+---------------------------------------------------------------------------------
+Starting Cross Boundary and Area Optimization
+---------------------------------------------------------------------------------
+INFO: [Synth 8-3332] Sequential element (u_fifo/wr_ptr_reg[4]) is unused and will be removed from module top_module.
+INFO: [Synth 8-3332] Sequential element (u_fifo/rd_ptr_reg[4]) is unused and will be removed from module top_module.
+INFO: [Synth 8-3886] merging instance 'u_fifo/empty_reg' (FDSE) to 'u_fifo/almost_empty_reg'
+INFO: [Synth 8-3333] propagating constant 1 across sequential element (\u_fifo/almost_empty_reg )
+INFO: [Synth 8-3886] merging instance 'u_fifo/full_reg' (FDRE) to 'u_fifo/almost_full_reg'
+INFO: [Synth 8-3333] propagating constant 0 across sequential element (\u_fifo/almost_full_reg )
+---------------------------------------------------------------------------------
+Finished Cross Boundary and Area Optimization
+---------------------------------------------------------------------------------
+---------------------------------------------------------------------------------
+Start Applying XDC Timing Constraints
+---------------------------------------------------------------------------------
+WARNING: [Synth 8-565] No clocks found on port 'clk_aux'. [C:/proj/src/top.xdc:14]
+---------------------------------------------------------------------------------
+Finished Applying XDC Timing Constraints
+---------------------------------------------------------------------------------
+---------------------------------------------------------------------------------
+Start Technology Mapping
+---------------------------------------------------------------------------------
+INFO: [Synth 8-5845] Not enough pipeline registers after wide multiplier [C:/proj/src/top.v:120]
+---------------------------------------------------------------------------------
+Finished Technology Mapping
+---------------------------------------------------------------------------------
+---------------------------------------------------------------------------------
+Start IO Insertion
+---------------------------------------------------------------------------------
+INFO: [Synth 8-3333] propagating constant 0 across sequential element (i_0/\u_tx/pad_reg )
+---------------------------------------------------------------------------------
+Finished IO Insertion
+---------------------------------------------------------------------------------
+---------------------------------------------------------------------------------
+Start Final Netlist Cleanup
+---------------------------------------------------------------------------------
+INFO: [Synth 8-5365] Flop u_tx/state_reg[0] is being inverted and replaced with DQS_INV
+---------------------------------------------------------------------------------
+Finished Final Netlist Cleanup
+---------------------------------------------------------------------------------
+---------------------------------------------------------------------------------
+Finished Synthesis : Time (s): cpu = 00:00:22 ; elapsed = 00:00:25 . Memory (MB): peak = 1650.000 ; gain = 770.188
+---------------------------------------------------------------------------------
+Synthesis Optimization Runtime : Time (s): cpu = 00:00:15 ; elapsed = 00:00:19 . Memory (MB): peak = 1650.000 ; gain = 620.125
+Synthesis Optimization Complete : Time (s): cpu = 00:00:22 ; elapsed = 00:00:25 . Memory (MB): peak = 1650.000 ; gain = 770.188
+INFO: [Project 1-571] Translating synthesized netlist
+Netlist sorting complete. Time (s): cpu = 00:00:00 ; elapsed = 00:00:00.008 . Memory (MB): peak = 1650.000 ; gain = 0.000
+INFO: [Project 1-570] Preparing netlist for logic optimization
+INFO: [Opt 31-138] Pushed 0 inverter(s) to 0 load pin(s).
+INFO: [Project 1-111] Unisim Transformation Summary:
+No Unisim elements were transformed.
+
+INFO: [Common 17-83] Releasing license: Synthesis
+42 Infos, 3 Warnings, 3 Critical Warnings and 0 Errors encountered.
+synth_design completed successfully
+synth_design: Time (s): cpu = 00:00:26 ; elapsed = 00:00:31 . Memory (MB): peak = 1650.000 ; gain = 1095.500
+INFO: [Common 17-206] Exiting Vivado at Sun Nov 29 08:00:00 2026...

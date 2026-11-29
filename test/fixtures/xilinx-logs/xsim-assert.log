@@ -1,0 +1,104 @@
+****** xsim v2025.2 (64-bit)
+  **** SW Build 1234567 on Mon Oct 20 12:00:00 MDT 2025
+    ** Copyright 1986-2025 Xilinx, Inc. All Rights Reserved.
+
+source xsim.dir/tb_counter_behav/xsim_script.tcl
+# set_param project.enableReportConfiguration 0
+# load_feature core
+# current_fileset
+# xsim {tb_counter_behav} -autoloadwcfg -runall
+Vivado Simulator v2025.2
+Time resolution is 1 ps
+run all
+[0 ns] Reset asserted
+[10 ns] Reset deasserted
+[20 ns] Test 1: basic count
+[30 ns] count = 1
+[40 ns] count = 2
+[50 ns] count = 3
+[60 ns] count = 4
+[70 ns] count = 5
+[80 ns] count = 6
+[90 ns] count = 7
+[100 ns] count = 8
+[110 ns] Test 2: wrap around
+[120 ns] count = 9
+[130 ns] count = 10
+[140 ns] count = 11
+[150 ns] count = 12
+[160 ns] count = 13
+[170 ns] count = 14
+[180 ns] count = 15
+[190 ns] count = 0
+[200 ns] Test 3: enable low hold
+[210 ns] en = 0, count = 0
+[220 ns] en = 0, count = 0
+[230 ns] en = 0, count = 0
+[240 ns] en = 0, count = 0
+[250 ns] en = 0, count = 0
+[260 ns] en = 0, count = 0
+[270 ns] en = 0, count = 0
+[280 ns] en = 0, count = 0
+[290 ns] Test 4: synchronous clear
+[300 ns] clr = 1
+[310 ns] count = 1
+[320 ns] Checking expected value
+Error: $error in tb_counter at time 320 ns: expected count = 0, got 1
+Time: 320 ns  Iteration: 0  Process: /tb_counter/check_clr  File: C:/proj/tb_counter.sv
+Assertion failed: synchronous clear must zero count on next clock edge
+FAIL: tb_counter synchronous clear check
+[330 ns] Continuing remaining vectors
+[340 ns] vec 1 ok
+[350 ns] vec 2 ok
+[360 ns] vec 3 ok
+[370 ns] vec 4 ok
+[380 ns] vec 5 ok
+[390 ns] vec 6 ok
+[400 ns] vec 7 ok
+[410 ns] vec 8 ok
+[420 ns] vec 9 ok
+[430 ns] vec 10 ok
+[440 ns] vec 11 ok
+[450 ns] vec 12 ok
+[460 ns] vec 13 ok
+[470 ns] vec 14 ok
+[480 ns] vec 15 ok
+[490 ns] vec 16 ok
+[500 ns] vec 17 ok
+[510 ns] vec 18 ok
+[520 ns] vec 19 ok
+[530 ns] vec 20 ok
+[540 ns] vec 21 ok
+[550 ns] vec 22 ok
+[560 ns] vec 23 ok
+[570 ns] vec 24 ok
+[580 ns] vec 25 ok
+[590 ns] vec 26 ok
+[600 ns] vec 27 ok
+[610 ns] vec 28 ok
+[620 ns] vec 29 ok
+[630 ns] vec 30 ok
+[640 ns] vec 31 ok
+[650 ns] vec 32 ok
+[660 ns] vec 33 ok
+[670 ns] vec 34 ok
+[680 ns] vec 35 ok
+[690 ns] vec 36 ok
+[700 ns] vec 37 ok
+[710 ns] vec 38 ok
+[720 ns] vec 39 ok
+[730 ns] vec 40 ok
+[740 ns] vec 41 ok
+[750 ns] vec 42 ok
+[760 ns] vec 43 ok
+[770 ns] vec 44 ok
+[780 ns] vec 45 ok
+[790 ns] vec 46 ok
+[800 ns] vec 47 ok
+[810 ns] vec 48 ok
+[820 ns] Simulation finished with 1 failure(s)
+$finish called at time : 820 ns : File "C:/proj/tb_counter.sv" Line 94
+INFO: [USF-XSim-96] XSim completed. Design snapshot 'tb_counter_behav' loaded.
+INFO: [USF-XSim-97] XSim simulation ran for 10000000ns
+exit
+INFO: [Common 17-206] Exiting xsim at Sun Nov 29 08:02:00 2026...
