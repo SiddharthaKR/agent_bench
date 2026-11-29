@@ -43,13 +43,16 @@ it("saves both sides like a chat and marks which one was kept", async () => {
 	const start = await post("/try-both", { agent: "helper", folder, serverA: "one", serverB: "two", text: "go" });
 	expect(start.status).toBe(200);
 	const { id } = (await start.json()) as { id: string };
-	let view: { eventsA: { type: string; state?: string }[]; eventsB: { type: string; state?: string }[]; sessionAId: string; sessionBId: string };
-	const finished = (events: { type: string; state?: string }[]) => events.some((e) => e.type === "agent") && events.some((e) => e.type === "status" && e.state === "idle");
+	let view: { done: boolean; eventsA: { type: string }[]; eventsB: { type: string }[]; sessionAId: string; sessionBId: string };
+	// Waits on the route's own done flag: the Keep buttons stay disabled until it is true.
+	const deadline = Date.now() + 20_000;
 	for (;;) {
 		view = (await (await fetch(`${base}/try-both/${id}`)).json()) as typeof view;
-		if (finished(view.eventsA) && finished(view.eventsB)) break;
+		if (view.done) break;
+		if (Date.now() > deadline) throw new Error("try-both never reported done");
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
+	expect(view.eventsA.some((e) => e.type === "agent") && view.eventsB.some((e) => e.type === "agent")).toBe(true);
 	for (const sid of [view.sessionAId, view.sessionBId]) {
 		expect((await saved(sid, "state.json")).events.some((e: { type: string }) => e.type === "agent")).toBe(true);
 		expect((await saved(sid, "session.json")).tryBoth).toEqual({ run: id, side: sid === view.sessionAId ? "a" : "b" });

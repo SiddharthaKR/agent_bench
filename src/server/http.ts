@@ -601,14 +601,10 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (!run) throw new HttpError(404, "No such try-both run.");
 			if (!action) {
 				method(request, "GET");
-				const isDone = (events: readonly { type: string; state?: string }[]) => {
-					let worked = false;
-					for (const e of events) {
-						if (e.type === "status" && e.state !== "idle") worked = true;
-						else if (worked && e.type === "status" && e.state === "idle") return true;
-					}
-					return false;
-				};
+				// A session keeps one status event, updated in place, so "working then idle" never shows in the list.
+				// Sending sets "working" before anything is awaited: a user message plus an idle status means the turn ended.
+				const isDone = (events: readonly { type: string; state?: string }[]) =>
+					events.some((e) => e.type === "user") && events.some((e) => e.type === "status" && e.state === "idle");
 				const [changesA, changesB] = await Promise.all([
 					collectTryBothChanges(run, "a"),
 					collectTryBothChanges(run, "b"),
