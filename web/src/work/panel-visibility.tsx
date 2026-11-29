@@ -100,11 +100,7 @@ export function Closable({ panel, onClose, className, children }: { panel: Closa
 export function ReopenBar({ closed, onOpen }: { closed: ClosablePanel[]; onOpen: (panel: ClosablePanel) => void }) {
 	if (closed.length === 0) return null;
 	return <div className="work-reopen" aria-label="Closed panels">
-		{/* One dropdown, so the row stays a single line however many parts are closed. */}
-		<select className="input small work-reopen-select" aria-label="Show a closed panel" value=""
-			onChange={(event) => { if (event.target.value) onOpen(event.target.value as ClosablePanel); }}>
-			<option value="">Show closed panel ({closed.length})…</option>
-			{closed.map((panel) => <option key={panel} value={panel}>{CLOSABLE_PANELS[panel]}</option>)}
-		</select>
+		<span className="small muted">Reopen:</span>
+		{closed.map((panel) => <button key={panel} type="button" className="btn btn-ghost small work-reopen-button" onClick={() => onOpen(panel)}>+ {CLOSABLE_PANELS[panel]}</button>)}
 	</div>;
 }

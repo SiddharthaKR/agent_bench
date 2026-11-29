@@ -32,9 +32,9 @@
 	min-width: 0;
 	overflow: hidden;
 }
-.work-files { flex: 0 0 var(--panel-width, 220px); overflow-x: hidden; overflow-y: auto; }
+.work-files { flex: 0 0 var(--panel-width, 220px); overflow: hidden; }
 .work-code { flex: 1 1 0; min-width: 0; }
-.work-conversation { flex: 0 1 var(--panel-width, 380px); min-width: 240px; }
+.work-conversation { flex: 0 1 var(--panel-width, 380px); min-width: 240px; container-type: inline-size; }
 .work-tree-sep { display: flex; }
 .work-narrow-bar { display: none; align-items: center; gap: 8px; flex-shrink: 0; }
 .work-padding, .work-tabs, .work-edit-heading, .work-result, .work-compose { padding: 12px; }
@@ -50,7 +50,7 @@
 .work-folder-manual summary { color: var(--muted); font-size: 12px; cursor: pointer; }
 .work-folder-manual[open] { padding-top: 2px; }
 .work-folder-manual summary:focus-visible { outline: 2px solid var(--tintink); outline-offset: 2px; border-radius: 2px; }
-.work-tree { overflow: auto; flex: 1 0 180px; min-height: 180px; padding: 0 8px; }
+.work-tree { overflow: auto; flex: 1 1 180px; min-height: 96px; padding: 0 8px; }
 .work-tree p { overflow-wrap: anywhere; }
 .work-tree-row.btn {
 	display: flex;
@@ -131,7 +131,9 @@
 	user-select: none;
 }
 .work-separator:hover, .work-separator:focus-visible { background: var(--muted); }
-.work-separator-horizontal { flex: 0 0 6px; cursor: row-resize; width: 100%; }
+.work-separator-horizontal { flex: 0 0 8px; cursor: row-resize; width: 100%; position: relative; }
+.work-separator-horizontal::after { content: ""; position: absolute; left: 12px; right: 12px; top: 3px; border-top: 1px dotted var(--line2); }
+.work-separator-horizontal:hover::after, .work-separator-horizontal:focus-visible::after { border-top-color: var(--tintink); }
 
 .work-tabs {
 	display: flex;
@@ -267,11 +269,12 @@
 	margin: 0;
 	border-bottom: 1px solid var(--line);
 }
-.live-figures > div { padding: 10px 6px; border-right: 1px solid var(--line); }
+.live-figures > div { min-width: 0; padding: 10px 8px; border-right: 1px solid var(--line); }
 .live-figures > div:last-child { border-right: 0; }
 .live-figures dt { color: var(--muted); font-size: 12px; }
 .live-figures dd { margin: 4px 0 0; font: 12px var(--mono); overflow-wrap: anywhere; }
-.work-heading { padding: 4px 12px; border-bottom: 1px solid var(--line); }
+.work-heading { padding: 8px 12px; border-bottom: 1px solid var(--line); align-items: center; row-gap: 8px; }
+.work-heading .work-ask { flex: 1 1 180px; }
 .work-step-button.btn { flex-wrap: nowrap; min-height: 26px; align-items: center; }
 .work-target, .work-tabs .btn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-proposal { display: flex; flex-direction: column; max-height: 45%; padding: 8px 12px; border-bottom: 1px solid var(--line); }
@@ -324,15 +327,16 @@
    these limits only keep a thin strip of the neighbouring panel so its handle can still be grabbed). */
 .panel-close.btn { min-height: 22px; height: 22px; padding: 0 7px; font-size: 15px; line-height: 1; }
 .work-reopen { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; padding: 0 0 6px; }
+.work-reopen-button.btn { min-height: 26px; }
 .work-bottom-spacer { flex: 1; }
 .work-conversation-head { flex-shrink: 0; }
 .work-tutorial-picker.input { width: auto; max-width: 150px; margin-left: auto; padding: 3px 6px; font-size: 11px; }
 .work-files { max-width: calc(100% - 160px); }
 .work-conversation { max-width: calc(100% - 160px); }
 .work-bottom { max-height: calc(100% - 48px); }
-.work-project-commands, .work-changes, .work-repo-map { flex-shrink: 0; min-height: 60px; max-height: calc(100% - 140px); overflow: hidden; }
+.work-project-commands, .work-changes, .work-repo-map { flex: 0 0 auto; flex-shrink: 0; min-height: 60px; max-height: calc(100% - 96px); overflow: hidden; box-sizing: border-box; }
 .work-changes { max-height: calc(100% - 140px); }
-.work-project-commands > :not(.work-section-head), .work-changes-list, .work-repo-map-list { overflow: auto; min-height: 0; }
+.work-project-commands > :not(.section-header), .work-changes-list, .work-repo-map-list { overflow: auto; min-height: 0; }
 .work-project-commands .work-cmd-list { flex: 1; }
 .work-repo-map-list, .work-changes-list { flex: 1; }
 .work-code { min-width: 80px; }
@@ -354,7 +358,6 @@
 .work-bottom-tab.btn { text-transform: uppercase; font-size: 11px; letter-spacing: .06em; border-radius: 0; border: 0; border-bottom: 1px solid transparent; }
 .work-bottom-tab.btn[aria-pressed="true"] { border-bottom-color: var(--tintink); color: var(--ink); }
 .work-project-commands.folded, .work-changes.folded, .work-repo-map.folded { min-height: 0; padding-top: 2px; padding-bottom: 2px; }
-.work-reopen-select { width: auto; min-height: 26px; height: 26px; padding: 0 8px; font-size: 12px; }
 
 /* Header fixes (from the screenshot): the title is never cut short, the buttons get what is left,
    the arrow is big enough to see, and × always sits at the right edge. */
@@ -364,8 +367,19 @@
 .section-header > :not(.section-toggle):not(.panel-close) { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .section-chevron { width: 14px; font-size: 14px; line-height: 1; color: var(--ink2); }
 .section-header > .panel-close.btn { margin-left: auto; flex-shrink: 0; }
-.work-conversation-head { padding: 0 0 4px; }
+.work-conversation-head { min-height: 34px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.work-conversation-head > .section-title { flex: 1 1 86px; min-width: 0; }
+.work-conversation .closable { border-bottom: 1px solid var(--line); }
+.work-conversation .closable .session-picker { margin: 6px 8px; }
+.work-conversation .closable .live-figures { flex: 1; min-width: 0; border-bottom: 0; }
 .work-clear-draft.btn { margin-left: auto; color: var(--muted); }
+
+@container (max-width: 380px) {
+	.live-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+	.live-figures > div:nth-child(2) { border-right: 0; }
+	.live-figures > div:nth-child(-n + 2) { border-bottom: 1px solid var(--line); }
+	.work-tutorial-picker.input { max-width: 126px; }
+}
 
 /* Model thinking: folded above an answer, and live (latest part only) while the agent works. */
 .work-thinking { margin-bottom: 4px; font-size: 12px; color: var(--muted); }
