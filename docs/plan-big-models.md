@@ -274,6 +274,15 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
      - Redaction default list: module, signal and port names from the RTL; register and memory addresses; IP addresses and host names; file paths and folder names; FPGA part numbers; plus your own words (project and customer names). **You can edit, add or delete every entry**, including the default kinds (each kind can be switched off), in `config.local.json` and from an "Edit redaction list…" entry in the gear Harness group.
      - The MCP server for Copilot is built once, as part of this item; it also covers the earlier "local model as a helper" idea in the network plan's "Later" list.
 
+11. **Terminal chat, `bench`** (asked for on 2026-11-29; mockup shown in the session). Type `bench` in a terminal tab of the app (or over ssh on a server) and chat with the agent there, like Pi in a terminal.
+   - Header line: agent, server, model, folder, and the Harness switches that are on.
+   - Each tool call is one short line with its time; digests and compile results under it.
+   - Edits ask `[y]es / [n]o / [d]iff` when "Ask me before edits" is on.
+   - Slash commands: `/new`, `/agent`, `/server`, `/plan`, `/act`, `/compact`, `/stop` (or Esc), `/sessions`, `/continue`, `/exit`.
+   - Sessions are shared with the app: a terminal session can be continued in the chat panel and the other way round.
+   - Inside the app's terminal it uses the running app; elsewhere (ssh on a server) it runs on its own.
+   - Open questions (one at a time, before the brief): the command name (`bench`, `ab` or another), and whether a terminal session also shows live in the app's chat panel.
+
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)
