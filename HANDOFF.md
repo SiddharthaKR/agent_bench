@@ -6,14 +6,19 @@
 - **Also merged:** approvals moved out of the editor (82b6a64). Commands (run_shell, ask_agent, host and remote net tools) wait in the chat on their step with Run/Skip. A new file opens in its own "New" tab, and an edit to an existing file shows only on that file's tab. Also a new app icon and web favicon (641ea8b).
 - **Way of working now:** Sonnet subagents build, and the main session briefs and verifies. Agent worktrees under `.claude/worktrees/` were cut from `master`, so the agents reset them to `big-models` first. Check the base when starting new ones. Vitest picks up `.claude/worktrees/**` unless excluded; run `npx vitest run --exclude ".claude/**" --no-file-parallelism` with `C:\iverilog\bin` on PATH. Several tests time out when agents load the laptop and pass when rerun alone.
 - **Not yet tried live:** `bench` with a real model turn, and the cloud helper with the real Copilot CLI (not installed). Item 13's 28 sourced seeds are candidates, so they show only after a fresh run confirms them.
-- **Trace check (normal chat, no workflow):** chats write a trace, a saved session and usage, and appear in the Trace screen. Gaps:
-  - approvals are in the session state but not in the trace;
-  - the trace summary has no session id;
-  - the task shows only after the first turn ends;
-  - speed and context are not in `summary.json`;
-  - try-both sides save no session record;
-  - VerilogEval agent traces under `runs/verilog-eval*` are not listed in the Trace screen.
-- **Cleanup when convenient:** the `../Harness-esc` and `../Harness-cloud` worktrees and the two `worktree-agent-*` branches are merged and can be removed. `../Harness-md` is still on disk.
+- **Traces for normal chats (fixed and checked in the app at 17:20):**
+  - A chat's trace shows its task and "running" while a turn runs, and it records the session id, context tokens and speed.
+  - Approvals are traced as rows, for example "asked: Run command echo trace-check → pending", then "→ accepted".
+  - VerilogEval agent traces under `runs/verilog-eval*` are listed (the list shows at most 200 runs).
+  - A session reopened after a server restart no longer replays its old approvals and reads as ended (79208fe). It still gets an empty trace folder.
+  - The trace speed covers the whole turn, including time spent waiting for an approval, as the walkthrough line always has. It reads lower than the chat panel's per-call speed.
+- **Try-both (f9c058c):** both sides are saved as sessions, and each is marked kept or discarded. The Keep A / Keep B buttons now enable once both sides finish. This was an older bug: `done` never became true. Kept sides are not continuable from the session list, because their temp folders are deleted.
+- **Tests at 79208fe:** root and web tsc are clean, and the full suite passes (1,343 tests, 193 files).
+- **Cleanup when convenient:** these are merged and can be removed once the owner agrees:
+  - the `../Harness-esc` and `../Harness-cloud` worktrees;
+  - the agent worktrees in `.claude/worktrees/` and their `worktree-agent-*` branches. Their `node_modules` are links into the main checkout: unlink them with `cmd /c rmdir` before removing.
+
+  `../Harness-md` is still on disk.
 
 ## Branch `big-models`, 2026-11-29 (14:30): read this first
 
