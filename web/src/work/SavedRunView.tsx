@@ -137,12 +137,12 @@ export function SavedRunView({ folder, path, text, wiresharkButton = true, initi
 		return <div className="work-padding tone-bad">This file is not a saved network result.</div>;
 	}
 
-	return <div className="net-saved-view">
+	return <div className="net-saved-view" data-contextual-target="network-saved-view">
 		<div className="work-edit-heading">
 			<span className="work-path">{saved.name}</span>
 			{saved.savedAt && <span className="small muted mono">{saved.savedAt}</span>}
 			{saved.hosts && saved.hosts.length > 0 && <span className="pill">{saved.hosts.join(", ")}</span>}
-			<label className="net-compare-picker small">
+			<label className="net-compare-picker small" data-contextual-target="network-compare">
 				<span>Compare with…</span>
 				<select className="input small" value={comparePath} onChange={(e) => {
 					setComparePath(e.target.value);

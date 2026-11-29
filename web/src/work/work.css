@@ -30,14 +30,25 @@
 	min-width: 0;
 	overflow: hidden;
 }
-.work-files { flex: 0 0 var(--panel-width, 220px); }
+.work-files { flex: 0 0 var(--panel-width, 220px); overflow-x: hidden; overflow-y: auto; }
 .work-code { flex: 1 1 0; min-width: 0; }
 .work-conversation { flex: 0 1 var(--panel-width, 380px); min-width: 240px; }
 .work-tree-sep { display: flex; }
 .work-narrow-bar { display: none; align-items: center; gap: 8px; flex-shrink: 0; }
-.work-padding, .work-folder-form, .work-tabs, .work-edit-heading, .work-result, .work-compose { padding: 12px; }
-.work-folder-form { display: flex; flex-direction: column; gap: 8px; }
-.work-tree { overflow: auto; flex: 1; min-height: 0; padding: 0 8px; }
+.work-padding, .work-tabs, .work-edit-heading, .work-result, .work-compose { padding: 12px; }
+.work-folder-form { display: flex; flex-direction: column; gap: 9px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.work-folder-current { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); }
+.work-folder-current > svg { width: 20px; height: 20px; flex: 0 0 20px; fill: none; stroke: var(--tintink); stroke-width: 1.5; stroke-linejoin: round; }
+.work-folder-current > span { display: flex; flex-direction: column; min-width: 0; gap: 2px; }
+.work-folder-current strong, .work-folder-current small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-folder-current strong { font-size: 13px; font-weight: 600; }
+.work-folder-current small { color: var(--muted); font: 11px var(--mono); }
+.work-folder-browse.btn { width: 100%; }
+.work-folder-manual { display: flex; flex-direction: column; gap: 7px; }
+.work-folder-manual summary { color: var(--muted); font-size: 12px; cursor: pointer; }
+.work-folder-manual[open] { padding-top: 2px; }
+.work-folder-manual summary:focus-visible { outline: 2px solid var(--tintink); outline-offset: 2px; border-radius: 2px; }
+.work-tree { overflow: auto; flex: 1 0 180px; min-height: 180px; padding: 0 8px; }
 .work-tree p { overflow-wrap: anywhere; }
 .work-tree-row.btn {
 	display: flex;
@@ -304,6 +315,7 @@
 .work-reopen { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex-shrink: 0; padding: 0 0 6px; }
 .work-bottom-spacer { flex: 1; }
 .work-conversation-head { flex-shrink: 0; }
+.work-tutorial-picker.input { width: auto; max-width: 150px; margin-left: auto; padding: 3px 6px; font-size: 11px; }
 .work-files { max-width: calc(100% - 160px); }
 .work-conversation { max-width: calc(100% - 160px); }
 .work-bottom { max-height: calc(100% - 48px); }

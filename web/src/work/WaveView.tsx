@@ -74,7 +74,7 @@ function SignalSidebar({
 	const query = search.toLowerCase();
 	const filtered = signals.filter(signal => signal.name.toLowerCase().includes(query));
 	return (
-		<aside>
+		<aside data-contextual-target="rtl-wave-signals">
 			<input
 				className="input"
 				aria-label="Search signals"
@@ -175,7 +175,7 @@ function WaveSvg({
 	}
 
 	return (
-		<svg role="img" aria-label="Signal waveforms" viewBox={`0 0 ${SVG_WIDTH} ${height}`} onWheel={handleWheel} onClick={handleClick}>
+		<svg role="img" aria-label="Signal waveforms" viewBox={`0 0 ${SVG_WIDTH} ${height}`} data-contextual-target="rtl-wave-cursor" onWheel={handleWheel} onClick={handleClick}>
 			{Array.from({ length: 6 }, (_, index) => (
 				<g key={index}>
 					<line x1={160 * index} x2={160 * index} y1={20} y2={height} className="wave-grid" />
@@ -256,7 +256,7 @@ function CursorValues({
 }) {
 	if (signals.length === 0) return null;
 	return (
-		<table className="wave-values" aria-label="Values at cursor">
+		<table className="wave-values" aria-label="Values at cursor" data-contextual-target="rtl-wave-values">
 			<thead>
 				<tr><th>Signal</th><th>{cursor === undefined ? "Value (click the waves to set the cursor)" : `Value at ${cursor}`}</th><th>Radix</th></tr>
 			</thead>
@@ -377,13 +377,13 @@ export function WaveView({ folder, path, focus, gtkwaveButton = true }: { folder
 	}
 
 	return (
-		<section className="wave-view" aria-label="Wave">
+		<section className="wave-view" aria-label="Wave" data-contextual-target="rtl-wave-view">
 			<header className="work-edit-heading">
 				<strong>Wave</strong>
 				<span className="work-path">{path}</span>
 				{meta && <span className="pill">{meta.timescale} / tick</span>}
 				{gtkwaveButton && gtkwaveAvailable && (
-					<button type="button" className="btn small" onClick={() => { void openInGtkWave(); }}>Open in GTKWave</button>
+					<button type="button" className="btn small" data-contextual-target="rtl-open-gtkwave" onClick={() => { void openInGtkWave(); }}>Open in GTKWave</button>
 				)}
 			</header>
 			{error && <p role="alert" className="tone-bad">{error}</p>}

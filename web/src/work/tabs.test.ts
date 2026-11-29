@@ -2,6 +2,15 @@ import { describe, expect, it } from "vitest";
 import { activateTab, closeTab, emptyTabs, isDirty, isImagePath, leavingUnsaved, openTab } from "./tabs.ts";
 
 describe("editor tabs", () => {
+	it("replaces the active tab when opening an AI-created file", () => {
+		let state = openTab(emptyTabs(), { path: "notes.md", text: "notes", saved: "notes", conflict: false });
+		state = openTab(state, { path: "kept.v", text: "rtl", saved: "rtl", conflict: false });
+		state = openTab(state, { path: "counter.v", text: "module counter;", saved: "module counter;", conflict: false }, { replaceActive: true });
+
+		expect(state.tabs.map((tab) => tab.path)).toEqual(["notes.md", "counter.v"]);
+		expect(state.active).toBe("counter.v");
+	});
+
 	it("opens, activates without duplicating, and closes to a neighbor", () => {
 		let state = openTab(emptyTabs(), { path: "a.v", text: "1", saved: "1", conflict: false });
 		state = openTab(state, { path: "b.v", text: "2", saved: "2", conflict: false });

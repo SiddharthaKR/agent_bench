@@ -1,0 +1,21 @@
+{
+	"id": "code-review",
+	"name": "Read-only code review",
+	"description": "Review a selected project area and verify candidate findings before reporting them.",
+	"task": "Review {scope} for {concern}.",
+	"vars": {
+		"scope": "src",
+		"concern": "correctness, edge cases, and regressions"
+	},
+	"steps": [
+		{
+			"id": "review",
+			"type": "agent",
+			"agent": "general",
+			"name": "Review and verify findings",
+			"task": "{task}\n\nMap the requested area and read relevant files. First make a private list of candidate issues. Before reporting, reread each candidate's cited line and surrounding code, check that the behavior is actually incorrect or risky for the requested concern, and discard anything unsupported, duplicated, or outside scope. Return only verified actionable findings with severity, file path, line number, and a short explanation. If none remain, say so. Do not edit, create, or run files.",
+			"tools": ["read_file", "repo_map"],
+			"maxSeconds": 300
+		}
+	]
+}

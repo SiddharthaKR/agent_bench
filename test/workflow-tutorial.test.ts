@@ -56,6 +56,21 @@ it("uses agents that ship with the app, and keeps each tour step short", async (
 	for (const step of TUTORIAL_STEPS) expect(step.body.length).toBeLessThan(320);
 });
 
+it("points each workflow lesson at the exact control or step it explains", () => {
+	expect(TUTORIAL_STEPS.map((step) => step.target ?? null)).toEqual([
+		null,
+		null,
+		"workflow-selector",
+		"task",
+		"variables",
+		"protect",
+		"step:rtl",
+		"step:sim",
+		"step:explain",
+		"run-button",
+	]);
+});
+
 it("never reuses a folder that exists", () => {
 	expect(freeTutorialFolder(() => false)).toBe("workflow-tutorial");
 	expect(freeTutorialFolder((n) => n === "workflow-tutorial" || n === "workflow-tutorial-2")).toBe("workflow-tutorial-3");

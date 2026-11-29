@@ -40,6 +40,12 @@
 	max-width: 440px;
 	flex: 1 1 260px;
 }
+.wf-choices > [data-tutorial-target="workflow-selector"] {
+	position: relative;
+	min-width: 240px;
+	max-width: 440px;
+	flex: 1 1 260px;
+}
 .wf-selector-button {
 	display: flex;
 	align-items: center;
@@ -147,6 +153,12 @@
 .wf-fields > .wf-task {
 	flex: 3 1 320px;
 }
+.wf-protect {
+	max-width: 560px;
+}
+.wf-protect textarea {
+	resize: vertical;
+}
 .wf-actions {
 	display: flex;
 	gap: 8px;
@@ -179,6 +191,16 @@
 .wf-step {
 	min-width: 0;
 	scroll-margin: 16px;
+}
+[data-tutorial-highlight="true"] {
+	position: relative;
+	z-index: 1;
+	outline: 3px solid #898a45;
+	outline-offset: 3px;
+	box-shadow: 0 0 0 7px color-mix(in srgb, #898a45 28%, transparent);
+}
+[data-tutorial-target] {
+	scroll-margin: 24px;
 }
 .wf-step-running {
 	border-color: var(--acc);
@@ -498,4 +520,67 @@
 }
 .wf-eval-focus {
 	background: var(--tint);
+}
+
+.wf-draft-box {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 12px;
+	border: 1px solid var(--line);
+	border-radius: var(--r);
+	background: var(--bg);
+}
+.wf-draft-goal {
+	width: 100%;
+	resize: vertical;
+}
+.wf-draft-fail {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.wf-draft-banner {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--acc);
+	border-radius: var(--r);
+	background: var(--bg);
+}
+.wf-draft-commands {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-top: 6px;
+	border-top: 1px solid var(--line);
+}
+.wf-draft-command {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	flex-wrap: wrap;
+}
+.wf-draft-command-info {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+}
+.wf-spinner {
+	display: inline-block;
+	width: 14px;
+	height: 14px;
+	border: 2px solid var(--line);
+	border-top-color: var(--acc);
+	border-radius: 50%;
+	animation: wf-spin 0.8s linear infinite;
+}
+@keyframes wf-spin {
+	to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+	.wf-spinner { animation: none; }
 }

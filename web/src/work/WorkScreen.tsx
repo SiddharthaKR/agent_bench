@@ -27,6 +27,8 @@ import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { NotesDialog } from "./NotesDialog.tsx";
+import ContextualTutorial from "../guide/ContextualTutorial.tsx";
+import { freeRtlTutorialFolder, RTL_TUTORIAL_FILES } from "../guide/rtl-example.ts";
 import { buildChatNotesSource } from "./notes.ts";
 import { RepoMapTree } from "./RepoMapTree.tsx";
 import { ContextChips, prepareMessageWithSessionChips, selectionKey, type ChatContext, type ChatSessionRef } from "./context-chips.tsx";
@@ -98,9 +100,13 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [bottomOpen, setBottomOpen] = useState(true);
 	const [bottomTab, setBottomTab] = useState<BottomTab>("Terminal");
 	const [filesOpen, setFilesOpen] = useState(false);
+	const [tutorialKind, setTutorialKind] = useState<"network" | "rtl" | null>(null);
+	const guidesEnabled = props.config.guides !== false && props.settings.guides;
+	useEffect(() => { if (!guidesEnabled) setTutorialKind(null); }, [guidesEnabled]);
 	const [choices, setChoices] = useState<SessionInfo[]>([]);
 	const [active, setActive] = useState<SessionInfo | null>(null);
 	const [opening, setOpening] = useState(false);
+	const pendingNewFile = useRef<string | null>(null);
 	const [state, dispatch] = useReducer(reduce, undefined, initialState);
 	const [metrics, setMetrics] = useState(initialFigures);
 	const [now, setNow] = useState(() => performance.now());
@@ -336,10 +342,13 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		const time = performance.now();
 		setMetrics((previous) => recordFigure(previous, event, time));
 		if (event.type === "file") {
+			const shouldOpen = pendingNewFile.current === event.path;
+			if (shouldOpen) pendingNewFile.current = null;
 			void fileRef.current.changed(event.path);
+			if (shouldOpen) void fileRef.current.open(event.path, { replaceActive: true });
 			if (!hasPath(treeRef.current, event.path)) void loadTree();
 			void loadGitStatus();
-		}
+		} else if (event.type === "status" && event.state === "idle") pendingNewFile.current = null;
 	}, [loadTree, loadGitStatus]);
 	const list = useCallback(async () => {
 		const version = generation.current;
@@ -485,9 +494,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const proposal = pendingProposals.at(-1) ?? proposals.at(-1);
 	const resolve = async (accept: boolean) => {
 		if (!session.current || !proposal) return;
+		const acceptedNewFile = accept && proposal.isNew;
+		const acceptedPath = proposal.path;
+		if (acceptedNewFile) pendingNewFile.current = acceptedPath;
 		setResolving(true);
 		try { await api.resolveProposal(session.current, proposal.id, accept); }
-		catch (error) { report(error); }
+		catch (error) {
+			if (pendingNewFile.current === acceptedPath) pendingNewFile.current = null;
+			report(error);
+		}
 		finally { setResolving(false); }
 	};
 	const openAtLine = useCallback((targetPath: string, line?: number) => {
@@ -529,7 +544,31 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			unsaved: dirty,
 		};
 	}
+	const prepareRtlExample = async () => {
+		const version = generation.current;
+		const folder = props.folder;
+		await file.flush();
+		const names = new Set((await api.tree(folder)).map(node => node.name.toLowerCase()));
+		const name = freeRtlTutorialFolder(candidate => names.has(candidate.toLowerCase()));
+		for (const [path, text] of Object.entries(RTL_TUTORIAL_FILES)) {
+			if (version !== generation.current) throw new Error("The project changed. Start the example again in the current project.");
+			await api.writeFile(folder, `${name}/${path}`, text);
+		}
+		if (version !== generation.current) throw new Error("The project changed. The example remains in its original folder.");
+		setShown("commands", true);
+		if (folded.commands) toggleFold("commands");
+		const separator = folder.includes("\\") ? "\\" : "/";
+		props.setFolder(`${folder.replace(/[\\/]+$/, "")}${separator}${name}`);
+	};
+	const openTutorialFile = async (path: string) => {
+		const version = generation.current;
+		if (!hasPath(await api.tree(props.folder), path)) throw new Error(`Run Simulate counter first to generate ${path}.`);
+		if (version !== generation.current) throw new Error("The project changed. Open the waveform in the current project.");
+		await file.open(path);
+		await file.changed(path);
+	};
 	return <div className="work-screen" ref={root}>
+		{guidesEnabled && tutorialKind && <ContextualTutorial key={tutorialKind} kind={tutorialKind} rootRef={root} onClose={() => setTutorialKind(null)} onOpenFile={openTutorialFile} onPrepareExample={prepareRtlExample} />}
 		<div className="work-narrow-bar">
 			<button type="button" className="btn btn-ghost" aria-label="Toggle project files" aria-expanded={filesOpen} onClick={() => setFilesOpen((v) => !v)}>
 				<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
@@ -546,13 +585,20 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					const next = folderInput.trim();
 					if (!next) return;
 					void file.flush().then(() => { props.setFolder(next); if (next === props.folder) void loadTree(); }).catch(report);
-				}}><label className="field"><span className="label">Folder</span><input className="input" value={folderInput} onChange={(event) => setFolderInput(event.target.value)} /></label><button className="btn" type="submit">Open</button>{hasFolderBridge() && <button className="btn" type="button" onClick={() => {
+				}}>
+					<div className="work-folder-current" title={props.folder}>
+						<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5h5l1.6 1.8h8.4v8.2H2.5z" /></svg>
+						<span><strong>{props.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? props.folder}</strong><small>{props.folder}</small></span>
+					</div>
+					{hasFolderBridge() && <button className="btn btn-primary work-folder-browse" type="button" onClick={() => {
 					void pickFolder().then((chosen) => {
 						if (!chosen) return;
 						setFolderInput(chosen);
 						return file.flush().then(() => { props.setFolder(chosen); if (chosen === props.folder) void loadTree(); });
 					}).catch(report);
-				}}>Browse…</button>}</form></Closable>}
+					}}>Choose folder</button>}
+					<details className="work-folder-manual"><summary>Enter a folder path</summary><label className="field"><span className="label">Path</span><input className="input" value={folderInput} onChange={(event) => setFolderInput(event.target.value)} /></label><button className="btn" type="submit">Open path</button></details>
+				</form></Closable>}
 				{shown.commands && <><div className={`work-project-commands${folded.commands ? " folded" : ""}`} aria-label="Project commands" style={folded.commands ? undefined : { height: commandsPanel.width }}>
 					<SectionHeader panel="commands" folded={!!folded.commands} onToggle={() => toggleFold("commands")} onClose={() => setShown("commands", false)}
 						actions={<button type="button" className="btn btn-ghost small" title="Add a project command" aria-label="Add a project command" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add</button>} />
@@ -576,7 +622,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							{projectCommands.commands.map((cmd) => {
 								const status = commandResults[cmd.name]?.status ?? "not_run";
 								const tone = status === "pass" ? "ok" : status === "fail" ? "bad" : status === "warnings" || status === "running" ? "warn" : "";
-								return <button key={cmd.name} type="button" className="btn btn-ghost work-cmd-row" title={cmd.run} disabled={status === "running"} onClick={() => runProjectCmd(cmd.name, cmd.run)}>
+								return <button key={cmd.name} type="button" className="btn btn-ghost work-cmd-row" data-contextual-target={cmd.name === "sim" ? "rtl-run-sim" : undefined} title={cmd.run} disabled={status === "running"} onClick={() => runProjectCmd(cmd.name, cmd.run)}>
 									<span className="work-cmd-label">{cmd.label}</span>
 									<span className={`pill ${tone}`}>{commandStatusLabel(status)}</span>
 								</button>;
@@ -634,7 +680,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				</Closable>}
 				{shown.files && <SectionHeader panel="files" folded={!!folded.files} onToggle={() => toggleFold("files")} onClose={() => setShown("files", false)} />}
-				{shown.files && !folded.files && <div className="work-tree">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} /></RegisterMenu>}</div>}
+				{shown.files && !folded.files && <div className="work-tree" data-contextual-target="network-files">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} /></RegisterMenu>}</div>}
 				{gitStatus?.repo && shown.changes && <>{!folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
 					<SectionHeader panel="changes" folded={!!folded.changes} onToggle={() => toggleFold("changes")} onClose={() => setShown("changes", false)}
 						actions={<><span className="pill">{gitStatus.branch}</span><button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button></>} />
@@ -772,6 +818,17 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			{shown.chat && <section className="card work-conversation" aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
 				<div className="section-header work-conversation-head">
 					<span className="section-title">Agent chat</span>
+					{guidesEnabled && <select className="input work-tutorial-picker" aria-label="Tutorials" value="" onChange={(event) => {
+						const kind = event.target.value;
+						if (kind !== "network" && kind !== "rtl") return;
+						setShown("files", true);
+						setShown("terminal", true);
+						if (folded.files) toggleFold("files");
+						setFilesOpen(true);
+						setBottomOpen(true);
+						setBottomTab("Terminal");
+						setTutorialKind(kind);
+					}}><option value="">Tutorials</option><option value="network">Network and Wireshark</option><option value="rtl">RTL waveforms</option></select>}
 					<PanelClose panel="chat" onClose={() => setShown("chat", false)} />
 				</div>
 				{shown.session && <Closable panel="session" onClose={() => setShown("session", false)}>
@@ -870,7 +927,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					})()}
 					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <details className="work-thinking"><summary>Thinking</summary><div className="work-live-text">{state.stream.slice(-600)}</div></details>}</div>}
 				</div>
-				<div className="work-compose"><ContextChips
+				<div className="work-compose" data-contextual-target="network-chat"><ContextChips
 					file={chatContext.current.file}
 					selection={chatContext.current.selection}
 					sessions={sessionChips}

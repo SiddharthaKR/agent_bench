@@ -16,6 +16,7 @@ describe("NetResultCard and SavedRunView", () => {
 		const collapsed = renderToStaticMarkup(createElement(NetResultCard, { result: baseline.result }));
 		expect(collapsed).toContain("94.7 Gbit/s");
 		expect(collapsed).toContain('aria-expanded="false"');
+		expect(collapsed).toContain('data-contextual-target="network-result"');
 		expect(collapsed).not.toContain("<polyline");
 
 		const expanded = renderToStaticMarkup(createElement(NetResultCard, {
@@ -28,6 +29,7 @@ describe("NetResultCard and SavedRunView", () => {
 		expect(expanded).toContain("<polyline");
 		expect(expanded).toContain("Gbit/s");
 		expect(expanded).toContain("Save run");
+		expect(expanded).toContain('data-contextual-target="network-save-run"');
 	});
 
 	it("renders counters with drops/errors in red, capture flow table capped at 20 with N more, latency and expect", () => {
@@ -87,6 +89,8 @@ describe("NetResultCard and SavedRunView", () => {
 			initialCompareText: bText,
 		}));
 		expect(html).toContain("baseline-tcp");
+		expect(html).toContain('data-contextual-target="network-saved-view"');
+		expect(html).toContain('data-contextual-target="network-compare"');
 		expect(html).toContain("Compare with…");
 		expect(html).toContain("tuned-tcp");
 		expect(html).toContain("+3.7%");

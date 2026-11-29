@@ -59,6 +59,7 @@ endmodule
 export interface TutorialStep {
 	title: string;
 	body: string;
+	target?: "workflow-selector" | "task" | "variables" | "protect" | "step:rtl" | "step:sim" | "step:explain" | "run-button";
 	/** What the screen does when this step is shown. */
 	action?: "make-project" | "create-workflow" | "fill" | "focus-run";
 	/** For "fill": the workflow after this step. */
@@ -83,14 +84,14 @@ const explainStep = {
 export const TUTORIAL_STEPS: TutorialStep[] = [
 	{ title: "Workflow tutorial", body: "You will build a small workflow that writes Verilog, tests it, and fixes it until the test passes. Press Next: each step explains one part and fills it in for you." },
 	{ title: "1. A small example project", action: "make-project", body: "A new folder is made in your project with README.md (what to build), tb_counter.v (a ready testbench) and project.json (a 'sim' command). Agent Bench now works in that folder." },
-	{ title: "2. A new workflow", action: "create-workflow", body: "A workflow is a list of steps run in order. This one is called 'Tutorial: counter, test, fix'." },
-	{ title: "3. The task", action: "fill", fill: (w) => ({ ...w, task: "Write an 8-bit up counter with synchronous reset and enable." }), body: "'Task for this run' is what you want done. Steps use it as {task}, so the same workflow works for other tasks." },
-	{ title: "4. Variables", action: "fill", fill: (w) => ({ ...w, vars: { rtl: "counter.v", tb: "tb_counter.v" } }), body: "Variables are names for things you use often. {rtl} now means counter.v and {tb} means tb_counter.v." },
-	{ title: "5. Protect the test", action: "fill", fill: (w) => ({ ...w, protect: ["{tb}"] }), body: "Protected files cannot be changed by any agent step, so the agent must fix the design, not the test." },
-	{ title: "6. Step 1: an agent writes the code", action: "fill", fill: (w) => ({ ...w, steps: [rtlStep] }), body: "An agent step uses the model. Here the FPGA agent reads README.md and writes counter.v." },
-	{ title: "7. Step 2: a command tests it", action: "fill", fill: (w) => ({ ...w, steps: [rtlStep, simStep] }), body: "A command step uses no model. It runs 'sim' from project.json. If it fails (an error, or a FAIL line), it goes back to step 1, at most 3 rounds." },
-	{ title: "8. Step 3: explain the result", action: "fill", fill: (w) => ({ ...w, steps: [rtlStep, simStep, explainStep] }), body: "A last agent step (General, read-only) sums up what happened. Steps can use different agents." },
-	{ title: "9. Run it", action: "focus-run", body: "Press Run. Watch each step card: if the simulation fails, the output goes back to step 1 and it tries again. The workflow is saved; open it any time from the list." },
+	{ title: "2. A new workflow", action: "create-workflow", target: "workflow-selector", body: "A workflow is a list of steps run in order. This one is called 'Tutorial: counter, test, fix'." },
+	{ title: "3. The task", action: "fill", fill: (w) => ({ ...w, task: "Write an 8-bit up counter with synchronous reset and enable." }), target: "task", body: "'Task for this run' is what you want done. Steps use it as {task}, so the same workflow works for other tasks." },
+	{ title: "4. Variables", action: "fill", fill: (w) => ({ ...w, vars: { rtl: "counter.v", tb: "tb_counter.v" } }), target: "variables", body: "Variables are names for things you use often. {rtl} now means counter.v and {tb} means tb_counter.v." },
+	{ title: "5. Protect the test", action: "fill", fill: (w) => ({ ...w, protect: ["{tb}"] }), target: "protect", body: "Protected files cannot be changed by any agent step, so the agent must fix the design, not the test." },
+	{ title: "6. Step 1: an agent writes the code", action: "fill", fill: (w) => ({ ...w, steps: [rtlStep] }), target: "step:rtl", body: "An agent step uses the model. Here the FPGA agent reads README.md and writes counter.v." },
+	{ title: "7. Step 2: a command tests it", action: "fill", fill: (w) => ({ ...w, steps: [rtlStep, simStep] }), target: "step:sim", body: "A command step uses no model. It runs 'sim' from project.json. If it fails (an error, or a FAIL line), it goes back to step 1, at most 3 rounds." },
+	{ title: "8. Step 3: explain the result", action: "fill", fill: (w) => ({ ...w, steps: [rtlStep, simStep, explainStep] }), target: "step:explain", body: "A last agent step (General, read-only) sums up what happened. Steps can use different agents." },
+	{ title: "9. Run it", action: "focus-run", target: "run-button", body: "Press Run. Watch each step card: if the simulation fails, the output goes back to step 1 and it tries again. The workflow is saved; open it any time from the list." },
 ];
 
 /** The finished tutorial workflow (all fill steps applied). */

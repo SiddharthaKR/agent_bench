@@ -51,35 +51,46 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		if (leaving) void saveTab(leaving).catch(reportRef.current);
 	}, [saveTab]);
 
-	const open = useCallback(async (path: string) => {
+	const open = useCallback(async (path: string, options?: { replaceActive?: boolean }) => {
+		const previous = current.current.active;
+		const version = ++request.current;
+		if (options?.replaceActive && previous && previous !== path) {
+			const doc = current.current.tabs.find(t => t.path === previous);
+			try { if (doc && !doc.conflict) await saveTab(previous); }
+			catch (error) { reportRef.current(error); return; }
+		} else saveLeaving(path);
+		if (version !== request.current || folder !== folderRef.current) return;
+		const replacement = () => {
+			const doc = current.current.tabs.find(t => t.path === previous);
+			return options?.replaceActive && current.current.active === previous && (!doc || (!doc.conflict && !isDirty(doc)))
+				? options : undefined;
+		};
 		const match = /^(.*\.vcd)(?:#t=(\d+(?:\.\d+)?))?$/i.exec(path);
 		if (match) {
-			++request.current;
 			path = match[1]!;
-			saveLeaving(path);
 			const focus = match[2] ? Number(match[2]) : undefined;
 			publish(prev => {
-				const next = openTab(prev,{folder,path,kind:"wave",text:"",saved:"",conflict:false,focus});
+				const next = openTab(prev,{folder,path,kind:"wave",text:"",saved:"",conflict:false,focus}, replacement());
 				return focus === undefined ? next : {...next,tabs:next.tabs.map(t=>t.path===path ? {...t,focus,revision:(t.revision ?? 0)+1} : t)};
 			});
 			return;
 		}
-		saveLeaving(path);
 		if (current.current.tabs.some((t) => t.path === path)) {
-			publish((prev) => activateTab(prev, path));
+			publish((prev) => replacement()
+				? openTab(prev, prev.tabs.find((tab) => tab.path === path)!, replacement())
+				: activateTab(prev, path));
 			return;
 		}
 		if (isImagePath(path)) {
 			const doc: TabDoc = { folder, path, text: "", saved: "", conflict: false, kind: "image", revision: 0 };
-			publish((prev) => openTab(prev, doc));
+			publish((prev) => openTab(prev, doc, replacement()));
 			return;
 		}
-		const version = ++request.current;
 		try {
 			const result = await api.readFile(folder, path);
 			if (version !== request.current || folder !== folderRef.current) return;
 			const doc: TabDoc = { folder, path, text: result.text, saved: result.text, conflict: false, ...(isNetResultPath(path) ? { kind: "netResult" as const } : {}) };
-			publish((prev) => openTab(prev, doc));
+			publish((prev) => openTab(prev, doc, replacement()));
 		} catch (error) { reportRef.current(error); }
 	}, [folder, publish, saveLeaving]);
 

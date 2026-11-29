@@ -201,7 +201,7 @@ export function NetResultCard({
 	const summary = summarizeNetResult(result);
 	const series = open ? extractThroughputSeries(result) : [];
 
-	return <div className="net-card card">
+	return <div className="net-card card" data-contextual-target="network-result">
 		<button
 			type="button"
 			className="btn btn-ghost net-card-summary"
@@ -311,7 +311,7 @@ export function NetResultCard({
 
 			<div className="net-card-actions">
 				{folder && !hideSave && !saving && (
-					<button type="button" className="btn small" onClick={() => { setSaveName(defaultSavedRunName(result)); setSaving(true); }}>Save run</button>
+					<button type="button" className="btn small" data-contextual-target="network-save-run" onClick={() => { setSaveName(defaultSavedRunName(result)); setSaving(true); }}>Save run</button>
 				)}
 				{saving && <form className="net-save-form" onSubmit={(e) => { e.preventDefault(); void handleSave(); }}>
 					<input
@@ -329,7 +329,7 @@ export function NetResultCard({
 						? <button type="button" className="btn btn-ghost small mono tone-ok" onClick={() => onOpenFile(savedPath)}>Saved {savedPath}</button>
 						: <span className="small mono tone-ok">Saved {savedPath}</span>
 				)}
-				{wiresharkReady && <button type="button" className="btn small" onClick={() => void handleWireshark()}>Open in Wireshark</button>}
+				{wiresharkReady && <button type="button" className="btn small" data-contextual-target="network-wireshark" onClick={() => void handleWireshark()}>Open in Wireshark</button>}
 				{saveError && <span className="small tone-bad" role="alert">{saveError}</span>}
 				{wiresharkError && <span className="small tone-bad" role="alert">{wiresharkError}</span>}
 			</div>

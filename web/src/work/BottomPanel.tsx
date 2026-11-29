@@ -116,7 +116,7 @@ export function BottomPanel(props: BottomPanelProps) {
 	const errors = problems.filter((p) => p.severity === "error").length;
 	const warnings = problems.filter((p) => p.severity === "warning").length;
 
-	return <section className="work-bottom" style={props.open ? { height: props.height + "px" } : undefined} aria-label="Bottom panel">
+	return <section className="work-bottom" data-contextual-target="network-terminal" style={props.open ? { height: props.height + "px" } : undefined} aria-label="Bottom panel">
 		<div className="work-bottom-tabs">
 			{(["Terminal", "Problems", "Output"] as const).map((name) => {
 				const active = props.open && props.tab === name;

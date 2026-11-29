@@ -18,7 +18,7 @@ export interface Settings {
 	gtkwaveButton: boolean;
 	/** Show the Open in Wireshark button on capture results when Wireshark is installed and the pcap is fetched. */
 	wiresharkButton: boolean;
-	/** The Guide button, first-use tour and Workflow tutorial (AGENT_BENCH_GUIDES=off still wins). */
+	/** The Guide button and all beginner tutorials (AGENT_BENCH_GUIDES=off still wins). */
 	guides: boolean;
 	/** Load .agentbench/NOTES.md into new sessions. */
 	loadNotes: boolean;
@@ -99,7 +99,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
 			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
 			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
-			{guidesAllowed && toggle("guides", "Beginner guides", "The Guide button, first-use tour and Workflow tutorial.")}
+			{guidesAllowed && toggle("guides", "Beginner guides", "Show the Guide and the workflow, network and RTL tutorials.")}
 			{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}
 			<label className="settings-item settings-theme">
 				<span>Notes limit</span>

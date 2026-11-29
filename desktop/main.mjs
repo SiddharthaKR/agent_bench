@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { loadWindowState, saveWindowState } from "./window-state.mjs";
 import { isAppPage, isSafeExternal } from "./links.mjs";
+import { withIcarusOnPath } from "./icarus-path.mjs";
+import { filterPreferences, isOwnedPreferenceKey, loadPreferences, savePreferences } from "./preferences.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoDir = path.resolve(__dirname, "..");
@@ -101,6 +103,9 @@ app.on("will-quit", (event) => {
 });
 
 app.whenReady().then(async () => {
+	const appEnv = withIcarusOnPath(process.env);
+	const pathKey = Object.keys(appEnv).find((key) => key.toLowerCase() === "path") ?? "Path";
+	if (appEnv[pathKey] !== process.env[pathKey]) process.env[pathKey] = appEnv[pathKey];
 	const { appPaths, startServer } = await loadServerModules();
 	const userDataDir = app.getPath("userData");
 	const paths = appPaths({
@@ -119,6 +124,7 @@ app.whenReady().then(async () => {
 	});
 
 	const stateFile = path.join(userDataDir, "window-state.json");
+	const preferencesFile = path.join(userDataDir, "preferences.json");
 	const state = loadWindowState(stateFile);
 	const folderName = path.basename(defaultFolder) || defaultFolder;
 
@@ -144,6 +150,38 @@ app.whenReady().then(async () => {
 	mainWindow.on("close", persistBounds);
 
 	const serverOrigin = new URL(serverHandle.url).origin;
+	let preferencesDelivered = false;
+	const isTrustedAppFrame = (event) => event.sender === mainWindow?.webContents
+		&& event.senderFrame === event.sender.mainFrame
+		&& isAppPage(event.senderFrame.url, serverOrigin);
+	ipcMain.on("agent-bench:restore-preferences", (event, currentKeys) => {
+		if (!isTrustedAppFrame(event)) {
+			event.returnValue = JSON.stringify({ keys: [], values: {} });
+			return;
+		}
+		if (preferencesDelivered) {
+			event.returnValue = JSON.stringify({ keys: [], values: {} });
+			return;
+		}
+		preferencesDelivered = true;
+		event.returnValue = JSON.stringify({
+			keys: Array.isArray(currentKeys) ? currentKeys.filter(isOwnedPreferenceKey) : [],
+			values: loadPreferences(preferencesFile),
+		});
+	});
+	ipcMain.on("agent-bench:save-preferences", (event, rawSnapshot) => {
+		if (!isTrustedAppFrame(event)) {
+			event.returnValue = false;
+			return;
+		}
+		try {
+			const snapshot = typeof rawSnapshot === "string" ? JSON.parse(rawSnapshot) : rawSnapshot;
+			savePreferences(preferencesFile, filterPreferences(snapshot));
+			event.returnValue = true;
+		} catch {
+			event.returnValue = false;
+		}
+	});
 	mainWindow.webContents.setWindowOpenHandler(({ url }) => {
 		if (!isAppPage(url, serverOrigin) && isSafeExternal(url)) void shell.openExternal(url);
 		return { action: "deny" };

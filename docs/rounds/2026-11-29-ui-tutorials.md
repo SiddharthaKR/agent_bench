@@ -1,0 +1,15 @@
+# UI and tutorial checks, 2026-11-29
+
+Completed the pre-item-7 UI/tutorial requests with smaller Codex agents and parent review. The owner declined further repository export to Antigravity; subsequent work stayed in Codex.
+
+- Replaced the desktop SVG and PNG icon with a folder/wave symbol. Kept the existing UI's fonts and palette; used the project's AntiSlopUI references and upstream https://github.com/Vanszs/AntiSlopUI.
+- Folder controls show the project name and path, with native selection primary on desktop and collapsed manual path entry. Parent checked path entry and source-file opening in the app interface.
+- Workflow tutorial highlights its selector, task, variables, protected files, each step card and Run. Parent checked every target and confirmed Done removes highlights.
+- Added `examples/workflows/code-review.json`, a portable read-only review with verification in the same agent context. It is optional and must be explicitly copied and run. A two-step draft was corrected because successful prior-agent output is not passed between workflow steps.
+- Network tutorial is in the Work chat's Tutorials menu. It explains SSH hosts and terminal panes, bounded captures and filters, result digests, fetching pcaps, saved runs, comparisons and Wireshark. Parent checked terminal/chat highlights and missing-result instructions. Turning Beginner guides off removes menu, dialog and highlights; turning it on restores only the menu. No remote traffic was generated for this tutorial QA.
+- RTL tutorial explicitly creates a counter/TB/project in an unused child folder. Parent tried Open before simulation and saw a retryable instruction. Clicking Simulate counter passed and generated `counter.vcd`; Open then displayed the wave viewer. Selected `dut.q`, placed the cursor at tick 57967, zoomed, and changed hexadecimal `0x4` to unsigned `4`. Signal, cursor, value and GTKWave controls were highlighted; Done removed all highlights. GTKWave was available but was not launched during this check.
+- Desktop preference persistence now saves app-owned settings and restores them on the next localhost origin. Five lifecycle tests cover filtering, malformed files, snapshot replacement/deletion, one-time preload restoration and unload snapshots. IPC replies were reviewed to avoid duplicate synchronous replies. Native across-launch UI verification is not claimed; the CUA browser uses a separate profile.
+
+Checks: all eight workflow tutorial/example tests passed with Icarus; the network/RTL focused set passed 16 tests, including actual compile/VCD generation; desktop tests passed 10 tests; web typecheck/build passed. Independent reviews found no remaining concrete bug in the workflow/example, network tutorial or persistence implementation. Vite's existing large-bundle warning remains.
+
+New test behavior was observed failing before implementation by the implementing agents (tutorial target metadata, missing example assets, network targets, RTL example/actions and desktop lifecycle helpers). No packages were installed and no commit/push was made.
