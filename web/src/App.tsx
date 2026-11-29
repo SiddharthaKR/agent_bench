@@ -11,6 +11,7 @@ import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
 import { SettingsMenu, useSettings, type Settings } from "./settings.tsx";
 import { TOUR_KEY, shouldShowTour } from "./guide/steps.ts";
+import { initialView, type View } from "./navigation.ts";
 
 /** What every screen is given: the configuration and the user's current choices. */
 export interface ScreenProps {
@@ -26,7 +27,6 @@ export interface ScreenProps {
 	settings: Settings;
 	onChangeSettings?: (patch: Partial<Settings>) => void;
 }
-type View = "work" | "workflows" | "trace" | "agents" | "results" | "calc";
 
 function stored(key: string, fallback: string): string {
 	try {
@@ -49,7 +49,7 @@ const views = [
 	{ id: "workflows", label: "Workflows", icon: "M3 3h6v6H3z M15 15h6v6h-6z M6 9v7h9" },
 	{ id: "trace", label: "Trace", icon: "M2 12h5l3-8 4 16 3-8h5" },
 	{ id: "agents", label: "Agents", icon: "M4 7h16v13H4z M12 3v4 M8 12h1 M15 12h1 M9 16h6" },
-	{ id: "results", label: "Results", icon: "M4 3v17h17 M8 16v-4 M13 16V7 M18 16v-7" },
+	{ id: "evals", label: "Evals", icon: "M4 3v17h17 M8 16v-4 M13 16V7 M18 16v-7" },
 	{ id: "calc", label: "Calculators", icon: "M5 3h14v18H5z M8 7h8 M8 11h2 M12 11h2 M16 11h0 M8 15h2 M12 15h2 M16 15h0 M8 18h2 M12 18h2 M16 18h0" },
 ] as const;
 
@@ -58,11 +58,7 @@ export function App() {
 	const [config, setConfig] = useState<AppConfig | null>(null);
 	const [error, setError] = useState("");
 	const [lab, setLab] = useState(() => stored("ab.lab", "true") !== "false");
-	const [view, setView] = useState<View>(() => {
-		const saved = stored("ab.view", "work");
-		if (saved === "results" && lab && evalPlugin) return "results";
-		return saved === "workflows" || saved === "trace" || saved === "agents" || saved === "calc" ? saved : "work";
-	});
+	const [view, setView] = useState<View>(() => initialView(stored("ab.view", "work"), lab, evalPlugin !== null));
 	const { settings, change: changeSettings } = useSettings();
 	const dark = settings.theme === "dark";
 	const [agent, setAgent] = useState(() => stored("ab.agent", ""));
@@ -161,13 +157,13 @@ export function App() {
 						const enabled = event.target.checked;
 						setLab(enabled);
 						store("ab.lab", String(enabled));
-						if (!enabled && view === "results") go("work");
+						if (!enabled && view === "evals") go("work");
 					}} />
 					Lab tools
 				</label>}
 			</header>
 			<nav aria-label="Views" className="activity-bar">
-				{views.filter(({ id }) => id !== "results" || (evalPlugin !== null && lab)).map(({ id, label, icon }) =>
+				{views.filter(({ id }) => id !== "evals" || (evalPlugin !== null && lab)).map(({ id, label, icon }) =>
 					<button type="button" key={id} className="btn btn-ghost" title={label} aria-label={label} aria-pressed={view === id} onClick={() => go(id)}>
 						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d={icon} /></svg>
 					</button>)}
@@ -189,7 +185,7 @@ export function App() {
 				<div hidden={view !== "agents"} style={{ height: "100%" }}>
 					<AgentsScreen {...props} onChanged={reloadConfig} />
 				</div>
-				{evalPlugin && lab && view === "results" && <evalPlugin.ResultsScreen />}
+				{evalPlugin && lab && <div hidden={view !== "evals"} style={{ height: "100%" }}><evalPlugin.EvalsScreen server={serverId} /></div>}
 				<div hidden={view !== "calc"} style={{ height: "100%" }}>
 					<CalculatorsScreen folder={projectFolder} />
 				</div>

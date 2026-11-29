@@ -6,7 +6,7 @@ import { startServer } from "../../../src/server/main.ts";
 
 // Keep the HTTP route real while avoiding a dataset or model dependency.
 vi.mock("../src/eval-run.ts", () => ({
-	createEvalRun: (id: string) => ({ id, start: () => {}, subscribe: () => () => {} }),
+	createEvalRun: (id: string) => ({ id, start: () => {}, stop: () => {}, subscribe: () => () => {} }),
 }));
 
 it("starts an eval with a server defined only in the data directory", async () => {

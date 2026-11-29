@@ -7,12 +7,14 @@
 # CVDP_DRY_RUN=1 prints the command instead of running it (used by the tests).
 set -euo pipefail
 
-usage="Usage: bash scripts/bench/cvdp.sh --server <name> [--mode raw|harness] [--dataset <jsonl>] [--id <problem>] [--root <cvdp dir>]"
+usage="Usage: bash scripts/bench/cvdp.sh --server <name> [--mode raw|harness] [--dataset <jsonl>] [--id <problem>] [--root <cvdp dir>] [--output <dir>] [--limit <count>]"
 SERVER=""
 MODE="raw"
 DATASET=""
 PROBLEM_ID=""
 ROOT=""
+OUTPUT=""
+LIMIT=""
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -21,12 +23,17 @@ while [ $# -gt 0 ]; do
 		--dataset) DATASET="${2:-}"; shift 2;;
 		--id) PROBLEM_ID="${2:-}"; shift 2;;
 		--root) ROOT="${2:-}"; shift 2;;
+		--output) OUTPUT="${2:-}"; shift 2;;
+		--limit) LIMIT="${2:-}"; shift 2;;
 		*) echo "Unknown option: $1. $usage"; exit 2;;
 	esac
 done
 
 [ -n "$SERVER" ] || { echo "Give --server <name>. $usage"; exit 2; }
 case "$MODE" in raw|harness) ;; *) echo "--mode must be raw or harness. $usage"; exit 2;; esac
+if [ -n "$LIMIT" ]; then
+	[[ "$LIMIT" =~ ^[0-9]+$ ]] && [ "$LIMIT" -ge 1 ] && [ "$LIMIT" -le 25 ] || { echo "--limit must be an integer from 1 to 25."; exit 2; }
+fi
 
 EVAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 REPO_ROOT="$(cd "$EVAL_ROOT/../.." && pwd)"
@@ -55,11 +62,18 @@ while IFS='=' read -r key value; do
 	export "$key=$value"
 done < <(node "$EVAL_ROOT/scripts/bench/server_env.mjs" "$SERVER")
 
-OUT_DIR="$REPO_ROOT/runs/bench/cvdp/work_${SERVER}-${MODE}"
+OUT_DIR="${OUTPUT:-$REPO_ROOT/runs/bench/cvdp/work_${SERVER}-${MODE}}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
 command -v "$PYTHON_BIN" >/dev/null 2>&1 || PYTHON_BIN="python"
 
 args=(-f "$DATASET" -l -p "$OUT_DIR")
+if [ -n "$LIMIT" ] && [ -z "$PROBLEM_ID" ]; then
+	SUBSET="$OUT_DIR/dashboard-dataset.jsonl"
+	mkdir -p "$OUT_DIR"
+	head -n "$LIMIT" "$DATASET" > "$SUBSET"
+	DATASET="$SUBSET"
+	args=(-f "$DATASET" -l -p "$OUT_DIR")
+fi
 if [ "$MODE" = raw ]; then
 	args+=(-m "$CVDP_SERVER_MODEL" -c "$EVAL_ROOT/scripts/bench/cvdp_factory.py")
 else

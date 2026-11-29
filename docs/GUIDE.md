@@ -21,6 +21,8 @@ The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send
 ## 5. Run a workflow
 **Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Press **Draft with AI** to generate a draft workflow from a goal (reviewed before saving; uses `draftServer` in config when set), run one from this screen, or let the agent start one with `run_workflow`. Saved runs keep each result. You can uncheck **Step enabled** on any step to skip it in a run. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
 
+With **Lab mode** enabled, **Evals** opens VerilogEval, RTLLM, CVDP, and repository project tasks. Each suite shows required tools and dataset/source folders. Start with one task, watch its output, and use Stop when needed. Managed runs remain in run history; the Results tab also opens existing saved results. See `examples/eval/README.md` for setup and CLI options. Evals is available when the optional evaluation example is present.
+
 ## 6. See what happened
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
 

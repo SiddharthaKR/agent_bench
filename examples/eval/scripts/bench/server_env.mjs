@@ -8,9 +8,9 @@ function readJson(file) {
 	return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
 }
 
-export function serverEnvFromConfig(repoRoot, serverName) {
+export function serverEnvFromConfig(repoRoot, serverName, localConfigPath = process.env.AGENT_BENCH_CONFIG_LOCAL) {
 	const shared = readJson(path.join(repoRoot, "config.json"));
-	const local = readJson(path.join(repoRoot, "config.local.json"));
+	const local = readJson(localConfigPath || path.join(repoRoot, "config.local.json"));
 	const server = { ...(shared.servers?.[serverName] ?? {}), ...(local.servers?.[serverName] ?? {}) };
 	if (!server.baseUrl || !server.model) {
 		throw new Error(`Unknown or incomplete server "${serverName}" in config.json.`);

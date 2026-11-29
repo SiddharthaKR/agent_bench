@@ -5,6 +5,7 @@ import { loadWindowState, saveWindowState } from "./window-state.mjs";
 import { isAppPage, isSafeExternal } from "./links.mjs";
 import { withIcarusOnPath } from "./icarus-path.mjs";
 import { filterPreferences, isOwnedPreferenceKey, loadPreferences, savePreferences } from "./preferences.mjs";
+import { claimInstance, loadAppPage } from "./startup.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoDir = path.resolve(__dirname, "..");
@@ -13,6 +14,11 @@ app.setName("Agent Bench");
 
 let serverHandle = null;
 let mainWindow = null;
+const primaryInstance = claimInstance(app, () => mainWindow);
+
+app.on("child-process-gone", (_event, details) => {
+	if (details.reason !== "clean-exit") console.error(`Electron ${details.name || details.type} exited: ${details.reason} (code ${details.exitCode}).`);
+});
 
 async function loadServerModules() {
 	if (!app.isPackaged) {
@@ -102,7 +108,7 @@ app.on("will-quit", (event) => {
 	}
 });
 
-app.whenReady().then(async () => {
+if (primaryInstance) app.whenReady().then(async () => {
 	const appEnv = withIcarusOnPath(process.env);
 	const pathKey = Object.keys(appEnv).find((key) => key.toLowerCase() === "path") ?? "Path";
 	if (appEnv[pathKey] !== process.env[pathKey]) process.env[pathKey] = appEnv[pathKey];
@@ -194,8 +200,16 @@ app.whenReady().then(async () => {
 
 	ipcMain.handle("agent-bench:choose-folder", () => chooseFolder(mainWindow));
 	buildMenu(mainWindow);
-	await mainWindow.loadURL(serverHandle.url);
-}).catch((error) => {
+	await loadAppPage(mainWindow, serverHandle.url);
+}).catch(async (error) => {
 	console.error(error);
-	app.quit();
+	try {
+		if (serverHandle) {
+			const handle = serverHandle;
+			serverHandle = null;
+			await handle.close();
+		}
+	} finally {
+		app.exit(1);
+	}
 });

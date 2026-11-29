@@ -15,12 +15,12 @@ const evalRoot = path.resolve(import.meta.dirname, "..");
 const {values} = parseArgs({options:{
 	source:{type:"string",multiple:true}, server:{type:"string"}, mode:{type:"string"},
 	task:{type:"string",multiple:true}, repeats:{type:"string",short:"r",default:"1"},
-	verilog:{type:"string"},seconds:{type:"string",short:"t"},limit:{type:"string",short:"n"},
+	verilog:{type:"string"},seconds:{type:"string",short:"t"},limit:{type:"string",short:"n"},output:{type:"string"},
 }});
 const mode = values.mode;
 const repeats = Number(values.repeats);
 const serverName = values.server ?? "";
-const config = await loadConfig(root);
+const config = await loadConfig(root,process.env.AGENT_BENCH_CONFIG_LOCAL);
 const server = config.servers[serverName];
 if (!server || !mode || !["raw","harness","cheap"].includes(mode)) throw Error("Select a configured --server and --mode raw|harness|cheap.");
 if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count.");
@@ -33,7 +33,8 @@ for (const item of values.source ?? []) {
 const suite = values.verilog ? "verilog-eval" : "project";
 const parent = path.join(root,"runs",values.verilog ? "verilog-eval-cheap" : "project-tasks");
 await mkdir(parent,{recursive:true});
-const run = await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
+const run = values.output ? path.resolve(values.output) : await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
+await mkdir(run,{recursive:true});
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:{modelCalls:number;toolCalls:number;tokens:number}) {
@@ -98,16 +99,23 @@ if (values.verilog) {
 	for (const id of (level === "all" ? names : splits[level]).slice(0,Number(values.limit ?? Infinity))) ids.push({project:"verilog",id,level:splits.dev.includes(id)?"dev":"heldout"});
 } else {
 	for (const project of sources.keys()) for (const item of await readdir(path.join(evalRoot,"tasks",project),{withFileTypes:true})) {
-		if (item.isDirectory() && (!values.task || values.task.includes(item.name))) ids.push({project,id:item.name,level:project});
+		if (item.isDirectory() && (!values.task || values.task.includes(item.name) || values.task.includes(`${project}/${item.name}`))) ids.push({project,id:item.name,level:project});
 	}
-	if (values.task?.some(id=>!ids.some(item=>item.id === id))) throw Error("Unknown task or missing --source.");
+	if (values.task?.some(id=>!ids.some(item=>item.id === id || `${item.project}/${item.id}` === id))) throw Error("Unknown task or missing --source.");
+	if (values.limit !== undefined) {
+		const limit = Number(values.limit);
+		if (!Number.isInteger(limit) || limit < 1 || limit > 1000) throw Error("--limit must be an integer between 1 and 1000.");
+		ids.splice(limit);
+	}
 }
 if (!ids.length) throw Error("No tasks selected.");
 const tsv = path.join(run,"results.tsv");
 const columns = ["suite","level","task","server","model","mode","attempt","verdict","modelCalls","seconds","tokens","toolCalls"] as const;
 await writeFile(tsv,columns.join("\t")+"\n");
 for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt++) {
-	const folder = path.join(run,repeats===1?id:id+"-"+attempt);
+	const folder = values.verilog
+		? path.join(run,repeats===1?id:id+"-"+attempt)
+		: path.join(run,project,repeats===1?id:id+"-"+attempt);
 	const usage = {modelCalls:0,toolCalls:0,tokens:0};
 	let result;
 	if (values.verilog) {
@@ -123,8 +131,9 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		const scored = await check();
 		result = {verdict:scored.text,seconds:(Date.now()-start)/1000,text:scored.text};
 	} else {
+		if (values.seconds !== undefined && (!Number.isInteger(Number(values.seconds)) || Number(values.seconds) < 1 || Number(values.seconds) > 3600)) throw Error("--seconds must be an integer between 1 and 3600.");
 		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
-			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,task.seconds,check,usage));
+			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage));
 	}
 	const row = {suite,level,task:id,server:serverName,model:server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");

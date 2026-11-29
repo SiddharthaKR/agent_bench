@@ -12,6 +12,7 @@ export interface EvalPanelProps {
 }
 
 export interface EvalWebPlugin {
+	EvalsScreen: ComponentType<{ server: string }>;
 	ResultsScreen: ComponentType;
 	EvalPanel: ComponentType<EvalPanelProps>;
 }

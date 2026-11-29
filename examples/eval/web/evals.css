@@ -1,0 +1,18 @@
+.evals-screen { display: grid; gap: 1rem; padding: 1.25rem; min-width: 0; }
+.evals-header { display: flex; align-items: center; justify-content: space-between; }
+.evals-header h1 { margin: 0; }
+.evals-header p { margin: .25rem 0 0; }
+.evals-tabs, .evals-fields, .evals-detail-head { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; }
+.evals-config, .evals-jobs, .evals-detail { display: grid; gap: .8rem; padding: 1rem; min-width: 0; box-sizing: border-box; }
+.evals-config h2, .evals-jobs h2, .evals-detail h2 { margin: 0; }
+.evals-config label { display: grid; gap: .35rem; width: min(24rem, 100%); min-width: 0; }
+.evals-config input, .evals-config select { box-sizing: border-box; max-width: 100%; }
+.evals-fields label { display: grid; gap: .35rem; width: min(12rem, 100%); min-width: 10rem; }
+.evals-config > .btn { justify-self: start; width: max-content; max-width: 100%; }
+.evals-issue { margin: 0; color: var(--warning, #a77928); }
+.evals-job-list { display: grid; gap: .35rem; }
+.evals-job { display: grid; grid-template-columns: 1.3fr .7fr .7fr 1fr; text-align: left; }
+.evals-detail-head { justify-content: flex-start; }
+.evals-detail-head h2 { margin-right: auto; }
+.evals-detail pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .evals-screen { padding: .75rem; } .evals-job { grid-template-columns: 1fr 1fr; } }

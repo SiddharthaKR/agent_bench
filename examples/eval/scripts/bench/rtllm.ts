@@ -14,6 +14,7 @@ interface CliOptions {
 	limit?: number;
 	root?: string;
 	results?: string;
+	output?: string;
 	seconds?: number;
 	list: boolean;
 }
@@ -39,6 +40,7 @@ function parseCli(argv: string[]): CliOptions {
 			case "--limit": opts.limit = Number(val); break;
 			case "--root": opts.root = val; break;
 			case "--results": opts.results = val; break;
+			case "--output": opts.output = val; break;
 			case "--seconds": opts.seconds = Number(val); break;
 			default: throw new Error(`Unknown option: ${arg}`);
 		}
@@ -59,7 +61,7 @@ function resolveRtllmRoot(optRoot?: string): string {
 async function main(): Promise<number> {
 	const opts = parseCli(process.argv.slice(2));
 	const rtllmRoot = resolveRtllmRoot(opts.root);
-	const knownBadFile = path.join(REPO_ROOT, "scripts", "bench", "rtllm-known-bad.json");
+	const knownBadFile = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "rtllm-known-bad.json");
 	const knownBad: Record<string, string> = fs.existsSync(knownBadFile)
 		? JSON.parse(fs.readFileSync(knownBadFile, "utf8"))
 		: {};
@@ -75,7 +77,7 @@ async function main(): Promise<number> {
 	}
 
 	if (!opts.server) throw new Error("Give --server <name>.");
-	const config = await loadConfig(REPO_ROOT);
+	const config = await loadConfig(REPO_ROOT, process.env.AGENT_BENCH_CONFIG_LOCAL);
 	const server = config.servers[opts.server];
 	if (!server) throw new Error(`Unknown server: ${opts.server}`);
 
@@ -87,8 +89,7 @@ async function main(): Promise<number> {
 	if (opts.limit !== undefined) tasks = tasks.slice(0, opts.limit);
 	if (tasks.length === 0) throw new Error("No matching RTLLM tasks.");
 
-	const runId = `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`;
-	const runBase = path.join(REPO_ROOT, "runs", "bench", "rtllm", runId);
+	const runBase = opts.output ? path.resolve(opts.output) : path.join(REPO_ROOT, "runs", "bench", "rtllm", `${new Date().toISOString().replace(/[:.]/g, "-")}-${process.pid}`);
 	const resultsTsv = opts.results ? path.resolve(opts.results) : path.join(REPO_ROOT, "runs", "results.tsv");
 
 	console.log(`RTLLM ${opts.mode} · server ${opts.server} (${server.model}) · ${tasks.length} tasks x ${opts.repeats}`);
@@ -105,7 +106,7 @@ async function main(): Promise<number> {
 				server,
 				commands: config.commands,
 				resultsTsv,
-				runId,
+				runId: path.basename(runBase),
 				repoRoot: REPO_ROOT,
 				seconds: opts.seconds,
 			});

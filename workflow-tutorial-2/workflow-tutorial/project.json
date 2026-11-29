@@ -1,0 +1,9 @@
+{
+	"commands": {
+		"sim": {
+			"run": "iverilog -g2012 -o sim.out counter.v tb_counter.v && vvp -l sim.log sim.out",
+			"label": "Simulate the counter",
+			"seconds": 120
+		}
+	}
+}

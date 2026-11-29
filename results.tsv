@@ -1,0 +1,11 @@
+commit	pass	median_s	status	description
+raw	21	18.2	baseline	raw 12B, one request, no harness (reference)
+2ed2ed0	28	57.1	keep	harness baseline, 12B, thinking off, 300 s (2 problems rerun after memory stop)
+445bb4a	23	143.4	discard	V: 5 raw drafts at T=0.8, majority by simulation, then repair agent (drafts time out on a one-slot server; costs ~100 s)
+06bfe45	22	140.8	discard	W: V + arbitration where groups disagree
+db10ab0	27	73.4	discard	cold testbench from Codex (local RTL + cloud checks): wrong logic 7 to 1, but time-outs 4 to 11
+5419dfd	25	68.5	discard	X: reply cap 3000 tokens, cut-off reply rejected (runaway time-outs gone, but finish wrong; -3, maybe noise)
+5419dfd	27	69.6	discard	X + cold testbench (local RTL + cloud checks)
+aa72eb9	24	146.6	discard	Y: agent + 2 sequential drafts cross-check, retry with disagreement table
+2ed2ed0	28	57.1	quality	full quality gate (Verilator+Yosys) on baseline designs: 33 of 35 clean, 26 of 39 correct and clean
+2ed2ed0	29	77.6	keep	baseline repeat (noise): same code as row 2

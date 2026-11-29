@@ -31,13 +31,17 @@ export interface RtllmResultRow {
 	tokens: number;
 }
 
-export function discoverRtllmTasks(rtllmRoot: string): RtllmTask[] {
+export function discoverRtllmTasks(rtllmRoot: string, maxEntries = 20_000): RtllmTask[] {
 	if (!fs.existsSync(rtllmRoot)) {
 		throw new Error(`RTLLM root not found: ${rtllmRoot}`);
 	}
 	const tasks: RtllmTask[] = [];
-	function walk(dir: string): void {
+	let visited = 0;
+	function walk(dir: string, depth = 0): void {
+		if (depth > 32) throw new Error("RTLLM discovery depth limit exceeded. Choose the benchmark folder.");
 		const entries = fs.readdirSync(dir, { withFileTypes: true });
+		visited += entries.length;
+		if (visited > maxEntries) throw new Error("RTLLM folder is too large. Choose the benchmark folder.");
 		const names = new Set(entries.map((e) => e.name));
 		if (names.has("design_description.txt") && names.has("testbench.v")) {
 			const rel = path.relative(rtllmRoot, dir).replace(/\\/g, "/");
@@ -57,7 +61,7 @@ export function discoverRtllmTasks(rtllmRoot: string): RtllmTask[] {
 		}
 		for (const entry of entries) {
 			if (entry.isDirectory() && !entry.name.startsWith(".")) {
-				walk(path.join(dir, entry.name));
+				walk(path.join(dir, entry.name), depth + 1);
 			}
 		}
 	}

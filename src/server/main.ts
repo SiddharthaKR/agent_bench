@@ -34,6 +34,7 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 
 	const extraWorkflowDirs: string[] = [];
 	const extraRoutes: RouteHandler[] = [];
+	const stopPlugins: (() => void | Promise<void>)[] = [];
 	let engineRef: CoreEngine | undefined;
 	const evalPluginPath = path.join(options.root, "examples", "eval", "plugin.ts");
 	// examples/eval is an optional add-on. If it is present but cannot load (for example a packaged desktop
@@ -47,9 +48,10 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 					extraWorkflowDirs: string[];
 					extraRoutes: RouteHandler[];
 					getEngine: () => CoreEngine;
-				}) => void;
+				}) => void | (() => void | Promise<void>);
 			};
-			mod.registerEval?.({ root: options.root, dataDir, extraWorkflowDirs, extraRoutes, getEngine: () => engineRef! });
+			const dispose = mod.registerEval?.({ root: options.root, dataDir, extraWorkflowDirs, extraRoutes, getEngine: () => engineRef! });
+			if (typeof dispose === "function") stopPlugins.push(dispose);
 		} catch (error) {
 			extraRoutes.length = 0;
 			extraWorkflowDirs.length = 0;
@@ -79,12 +81,17 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 	const address = server.address();
 	const boundPort = address && typeof address !== "string" ? address.port : options.port;
 	const urlHost = options.host === "0.0.0.0" ? "127.0.0.1" : options.host;
+	let closing: Promise<void> | undefined;
 	return {
 		url: `http://${urlHost}:${boundPort}`,
-		close: () => new Promise<void>((resolve) => {
-			server.close(() => resolve());
-			server.closeAllConnections();
-		}),
+		close: () => closing ??= (async () => {
+			const results = await Promise.allSettled(stopPlugins.map(stop => stop()));
+			for (const result of results) if (result.status === "rejected") console.error("An evaluation runner could not stop:", result.reason);
+			await new Promise<void>((resolve) => {
+				server.close(() => resolve());
+				server.closeAllConnections();
+			});
+		})(),
 	};
 }
 

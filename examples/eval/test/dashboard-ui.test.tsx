@@ -1,0 +1,44 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { canStartEvalRun, dashboardApi, modesForSuite, scopeJobRequest, suiteLabels } from "../web/dashboard-api.ts";
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("exposes all evaluation tabs including Results", () => {
+	expect(Object.values(suiteLabels)).toEqual(["VerilogEval", "RTLLM", "CVDP", "Project tasks"]);
+});
+
+it("limits cheap mode to project tasks", () => {
+	expect(modesForSuite("project")).toContain("cheap");
+	expect(modesForSuite("rtllm")).not.toContain("cheap");
+	expect(modesForSuite("cvdp")).not.toContain("cheap");
+});
+
+it("scopes optional job fields to the selected suite", () => {
+	const request = scopeJobRequest({ suite: "rtllm", server: "local", mode: "cheap", task: "stale", dataset: "stale", pyrplSource: "stale", root: "bench", repeats: 2 });
+	expect(request).toEqual({ suite: "rtllm", server: "local", mode: "raw", root: "bench", repeats: 2 });
+});
+
+it("keeps supported RTLLM repeats and strips unsupported CVDP options", () => {
+	expect(scopeJobRequest({ suite: "rtllm", server: "local", mode: "raw", repeats: 3, limit: 2, seconds: 30 }).repeats).toBe(3);
+	expect(scopeJobRequest({ suite: "cvdp", server: "local", mode: "raw", repeats: 3, limit: 2, seconds: 30 })).toEqual({ suite: "cvdp", server: "local", mode: "raw", limit: 2 });
+});
+
+it("requires a configured server and ready, idle suite before enabling Run", () => {
+	expect(canStartEvalRun("", true, false, false, false)).toBe(false);
+	expect(canStartEvalRun("local", true, false, false, false)).toBe(true);
+	expect(canStartEvalRun("local", true, true, false, false)).toBe(false);
+});
+
+it("refreshes readiness using the selected benchmark and source paths", async () => {
+	const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ suites: [] }) });
+	vi.stubGlobal("fetch", fetchMock);
+	await dashboardApi.catalog({ rtllmRoot: "", cvdpRoot: "D:/cvdp", pyrplSource: "", zcu208Source: "", cvdpDataset: "D:/data.jsonl", cvdpMode: "harness" });
+	expect(fetchMock).toHaveBeenCalledWith("/api/evals/catalog?cvdpRoot=D%3A%2Fcvdp&cvdpDataset=D%3A%2Fdata.jsonl&cvdpMode=harness", expect.objectContaining({ method: "GET" }));
+});
+
+it("posts an explicitly requested bounded smoke run", async () => {
+	const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: "job-1" }) });
+	vi.stubGlobal("fetch", fetchMock);
+	await dashboardApi.start({ suite: "rtllm", server: "local", mode: "raw", limit: 1, repeats: 1 });
+	expect(fetchMock).toHaveBeenCalledWith("/api/evals/runs", expect.objectContaining({ method: "POST", body: JSON.stringify({ suite: "rtllm", server: "local", mode: "raw", limit: 1, repeats: 1 }) }));
+});

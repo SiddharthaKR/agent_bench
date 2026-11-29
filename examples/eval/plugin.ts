@@ -12,6 +12,7 @@ import { attachEvalRunSaver, listSavedEvalRuns, readSavedEvalRun } from "./src/e
 import { createEvalRun, evalProblems } from "./src/eval-run.ts";
 import type { EvalRunHandle, EvalRunState, StartEvalRequest } from "./src/eval-types.ts";
 import { readResults } from "./src/results.ts";
+import { createEvalDashboardRoutes } from "./src/dashboard-routes.ts";
 
 const EVAL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -19,11 +20,11 @@ export function createEvalRouteHandler(options: {
 	root: string;
 	dataDir: string;
 	getEngine: () => CoreEngine;
-}): RouteHandler {
+}): RouteHandler & { close(): void } {
 	const evalRuns = new Map<string, EvalRunHandle>();
 	const evalMeta = new Map<string, { startedAt: string; getState: () => EvalRunState | undefined; getEndedAt: () => string | undefined; unsubscribe: () => void }>();
 
-	return async (ctx) => {
+	const handler: RouteHandler = async (ctx) => {
 		const { request, response, pathname, runsDir, runsDirs, sendJson, readJson, streamEvents, method, record, stringField } = ctx;
 
 		if (pathname === "/api/results") {
@@ -140,6 +141,10 @@ export function createEvalRouteHandler(options: {
 		}
 		return false;
 	};
+	return Object.assign(handler, { close() {
+		for (const run of evalRuns.values()) run.stop();
+		for (const meta of evalMeta.values()) meta.unsubscribe();
+	} });
 }
 
 export function registerEval(options: {
@@ -148,7 +153,10 @@ export function registerEval(options: {
 	extraWorkflowDirs: string[];
 	extraRoutes: RouteHandler[];
 	getEngine: () => CoreEngine;
-}): void {
+}): () => Promise<void> {
 	options.extraWorkflowDirs.push(path.join(EVAL_ROOT, "workflows"));
-	options.extraRoutes.push(createEvalRouteHandler(options));
+	const verilog = createEvalRouteHandler(options);
+	const dashboard = createEvalDashboardRoutes(options);
+	options.extraRoutes.push(verilog, dashboard);
+	return async () => { verilog.close(); await dashboard.close(); };
 }

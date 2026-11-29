@@ -1,6 +1,16 @@
 # Evaluation example (VerilogEval, RTLLM, CVDP, project tasks, reports, perf)
 
-All evaluation scripts, tasks, datasets, workflows, and the Results screen live in `examples/eval/`. Deleting this folder never breaks the core app.
+All evaluation scripts, tasks, datasets, workflows, and the Evals screen live in `examples/eval/`. Deleting this folder never breaks the core app.
+
+## Run evaluations in the app
+
+Enable **Lab mode** and open **Evals** in the sidebar. Choose **VerilogEval**, **RTLLM**, **CVDP**, or **Project tasks**. The page checks prerequisites and shows setup issues before allowing a run. Choose a configured model in the app header.
+
+VerilogEval uses the existing workflow selector and problem splits. RTLLM uses a benchmark checkout with Icarus Verilog on PATH. CVDP needs its checkout, Python dependencies, a working Docker engine, and Bash (Git Bash on Windows); use a no-commercial-tool dataset. Project tasks need a PyRPL or ZCU208 source checkout and the task's simulator or Vivado. Sources are copied into a fresh evaluation workspace.
+
+RTLLM, CVDP, and project tasks default to a one-task limit. RTLLM supports raw and harness modes; project tasks also support cheap mode. CVDP runs one limited batch using its runner timeout, without custom repeats or seconds controls. VerilogEval retains its split/problem picker and custom workflow selection. Nothing downloads or starts automatically.
+
+Managed RTLLM, CVDP, and project runs show live output, a Stop button, and run history. Each job keeps its artifacts under the app data directory's `runs/eval-jobs/<id>/artifact/`. Jobs active when the app exits are stopped; unfinished records found after a restart are marked interrupted. The **Results** tab retains the existing saved-result browser alongside managed run history. The CLI commands below remain available.
 
 Run every command from the repository root in a bash shell.
 
