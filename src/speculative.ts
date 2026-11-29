@@ -1,0 +1,147 @@
+import type { ServerConfig } from "./model.ts";
+
+export interface SpeculativeProbeResult {
+	compatible: boolean;
+	fromCache: boolean;
+	statusLine?: string;
+}
+
+const probeCache = new Map<string, { compatible: boolean; statusLine?: string }>();
+
+export function clearSpeculativeCache(): void {
+	probeCache.clear();
+}
+
+export function isLmStudioServer(server: Pick<ServerConfig, "baseUrl" | "lmStudio">): boolean {
+	if (server.lmStudio === true) return true;
+	if (server.lmStudio === false) return false;
+	const raw = server.baseUrl.trim();
+	if (!raw) return false;
+	if (/ollama|:11434\b/i.test(raw)) return false;
+	return /:1234\b|lmstudio/i.test(raw);
+}
+
+function cacheKey(serverId: string, server: ServerConfig): string {
+	return `${serverId}\0${server.baseUrl.replace(/\/+$/, "")}\0${server.model}\0${server.draftModel ?? ""}`;
+}
+
+function authHeaders(server: ServerConfig): Record<string, string> {
+	return server.apiKey ? { authorization: `Bearer ${server.apiKey}` } : {};
+}
+
+export async function fetchLmStudioModels(
+	server: ServerConfig,
+	fetchFn: typeof fetch = fetch,
+	timeoutMs = 5000,
+): Promise<string[]> {
+	if (!isLmStudioServer(server)) return [];
+	const base = server.baseUrl.replace(/\/+$/, "");
+	try {
+		const res = await fetchFn(`${base}/models`, {
+			method: "GET",
+			headers: authHeaders(server),
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+		if (!res.ok) return [];
+		const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
+		if (!Array.isArray(data?.data)) return [];
+		return data.data.map((m) => (typeof m?.id === "string" ? m.id : "")).filter(Boolean);
+	} catch {
+		return [];
+	}
+}
+
+function parseModelFamilyAndSize(id: string): { family: string; sizeB?: number } {
+	const lower = id.toLowerCase();
+	const sizeMatch = /(?:^|[-_:/])(?:e)?(\d+(?:\.\d+)?)b(?=$|[-_:/])/i.exec(lower);
+	const sizeB = sizeMatch ? Number(sizeMatch[1]) : undefined;
+	const familyMatch = /^([a-z0-9]+(?:[._-][a-z0-9]+)?)/.exec(lower);
+	let family = familyMatch?.[1] ?? lower;
+	// Strip trailing size token from family prefix if present (e.g. "qwen2.5-coder" stays, "gemma-4" stays).
+	family = family.replace(/[-_](?:e)?\d+(?:\.\d+)?b$/i, "");
+	return { family, sizeB };
+}
+
+export function pickSuggestedDraftModel(mainModel: string, availableModels: readonly string[]): string | undefined {
+	const main = parseModelFamilyAndSize(mainModel);
+	const candidates: { id: string; sizeB: number }[] = [];
+	for (const id of availableModels) {
+		if (!id || id === mainModel) continue;
+		const parsed = parseModelFamilyAndSize(id);
+		if (parsed.family !== main.family) continue;
+		if (parsed.sizeB === undefined) continue;
+		if (main.sizeB !== undefined && parsed.sizeB >= main.sizeB) continue;
+		candidates.push({ id, sizeB: parsed.sizeB });
+	}
+	candidates.sort((a, b) => a.sizeB - b.sizeB);
+	return candidates[0]?.id;
+}
+
+export async function suggestDraftForServer(options: {
+	server: ServerConfig;
+	fetchFn?: typeof fetch;
+	timeoutMs?: number;
+}): Promise<string | undefined> {
+	if (options.server.draftModel?.trim()) return undefined;
+	if (!isLmStudioServer(options.server)) return undefined;
+	const models = await fetchLmStudioModels(options.server, options.fetchFn, options.timeoutMs);
+	return pickSuggestedDraftModel(options.server.model, models);
+}
+
+export async function probeSpeculativeDecoding(options: {
+	serverId: string;
+	server: ServerConfig;
+	fetchFn?: typeof fetch;
+	timeoutMs?: number;
+}): Promise<SpeculativeProbeResult> {
+	const draft = options.server.draftModel?.trim();
+	if (!draft) return { compatible: false, fromCache: false };
+
+	const key = cacheKey(options.serverId, options.server);
+	const cached = probeCache.get(key);
+	if (cached) return { ...cached, fromCache: true };
+
+	const incompatible = (save = true): SpeculativeProbeResult => {
+		const entry = { compatible: false, statusLine: `Draft model off: not compatible with ${options.server.model}` };
+		if (save) probeCache.set(key, entry);
+		return { ...entry, fromCache: false };
+	};
+
+	if (!isLmStudioServer(options.server)) {
+		return incompatible(true);
+	}
+
+	const fetchFn = options.fetchFn ?? fetch;
+	const timeoutMs = options.timeoutMs ?? 5000;
+	const base = options.server.baseUrl.replace(/\/+$/, "");
+
+	const models = await fetchLmStudioModels(options.server, fetchFn, timeoutMs);
+	if (!models.includes(draft)) {
+		return incompatible(true);
+	}
+
+	try {
+		const res = await fetchFn(`${base}/chat/completions`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				...authHeaders(options.server),
+			},
+			body: JSON.stringify({
+				model: options.server.model,
+				draft_model: draft,
+				messages: [{ role: "user", content: "hi" }],
+				max_tokens: 1,
+				stream: false,
+			}),
+			signal: AbortSignal.timeout(timeoutMs),
+		});
+		await res.text().catch(() => "");
+		if (!res.ok) return incompatible(true);
+		const ok = { compatible: true };
+		probeCache.set(key, ok);
+		return { ...ok, fromCache: false };
+	} catch {
+		return incompatible(true);
+	}
+}

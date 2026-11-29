@@ -5,9 +5,10 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 ## Add a model server
 
 1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the packaged desktop app; `config.json` holds the shared defaults).
-2. Add an entry under `"servers"` with `baseUrl`, `model`, and optional `temperature`, `seconds`, `maxTokens`, `contextTokens`, and `extra`.
-3. Restart the server or open a new session; `createEngine` in [`src/engine.ts`](../src/engine.ts) reads `config.local.json` via `loadConfig` in [`src/config.ts`](../src/config.ts).
-4. **Test:** Add a case in [`test/model.test.ts`](../test/model.test.ts) if you add a new `ServerConfig` option or request field.
+2. Add an entry under `"servers"` with `baseUrl`, `model`, and optional `draftModel`, `temperature`, `seconds`, `maxTokens`, `contextTokens`, and `extra`.
+3. **Speculative decoding (LM Studio only):** turn on **Speculative decoding when compatible** in Settings (off by default). When `draftModel` is set on an LM Studio server, Agent Bench checks once per server/model/draft pair that the draft model is listed and accepted by a tiny request, then sends `draft_model` and shows `draft on` beside Speed. If incompatible or unreachable, it falls back without `draft_model` and logs `Draft model off: not compatible with <model>` once. When `draftModel` is unset on an LM Studio server, a smaller same-family model may be shown as `Suggested draft: <model>` for you to accept explicitly.
+4. Restart the server or open a new session; `createEngine` in [`src/engine.ts`](../src/engine.ts) reads `config.local.json` via `loadConfig` in [`src/config.ts`](../src/config.ts).
+5. **Test:** Add a case in [`test/model.test.ts`](../test/model.test.ts) or [`test/speculative.test.ts`](../test/speculative.test.ts) if you add a new `ServerConfig` option or request field.
 
 ## Add a host for network tests
 

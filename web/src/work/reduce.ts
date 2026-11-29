@@ -11,10 +11,11 @@ export interface WorkState {
 	files: string[];
 	usage: Extract<SessionEvent, { type: "usage" }> | null;
 	output: Extract<SessionEvent, { type: "step" }> | null;
+	speculativeActive: boolean;
 }
 
 export function initialState(): WorkState {
-	return { items: [], status: "idle", stream: "", files: [], usage: null, output: null };
+	return { items: [], status: "idle", stream: "", files: [], usage: null, output: null, speculativeActive: false };
 }
 
 export function reduce(state: WorkState, event: SessionEvent | { type: "reset" }): WorkState {
@@ -24,6 +25,7 @@ export function reduce(state: WorkState, event: SessionEvent | { type: "reset" }
 		case "stream": return { ...state, stream: state.stream + event.delta };
 		case "file": return { ...state, files: state.files.includes(event.path) ? state.files : [...state.files, event.path] };
 		case "usage": return { ...state, usage: event };
+		case "speculative": return { ...state, speculativeActive: event.active };
 		default: {
 			// A proposal shares its id with the step it belongs to, so the type is part of the identity.
 			const index = state.items.findIndex((item) => item.id === event.id && item.type === event.type);

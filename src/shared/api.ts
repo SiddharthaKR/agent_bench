@@ -40,6 +40,8 @@ export interface ServerInfo {
 	id: string;
 	baseUrl: string;
 	model: string;
+	draftModel?: string;
+	isLmStudio?: boolean;
 }
 
 export interface AppConfig {
@@ -104,6 +106,7 @@ export type SessionEvent =
 	| { type: "note"; id: string; text: string; tone: "info" | "bad"; details?: string }
 	/** A file in the project changed (by the agent). */
 	| { type: "file"; path: string }
+	| { type: "speculative"; active: boolean; draftModel?: string; statusLine?: string }
 	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number };
 
 export interface CreateSessionRequest {
@@ -118,6 +121,7 @@ export interface CreateSessionRequest {
 	notesLimit?: number;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
+	speculativeDecoding?: boolean;
 	vivadoLogDigest?: boolean;
 	askRemote?: boolean;
 	continueFrom?: string;

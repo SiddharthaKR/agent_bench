@@ -8,11 +8,16 @@ import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Message, Model, TextContent, ThinkingContent, ToolCall, Usage } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
+import { probeSpeculativeDecoding } from "./speculative.ts";
 import type { ParsedCall, ToolHelp, TraceWriter } from "./types.ts";
 
 export interface ServerConfig {
 	baseUrl: string;
 	model: string;
+	/** Optional draft model id for LM Studio speculative decoding. */
+	draftModel?: string;
+	/** Explicit LM Studio flag; when omitted, detected conservatively from baseUrl. */
+	lmStudio?: boolean;
 	/** Left unset unless configured, so the server's own default applies. */
 	temperature?: number;
 	apiKey?: string;
@@ -30,6 +35,9 @@ export interface ChatMessage {
 
 export interface StreamFnOptions {
 	server: ServerConfig;
+	serverId?: string;
+	speculativeDecoding?: boolean;
+	onSpeculativeStatus?: (status: { active: boolean; draftModel?: string; statusLine?: string }) => void;
 	tools: ToolHelp[];
 	trace: TraceWriter;
 	/** Injected in tests. */
@@ -332,6 +340,23 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				stream_options: { include_usage: true },
 			};
 			if (options.server.temperature !== undefined) body.temperature = options.server.temperature;
+			if (options.speculativeDecoding && options.server.draftModel?.trim()) {
+				const draft = options.server.draftModel.trim();
+				const probe = await probeSpeculativeDecoding({
+					serverId: options.serverId ?? options.server.baseUrl,
+					server: options.server,
+					fetchFn: doFetch,
+				});
+				if (probe.compatible) {
+					body.draft_model = draft;
+					options.onSpeculativeStatus?.({ active: true, draftModel: draft });
+				} else {
+					options.onSpeculativeStatus?.({
+						active: false,
+						...(!probe.fromCache && probe.statusLine ? { statusLine: probe.statusLine } : {}),
+					});
+				}
+			}
 
 			let reply: Reply;
 			let firstTokenAt: number | undefined;

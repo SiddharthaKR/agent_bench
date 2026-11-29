@@ -122,7 +122,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const contextCell = formatContextCell(figures.context, limit);
 	const cells: { label: string; value: string; warn?: boolean; title?: string }[] = [
 		// Live while the model writes; "waiting…" before its first token; the last turn's speed afterwards.
-		{ label: "Speed", value: figures.speed !== null ? `${figures.speed.toFixed(1)} ~tok/s${state.status === "working" ? "" : " (last)"}` : state.status === "working" ? "waiting…" : "—", title: "Generated tokens per second (estimated). Before the first token the model is loading or reading the prompt." },
+		{ label: "Speed", value: `${figures.speed !== null ? `${figures.speed.toFixed(1)} ~tok/s${state.status === "working" ? "" : " (last)"}` : state.status === "working" ? "waiting…" : "—"}${state.speculativeActive ? " · draft on" : ""}`, title: "Generated tokens per second (estimated). Before the first token the model is loading or reading the prompt." },
 		{ label: "First token", value: figures.first === null ? "—" : `${figures.first.toFixed(2)} s` },
 		{ label: "Context", value: contextCell.text, warn: contextCell.warn, title: contextCell.title },
 		{ label: "Step and time", value: figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s` },
@@ -148,6 +148,19 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [addCmdError, setAddCmdError] = useState("");
 	const [starterMode, setStarterMode] = useState<"setup" | "new-project" | null>(null);
 	const [notesSource, setNotesSource] = useState<string | null>(null);
+	const [suggestedDraft, setSuggestedDraft] = useState<string | null>(null);
+	const [draftAccepted, setDraftAccepted] = useState(false);
+	useEffect(() => {
+		setSuggestedDraft(null);
+		setDraftAccepted(false);
+		if (!props.settings.speculativeDecoding || !server?.isLmStudio || server.draftModel) return;
+		let cancelled = false;
+		void fetch(`/api/servers/${encodeURIComponent(server.id)}/draft-suggestion`)
+			.then((r) => (r.ok ? r.json() as Promise<{ suggestedDraft?: string }> : Promise.resolve({} as { suggestedDraft?: string })))
+			.then((data) => { if (!cancelled && data.suggestedDraft) setSuggestedDraft(data.suggestedDraft); })
+			.catch(() => {});
+		return () => { cancelled = true; };
+	}, [props.settings.speculativeDecoding, server?.id, server?.isLmStudio, server?.draftModel]);
 	const [repoMap, setRepoMap] = useState<RepoMapResponse | null>(null);
 	const [repoMapBusy, setRepoMapBusy] = useState(false);
 	const [repoMapError, setRepoMapError] = useState("");
@@ -426,6 +439,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				compileAfterEdit: props.settings.compileAfterEdit,
 				vivadoLogDigest: props.settings.vivadoLogDigest,
 				askRemote: props.settings.askRemote,
+				speculativeDecoding: props.settings.speculativeDecoding,
 				...(branchRef.current ? { branch: true } : {}),
 				continueFrom: row.id,
 			});
@@ -457,6 +471,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						notesLimit: props.settings.notesLimit,
 						vivadoLogDigest: props.settings.vivadoLogDigest,
 						askRemote: props.settings.askRemote,
+						speculativeDecoding: props.settings.speculativeDecoding,
 						...(initialBranch ? { branch: true } : {}),
 					});
 					if (version !== generation.current) return null;
@@ -845,6 +860,16 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				{active && (active.agent !== props.agent || active.server !== props.server) && <div className="small muted">Session uses {active.agent} · {active.server}</div>}
 				{shown.figures && <Closable panel="figures" onClose={() => setShown("figures", false)}>
 				<dl className="live-figures">{cells.map((cell) => <div key={cell.label} title={cell.title}><dt>{cell.label}</dt><dd className={cell.warn ? "tone-warn" : undefined}>{cell.value}</dd></div>)}</dl>
+				{suggestedDraft && !draftAccepted && server && <div className="small muted" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
+					<span>Suggested draft: <code>{suggestedDraft}</code></span>
+					<button type="button" className="btn" onClick={() => {
+						void fetch(`/api/servers/${encodeURIComponent(server.id)}/draft-model`, {
+							method: "POST",
+							headers: { "content-type": "application/json" },
+							body: JSON.stringify({ draftModel: suggestedDraft }),
+						}).then((r) => { if (r.ok) setDraftAccepted(true); }).catch(report);
+					}}>Accept</button>
+				</div>}
 				</Closable>}
 				{shown.status && <div className="work-heading">
 					<span className={`pill ${state.status === "working" ? "warn" : state.status === "waiting" ? "tint" : ""}`}>{state.status === "working" ? "Working" : state.status === "waiting" ? "Waiting for you" : "Idle"}</span>

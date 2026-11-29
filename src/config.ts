@@ -250,6 +250,26 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 	};
 }
 
+export async function setServerDraftModel(
+	root: string,
+	serverId: string,
+	draftModel: string,
+	configLocal?: string,
+): Promise<void> {
+	const file = configLocal ?? path.join(root, "config.local.json");
+	const local = await readLocalConfig(file);
+	const servers = { ...(local.servers ?? {}) };
+	const current = servers[serverId] ?? ({} as ServerConfig);
+	const trimmed = draftModel.trim();
+	const updatedServer = { ...current } as ServerConfig;
+	if (trimmed) updatedServer.draftModel = trimmed;
+	else delete updatedServer.draftModel;
+	servers[serverId] = updatedServer;
+	const updated: Partial<Config> = { ...local, servers };
+	await mkdir(path.dirname(file), { recursive: true });
+	await writeFile(file, `${JSON.stringify(updated, null, "\t")}\n`, "utf8");
+}
+
 export async function loadMcpLibrary(root?: string, configLocal?: string): Promise<McpLibraryServer[]> {
 	if (root) {
 		try {

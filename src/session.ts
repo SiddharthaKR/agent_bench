@@ -50,6 +50,8 @@ export interface SessionOptions {
 	agentDir: string;
 	workspace: string;
 	server: ServerConfig;
+	serverId?: string;
+	speculativeDecoding?: boolean;
 	commands: CommandConfig;
 	vivadoRoot?: string;
 	runsDir: string;
@@ -416,6 +418,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		const baseStreamFn = createStreamFn({
 			server: options.server,
+			serverId: options.serverId,
+			speculativeDecoding: options.speculativeDecoding,
+			onSpeculativeStatus: (status) => {
+				emit({ type: "speculative", ...status });
+				if (status.statusLine) note(status.statusLine);
+			},
 			tools: activeSpecs,
 			trace,
 			fetchFn: options.fetchFn,

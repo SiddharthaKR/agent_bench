@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
-import { guidesEnabled, loadConfig, type HostConfig } from "./config.ts";
+import { guidesEnabled, loadConfig, setServerDraftModel as saveServerDraftModel, type HostConfig } from "./config.ts";
+import { isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
 import { HostManager } from "./tools/hosts/index.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
@@ -117,7 +118,13 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const agents = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
 			return {
 				agents,
-				servers: Object.entries(config.servers).map(([id, server]) => ({ id, baseUrl: server.baseUrl, model: server.model })),
+				servers: Object.entries(config.servers).map(([id, server]) => ({
+					id,
+					baseUrl: server.baseUrl,
+					model: server.model,
+					...(server.draftModel ? { draftModel: server.draftModel } : {}),
+					...(isLmStudioServer(server) ? { isLmStudio: true } : {}),
+				})),
 				...(config.draftServer ? { draftServer: config.draftServer } : {}),
 				defaultFolder: options.defaultFolder,
 				guides: guidesEnabled(),
@@ -133,6 +140,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				agentDir: await agentDirOf(request.agent),
 				workspace,
 				server,
+				serverId: request.server,
+				speculativeDecoding: request.speculativeDecoding,
 				commands,
 				vivadoRoot,
 				runsDir,
@@ -316,6 +325,17 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				fetchFn: options.fetchFn,
 				signal,
 			});
+		},
+
+		async suggestDraftModel(serverId) {
+			const { server } = await pickServer(serverId);
+			const suggestedDraft = await suggestDraftForServer({ server, fetchFn: options.fetchFn });
+			return suggestedDraft ? { suggestedDraft } : {};
+		},
+
+		async setServerDraftModel(serverId, draftModel) {
+			await pickServer(serverId);
+			await saveServerDraftModel(options.root, serverId, draftModel, configLocalPath);
 		},
 	};
 	return engineApi;

@@ -471,6 +471,25 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			method(request, "GET");
 			return sendJson(response, await engine.config());
 		}
+		if (pathname.startsWith("/api/servers/")) {
+			const parts = pathname.slice("/api/servers/".length).split("/");
+			const serverId = decodeURIComponent(parts[0] ?? "");
+			if (!serverId) throw new HttpError(400, "Server id is required.");
+			if (parts[1] === "draft-suggestion" && parts.length === 2) {
+				method(request, "GET");
+				if (!engine.suggestDraftModel) return sendJson(response, {});
+				return sendJson(response, await engine.suggestDraftModel(serverId));
+			}
+			if (parts[1] === "draft-model" && parts.length === 2) {
+				method(request, "POST");
+				const body = record(await readJson(request));
+				const draftModel = typeof body.draftModel === "string" ? body.draftModel.trim() : "";
+				if (!draftModel) throw new HttpError(400, "Draft model must be a non-empty string.");
+				if (!engine.setServerDraftModel) throw new HttpError(400, "Draft model saving is unavailable.");
+				await engine.setServerDraftModel(serverId, draftModel);
+				return sendJson(response, { ok: true });
+			}
+		}
 		if (pathname === "/api/tree") {
 			method(request, "GET");
 			return sendJson(response, await readTree(await projectFolder(query.get("folder")), options.configLocalPath));
@@ -826,6 +845,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
 			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
+			if (body.speculativeDecoding !== undefined && typeof body.speculativeDecoding !== "boolean") throw new HttpError(400, "Speculative decoding must be true or false.");
 			if (body.notesLimit !== undefined && (typeof body.notesLimit !== "number" || !Number.isInteger(body.notesLimit) || body.notesLimit < 1)) throw new HttpError(400, "Notes limit must be a positive integer.");
 			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
 			const mode = body.mode === "plan" ? "plan" : "act";
@@ -1023,6 +1043,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
 			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
+			if (body.speculativeDecoding !== undefined && typeof body.speculativeDecoding !== "boolean") throw new HttpError(400, "Speculative decoding must be true or false.");
 			for (const [field, label] of [["fromStep", "fromStep"], ["toStep", "toStep"]] as const) {
 				const value = body[field];
 				if (value !== undefined && typeof value !== "string" && typeof value !== "number") {

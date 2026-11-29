@@ -54,4 +54,6 @@ export interface Engine {
 	draftNotes?(server: string, source: string): Promise<string>;
 	summarizeSession?(server: string, transcript: string): Promise<string>;
 	draftWorkflow?(request: DraftWorkflowRequest, signal?: AbortSignal): Promise<DraftWorkflowResponse>;
+	suggestDraftModel?(serverId: string): Promise<{ suggestedDraft?: string }>;
+	setServerDraftModel?(serverId: string, draftModel: string): Promise<void>;
 }

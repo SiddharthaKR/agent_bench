@@ -1,0 +1,140 @@
+import { describe, expect, it, vi } from "vitest";
+import type { ServerConfig } from "../src/model.ts";
+import {
+	clearSpeculativeCache,
+	isLmStudioServer,
+	pickSuggestedDraftModel,
+	probeSpeculativeDecoding,
+	suggestDraftForServer,
+} from "../src/speculative.ts";
+
+describe("speculative decoding helper", () => {
+	it("detects LM Studio servers conservatively and excludes Ollama", () => {
+		expect(isLmStudioServer({ baseUrl: "http://172.20.1.187:1234/v1" })).toBe(true);
+		expect(isLmStudioServer({ baseUrl: "http://localhost:1234/v1" })).toBe(true);
+		expect(isLmStudioServer({ baseUrl: "http://localhost:11434/v1" })).toBe(false);
+		expect(isLmStudioServer({ baseUrl: "https://api.openai.com/v1" })).toBe(false);
+		expect(isLmStudioServer({ baseUrl: "http://custom-host:8080/v1", lmStudio: true })).toBe(true);
+	});
+
+	it("probes LM Studio once per server/model/draftModel pair and caches compatibility", async () => {
+		clearSpeculativeCache();
+		const fetchFn = vi.fn(async (url: string | URL | Request) => {
+			const u = String(url);
+			if (u.endsWith("/models")) {
+				return new Response(JSON.stringify({ data: [{ id: "qwen2.5-coder-32b" }, { id: "qwen2.5-coder-1.5b" }] }), { status: 200 });
+			}
+			return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+		}) as unknown as typeof fetch;
+
+		const server: ServerConfig = {
+			baseUrl: "http://localhost:1234/v1",
+			model: "qwen2.5-coder-32b",
+			draftModel: "qwen2.5-coder-1.5b",
+		};
+
+		const first = await probeSpeculativeDecoding({ serverId: "mac", server, fetchFn });
+		expect(first.compatible).toBe(true);
+		expect(first.fromCache).toBe(false);
+		expect(fetchFn).toHaveBeenCalledTimes(2);
+
+		const second = await probeSpeculativeDecoding({ serverId: "mac", server, fetchFn });
+		expect(second.compatible).toBe(true);
+		expect(second.fromCache).toBe(true);
+		expect(fetchFn).toHaveBeenCalledTimes(2);
+
+		// Changing draftModel invalidates the cache.
+		const third = await probeSpeculativeDecoding({
+			serverId: "mac",
+			server: { ...server, draftModel: "qwen2.5-coder-0.5b" },
+			fetchFn,
+		});
+		expect(third.fromCache).toBe(false);
+		expect(fetchFn).toHaveBeenCalledTimes(3);
+		expect(third.compatible).toBe(false);
+		expect(third.statusLine).toBe("Draft model off: not compatible with qwen2.5-coder-32b");
+	});
+
+	it("marks incompatible when the tiny probe request is refused or errors", async () => {
+		clearSpeculativeCache();
+		const fetchFn = vi.fn(async (url: string | URL | Request) => {
+			if (String(url).endsWith("/models")) {
+				return new Response(JSON.stringify({ data: [{ id: "gemma-4-26b" }, { id: "gemma-4-e2b" }] }), { status: 200 });
+			}
+			return new Response("draft_model not supported", { status: 400 });
+		}) as unknown as typeof fetch;
+
+		const res = await probeSpeculativeDecoding({
+			serverId: "mac",
+			server: { baseUrl: "http://127.0.0.1:1234/v1", model: "gemma-4-26b", draftModel: "gemma-4-e2b" },
+			fetchFn,
+		});
+		expect(res.compatible).toBe(false);
+		expect(res.statusLine).toBe("Draft model off: not compatible with gemma-4-26b");
+	});
+
+	it("never probes non-LM Studio servers or servers without draftModel", async () => {
+		clearSpeculativeCache();
+		const fetchFn = vi.fn() as unknown as typeof fetch;
+
+		const noDraft = await probeSpeculativeDecoding({
+			serverId: "mac",
+			server: { baseUrl: "http://127.0.0.1:1234/v1", model: "qwen2.5-coder-32b" },
+			fetchFn,
+		});
+		expect(noDraft.compatible).toBe(false);
+		expect(fetchFn).not.toHaveBeenCalled();
+
+		const ollama = await probeSpeculativeDecoding({
+			serverId: "local",
+			server: { baseUrl: "http://localhost:11434/v1", model: "gemma4:12b", draftModel: "gemma4:e4b" },
+			fetchFn,
+		});
+		expect(ollama.compatible).toBe(false);
+		expect(ollama.statusLine).toBe("Draft model off: not compatible with gemma4:12b");
+		expect(fetchFn).not.toHaveBeenCalled();
+	});
+
+	it("handles network errors gracefully without throwing", async () => {
+		clearSpeculativeCache();
+		const fetchFn = vi.fn(async () => {
+			throw new Error("ECONNREFUSED");
+		}) as unknown as typeof fetch;
+
+		const res = await probeSpeculativeDecoding({
+			serverId: "mac",
+			server: { baseUrl: "http://127.0.0.1:1234/v1", model: "m", draftModel: "d" },
+			fetchFn,
+		});
+		expect(res.compatible).toBe(false);
+		expect(res.statusLine).toBe("Draft model off: not compatible with m");
+	});
+
+	it("suggests a smaller same-family model from LM Studio /models when draftModel is unset", async () => {
+		expect(pickSuggestedDraftModel("qwen2.5-coder-32b-instruct", [
+			"qwen2.5-coder-32b-instruct",
+			"qwen2.5-coder-1.5b-instruct",
+			"llama-3.1-8b",
+		])).toBe("qwen2.5-coder-1.5b-instruct");
+
+		expect(pickSuggestedDraftModel("gemma-4-26b", [
+			"gemma-4-26b",
+			"gemma-4-e2b",
+		])).toBe("gemma-4-e2b");
+
+		expect(pickSuggestedDraftModel("qwen2.5-coder-32b", [
+			"qwen2.5-coder-32b",
+			"llama-3.1-1b",
+		])).toBeUndefined();
+
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({
+			data: [{ id: "qwen2.5-coder-32b" }, { id: "qwen2.5-coder-1.5b" }],
+		}), { status: 200 })) as unknown as typeof fetch;
+
+		const suggestion = await suggestDraftForServer({
+			server: { baseUrl: "http://localhost:1234/v1", model: "qwen2.5-coder-32b" },
+			fetchFn,
+		});
+		expect(suggestion).toBe("qwen2.5-coder-1.5b");
+	});
+});

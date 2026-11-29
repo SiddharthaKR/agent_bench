@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
-import { checkCall, readReply, toChatMessages } from "../src/model.ts";
+import { describe, expect, it, vi } from "vitest";
+import { checkCall, createStreamFn, makeModel, readReply, toChatMessages } from "../src/model.ts";
 import { parseReply } from "../src/protocol.ts";
+import { clearSpeculativeCache } from "../src/speculative.ts";
 import type { ToolHelp } from "../src/types.ts";
 
 function sse(chunks: string[]): Response {
@@ -161,5 +162,82 @@ describe("native tool calls", () => {
 			"data: [DONE]\n\n",
 		]));
 		expect(reply.text).toBe("@tool read_file\npath: a.v\n@end");
+	});
+});
+
+describe("createStreamFn speculative decoding", () => {
+	const trace = { write: () => {} } as unknown as import("../src/types.ts").TraceWriter;
+	const ctx = { messages: [{ role: "user" as const, content: "hi", timestamp: 0 }] } as unknown as Parameters<ReturnType<typeof createStreamFn>>[1];
+
+	async function drain(stream: ReturnType<ReturnType<typeof createStreamFn>>): Promise<void> {
+		for await (const _ of await stream) { /* drain */ }
+	}
+
+	it("never probes and never sends draft_model when speculativeDecoding is off", async () => {
+		clearSpeculativeCache();
+		const bodies: Record<string, unknown>[] = [];
+		const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			if (init?.body) bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+			return sse([delta({ content: "hello" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]);
+		}) as unknown as typeof fetch;
+
+		const server = { baseUrl: "http://localhost:1234/v1", model: "qwen2.5-coder-32b", draftModel: "qwen2.5-coder-1.5b" };
+		const streamFn = createStreamFn({ server, serverId: "mac", speculativeDecoding: false, tools: [], trace, fetchFn });
+		await drain(streamFn(makeModel(server), ctx));
+
+		expect(fetchFn).toHaveBeenCalledTimes(1);
+		expect(bodies[0]).not.toHaveProperty("draft_model");
+	});
+
+	it("sends draft_model only when compatible and reports status once when incompatible", async () => {
+		clearSpeculativeCache();
+		const bodies: Record<string, unknown>[] = [];
+		const fetchFn = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			if (String(url).endsWith("/models")) {
+				return new Response(JSON.stringify({ data: [{ id: "qwen2.5-coder-32b" }, { id: "qwen2.5-coder-1.5b" }] }), { status: 200 });
+			}
+			const parsed = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			if (parsed.max_tokens === 1) return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+			bodies.push(parsed);
+			return sse([delta({ content: "hello" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]);
+		}) as unknown as typeof fetch;
+
+		const statuses: { active: boolean; draftModel?: string; statusLine?: string }[] = [];
+		const server = { baseUrl: "http://localhost:1234/v1", model: "qwen2.5-coder-32b", draftModel: "qwen2.5-coder-1.5b" };
+		const streamFn = createStreamFn({
+			server,
+			serverId: "mac",
+			speculativeDecoding: true,
+			onSpeculativeStatus: (s) => statuses.push(s),
+			tools: [],
+			trace,
+			fetchFn,
+		});
+		await drain(streamFn(makeModel(server), ctx));
+		expect(bodies[0]?.draft_model).toBe("qwen2.5-coder-1.5b");
+		expect(statuses[0]).toEqual({ active: true, draftModel: "qwen2.5-coder-1.5b" });
+
+		// Incompatible server falls back without draft_model and logs statusLine only once.
+		clearSpeculativeCache();
+		const badFetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+			if (String(url).endsWith("/models")) return new Response("nope", { status: 500 });
+			bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+			return sse([delta({ content: "ok" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]);
+		}) as unknown as typeof fetch;
+		const badStatuses: { active: boolean; statusLine?: string }[] = [];
+		const badStream = createStreamFn({
+			server,
+			serverId: "mac-bad",
+			speculativeDecoding: true,
+			onSpeculativeStatus: (s) => badStatuses.push(s),
+			tools: [],
+			trace,
+			fetchFn: badFetch,
+		});
+		await drain(badStream(makeModel(server), ctx));
+		await drain(badStream(makeModel(server), ctx));
+		expect(bodies[1]).not.toHaveProperty("draft_model");
+		expect(badStatuses[0]?.statusLine).toBe("Draft model off: not compatible with qwen2.5-coder-32b");
+		expect(badStatuses[1]?.statusLine).toBeUndefined();
 	});
 });
