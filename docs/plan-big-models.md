@@ -247,7 +247,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Checked before you see it: `validateWorkflow` (steps, jump targets, agents), and every command step must use a project command or be marked "new command" for you to confirm. On errors the model gets them back once to fix.
    - Meant for the big model (gpt-oss-120b or Qwen 27B); small models break the JSON and invent command names.
    - Later: the agent proposes changes to an existing workflow after watching its runs (for example a retry on a step that often fails), also only as a draft.
-   - Open questions (one at a time, before the brief): which server drafts by default, whether drafts may add new project commands, and where unsaved drafts are kept.
+   - Decided (2026-11-29): drafts use the big model by default; a draft may add new project commands when they are worth it (each shown as "new command" for you to accept or remove before saving); an unsaved draft is discarded.
 
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 

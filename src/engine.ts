@@ -60,7 +60,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	const configLocalPath = path.join(dataDir, "config.local.json");
 	const readConfig = () => loadConfig(options.root, configLocalPath);
 
-	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; vivadoRoot?: string; mcpServers?: import("./config.ts").McpLibraryServer[] }> => {
+	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; vivadoRoot?: string; mcpServers?: import("./config.ts").McpLibraryServer[]; hosts?: Record<string, HostConfig> }> => {
 		const config = await readConfig();
 		const server = config.servers[id];
 		if (!server) throw new Error(`No model server named "${id}" in config.json.`);

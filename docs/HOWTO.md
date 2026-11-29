@@ -9,6 +9,24 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 3. Restart the server or open a new session; `createEngine` in [`src/engine.ts`](../src/engine.ts) reads `config.local.json` via `loadConfig` in [`src/config.ts`](../src/config.ts).
 4. **Test:** Add a case in [`test/model.test.ts`](../test/model.test.ts) if you add a new `ServerConfig` option or request field.
 
+## Add a host for network tests
+
+1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the desktop app; `config.json` holds shared defaults, and `hosts` entries merge by name).
+2. Add an entry under `"hosts"`:
+   ```json
+   "hosts": {
+     "sender": { "ssh": "lab-a", "role": "traffic generator" },
+     "dpu": { "ssh": "bf3-oob", "role": "BlueField", "allow": ["doca_flow"] },
+     "local": { "role": "local machine" }
+   }
+   ```
+   - `"ssh"` points to an alias in your `~/.ssh/config` (keys, jump hosts, and ports live there; never store passwords).
+   - Omit `"ssh"` to run commands on the local machine Agent Bench runs on.
+   - `"allow"` lists extra command prefixes that run without asking. Always-refused commands (`reboot`, `shutdown`, `poweroff`, `halt`, `init 0`/`6`, `systemctl reboot|poweroff|halt`, writes to `/sys/bus/pci/**/reset` or `remove`) are blocked even with `"allow"`.
+3. **One server with two NIC ports cabled together:** put one port in a Linux network namespace (`ip netns`) so traffic crosses the wire instead of routing internally. Commands run via `ip netns exec <ns> <cmd>` are classified by the inner `<cmd>`.
+4. Enable `host_run`, `host_start`, `host_logs`, `host_send`, `host_wait`, `host_stop`, and `host_fetch` on an agent from **Agents** → **+ Add tool** (under **Built-in**; off by default on `fpga` and `dpu`).
+5. **Test:** [`test/hosts-config.test.ts`](../test/hosts-config.test.ts), [`test/hosts-safety.test.ts`](../test/hosts-safety.test.ts), [`test/hosts-tools.test.ts`](../test/hosts-tools.test.ts), and [`test/hosts-ask.test.ts`](../test/hosts-ask.test.ts).
+
 ## Add a project command and make it an agent tool
 
 1. Open `project.json` in your project folder (or create it from the UI's Project Commands panel).

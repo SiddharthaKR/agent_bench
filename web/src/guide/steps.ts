@@ -24,6 +24,6 @@ export const GUIDE_STEPS: GuideStep[] = [
 	{ title: "See what happened", body: "Trace shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.", view: "trace" },
 	{ title: "Change agents and skills", body: "Agents lets you edit an agent's instructions, skills, and MCP servers, or import a skill.", view: "agents" },
 	{ title: "Calculators", body: "Fixed/float and hex conversion, float bit patterns, CORDIC, CRC and MMCM. The agent can use the same calculators as tools.", view: "calc" },
-	{ title: "Settings", body: "The gear at the bottom of the left bar: show or hide the model's thinking, render Markdown in agent answers, send the open file and selection, sticky folder rows, these guides, project notes, the theme, and the Harness switches (IP pins up front, Compile after every edit, Vivado log digest, GTKWave button)." },
+	{ title: "Settings", body: "The gear at the bottom of the left bar: show or hide the model's thinking, render Markdown in agent answers, send the open file and selection, sticky folder rows, these guides, project notes, the theme, and the Harness switches (IP pins up front, Compile after every edit, Vivado log digest, GTKWave button, Ask before every remote command)." },
 	{ title: "Open this guide again", body: "Press Guide at the top any time. The full guide is docs/GUIDE.md." },
 ];

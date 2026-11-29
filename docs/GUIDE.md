@@ -31,7 +31,7 @@ The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.
 
 ## 9. Settings
-The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, **Load project notes in new sessions**, **Notes limit**, and the **Theme** (dark or light), plus the **Harness** group: **IP pins up front**, **Compile after every edit** (both apply to `fpga` by default), **Vivado log digest** (summarizes long Xilinx tool logs and saves the full log to `.agentbench/logs/`), and **GTKWave button** (shows **Open in GTKWave** in the wave viewer when GTKWave is installed). Your choices are saved for you.
+The gear at the bottom of the left bar: **Show model thinking**, **Render Markdown** for agent answers, **Send open file and selection**, **Sticky folder rows**, **Beginner guides**, **Load project notes in new sessions**, **Notes limit**, and the **Theme** (dark or light), plus the **Harness** group: **IP pins up front**, **Compile after every edit** (both apply to `fpga` by default), **Vivado log digest** (summarizes long Xilinx tool logs and saves the full log to `.agentbench/logs/`), **GTKWave button** (shows **Open in GTKWave** in the wave viewer when GTKWave is installed), and **Ask before every remote command** (asks before every `host_run` and `host_start` command, including measurement commands). Your choices are saved for you.
 
 ## 10. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
