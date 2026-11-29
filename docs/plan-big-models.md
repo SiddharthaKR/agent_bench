@@ -284,6 +284,24 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Inside the app's terminal it uses the running app; elsewhere (ssh on a server) it runs on its own.
    - Decided (2026-11-29): the command is `bench`; a terminal session is saved and shows in the app's session list afterwards, not live in the chat panel.
 
+12. **Debugging flows for existing RTL** (asked for on 2026-11-29; research in `docs/research/2026-11-29-rtl-debugging.md`). Two daily starters for any Verilog project, plus a debug skill and two small tools. The model reasons at each step; the workflow and tools give the structure (open models need it, per the research).
+   - **Workflow A, "Debug: reproduce, then fix"** (a known symptom, e.g. "WINDOW_START off by 8 after a second ARM"):
+     1. Scan: read the RTL around the symptom (repo map, the failing signal and its drivers).
+     2. Reproduce: write a small directed testbench (`tb_skeleton` + `tb_checks`) for exactly that scenario.
+     3. **Must fail first:** the reproducer must fail on the current RTL; if it passes it does not capture the bug and goes back to step 2.
+     4. Localize: compact waveform window at the first failure (Z2 / `wave_window`), `trace_drivers` on the failing signal; before reading the wave, the model writes what the signal *should* be at that time.
+     5. Fix: change the RTL until the reproducer passes **and** the existing testbenches still pass (their pass markers).
+     6. Keep: the reproducer stays in `sim/` as a regression test.
+     7. Only then the Vivado build and the board check (your step).
+   - **Workflow B, "Output is wrong or zero: find where"** (unknown cause):
+     1. Reproduce at system level: a testbench with your software's register sequence (from the PyRPL/C code or typed in), checking "output is not 0" (or a rough expected range).
+     2. If simulation also fails: walk back from the output stage by stage (`wave_find` first non-zero time per stage, `trace_drivers`) to the first stage that stays wrong; then continue as Workflow A from step 4.
+     3. If simulation is fine but the board is wrong: system checks — synthesis log digest (removed sequential elements, driverless nets, unconnected ports, utilization far below expected), block-design address map check, `ip_pins` on changed connections, clock/reset (MMCM locked, reset released); report the suspects.
+     4. Board helper: list the stage-boundary signals the walk pointed at for `MARK_DEBUG`, check them with `list_debug_signals`, and warn when the log says one was optimized away (then ILA is your step).
+   - **New tools:** `trace_drivers(signal, depth)` — which assignments drive a signal, from which signals, a few levels back (light Verilog parse / repo map); a command-step option "expect failure" so step 3 of Workflow A passes when the simulation fails.
+   - **Debug skill:** the zero-output checklist (reset polarity, enable/valid never high, `tready` low, wrong register address or bit, BRAM port enable or read latency, width truncation, logic optimized away), "change one thing per round", and the "must fail first" rule.
+   - Open questions (one at a time, before the brief): whether both workflows ship as daily starters (in every project) or as examples; how Workflow B gets your register sequence (read from a file you name, or the agent extracts it from your software); and whether the board helper may add `MARK_DEBUG` attributes to your RTL itself or only list them for you.
+
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)
