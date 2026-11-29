@@ -263,6 +263,14 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Plain SVG in the existing theme, no new screen; works in light and dark.
    - Open questions (one at a time, before the brief): the exact list of plot types for v1, whether opening a `.csv` in the editor should also offer the plot view, and whether PNG export uses the light or the current theme.
 
+10. **Cloud and local working together, both directions** (asked for on 2026-11-29). Cloud providers at the office: **GitHub Copilot** and the **Gemini API** (no Claude or Codex); both directions work with both.
+   - **Mode A, local main, cloud helper (private).** Agent Bench with the local model holds the project and does all file work. A tool `ask_cloud(question)` asks the chosen cloud model when the local model is stuck. Before anything leaves: redaction (module and signal names, register and IP addresses, paths, part numbers, and your own confidential word list in `config.local.json` become placeholders), a preview you approve or edit, and a log of every outbound message in the project; placeholders in the reply are mapped back. Policy per project: never / ask each time (default) / automatic with redaction.
+   - **Mode B, cloud main, local builder.** The cloud model plans and decides; the local model does the work on your machines: writing and editing files, running Vivado, simulations and tools, reading logs, boilerplate. Two ways in:
+     - From GitHub Copilot (agent mode): Copilot calls Agent Bench, either as a terminal command (`npm run agent ... --answer-only`) or as an MCP server Agent Bench offers (Copilot agent mode supports MCP). Note: Copilot reads your open files itself, so Mode B with Copilot is not private.
+     - From inside Agent Bench: a workflow or session whose planning step uses a Gemini API server (or GitHub Copilot, see the open question) and whose work steps use the local model.
+   - A gear setting picks the mode per project (off / A / B) and the cloud provider (Copilot or Gemini). Off by default.
+   - Open questions (one at a time, before the brief): how Agent Bench may call GitHub Copilot as a model in Mode A and in Agent Bench's own Mode B (Copilot has no general chat API for other apps; options to check: GitHub Models with a GitHub token, or going through VS Code's language model API in an extension); which items redaction covers by default; whether the MCP server for Copilot is part of this item or the later "local model as a helper" item.
+
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)
