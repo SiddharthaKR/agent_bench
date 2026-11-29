@@ -1,0 +1,19 @@
+{
+	"id": "seed-clk104-lmk-lmx-mismatch",
+	"title": "CLK104 LMK/LMX frequency or SYSREF mismatch",
+	"check": "symptom",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"symptom": "clk104-not-locked"
+	},
+	"cause": "The jitter cleaner, RF PLL, reference and SYSREF roles must agree with the RFDC tile configuration for this board revision.",
+	"fix": "Check the intended reference and output frequencies, the LMK and LMX modes and the clock routing, and read the lock and status registers. A register file that loads without error does not prove the clocks are valid.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/ug1437-clk104/PLL-Mode-Configuration",
+		"section": "UG1437 CLK104 PLL mode configuration. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 19; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

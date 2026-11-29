@@ -1,0 +1,19 @@
+{
+	"id": "seed-verilator-module-missing",
+	"title": "Module not found or defined twice",
+	"check": "compile",
+	"tool": "verilator",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "%Error: .*Cannot find file containing module|%Warning-MODDUP\\b|%Error-MODMISSING"
+	},
+	"cause": "A source file is missing from the compile list, the module name is wrong, or a file was given twice.",
+	"fix": "Check the exact file list and the module declaration; add the intended source once or correct the name. Do not hide a missing module by treating it as a black box unless that is deliberate.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://verilator.org/guide/latest/warnings.html",
+		"section": "Verilator warning reference, MODDUP and missing module. Seed list docs/research/2026-11-29-error-library-sources.md, item 3; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

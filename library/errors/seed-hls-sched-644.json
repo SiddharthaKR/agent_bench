@@ -1,0 +1,19 @@
+{
+	"id": "seed-hls-sched-644",
+	"title": "Vitis HLS operation delay exceeds the effective clock period",
+	"check": "command",
+	"tool": "vitis-hls",
+	"language": "Vitis",
+	"pattern": {
+		"text": "SCHED-644"
+	},
+	"cause": "The requested clock period and uncertainty leave too little time for an operation or path.",
+	"fix": "Look at the critical operation in the report; simplify or pipeline it if latency and II allow, or revisit the target against the system clock. HLS writing RTL does not mean timing passed.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/2021.1-English/ug1399-vitis-hls/Specifying-the-Clock-Frequency",
+		"section": "UG1399 Specifying the Clock Frequency. Seed list docs/research/2026-11-29-error-library-sources.md, item 14; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

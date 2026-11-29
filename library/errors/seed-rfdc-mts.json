@@ -1,0 +1,19 @@
+{
+	"id": "seed-rfdc-mts",
+	"title": "Multi-tile synchronization does not align",
+	"check": "symptom",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"symptom": "rfdc-mts-misaligned"
+	},
+	"cause": "MTS needs a common reference tile, matching sample rates and stream settings, correct clocks and SYSREF; changing tiles or clocks afterwards invalidates it.",
+	"fix": "Check those requirements, restart synchronization after relevant power, clock or data-width changes, and read the RFdc MTS diagnostics before changing code.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/pg269-rf-data-converter/Synchronization-Steps",
+		"section": "PG269 Multi-Tile Synchronization. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 17; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

@@ -6,6 +6,7 @@ import { splitLines, trimLine } from "./util.ts";
 import { lintVerilog, qualityLint } from "./lint.ts";
 import { checkInterface, isTestbench } from "./interface.ts";
 import { checkRegisters } from "./register_check.ts";
+import { compileRuleHint, libraryHints, lineRuleHint, observeCheck, diagnosticRuleHint } from "../error-library/index.ts";
 
 export const OUT_PATH = ".build/sim.out";
 const TIMEOUT_MS = 60_000;
@@ -36,7 +37,8 @@ export function outputLines(...parts: string[]): string[] {
 		.map((l) => trimLine(l));
 }
 
-export type CompileOutcome = ToolOutput & { files: string[] };
+/** `errorLines` holds the compiler message lines when the compile itself failed. */
+export type CompileOutcome = ToolOutput & { files: string[]; errorLines?: string[] };
 
 function parseFileArgs(filesArg: unknown): string[] {
 	if (Array.isArray(filesArg)) {
@@ -51,8 +53,22 @@ function parseFileArgs(filesArg: unknown): string[] {
 	return names;
 }
 
-/** Shared by compile and run_sim. */
+/** Shared by compile and run_sim. Also tells the error library whether the check failed or passed. */
 export async function compileFiles(filesArg: unknown, ctx: ToolContext & { smallFileLines?: number }, diagnosticsOnly = false): Promise<CompileOutcome> {
+	const outcome = await compileCore(filesArg, ctx, diagnosticsOnly);
+	if (!diagnosticsOnly) observeCheck(ctx.errorLibrary, { check: "compile", key: `compile ${parseFileArgs(filesArg).join(" ")}`, ok: outcome.ok, lines: outcome.errorLines ?? [], tool: compilerTool(ctx.commands.compile[0]) });
+	return outcome;
+}
+
+/** Names the tool behind a compile command, for matching library entries. */
+function compilerTool(program?: string): string | undefined {
+	const name = path.basename(program ?? "").toLowerCase().replace(/\.exe$/, "");
+	if (name === "iverilog") return "icarus";
+	if (name === "verilator") return "verilator";
+	return /^(?:xvlog|xelab|xsim|vivado)$/.test(name) ? "xilinx" : undefined;
+}
+
+async function compileCore(filesArg: unknown, ctx: ToolContext & { smallFileLines?: number }, diagnosticsOnly: boolean): Promise<CompileOutcome> {
 	ctx.specTexts ??= new Map();
 	let hintedFiles = driverHints.get(ctx.specTexts);
 	if (!hintedFiles) { hintedFiles = new Set(); driverHints.set(ctx.specTexts, hintedFiles); }
@@ -134,7 +150,8 @@ export async function compileFiles(filesArg: unknown, ctx: ToolContext & { small
 	if (lines.length > SHOWN) text += `\n(${lines.length - SHOWN} more lines not shown)`;
 	const remaining = 2 - interfaces.length - shown.filter(line => line.startsWith("Hint: ")).length;
 	text += [...interfaces, ...(await lintFiles(rels, ctx.workspace)).slice(0, remaining)].map(hint => `\n${hint}`).join("");
-	return fail(text + registerText);
+	text += libraryHints({ check: "compile", tool: compilerTool(program), text: lines }, ctx.errorLibrary).map(hint => `\n${hint}`).join("");
+	return { ...fail(text + registerText), errorLines: lines };
 }
 
 const SOURCE_ECHOES = 3;
@@ -235,7 +252,7 @@ async function withSource(messages: string[], rels: string[], workspace: string,
 		}
 	}
 	for (const message of allMessages) {
-		const hint = diagnosticHint(message);
+		const hint = diagnosticRuleHint(message);
 		if (hint && hints < maxHints && !out.includes(`Hint: ${hint}`)) {
 			out.push(`Hint: ${hint}`);
 			hints++;
@@ -259,69 +276,13 @@ async function withSource(messages: string[], rels: string[], workspace: string,
 	return out;
 }
 
+/** The hint rules live in library/errors/ (built-in entries); these wrappers keep the old call sites. */
 function compileHint(message: string, line: string, prefix: string, testbench: boolean): string | undefined {
-	if (testbench) {
-		if (/port .+ is not a port of/i.test(message)) return "connect only the ports of the design's module header; read the header again.";
-		if (/^\s*(?:reg\b|wire\b|integer\b|localparam\b|parameter\b|signed\s*\[|local\s|logic\b|real\b)/.test(line) && insideBody(prefix)) return "in a testbench declare reg, wire, integer and localparam at module level. Inside a task only input lines come before begin.";
-	}
-	const diagnostic = diagnosticHint(message);
-	if (diagnostic) return diagnostic;
-	if (/syntax error/i.test(message) && /\d+\s*'s?[dh]\s*-/i.test(line)) return "a sized constant cannot contain a minus sign. Write the value as a plain signed decimal, for example -8192.";
-	const rules: [RegExp, string][] = [
-		[/is not a valid l-value/i, "only a reg can be assigned in an always block; a wire needs assign."],
-		[/Unable to bind wire\/reg\/memory/i, "this name is not declared in this module."],
-		[/Syntax in assignment statement l-value/i, "check the line above for a missing semicolon or end."],
-	];
-	for (const [pattern, hint] of rules) if (pattern.test(message)) return hint;
-	if (/syntax error/i.test(message) && /^\s*(?:localparam|parameter|wire|reg|integer|genvar)\b/.test(line) && insideAlways(prefix)) return "declare localparam, parameter, wire, reg and integer at module level, before the always block.";
-	return undefined;
-}
-
-function insideBody(text: string): boolean {
-	const source = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, " ");
-	let subprogram = false;
-	let procedural = false;
-	let depth = 0;
-	for (const token of source.match(/\b(?:task|function|endtask|endfunction|initial|always|begin|end)\b|;/g) ?? []) {
-		if (token === "task" || token === "function") subprogram = true;
-		else if (token === "endtask" || token === "endfunction") subprogram = false;
-		else if (token === "initial" || token === "always") { procedural = true; depth = 0; }
-		else if (procedural && token === "begin") depth++;
-		else if (procedural && token === "end" && --depth <= 0) procedural = false;
-		else if (procedural && token === ";" && depth === 0) procedural = false;
-	}
-	return subprogram || procedural;
+	return compileRuleHint(message, line, prefix, testbench);
 }
 
 export function lineHint(message: string): string | undefined {
-	const diagnostic = diagnosticHint(message);
-	if (diagnostic) return diagnostic;
-	const rules: [RegExp, string][] = [
-		[/is not a valid l-value/i, "only a reg can be assigned in an always block; a wire needs assign."],
-		[/Unable to bind wire\/reg\/memory/i, "this name is not declared in this module."],
-		[/Syntax in assignment statement l-value/i, "check the line above for a missing semicolon or end."],
-	];
-	for (const [pattern, hint] of rules) if (pattern.test(message)) return hint;
-	return undefined;
-}
-
-function diagnosticHint(message: string): string | undefined {
-	if (/Include file .+ not found/i.test(message)) return "do not use `include. Give every file to compile or run_sim in the files argument instead.";
-	if (/concatenation operand.*has indefinite width/i.test(message)) return "inside { } every constant needs a size, for example 4'd14, not 14 or 'sd14.";
-	return undefined;
-}
-
-function insideAlways(text: string): boolean {
-	const clean = text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ").replace(/"(?:\\.|[^"\\])*"/g, " ");
-	let active = false;
-	let depth = 0;
-	for (const token of clean.match(/\balways\b|\bbegin\b|\bend\b|;/g) ?? []) {
-		if (token === "always") { active = true; depth = 0; }
-		else if (active && token === "begin") depth++;
-		else if (active && token === "end" && --depth <= 0) active = false;
-		else if (active && token === ";" && depth === 0) active = false;
-	}
-	return active;
+	return lineRuleHint(message);
 }
 
 export const compile: ToolSpec = {

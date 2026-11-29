@@ -1,0 +1,19 @@
+{
+	"id": "seed-hls-200-880-pipeline-ii",
+	"title": "Vitis HLS cannot meet the requested initiation interval",
+	"check": "command",
+	"tool": "vitis-hls",
+	"language": "Vitis",
+	"pattern": {
+		"text": "\\[HLS 200-880\\]"
+	},
+	"cause": "An inter-iteration dependency or memory-port contention limits scheduling below the requested II.",
+	"fix": "Read the operations named in the schedule report and restructure the recurrence or dataflow, or relax the requirement. Declare a dependence false only if it is proven false.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/2025.2-English/ug1448-hls-guidance/Pipeline-Constraint-Violation",
+		"section": "UG1448 Pipeline Constraint Violation. Seed list docs/research/2026-11-29-error-library-sources.md, item 13; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

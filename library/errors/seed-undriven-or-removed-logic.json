@@ -1,0 +1,19 @@
+{
+	"id": "seed-undriven-or-removed-logic",
+	"title": "No driver, or unused register removed",
+	"check": "command",
+	"tool": "xilinx",
+	"language": "Vivado",
+	"pattern": {
+		"text": "\\[Synth 8-3848\\]|\\[Synth 8-6014\\]|%Warning-(?:UNDRIVEN|UNUSEDSIGNAL)"
+	},
+	"cause": "A port, reset or enable is disconnected, or the logic cannot reach any output and was optimized away.",
+	"fix": "Trace drivers and fanout, check the top level and hierarchy, and confirm the logic should be observable. A debug-only probe needs a reviewed keep or debug attribute, checked in the implemented netlist.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://www.amd.com/content/dam/xilinx/support/documents/sw_manuals/xilinx2022_1/ug893-vivado-ide.pdf",
+		"section": "UG893 message examples (Synth 8-3848, Synth 8-6014). Seed list docs/research/2026-11-29-error-library-sources.md, item 6; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

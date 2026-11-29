@@ -22,6 +22,7 @@ import { attachWorkflowRunSaver } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
 import { summarizeSessionTranscript } from "./context.ts";
 import { draftWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
+import { makeLibraryContext } from "./error-library/index.ts";
 
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
@@ -153,6 +154,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				ipPins: request.ipPins,
 				compileAfterEdit: request.compileAfterEdit,
 				vivadoLogDigest: request.vivadoLogDigest,
+				errorLibraryHints: request.errorLibraryHints,
+				collectErrorCandidates: request.collectErrorCandidates,
 				askRemote: request.askRemote,
 				hosts,
 				continueFrom: reqExtra.continueFromContext,
@@ -194,7 +197,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, hosts });
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, hosts });
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -284,7 +287,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
 			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
-			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, hosts });
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, hosts });
 		},
 
 		async draftNotes(serverId, source) {
@@ -340,9 +343,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	};
 	return engineApi;
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; askRemote?: boolean; hosts?: Record<string, HostConfig> }) {
+	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; hosts?: Record<string, HostConfig> }) {
 			const hostManager = new HostManager(workspace);
-			return createWorkflowRun(runId ?? randomUUID(), workflow, task, {
+			const libraryRunId = runId ?? randomUUID();
+			return createWorkflowRun(libraryRunId, workflow, task, {
+				errorLibrary: makeLibraryContext({ hints: switches?.errorLibraryHints, collect: switches?.collectErrorCandidates, runId: libraryRunId }),
 				// A VerilogEval run has nobody to answer questions.
 				interactiveQuestions: !runSpecial,
 				workspace,
@@ -369,6 +374,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
 						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),
 						vivadoLogDigest: switches?.vivadoLogDigest,
+						errorLibraryHints: switches?.errorLibraryHints,
+						collectErrorCandidates: switches?.collectErrorCandidates,
 						askRemote: switches?.askRemote,
 						hosts: config.hosts ?? switches?.hosts,
 						hostManager,

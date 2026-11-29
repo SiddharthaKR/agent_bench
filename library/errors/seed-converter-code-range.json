@@ -1,0 +1,19 @@
+{
+	"id": "seed-converter-code-range",
+	"title": "DAC or ADC code range, offset or polarity mismatch",
+	"check": "symptom",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"symptom": "all-zero"
+	},
+	"cause": "A zero or clipped analog output can come from converter data format, code bounds, offset, real versus I/Q packing, or the analog path rather than RTL arithmetic.",
+	"fix": "Check the converter data format and code bounds, calibration and the exact data path; compare stream codes with converter block status before claiming an analog fault.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/pg269-rf-data-converter/Data-Settings",
+		"section": "PG269 data settings. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 28; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

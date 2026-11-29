@@ -1,0 +1,19 @@
+{
+	"id": "seed-rfdc-tile-pll-refclock",
+	"title": "RFDC tile sample rate or reference clock invalid, PLL not locked",
+	"check": "symptom",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"symptom": "rfdc-tile-not-locked"
+	},
+	"cause": "Sample-rate and reference-clock options depend on the device; converters in a tile share clock settings and each tile may differ.",
+	"fix": "Check the enabled tile, PLL or bypass mode, the real input frequency and the lock status against this device's data sheet. Do not copy a profile from another board.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/pg269-rf-data-converter/Tile-Clock-Settings",
+		"section": "PG269 Tile Clock Settings and PLL. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 16; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

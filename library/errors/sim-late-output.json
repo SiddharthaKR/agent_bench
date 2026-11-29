@@ -1,0 +1,20 @@
+{
+	"id": "sim-late-output",
+	"title": "Output is late by one or more clocks",
+	"check": "sim",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"detector": "late-output"
+	},
+	"cause": "Each failing result equals an earlier test's expected value.",
+	"fix": "Hint: each result equals an earlier test's expected value, so the output is late by one or more clocks. Keep one registered stage: compute intermediate values with assign or in always @* using =, and assign only the output with <= in the clocked block.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/sim_hints.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 100
+}

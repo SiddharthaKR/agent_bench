@@ -1,0 +1,21 @@
+{
+	"id": "compile-not-a-valid-lvalue",
+	"title": "Assignment target is not a reg",
+	"check": "compile",
+	"tool": "icarus",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "is not a valid l-value",
+		"messageOnly": true
+	},
+	"cause": "A wire was assigned inside an always block.",
+	"fix": "only a reg can be assigned in an always block; a wire needs assign.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/compile.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 60
+}

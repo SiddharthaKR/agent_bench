@@ -1,0 +1,20 @@
+{
+	"id": "sim-x-value",
+	"title": "Result is x or z",
+	"check": "sim",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"detector": "x-value"
+	},
+	"cause": "A got value of x or z.",
+	"fix": "Hint: x means a signal was read before it was assigned, has no driver, or has two drivers. Check reset and that every used signal is declared and driven once.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/sim_hints.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 100
+}

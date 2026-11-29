@@ -1,0 +1,19 @@
+{
+	"id": "seed-q-format-mismatch",
+	"title": "Offset or gain is a power of two off between model and RTL",
+	"check": "symptom",
+	"tool": "dsp",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "constant-offset"
+	},
+	"cause": "Integer and fractional bits, signedness, width growth, rounding or saturation versus wrap can differ between the software model and the RTL.",
+	"fix": "Write down the Q format at each interface and intermediate, track widths through every multiply and add, and compare a boundary-focused vector in software and RTL.",
+	"source": {
+		"kind": "manual",
+		"ref": "agents/fpga/skills/fixed-point.md in this repository",
+		"section": "fixed-point skill and src/calc/fixed.ts; Verilator width diagnostics. Seed list docs/research/2026-11-29-error-library-sources.md, item 23; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

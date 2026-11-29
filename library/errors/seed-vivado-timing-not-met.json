@@ -1,0 +1,19 @@
+{
+	"id": "seed-vivado-timing-not-met",
+	"title": "Negative setup slack (WNS or TNS)",
+	"check": "command",
+	"tool": "xilinx",
+	"language": "Vivado",
+	"pattern": {
+		"text": "Negative WNS|timing constraints are not met|negative slack"
+	},
+	"cause": "A path is slower than its requirement; wrong, missing or incomplete clocks, I/O delays or exceptions can also make the report misleading.",
+	"fix": "Read report_timing_summary and the worst path, check clock relationships and constraint coverage, then fix logic or pipelining only if the constraints are valid.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/2025.1-English/ug949-vivado-design-methodology/Clock-Domain-Crossing",
+		"section": "UG949 design methodology, clock and constraint guidance. Seed list docs/research/2026-11-29-error-library-sources.md, item 9; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

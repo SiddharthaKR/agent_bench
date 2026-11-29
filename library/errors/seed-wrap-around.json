@@ -1,0 +1,19 @@
+{
+	"id": "seed-wrap-around",
+	"title": "Sudden sign flip near a numeric limit",
+	"check": "symptom",
+	"tool": "dsp",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "wrap-around"
+	},
+	"cause": "A jump from a large positive code to a negative one (or the reverse) is modular overflow; a flat rail is saturation instead.",
+	"fix": "Compare raw codes, bit widths and signed interpretation, and inspect accumulator and multiplier growth before choosing saturate or wrap.",
+	"source": {
+		"kind": "manual",
+		"ref": "agents/fpga/skills/fixed-point.md in this repository",
+		"section": "fixed-point skill, src/calc/fixed.ts and src/tools/sim_hints.ts. Seed list docs/research/2026-11-29-error-library-sources.md, item 24; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

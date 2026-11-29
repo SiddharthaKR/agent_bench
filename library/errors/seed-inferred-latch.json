@@ -1,0 +1,19 @@
+{
+	"id": "seed-inferred-latch",
+	"title": "Latch inferred from an incomplete combinational block",
+	"check": "command",
+	"tool": "xilinx",
+	"language": "Vivado",
+	"pattern": {
+		"text": "\\[Synth 8-327\\]|inferring latch"
+	},
+	"cause": "A branch or case path of a combinational block does not assign every output or temporary, so the tool keeps the old value in a latch.",
+	"fix": "Assign defaults at the top of the combinational block and cover every branch; keep a latch only if the specification asks for storage.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/2024.1-English/ug901-vivado-synthesis/Latches",
+		"section": "UG901 Latches. Seed list docs/research/2026-11-29-error-library-sources.md, item 5; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

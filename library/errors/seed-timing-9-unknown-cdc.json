@@ -1,0 +1,19 @@
+{
+	"id": "seed-timing-9-unknown-cdc",
+	"title": "TIMING-9 unknown CDC logic",
+	"check": "command",
+	"tool": "xilinx",
+	"language": "Vivado",
+	"pattern": {
+		"text": "TIMING-9"
+	},
+	"cause": "Clocks are asynchronous to each other and no recognized synchronizer is found on the crossing.",
+	"fix": "Check the real clock relationship; use an XPM synchronizer, handshake or asynchronous FIFO with ASYNC_REG where fitting, then rerun report_cdc. A false path is justified only if the crossing is structurally safe.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/2020.2-English/ug906-vivado-design-analysis/TIMING-9-Unknown-CDC-Logic",
+		"section": "UG906 TIMING-9. Seed list docs/research/2026-11-29-error-library-sources.md, item 10; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

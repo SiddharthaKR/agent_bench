@@ -1,0 +1,19 @@
+{
+	"id": "seed-verilator-pin-missing",
+	"title": "Instance port missing or not found",
+	"check": "compile",
+	"tool": "verilator",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "%(?:Warning|Error)-PIN(?:MISSING|NOTFOUND)\\b|is not a port of"
+	},
+	"cause": "The instance names a port the module does not have, or leaves one unconnected; often a stale interface or a misspelled port.",
+	"fix": "Read the instantiated module's declaration and connect each required port by name; leave an output unconnected only on purpose.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://verilator.org/guide/latest/warnings.html",
+		"section": "Verilator warning reference, PINMISSING and PINNOTFOUND. Seed list docs/research/2026-11-29-error-library-sources.md, item 2; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

@@ -1,0 +1,19 @@
+{
+	"id": "seed-pyrpl-iir-overflow",
+	"title": "IIR overflow flags report internal or output saturation",
+	"check": "symptom",
+	"tool": "pyrpl",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "iir-overflow"
+	},
+	"cause": "The hardware keeps separate internal-overflow and output-saturation flags; filter gain, coefficient scaling or input range can exceed the available headroom.",
+	"fix": "Inspect both flags after reset, then check coefficient and gain scaling, section headroom and input range against a floating-point reference.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://github.com/pyrpl-fpga/pyrpl/blob/main/pyrpl/hardware_modules/iir/iir.py",
+		"section": "PyRPL iir.py, OverflowProperty (output_saturation, internal_overflow). Seed list docs/research/2026-11-29-error-library-sources.md, item 22; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}
