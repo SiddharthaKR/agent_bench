@@ -4,12 +4,16 @@
 	"private": true,
 	"description": "Light agent harness for local models doing hardware coding (FPGA, DPU, GPU).",
 	"type": "module",
+	"bin": {
+		"bench": "bin/bench.mjs"
+	},
 	"main": "desktop/main.mjs",
 	"engines": {
 		"node": ">=22.19.0"
 	},
 	"scripts": {
 		"agent": "tsx src/cli.ts",
+		"bench": "node bin/bench.mjs",
 		"workflow": "tsx src/cli-workflow.ts",
 		"app": "tsx src/server/main.ts",
 		"desktop": "node desktop/launch.mjs",

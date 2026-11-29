@@ -84,7 +84,21 @@ export interface PtyManager {
 	killAll(): void;
 }
 
-export function createPtyManager(options: { ptyFactory?: PtyFactory } = {}): PtyManager {
+/**
+ * What the app's terminal adds to its environment so `bench` works there: the app's address,
+ * and the folder with the `bench` shim put first on this terminal's PATH only (nothing machine-wide).
+ */
+export function benchEnv(base: Record<string, string | undefined>, shimDir: string | undefined, appUrl: string | undefined): Record<string, string> {
+	const out: Record<string, string> = {};
+	if (appUrl) out.AGENT_BENCH_URL = appUrl;
+	if (shimDir) {
+		const key = Object.keys(base).find((name) => name.toLowerCase() === "path") ?? "PATH";
+		out[key] = [shimDir, base[key]].filter(Boolean).join(path.delimiter);
+	}
+	return out;
+}
+
+export function createPtyManager(options: { ptyFactory?: PtyFactory; extraEnv?: () => Record<string, string> } = {}): PtyManager {
 	const shells = new Map<string, PtyEntry>();
 	let pendingCreates = 0;
 	let cachedFactory: PtyFactory | null = options.ptyFactory ?? null;
@@ -135,7 +149,7 @@ export function createPtyManager(options: { ptyFactory?: PtyFactory } = {}): Pty
 						cols: c,
 						rows: r,
 						cwd: folder,
-						env: { ...process.env, TERM: "xterm-256color" },
+						env: { ...process.env, TERM: "xterm-256color", ...options.extraEnv?.() },
 					});
 				} catch (error) {
 					const reason = error instanceof Error ? error.message : String(error);

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Shim: lets `bench` run from the app's terminal on Linux and macOS. Spaces in the path are fine.
+exec node "$(dirname "$0")/bench.mjs" "$@"
