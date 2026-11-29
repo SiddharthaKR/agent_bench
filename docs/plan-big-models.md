@@ -254,7 +254,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Compatible: speculative decoding is on for that server. Not compatible, not listed, or the server is not LM Studio: it stays off, with one plain line in the log and on the server's status ("Draft model off: not compatible with <model>"). Runs never fail because of the draft.
    - Gear switch in the Harness group, "Speculative decoding when compatible", **off by default** (owner, 2026-11-29); off means no draft is ever sent and no check runs.
    - The Speed figure in the chat panel shows "draft on" so you can compare tokens per second.
-   - Open questions (one at a time, before the brief): whether to also turn it off automatically when a run turns out slower than without it, and whether to suggest a draft model when none is set.
+   - Decided (2026-11-29): no automatic switch-off when a run is slower (you judge by the Speed figure). When no draft is set, Agent Bench suggests one: a small model from the same family found on that server, shown as "Suggested draft: <model>" for you to accept; it never picks one by itself.
 
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
