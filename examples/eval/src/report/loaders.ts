@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { BASE_CHECK_TOOL_RE } from "../../../../src/escalate.ts";
 import {
 	classifyFailureCategory,
 	classifyFailureType,
@@ -45,7 +46,7 @@ function findFiles(dir: string, targetName: string, skipDirs: Set<string> = new 
 	return out;
 }
 
-const CHECK_TOOL_RE = /^(?:compile|run_sim|check|judge|lint|sim)$/i;
+const CHECK_TOOL_RE = BASE_CHECK_TOOL_RE;
 const EDIT_TOOL_RE = /^(?:write_file|replace_lines|edit_file|patch)$/i;
 
 export function parseTraceSummary(traceDirOrTracesDir: string): TraceSummary {
@@ -69,6 +70,8 @@ export function parseTraceSummary(traceDirOrTracesDir: string): TraceSummary {
 	let hasTokensOut = false;
 	let hasMs = false;
 	let reason: string | undefined;
+	let server: string | undefined;
+	let model: string | undefined;
 
 	const steps: TraceStep[] = [];
 	let sawFailedCheck = false;
@@ -80,6 +83,8 @@ export function parseTraceSummary(traceDirOrTracesDir: string): TraceSummary {
 	const genTokValues: number[] = [];
 	let hasStopInfo = false;
 	let sawRunaway = false;
+	let finishedServer: string | undefined;
+	let finishedModel: string | undefined;
 
 	for (const tf of traceFiles) {
 		const dir = path.dirname(tf);
@@ -94,6 +99,10 @@ export function parseTraceSummary(traceDirOrTracesDir: string): TraceSummary {
 			if (typeof summary.outputTokens === "number") { tokensOut += summary.outputTokens; hasTokensOut = true; }
 			if (typeof summary.ms === "number") { elapsedMs += summary.ms; hasMs = true; }
 			if (typeof summary.reason === "string") reason = summary.reason;
+			if (typeof summary.server === "string" && summary.server) finishedServer = summary.server;
+			if (typeof summary.model === "string" && summary.model) finishedModel = summary.model;
+			if (typeof summary.server === "string" && summary.server) server = summary.server;
+			if (typeof summary.model === "string" && summary.model) model = summary.model;
 		}
 
 		const lines = readText(tf).split(/\r?\n/).filter(Boolean);
@@ -121,6 +130,9 @@ export function parseTraceSummary(traceDirOrTracesDir: string): TraceSummary {
 				}
 			} else if (ev.type === "run_end" && typeof ev.reason === "string") {
 				reason = ev.reason;
+			} else if (ev.type === "escalate") {
+				if (typeof ev.toServer === "string" && ev.toServer) server = ev.toServer;
+				if (typeof ev.toModel === "string" && ev.toModel) model = ev.toModel;
 			} else if (ev.type === "tool_call") {
 				if (!summary) toolCalls++;
 				const tool = String(ev.tool ?? "");
@@ -170,6 +182,8 @@ export function parseTraceSummary(traceDirOrTracesDir: string): TraceSummary {
 	const medTtftMs = medianOf(ttftMsValues);
 
 	return {
+		server,
+		model,
 		modelCalls: hasModelCalls ? modelCalls : undefined,
 		toolCalls: steps.length > 0 || summaryExists(traceFiles) ? Math.max(toolCalls, steps.length) : undefined,
 		tokensIn: hasTokensIn ? tokensIn : undefined,
@@ -285,8 +299,8 @@ function loadVerilogEvalRun(runDir: string, folderKind: string): { runId: string
 			suite: "verilog-eval",
 			task: row.task,
 			level: normalizeLevel(typeof row.level === "string" ? row.level : undefined),
-			server: String(row.server ?? "unknown"),
-			model: String(row.model ?? "unknown"),
+			server: trace.server || String(row.server ?? "unknown"),
+			model: trace.model || String(row.model ?? "unknown"),
 			mode,
 			attempt: Number(row.attempt ?? 1),
 			pass,
@@ -307,6 +321,8 @@ function loadVerilogEvalRun(runDir: string, folderKind: string): { runId: string
 			fixedByLoop: pass && trace.fixedByLoop,
 			tracePath: fs.existsSync(traceDir) ? traceDir : undefined,
 			traceSteps: trace.steps,
+			...(trace.finishedServer ? { finishedServer: trace.finishedServer } : {}),
+			...(trace.finishedModel ? { finishedModel: trace.finishedModel } : {}),
 			when,
 		};
 		if (!rec.pass) {
@@ -386,8 +402,8 @@ function loadRtllmRuns(root: string): { runId: string; when: string; records: Ta
 				suite: "rtllm",
 				task,
 				level: "n/a",
-				server: r.server || "unknown",
-				model: r.model || "unknown",
+				server: trace.server || r.server || "unknown",
+				model: trace.model || r.model || "unknown",
 				mode,
 				attempt,
 				pass,
@@ -408,6 +424,8 @@ function loadRtllmRuns(root: string): { runId: string; when: string; records: Ta
 				fixedByLoop: pass && trace.fixedByLoop,
 				tracePath: fs.existsSync(traceDir) ? traceDir : undefined,
 				traceSteps: trace.steps,
+				...(trace.finishedServer ? { finishedServer: trace.finishedServer } : {}),
+				...(trace.finishedModel ? { finishedModel: trace.finishedModel } : {}),
 				when,
 			};
 			records.push(enrichFailure(rec));
@@ -452,8 +470,8 @@ function loadProjectRuns(root: string): { runId: string; when: string; records: 
 				suite: "project",
 				task: row.task,
 				level: normalizeLevel(typeof row.level === "string" ? row.level : undefined),
-				server: String(row.server ?? "unknown"),
-				model: String(row.model ?? "unknown"),
+				server: trace.server || String(row.server ?? "unknown"),
+				model: trace.model || String(row.model ?? "unknown"),
 				mode,
 				attempt: Number(row.attempt ?? 1),
 				pass,
@@ -474,6 +492,8 @@ function loadProjectRuns(root: string): { runId: string; when: string; records: 
 				fixedByLoop: pass && trace.fixedByLoop,
 				tracePath: fs.existsSync(traceDir) ? traceDir : undefined,
 				traceSteps: trace.steps,
+				...(trace.finishedServer ? { finishedServer: trace.finishedServer } : {}),
+				...(trace.finishedModel ? { finishedModel: trace.finishedModel } : {}),
 				when,
 			};
 			records.push(enrichFailure(rec));

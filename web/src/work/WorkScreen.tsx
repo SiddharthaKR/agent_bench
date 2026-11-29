@@ -417,6 +417,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				compileAfterEdit: props.settings.compileAfterEdit,
 				vivadoLogDigest: props.settings.vivadoLogDigest,
 				askRemote: props.settings.askRemote,
+				escalate: props.settings.escalate,
 				...(branchRef.current ? { branch: true } : {}),
 				continueFrom: row.id,
 			});
@@ -448,6 +449,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						notesLimit: props.settings.notesLimit,
 						vivadoLogDigest: props.settings.vivadoLogDigest,
 						askRemote: props.settings.askRemote,
+						escalate: props.settings.escalate,
 						...(initialBranch ? { branch: true } : {}),
 					});
 					if (version !== generation.current) return null;
@@ -785,7 +787,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					onDelete={(row) => void manageRow("delete", row)}
 				/>
 				</Closable>}
-				{active && (active.agent !== props.agent || active.server !== props.server) && <div className="small muted">Session uses {active.agent} · {active.server}</div>}
+				{active && (active.agent !== props.agent || active.server !== props.server || Boolean(state.usage?.model && state.usage.server && state.usage.server !== active.server)) && <div className="small muted">Session uses {active.agent} · {state.usage?.server ?? active.server}{state.usage?.model ? ` (${state.usage.model})` : ""}</div>}
 				{shown.figures && <Closable panel="figures" onClose={() => setShown("figures", false)}>
 				<dl className="live-figures">{cells.map((cell) => <div key={cell.label} title={cell.title}><dt>{cell.label}</dt><dd className={cell.warn ? "tone-warn" : undefined}>{cell.value}</dd></div>)}</dl>
 				</Closable>}

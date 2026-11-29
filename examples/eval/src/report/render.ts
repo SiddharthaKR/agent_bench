@@ -80,6 +80,7 @@ function renderFailureCard(rec: TaskRecord): string {
 </summary>
 <div class="card-body">
 	<p><strong>Error:</strong> <code>${escapeHtml(rec.firstError ?? rec.verdict)}</code></p>
+	${rec.finishedModel && rec.finishedModel !== rec.model ? `<p><strong>Finished model:</strong> ${escapeHtml(rec.finishedModel)}</p>` : ""}
 	${rec.errorHint ? `<p class="hint"><strong>Hint:</strong> ${escapeHtml(rec.errorHint)}</p>` : ""}
 	${rec.mismatchDetail ? `<p><strong>Mismatch:</strong> ${escapeHtml(rec.mismatchDetail)}</p>` : ""}
 	${renderCodeBlock(rec)}
@@ -186,7 +187,7 @@ export function renderHtmlReport(data: ReportData, options: RenderOptions = {}):
 	<td>${linkHtml}</td>
 	<td>${escapeHtml(r.level)}</td>
 	<td>${escapeHtml(r.server)}</td>
-	<td>${escapeHtml(r.model)}</td>
+	<td>${escapeHtml(r.finishedModel && r.finishedModel !== r.model ? `${r.model} → ${r.finishedModel}` : (r.finishedModel ?? r.model))}</td>
 	<td>${escapeHtml(r.mode)}</td>
 	<td class="num">${r.attempt}</td>
 	<td><span class="badge ${r.pass ? "pass" : "fail"}">${r.pass ? "PASS" : "FAIL"}</span></td>

@@ -131,6 +131,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				agentDir: await agentDirOf(request.agent),
 				workspace,
 				server,
+				serverName: request.server,
+				servers,
+				escalate: Boolean(request.escalate),
 				commands,
 				vivadoRoot,
 				runsDir,
@@ -168,7 +171,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, hosts });
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts });
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -258,7 +261,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
 			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
-			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, hosts });
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts });
 		},
 
 		async draftNotes(serverId, source) {
@@ -272,7 +275,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 	};
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; askRemote?: boolean; hosts?: Record<string, HostConfig> }) {
+	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }) {
 			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(runId ?? randomUUID(), workflow, task, {
 				// A VerilogEval run has nobody to answer questions.
@@ -312,6 +315,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						task,
 						server: stepServer,
 						serverName: serverId,
+						servers,
+						escalate: Boolean(switches?.escalate),
+						escalateList: step.escalate,
 						maxSeconds: step.maxSeconds ?? (step.server ? baseServer.seconds : undefined) ?? options.maxSeconds,
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
@@ -328,8 +334,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						ok: result.reason === "done",
 						text: result.finalText || result.error || `The agent ended with: ${result.reason}.`,
 						limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
-						server: serverId,
-						model: resolvedModel,
+						server: result.server ?? serverId,
+						model: result.model ?? resolvedModel,
 						...(result.netResults ? { netResults: result.netResults } : {}),
 					};
 				},

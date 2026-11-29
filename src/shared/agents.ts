@@ -17,6 +17,7 @@ export interface AgentDetail {
 	trimContext: boolean;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
+	escalate?: string[];
 	promptChars: number;
 }
 export interface AgentUpdate {
@@ -32,4 +33,5 @@ export interface AgentUpdate {
 	trimContext: boolean;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
+	escalate?: string[];
 }

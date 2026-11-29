@@ -101,7 +101,7 @@ export type SessionEvent =
 	| { type: "note"; id: string; text: string; tone: "info" | "bad"; details?: string }
 	/** A file in the project changed (by the agent). */
 	| { type: "file"; path: string }
-	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number };
+	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number; server?: string; model?: string };
 
 export interface CreateSessionRequest {
 	protect?: string[];
@@ -117,6 +117,7 @@ export interface CreateSessionRequest {
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
 	askRemote?: boolean;
+	escalate?: boolean;
 	continueFrom?: string;
 }
 
@@ -171,6 +172,8 @@ export interface AgentStep extends StepBase {
 	retry?: { task?: string; skills?: string[]; protect?: string[]; model?: string; temperature?: number; maxTurns?: number; maxSeconds?: number; extra?: Record<string, unknown> };
 	/** Tool names this step may use; a subset of the agent's tools. */
 	tools?: string[];
+	/** Ordered list of fallback servers to escalate to after 2 failed checks. */
+	escalate?: string[];
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 }
@@ -263,6 +266,7 @@ export interface RunWorkflowRequest {
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
 	askRemote?: boolean;
+	escalate?: boolean;
 }
 
 export interface RunWorkflowResponse {

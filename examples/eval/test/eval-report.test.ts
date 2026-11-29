@@ -550,4 +550,33 @@ describe("FPGA Horizons metrics", () => {
 		expect(pairedSection).not.toContain("secret_ho_unmatched");
 		expect(pairedSection).not.toContain("secret_ho_1");
 	});
+
+	it("shows the finishing server and model in the report when a trace escalated", async () => {
+		const root = makeTemp();
+		const runDir = path.join(root, "verilog-eval", "run-esc-harness");
+		const taskDir = path.join(runDir, "dev", "prob1", "attempt-1");
+		const traceDir = path.join(taskDir, "traces");
+		fs.mkdirSync(traceDir, { recursive: true });
+		fs.writeFileSync(path.join(taskDir, "result.json"), JSON.stringify({
+			task: "prob1",
+			level: "dev",
+			server: "small",
+			model: "small-7b",
+			setup: "harness",
+			pass: true,
+			verdict: "PASS",
+			seconds: 5,
+		}));
+		fs.writeFileSync(path.join(traceDir, "trace.jsonl"), [
+			JSON.stringify({ type: "run_start", server: "small", model: "small-7b" }),
+			JSON.stringify({ type: "tool_result", tool: "compile", ok: false }),
+			JSON.stringify({ type: "tool_result", tool: "compile", ok: false }),
+			JSON.stringify({ type: "escalate", fromServer: "small", fromModel: "small-7b", toServer: "big", toModel: "big-120b", failedChecks: 2 }),
+			JSON.stringify({ type: "tool_result", tool: "compile", ok: true }),
+		].join("\n"));
+		const records = await loadSuiteRuns({ root });
+		expect(records).toHaveLength(1);
+		expect(records[0]!.server).toBe("big");
+		expect(records[0]!.model).toBe("big-120b");
+	});
 });

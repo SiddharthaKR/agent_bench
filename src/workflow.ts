@@ -106,6 +106,15 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				if (settings.maxSeconds !== undefined && (!Number.isFinite(settings.maxSeconds) || settings.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
 			}
 			if (agentStep.tools !== undefined && agentStep.tools.length === 0) problems.push(`Step "${step.id}" needs at least one tool.`);
+			if (agentStep.escalate !== undefined) {
+				if (!Array.isArray(agentStep.escalate) || agentStep.escalate.some((s) => typeof s !== "string" || !s.trim())) {
+					problems.push(`Step "${step.id}" escalation entries must be non-blank server names.`);
+				} else if (servers) {
+					for (const name of agentStep.escalate) {
+						if (!servers.has(name)) problems.push(`Step "${step.id}" escalation uses unknown server "${name}".`);
+					}
+				}
+			}
 		} else if (step.type === "command") {
 			const cmdStep = step as CommandStep;
 			const hasInline = Boolean(cmdStep.command?.length && cmdStep.command[0]?.trim());

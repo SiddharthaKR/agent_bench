@@ -137,7 +137,13 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			};
 			checkpoint();
 			resumable.onHistoryChange = checkpoint;
-			const off = session.subscribe((event) => { if (event.type !== "stream") checkpoint(); });
+			const off = session.subscribe((event) => {
+				if (event.type === "usage") {
+					if (event.server) info.server = event.server;
+					if (event.model) info.model = event.model;
+				}
+				if (event.type !== "stream") checkpoint();
+			});
 			live.unsubscribe = () => { off(); resumable.onHistoryChange = undefined; };
 		}
 		sessions.set(info.id, live);
@@ -826,6 +832,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
 			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
+			if (body.escalate !== undefined && typeof body.escalate !== "boolean") throw new HttpError(400, "Escalate to a bigger model must be true or false.");
 			if (body.notesLimit !== undefined && (typeof body.notesLimit !== "number" || !Number.isInteger(body.notesLimit) || body.notesLimit < 1)) throw new HttpError(400, "Notes limit must be a positive integer.");
 			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
 			const mode = body.mode === "plan" ? "plan" : "act";
@@ -1002,6 +1009,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
 			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
+			if (body.escalate !== undefined && typeof body.escalate !== "boolean") throw new HttpError(400, "Escalate to a bigger model must be true or false.");
 			for (const [field, label] of [["fromStep", "fromStep"], ["toStep", "toStep"]] as const) {
 				const value = body[field];
 				if (value !== undefined && typeof value !== "string" && typeof value !== "number") {

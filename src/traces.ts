@@ -103,6 +103,11 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 				}
 				case "question": add("question", "received", [string(event.question), event.assumption ? `Assumption: ${string(event.assumption)}` : "", event.answer === null ? "Unanswered" : `Answer: ${string(event.answer)}`, `Waited ${number(event.seconds)} s`].filter(Boolean).join("\n")); break;
 				case "guard": add("guard", "sent", string(event.reason)); break;
+				case "escalate":
+					if (string(event.toServer)) info.server = string(event.toServer);
+					if (string(event.toModel)) info.model = string(event.toModel);
+					add("guard", "sent", `Moved to ${string(event.toServer)} (${string(event.toModel)}) after ${number(event.failedChecks)} failed checks`);
+					break;
 				case "model_error":
 					call = number(event.request) || call;
 					add("error", "received", string(event.error) || string(event.reason));
