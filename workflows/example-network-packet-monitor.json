@@ -1,0 +1,44 @@
+{
+	"id": "example-network-packet-monitor",
+	"name": "Example: terminal, packet capture, and Wireshark",
+	"description": "A safe, bounded packet-monitoring recipe. It checks configured hosts, captures traffic, fetches the PCAP locally, then tells you where to open it in Wireshark.",
+	"task": "Use this example after configuring named hosts in config.local.json. In Work, open Terminal, use New terminal and Split right/down to keep independent client and server shells visible. The workflow itself does not control those UI terminals; it runs its bounded measurement through the Network measurement agent.",
+	"vars": {
+		"client": "bench-client",
+		"server": "bench-server",
+		"captureHost": "bench-server",
+		"captureInterface": "eth0",
+		"target": "",
+		"seconds": "10",
+		"filter": "tcp port 5201"
+	},
+	"steps": [
+		{
+			"id": "preflight",
+			"type": "agent",
+			"agent": "network",
+			"name": "Check hosts, tools, and capture plan",
+			"task": "Explain the terminal layout first: the user may open the bottom Terminal panel, create two terminals, and split them to observe {client} and {server}; do not claim to open UI terminals yourself. Then use host_run only for safe inspection on {client}, {server}, and {captureHost}: hostname, ip -br link, and command -v iperf3 tcpdump tshark. Confirm that {captureInterface}, {seconds} seconds, and BPF filter '{filter}' are appropriate. Do not start traffic or capture in this step. If a host is absent or a prerequisite is missing, state exactly what the user must add or install.",
+			"tools": ["ask_user", "host_run"],
+			"maxSeconds": 120,
+			"pause": true
+		},
+		{
+			"id": "measure",
+			"type": "agent",
+			"agent": "network",
+			"name": "Capture a bounded packet sample",
+			"task": "After the user continues, make one bounded measurement only. Start a short iperf3 TCP run using net_iperf with client {client}, server {server}, time {seconds}, and target {target} only when target is non-empty. Capture on {captureHost}:{captureInterface} using net_capture for {seconds} seconds with filter '{filter}'. If the configured target is blank, let net_iperf use its documented server default. Read the captured PCAP path from net_capture's result and use host_fetch to copy that exact file into this project. Do not modify host networking. Report throughput and capture flow facts only from returned results, including the fetched .agentbench/fetched path.",
+			"tools": ["net_iperf", "net_capture", "host_fetch", "host_run", "host_start", "host_wait"],
+			"maxSeconds": 240
+		},
+		{
+			"id": "open",
+			"type": "agent",
+			"agent": "network",
+			"name": "Point to the packet view",
+			"task": "Give a three-step handoff: (1) expand the capture result card from the preceding step, (2) use Open in Wireshark when it appears, and (3) if it does not appear, enable the Wireshark button in Settings and install/configure Wireshark. Explain that the button appears only after host_fetch copied the capture into .agentbench/fetched/. Do not claim to have opened Wireshark yourself.",
+			"maxSeconds": 60
+		}
+	]
+}

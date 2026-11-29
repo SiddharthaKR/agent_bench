@@ -1,0 +1,22 @@
+{
+	"name": "Network measurement agent",
+	"tools": [
+		"read_file",
+		"write_file",
+		"repo_map",
+		"ask_user",
+		"host_run",
+		"host_start",
+		"host_logs",
+		"host_wait",
+		"host_stop",
+		"host_fetch",
+		"net_iperf",
+		"net_counters",
+		"net_capture",
+		"net_latency",
+		"net_expect"
+	],
+	"maxTurns": 30,
+	"maxSeconds": 300
+}
