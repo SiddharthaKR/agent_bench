@@ -110,12 +110,12 @@ export function TraceScreen(_props: ScreenProps) {
 					{runs.length === 0 && <p className="muted">No runs yet. Every agent run is recorded here.</p>}
 					{runs.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => setSelected(run.id)}>
 						<span>{run.task.slice(0, 60) || "Chat session"}</span>
-						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {run.modelCalls} model calls · {run.ended ? `ended: ${run.reason ?? "unknown"}` : "running"}</span>
+						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {run.modelCalls} model calls · {run.ended ? `ended: ${run.reason ?? "unknown"}` : "running"}{run.sessionId ? ` · session ${run.sessionId}` : ""}</span>
 					</button>)}
 				</aside>
 				<div className="trace-content">
 					<div className="trace-stats">
-						{[["Questions", current?.info.questions ?? 0], ["Unanswered", current?.info.unanswered ?? 0], ["LLM calls", current?.info.modelCalls ?? 0], ["Context (last)", formatTokens(current?.contextTokens ?? 0)], ["Tool errors", current?.info.toolErrors ?? 0], ["Elapsed", formatElapsed(current?.elapsedMs ?? 0)]].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{label}</div><div>{value}</div></div>)}
+						{[["Questions", current?.info.questions ?? 0], ["Unanswered", current?.info.unanswered ?? 0], ["LLM calls", current?.info.modelCalls ?? 0], ["Context (last)", formatTokens(current?.contextTokens ?? 0)], ["Tool errors", current?.info.toolErrors ?? 0], ["Elapsed", formatElapsed(current?.elapsedMs ?? 0)], ...(current?.info.tokensPerSec !== undefined ? [["Speed", `${current.info.tokensPerSec} tok/s`]] : [])].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{label}</div><div>{value}</div></div>)}
 					</div>
 					<div className="trace-timeline">
 						{rows.length === 0 ? <p className="muted">Nothing to show.</p> : rows.map((row) => <TimelineRow key={`${selected}:${row.id}`} row={row} />)}

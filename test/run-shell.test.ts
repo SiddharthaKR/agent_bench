@@ -75,3 +75,31 @@ it("ships a General agent with a plain prompt and edit + shell tools", async () 
 	const prompt = await readFile(new URL("../agents/general/prompt.md", import.meta.url), "utf8");
 	expect(prompt).not.toMatch(/FPGA|Verilog/i);
 });
+
+it("writes the approval and the session id into the trace", async () => {
+	const { readFile, readdir } = await import("node:fs/promises");
+	const agentDir = path.join(root, "agents", "general");
+	const workspace = path.join(root, "work");
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(workspace);
+	await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "General", tools: ["run_shell"] }));
+	await writeFile(path.join(agentDir, "prompt.md"), "You are a helpful assistant.\n");
+	const model = fakeModel(["@tool run_shell\ncommand: echo made > made.txt\n@end", "Stopped."]);
+	const runsDir = path.join(root, "runs");
+	const session = await createSession({ id: "sid1", agentDir, workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir, askFirst: true, exec: ctx().exec, fetchFn: model.fetchFn });
+	const dirOf = async () => path.join(runsDir, (await readdir(runsDir))[0]!);
+	const summary = async () => JSON.parse(await readFile(path.join(await dirOf(), "summary.json"), "utf8")) as Record<string, unknown>;
+	expect(await summary()).toMatchObject({ sessionId: "sid1", task: "" });
+	session.send("make a file");
+	const proposal = await until(session, (e) => e.type === "proposal" && e.state === "pending") as Extract<SessionEvent, { type: "proposal" }>;
+	expect(await summary()).toMatchObject({ task: "make a file" });
+	session.resolve(proposal.id, true);
+	await until(session, (e) => e.type === "proposal" && e.state === "accepted");
+	await until(session, (e) => e.type === "status" && e.state === "idle");
+	const lines = (await readFile(path.join(await dirOf(), "trace.jsonl"), "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+	const approvals = lines.filter((line) => line.type === "proposal");
+	expect(approvals.map((line) => line.state)).toEqual(["pending", "accepted"]);
+	expect(approvals[0]).toMatchObject({ kind: "command", command: "echo made > made.txt", isNew: true });
+	expect(approvals[0]).not.toHaveProperty("diff");
+	expect(await summary()).toMatchObject({ sessionId: "sid1", task: "make a file" });
+}, 30_000);

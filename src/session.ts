@@ -335,6 +335,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
+		trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: "", running: true });
 		const events: SessionEvent[] = [];
 		const listeners = new Set<(event: SessionEvent) => void>();
 		let askFirst = options.askFirst;
@@ -371,6 +372,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const proposals = new Map<string, Extract<SessionEvent, { type: "proposal" }>>();
 
 		const emit = (event: SessionEvent) => {
+			// Approvals are kept in the trace too, small: no diff.
+			if (event.type === "proposal") trace.write({ type: "proposal", id: event.id, kind: event.kind ?? "edit", path: event.path, ...(event.label ? { label: event.label } : {}), ...(event.command ? { command: event.command.slice(0, 500) } : {}), state: event.state, isNew: event.isNew });
 			// Live text is not kept: a browser that connects later only needs the results.
 			if (event.type !== "stream") {
 				// An update replaces the earlier event with the same key and keeps its place,
@@ -767,6 +770,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const turnStartMs = Date.now();
 			turnFirstTokenMs = null;
 			turnLastTokenMs = null;
+			trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, running: true, ...totals });
 			emit({ type: "status", state: "working" });
 			deadline = createDeadline(agentFile.maxSeconds, () => {
 				for (const resolve of waiting.values()) resolve(false);
@@ -791,7 +795,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				trace.write({ type: "run_end", ...questions.counts() });
 				totals.questions += questions.counts().questions;
 				totals.unanswered += questions.counts().unanswered;
-				trace.updateSummary?.({ agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, ...totals });
+				const turnSpeed = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && outputTokens > turnOutputStart
+					? Math.round((outputTokens - turnOutputStart) / ((turnLastTokenMs - turnFirstTokenMs) / 1000) * 10) / 10
+					: undefined;
+				trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, contextTokens: lastContextTokens, ...(turnSpeed !== undefined ? { tokensPerSec: turnSpeed } : {}), ...totals });
 			}
 			busy = false;
 			if (guard.blocked > 0 && guard.allowed >= (agentFile.maxTurns ?? 40)) note(`Stopped after ${guard.allowed} tool calls. Tell the agent how to continue.`, "bad");

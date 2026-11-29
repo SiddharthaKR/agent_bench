@@ -14,9 +14,12 @@ function inside(root: string, target: string): boolean {
 }
 
 export async function readTrace(runsDir: string, id: string): Promise<TraceDetail | null> {
-	if (!/^[A-Za-z0-9._-]+$/.test(id)) return null;
+	if (!/^[A-Za-z0-9._~-]+$/.test(id)) return null;
+	// A trace nested in a run folder has its folders joined with "~" in its id.
+	const parts = id.split("~");
+	if (parts.some((part) => !part || part === "." || part === "..")) return null;
 	const root = path.resolve(runsDir);
-	const dir = path.resolve(root, id);
+	const dir = path.resolve(root, ...parts);
 	if (!inside(root, dir)) return null;
 	let file: string;
 	let startedAt: string;
@@ -28,17 +31,23 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 	} catch { return null; }
 	let summary: Record<string, unknown> = {};
 	let hasSummary = false;
+	let running = false;
 	try {
 		const summaryPath = await realpath(path.join(dir, "summary.json"));
 		if (inside(await realpath(root), summaryPath)) {
 			summary = object(JSON.parse(await readFile(summaryPath, "utf8")));
 			hasSummary = true;
+			running = summary.running === true;
 		}
 	} catch { /* A running trace has no summary. */ }
 	const info: TraceInfo = { id, agent: string(summary.agent), ...(typeof summary.server === "string" && summary.server ? { server: summary.server } : {}), model: string(summary.model), task: string(summary.task), startedAt, ended: hasSummary, modelCalls: 0, toolErrors: 0 };
 	if (typeof summary.questions === "number") info.questions = number(summary.questions);
 	if (typeof summary.unanswered === "number") info.unanswered = number(summary.unanswered);
 	if (typeof summary.reason === "string") info.reason = summary.reason;
+	if (typeof summary.sessionId === "string" && summary.sessionId) info.sessionId = summary.sessionId;
+	if (typeof summary.tokensPerSec === "number" && Number.isFinite(summary.tokensPerSec)) info.tokensPerSec = summary.tokensPerSec;
+	if (typeof summary.contextTokens === "number" && Number.isFinite(summary.contextTokens)) info.contextTokens = summary.contextTokens;
+	if (running) info.ended = false;
 	const detail: TraceDetail = { info, contextTokens: 0, outputTokens: 0, elapsedMs: 0, rows: [] };
 	let firstTime: number | undefined;
 	let lastTime: number | undefined;
@@ -102,6 +111,12 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 					break;
 				}
 				case "question": add("question", "received", [string(event.question), event.assumption ? `Assumption: ${string(event.assumption)}` : "", event.answer === null ? "Unanswered" : `Answer: ${string(event.answer)}`, `Waited ${number(event.seconds)} s`].filter(Boolean).join("\n")); break;
+				case "proposal": {
+					const what = string(event.label) || (string(event.kind) === "command" ? "Run command" : "Edit");
+					const target = string(event.command) || string(event.path);
+					add("approval", "received", `asked: ${what}${target ? ` ${target}` : ""} → ${string(event.state) || "pending"}`);
+					break;
+				}
 				case "guard": add("guard", "sent", string(event.reason)); break;
 				case "escalate":
 					if (string(event.toServer)) info.server = string(event.toServer);
@@ -113,7 +128,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 					add("error", "received", string(event.error) || string(event.reason));
 					break;
 				case "run_end":
-					info.ended = true;
+					info.ended = !running;
 					if (typeof event.reason === "string") info.reason = event.reason;
 					break;
 			}
@@ -123,13 +138,30 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 	return detail;
 }
 
+/** Trace folders (those holding trace.jsonl) below `dir`, to a bounded depth. */
+async function nestedTraceDirs(base: string, dir: string, depth: number, out: string[]): Promise<void> {
+	let entries;
+	try { entries = await readdir(path.join(base, dir), { withFileTypes: true }); } catch { return; }
+	if (entries.some((entry) => entry.isFile() && entry.name === "trace.jsonl")) { out.push(dir); return; }
+	if (depth <= 0) return;
+	for (const entry of entries) if (entry.isDirectory() && /^[A-Za-z0-9._-]+$/.test(entry.name)) await nestedTraceDirs(base, path.join(dir, entry.name), depth - 1, out);
+}
+
 export async function listTraces(runsDir: string): Promise<TraceInfo[]> {
 	let entries;
 	try { entries = await readdir(runsDir, { withFileTypes: true }); } catch { return []; }
-	const traces: TraceInfo[] = [];
+	const ids: string[] = [];
 	for (const entry of entries) {
-		if (!entry.isDirectory()) continue;
-		const detail = await readTrace(runsDir, entry.name);
+		if (!entry.isDirectory() || entry.name === "sessions") continue;
+		if (entry.name.startsWith("verilog-eval")) {
+			const found: string[] = [];
+			await nestedTraceDirs(runsDir, entry.name, 4, found);
+			for (const rel of found) ids.push(rel.split(path.sep).join("~"));
+		} else ids.push(entry.name);
+	}
+	const traces: TraceInfo[] = [];
+	for (const id of ids) {
+		const detail = await readTrace(runsDir, id);
 		if (detail) traces.push(detail.info);
 	}
 	return traces.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id)).slice(0, 200);
