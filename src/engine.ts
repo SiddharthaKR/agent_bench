@@ -6,7 +6,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
-import { guidesEnabled, loadConfig } from "./config.ts";
+import { guidesEnabled, loadConfig, type HostConfig } from "./config.ts";
+import { HostManager } from "./tools/hosts/index.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
 import { createSession } from "./session.ts";
@@ -63,7 +64,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		const config = await readConfig();
 		const server = config.servers[id];
 		if (!server) throw new Error(`No model server named "${id}" in config.json.`);
-		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, vivadoRoot: config.vivado?.root, mcpServers: config.mcpServers };
+		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, vivadoRoot: config.vivado?.root, mcpServers: config.mcpServers, hosts: config.hosts };
 	};
 
 	const checkFolder = async (folder: string): Promise<string> => {
@@ -108,9 +109,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async createSession(request) {
-			const { server, servers, commands, vivadoRoot, mcpServers } = await pickServer(request.server, request.model);
+			const { server, servers, commands, vivadoRoot, mcpServers, hosts } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
-			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
+			const reqExtra = request as { id?: string; mode?: "act" | "plan"; askRemote?: boolean; continueFromContext?: { title: string; summary: string } };
 			return createSession({
 				id: reqExtra.id ?? randomUUID(),
 				agentDir: await agentDirOf(request.agent),
@@ -127,6 +128,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				ipPins: request.ipPins,
 				compileAfterEdit: request.compileAfterEdit,
 				vivadoLogDigest: request.vivadoLogDigest,
+				askRemote: reqExtra.askRemote,
+				hosts,
 				continueFrom: reqExtra.continueFromContext,
 				protect: request.protect,
 				exec,
@@ -151,7 +154,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest });
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: reqExtra.askRemote, hosts });
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -235,11 +238,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async createWorkflowRun(request) {
-			const { server, servers, commands } = await pickServer(request.server, request.model);
+			const { server, servers, commands, hosts } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
-			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
-			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest });
+			const extra = request as { id?: string; askRemote?: boolean; restore?: import("./shared/api.ts").WorkflowRunState };
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: extra.askRemote, hosts });
 		},
 
 		async draftNotes(serverId, source) {
@@ -253,7 +256,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 	};
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean }) {
+	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; askRemote?: boolean; hosts?: Record<string, HostConfig> }) {
+			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(runId ?? randomUUID(), workflow, task, {
 				// A VerilogEval run has nobody to answer questions.
 				interactiveQuestions: !runSpecial,
@@ -261,6 +265,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				exec,
 				knownServers: Object.keys(servers),
 				defaultServer: defaultServerId,
+				hosts: switches?.hosts,
+				hostManager,
 				runSpecial,
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {
@@ -279,6 +285,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
 						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : step.compileAfterEdit,
 						vivadoLogDigest: switches?.vivadoLogDigest,
+						askRemote: switches?.askRemote,
+						hosts: config.hosts ?? switches?.hosts,
+						hostManager,
 						vivadoRoot: config.vivado?.root,
 						questionBudget,
 						agentDir: await agentDirOf(step.agent),

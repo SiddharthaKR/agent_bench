@@ -805,6 +805,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
+			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
 			if (body.notesLimit !== undefined && (typeof body.notesLimit !== "number" || !Number.isInteger(body.notesLimit) || body.notesLimit < 1)) throw new HttpError(400, "Notes limit must be a positive integer.");
 			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
 			const mode = body.mode === "plan" ? "plan" : "act";
@@ -980,6 +981,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
+			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
 			for (const [field, label] of [["fromStep", "fromStep"], ["toStep", "toStep"]] as const) {
 				const value = body[field];
 				if (value !== undefined && typeof value !== "string" && typeof value !== "number") {

@@ -19,7 +19,8 @@ import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
-import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type McpLibraryServer } from "./config.ts";
+import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
+import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
 import { connectMcp } from "./mcp.ts";
 import type { SessionEvent, StepStatus } from "./shared/api.ts";
 import type { Session } from "./shared/engine.ts";
@@ -746,7 +747,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 				}
 			},
-			close() { void mcp?.close(); },
+			close() { void mcp?.close(); void hostManager.stopAll(ctx); },
 			setMode(next) { applyMode(next); },
 			getMode() { return mode; },
 			async listCheckpoints() {
@@ -848,6 +849,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return !!text.trim() && finishAnswer(id, text.trim());
 			},
 			stop() {
+				void hostManager.stopAll(ctx);
 				if (!busy) return;
 				if (pendingQuestion) finishAnswer(pendingQuestion.id, undefined);
 				for (const resolve of [...waiting.values()]) resolve(false);

@@ -415,6 +415,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				ipPins: props.settings.ipPins,
 				compileAfterEdit: props.settings.compileAfterEdit,
 				vivadoLogDigest: props.settings.vivadoLogDigest,
+				askRemote: props.settings.askRemote,
 				...(branchRef.current ? { branch: true } : {}),
 				continueFrom: row.id,
 			});
@@ -445,6 +446,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						loadNotes: props.settings.loadNotes,
 						notesLimit: props.settings.notesLimit,
 						vivadoLogDigest: props.settings.vivadoLogDigest,
+						askRemote: props.settings.askRemote,
 						...(initialBranch ? { branch: true } : {}),
 					});
 					if (version !== generation.current) return null;

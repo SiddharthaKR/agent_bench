@@ -69,7 +69,7 @@ describe("harness switches HTTP validation and forwarding", () => {
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-		for (const field of ["ipPins", "compileAfterEdit", "vivadoLogDigest"] as const) {
+		for (const field of ["ipPins", "compileAfterEdit", "vivadoLogDigest", "askRemote"] as const) {
 			const badSession = await fetch(`${base}/api/sessions`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },

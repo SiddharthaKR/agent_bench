@@ -6,6 +6,8 @@ import type { WorkflowRun } from "./shared/engine.ts";
 import { randomUUID } from "node:crypto";
 import type { Question } from "./types.ts";
 import type { Exec } from "./types.ts";
+import type { HostConfig } from "./config.ts";
+import type { HostManager } from "./tools/hosts/index.ts";
 import { simHints } from "./tools/sim_hints.ts";
 import { loadSkills, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
@@ -44,6 +46,8 @@ export interface WorkflowDeps {
 	runSpecial?(step: SpecialStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
 	knownServers?: readonly string[] | ReadonlySet<string>;
 	defaultServer?: string;
+	hosts?: Record<string, HostConfig>;
+	hostManager?: HostManager;
 	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<{ ok: boolean; text: string; limit?: "time" | "turns"; server?: string; model?: string }>;
 }
 
@@ -268,7 +272,22 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			try { listener(structuredClone(event)); } catch { /* Listeners cannot interrupt work. */ }
 		}
 	}
-	const emitState = (): void => emit({ type: "state", state });
+	const cleanupHosts = (): void => {
+		if (!deps.hostManager) return;
+		void deps.hostManager.stopAll({
+			workspace: deps.workspace,
+			exec: deps.exec,
+			commands: { compile: [], simulate: [] },
+			hosts: deps.hosts,
+			hostManager: deps.hostManager,
+		});
+	};
+	const emitState = (): void => {
+		if (state.status === "done" || state.status === "failed" || state.status === "stopped") {
+			cleanupHosts();
+		}
+		emit({ type: "state", state });
+	};
 	const active = (owner: AbortController): boolean => owner === controller && !owner.signal.aborted && state.status === "running";
 	const waiting = (index: number): void => {
 		for (let i = index; i < workflow.steps.length; i++) {

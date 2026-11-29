@@ -241,6 +241,14 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Open questions (one at a time, before the brief): what counts as a failed check (compile, simulation, lint, any project check), the default N (proposed 2), whether the bigger model keeps the full history or gets a short summary, and whether it may hand back to the small model after it passes.
    - Measure on the Mac Studio (VerilogEval dev, time does not matter there): big alone, small alone, small then big after N failures, and big with speculative decoding (a small draft model from the same family, set up in LM Studio, no harness change).
 
+7. **Draft a workflow with AI** (asked for on 2026-11-29; build after item 6). You describe the goal; the model writes the workflow; you review and save it. It never saves or runs a workflow by itself.
+   - Where: "Draft with AI" on the Workflows screen, and a `propose_workflow` tool for the chat agent (the draft opens on the Workflows screen).
+   - The model gets the workflow format, the project's named commands (`project.json`), the agents and their skills, and one or two example workflows.
+   - Checked before you see it: `validateWorkflow` (steps, jump targets, agents), and every command step must use a project command or be marked "new command" for you to confirm. On errors the model gets them back once to fix.
+   - Meant for the big model (gpt-oss-120b or Qwen 27B); small models break the JSON and invent command names.
+   - Later: the agent proposes changes to an existing workflow after watching its runs (for example a retry on a step that often fails), also only as a draft.
+   - Open questions (one at a time, before the brief): which server drafts by default, whether drafts may add new project commands, and where unsaved drafts are kept.
+
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)

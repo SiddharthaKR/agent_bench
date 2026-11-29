@@ -19,6 +19,8 @@ import { createSubagentRunner, subagentTool } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
 import type { ProtectedContext } from "./tools/edit_policy.ts";
 import { NO_TESTBENCH, looksLikeTestbench, taskWantsTestbench, protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
+import type { HostConfig } from "./config.ts";
+import type { HostManager, HostToolContext } from "./tools/hosts/index.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
@@ -53,6 +55,9 @@ export interface RunOptions {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
+	askRemote?: boolean;
+	hosts?: Record<string, HostConfig>;
+	hostManager?: HostManager;
 	vivadoRoot?: string;
 	/** Shared across the fresh agent contexts in a workflow run. */
 	questionBudget?: { used: number };
@@ -279,7 +284,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const trace = createTrace(options.runsDir, path.basename(options.agentDir));
 		for (const text of skillNotes) trace.write({ type: "note", text });
 		for (const text of [...mcpResolved.problems, ...(mcp?.problems ?? [])]) trace.write({ type: "note", text });
-		const ctx: ProtectedContext & { smallFileLines?: number; vivadoLogDigest?: boolean } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, vivadoLogDigest: options.vivadoLogDigest };
+		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, vivadoLogDigest: options.vivadoLogDigest, hosts: options.hosts, askRemote: options.askRemote, hostManager: options.hostManager };
 		const guard = new LoopGuard({ maxCalls: options.overrides?.maxTurns ?? agentFile.maxTurns ?? 40 });
 		const seconds = options.maxSeconds ?? agentFile.maxSeconds;
 		let timedOut = false;
