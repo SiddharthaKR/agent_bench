@@ -9,6 +9,17 @@ import { WorkflowSelector } from "../../../web/src/workflows/WorkflowSelector.ts
 import { PerformancePanel, PerformanceResults } from "./PerformancePanel.tsx";
 import "./evals.css";
 
+const rtlPromptTemplate = `You are implementing one RTL benchmark task. Work from the specification exactly.
+
+Deliverables:
+1. State your short implementation plan and assumptions.
+2. Write only the requested synthesizable SystemVerilog module(s), with module/file names from the specification.
+3. Write a self-checking testbench if requested.
+4. Check widths, signedness, reset behavior, clocking, and parameter edge cases.
+5. End with a concise checklist of requirements satisfied and any uncertainty.
+
+Do not invent interfaces, files, dependencies, or test results. If the specification is ambiguous, state the assumption before writing code.`;
+
 const suites: EvalSuiteId[] = ["performance", "verilog-eval", "rtllm", "cvdp", "project"];
 const emptyPaths: CatalogPaths = { rtllmRoot: "", cvdpRoot: "", pyrplSource: "", zcu208Source: "" };
 
@@ -33,6 +44,11 @@ export function EvalsScreen({ server }: { server: string }) {
 	const detailId = useRef("");
 	const detailRequest = useRef(0);
 	const [problemView, setProblemView] = useState<RunView>();
+	const [templateCopied, setTemplateCopied] = useState(false);
+	async function copyPromptTemplate() {
+		try { await navigator.clipboard.writeText(rtlPromptTemplate); setTemplateCopied(true); window.setTimeout(() => setTemplateCopied(false), 1500); }
+		catch { setError("Could not copy the template. Select the text below and copy it manually."); }
+	}
 
 	const refresh = async () => {
 		try {
@@ -109,12 +125,12 @@ export function EvalsScreen({ server }: { server: string }) {
 	function closeDetail() { detailId.current = ""; detailRequest.current++; setDetail(undefined); }
 
 	return <main className="evals-screen">
-		<header className="evals-header"><div><h1>Evals</h1><p className="muted">Compare model quality and serving hardware performance.</p></div></header>
+		<header className="evals-header"><div><h1>Evals</h1><p className="muted">Record one model's quality and serving/hardware performance per evaluation.</p></div></header>
 		<nav className="evals-tabs" aria-label="Evaluation suites">
 			{[...suites.map((id) => [id, suiteLabels[id]] as const), ["results", "Results"] as const].map(([id, label]) => <button type="button" key={id} className={`btn ${tab === id ? "btn-primary" : "btn-ghost"}`} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
 		</nav>
 		{error && <p role="alert" className="tone-bad">{error}</p>}
-		{tab === "performance" && <PerformancePanel server={server} disabled={busy || activeJobs.length > 0 || verilogRunning} start={startPerformance} />}
+		{tab === "performance" && <><PerformancePanel server={server} disabled={busy || activeJobs.length > 0 || verilogRunning} start={startPerformance} /><section className="card evals-prompt-template"><div><h2>Prompt template for a fair model run</h2><p className="small muted">Use the same instruction for every task and model run. Replace the benchmark specification after this template; do not add the expected answer.</p></div><button className="btn btn-ghost" type="button" onClick={() => void copyPromptTemplate()}>{templateCopied ? "Copied" : "Copy template"}</button><pre aria-label="RTL benchmark prompt template">{rtlPromptTemplate}</pre></section></>}
 		{!server.trim() && <p className="evals-issue" role="status">Select a model server before starting an evaluation.</p>}
 		<div hidden={tab !== "results"}><ResultsScreen /></div>
 		<div hidden={tab !== "verilog-eval"}>

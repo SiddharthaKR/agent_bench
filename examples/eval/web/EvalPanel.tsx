@@ -89,7 +89,7 @@ export function EvalPanel({ workflow, server, busy, show }: Props) {
 		{!workflow.steps.some((step) => step.type === "judge") && <div className="small muted">This workflow has no VerilogEval judge step, so the runs get no verdict. Add one to score them.</div>}
 		{error && <div role="alert" className="tone-bad">{error}</div>}
 		{state && <>
-			<div className="wf-counts">{totals.map((total) => <div className="card wf-stat" key={total.id}><span className="small muted">{total.name}</span><strong>PASS {total.pass} of {total.judged}</strong></div>)}<div className="card wf-stat"><span className="small muted">Problems</span><strong>{state.problems.filter((item) => item.status === "done").length} of {state.problems.length} {state.status === "running" ? "· running" : `· ${state.status}`}</strong></div></div>
+			<div className="wf-counts">{totals.map((total) => <div className="card wf-stat" key={total.id}><span className="small muted">{total.name}</span><strong>{total.pass} correct · {Math.max(0, total.judged - total.pass)} wrong</strong><span className="small muted">{total.judged} judged</span></div>)}<div className="card wf-stat"><span className="small muted">Problems</span><strong>{state.problems.filter((item) => item.status === "done").length} of {state.problems.length} {state.status === "running" ? "· running" : `· ${state.status}`}</strong></div></div>
 			{state.error && <div role="alert" className="tone-bad">{state.error}</div>}
 			<div className="wf-eval-table" role="table">
 				<div className="wf-eval-row wf-eval-head" role="row"><span role="columnheader">Problem</span>{state.judges.map((judge) => <span role="columnheader" key={judge.id}>{judge.name}</span>)}<span role="columnheader">Seconds</span></div>

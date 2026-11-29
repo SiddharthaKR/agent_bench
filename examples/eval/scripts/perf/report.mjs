@@ -136,7 +136,7 @@ function buildTableRows(results) {
 export function formatReportMd(results) {
 	const servers = results.servers;
 	const lines = [
-		"# Hardware & Serving Performance Report",
+		"# Model Hardware & Serving Scorecard",
 		"",
 		`Generated: ${results.timestamp} | Repeats: ${results.repeats}`,
 		"",
@@ -265,7 +265,7 @@ export function formatReportHtml(results) {
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Hardware &amp; Serving Performance Report</title>
+<title>Model Hardware &amp; Serving Scorecard</title>
 <style>
 body { font-family: system-ui, -apple-system, sans-serif; margin: 24px; color: #111827; line-height: 1.5; }
 h1, h2 { margin-top: 24px; }
@@ -277,7 +277,7 @@ tbody th { background: #f9fafb; font-weight: 600; width: 260px; }
 </style>
 </head>
 <body>
-<h1>Hardware &amp; Serving Performance Report</h1>
+<h1>Model Hardware &amp; Serving Scorecard</h1>
 <p>Generated: ${escapeHtml(results.timestamp)} | Repeats: ${escapeHtml(results.repeats)}</p>
 <table>
 <thead><tr><th>Metric</th>${headCells}</tr></thead>

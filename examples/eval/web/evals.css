@@ -21,4 +21,9 @@
 .evals-results-table { overflow-x: auto; }
 .evals-results-table table { width: 100%; border-collapse: collapse; text-align: left; }
 .evals-results-table th, .evals-results-table td { padding: .6rem; border-bottom: 1px solid var(--border); }
+.evals-prompt-template { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .8rem; align-items: start; padding: 1rem; }
+.evals-prompt-template h2 { margin: 0; }
+.evals-prompt-template p { margin-bottom: 0; }
+.evals-prompt-template pre { grid-column: 1 / -1; max-height: 18rem; overflow: auto; margin: 0; padding: .8rem; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: .4rem; background: var(--surface-raised, rgba(255,255,255,.03)); }
+@media (max-width: 700px) { .evals-prompt-template { grid-template-columns: 1fr; } .evals-prompt-template .btn { justify-self: start; } }
 @media (max-width: 700px) { .evals-screen { padding: .75rem; } .evals-job { grid-template-columns: 1fr 1fr; } }

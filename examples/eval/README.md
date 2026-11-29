@@ -4,7 +4,9 @@ All evaluation scripts, tasks, datasets, workflows, and the Evals screen live in
 
 ## Run evaluations in the app
 
-Enable **Lab tools** and open **Evals**. The default **Model and hardware** page lets you select model servers and run one performance workflow, with warm-up, first-token latency, decode throughput, 1k-token prefill, and concurrency 1 and 2. It uses one repeat and a configurable per-request timeout, and saves CSV, JSON, Markdown and HTML reports in a unique job folder. Endpoint or streaming errors remain unavailable metrics, rather than successful scores. This measures the endpoint and its serving stack together; it does not invent GPU utilization or coding-quality scores.
+Enable **Lab tools** and open **Evals**. The default **Model and hardware** page evaluates one selected model at a time, with warm-up, first-token latency, decode throughput, 1k-token prefill, and concurrency 1 and 2. It uses one repeat and a configurable per-request timeout, and saves CSV, JSON, Markdown and HTML scorecards in a unique job folder. Endpoint or streaming errors remain unavailable metrics, rather than successful scores. This measures the endpoint and its serving stack together; it does not invent GPU utilization or coding-quality scores.
+
+Use the on-screen **Prompt template for a fair model run** unchanged before the benchmark specification. Run **Model quality** for the same selected model to record correct and wrong judged answers. Keeping serving and correctness as separate measurements prevents a fast endpoint from being mistaken for a capable coding model.
 
 The same default workflow, **Evaluate model and hardware performance**, appears in Workflows. Set its `servers` variable to configured IDs separated by spaces or commas. Its script and local configuration paths are resolved by the plugin, so commands work from another project folder.
 
