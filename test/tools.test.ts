@@ -623,6 +623,13 @@ describe("pickTools", () => {
 			"ip_search",
 			"ip_pins",
 			"ip_params",
+			"host_run",
+			"host_start",
+			"host_logs",
+			"host_send",
+			"host_wait",
+			"host_stop",
+			"host_fetch",
 		]);
 	});
 	it("throws on an unknown name", () => {
