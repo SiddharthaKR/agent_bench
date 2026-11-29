@@ -219,12 +219,12 @@ describe("runAgent with a scripted model", () => {
 		expect(await traceEvents(result.traceDir)).toContainEqual(expect.objectContaining({ text: expect.stringContaining('MCP server "docs" could not start:') }));
 	}, 30_000);
 
-	it("refuses small range edits but allows whole-file rewrites", async () => {
+	it("allows range edits on small files by default (the whole-file rule is off unless an agent sets smallFileLines)", async () => {
 		await writeFile(path.join(workspace, "a.v"), "old\n");
 		const model = fakeModel(["@tool replace_lines\npath: a.v\nfrom: 1\nto: 1\n---\nwrong\n@end", "@tool write_file\npath: a.v\n---\nnew\n@end", "Done."]);
 		const result = await run(model);
-		expect(result.toolErrors).toBe(1);
-		expect(model.requests[1]!.messages.at(-1)!.content).toContain("a.v has 1 lines. For a file this small, read it and rewrite the whole file with write_file.");
+		expect(result.toolErrors).toBe(0);
+		expect(model.requests[1]!.messages.at(-1)!.content).not.toContain("For a file this small");
 		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe("new\n");
 	});
 

@@ -390,18 +390,6 @@ describe("session", () => {
 		]);
 	});
 
-	it("refuses a small range edit before requesting approval", async () => {
-		await writeFile(path.join(workspace, "a.v"), "module a;\nendmodule\n");
-		const model = fakeModel(["@tool replace_lines\npath: a.v\nfrom: 1\nto: 1\n---\nmodule b;\n@end", "I will rewrite it."]);
-		const session = await open(model, true);
-		const done = idleAfterWork(session);
-		session.send("Change a.");
-		await done;
-		expect(session.events.some((event) => event.type === "proposal")).toBe(false);
-		expect(model.requests[1]!.messages.at(-1)!.content).toContain("a.v has 2 lines. For a file this small");
-		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toContain("module a;");
-	});
-
 	it("passes a message sent while it is working to the model as steering", async () => {
 		const model = fakeModel([WRITE, "Done."]);
 		const session = await open(model, true);

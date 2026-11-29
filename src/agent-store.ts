@@ -14,6 +14,7 @@ const NET_TOOL_NAMES = new Set(netTools.map((tool) => tool.name));
 const SESSION_TOOLS: { name: string; summary: string }[] = [
 	{ name: "repo_map", summary: "Show a compact map of project files, modules, ports, and functions." },
 	{ name: "run_workflow", summary: "Run a saved workflow on this project and wait for its result." },
+	{ name: "propose_workflow", summary: "Draft a workflow for the user to review and save in Workflows." },
 ];
 const LISTED_TOOLS = [...ALL_TOOLS, ...SESSION_TOOLS, ...RESEARCH_TOOL_LIST];
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
@@ -137,7 +138,7 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 		skills: (await loadSkills(folder)).map(({ name, description, always }) => ({ name, description, always, enabled: !file.skills || file.skills.includes(name) })),
 		subagents: (await entries(agentsDirs)).filter((entry) => entry.id !== id).map((entry) => ({ id: entry.id, name: String(entry.file.name), enabled: Array.isArray(raw.subagents) && raw.subagents.includes(entry.id) })),
 		mcp,
-		maxTurns: file.maxTurns ?? 40, maxSeconds: file.maxSeconds ?? null, smallFileLines: file.smallFileLines ?? 150, trimContext: file.trimContext !== false,
+		maxTurns: file.maxTurns ?? 40, maxSeconds: file.maxSeconds ?? null, smallFileLines: file.smallFileLines ?? 0, trimContext: file.trimContext !== false,
 		promptChars: systemPrompt.length,
 	};
 }

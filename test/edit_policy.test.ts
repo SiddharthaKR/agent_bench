@@ -15,7 +15,8 @@ it("counts lines consistently and honors the boundary and disabling", async () =
 		expect(await smallFileRefusal("replace_lines", { path: "../outside" }, workspace)).toBeUndefined();
 		expect(await smallFileRefusal("replace_lines", { path: "missing" }, workspace)).toBeUndefined();
 		await writeFile(path.join(workspace, "a.v"), "");
-		expect(await smallFileRefusal("replace_lines", { path: "a.v" }, workspace)).toContain("has 0 lines.");
+		expect(await smallFileRefusal("replace_lines", { path: "a.v" }, workspace, 150)).toContain("has 0 lines.");
+		expect(await smallFileRefusal("replace_lines", { path: "a.v" }, workspace)).toBeUndefined();
 	} finally { await rm(workspace, { recursive: true, force: true }); }
 });
 

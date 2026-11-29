@@ -37,7 +37,7 @@ export function protectedRefusal(tool: string, args: Record<string, unknown>, ct
 	return undefined;
 }
 
-export async function smallFileRefusal(tool: string, args: Record<string, unknown>, workspace: string, limit = 150): Promise<string | undefined> {
+export async function smallFileRefusal(tool: string, args: Record<string, unknown>, workspace: string, limit = 0): Promise<string | undefined> {
 	if (tool !== "replace_lines" || limit <= 0) return undefined;
 	const resolved = resolveInWorkspace(workspace, String(args.path ?? ""));
 	if (!resolved.ok) return undefined;
