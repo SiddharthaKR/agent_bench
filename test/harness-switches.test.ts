@@ -255,4 +255,49 @@ describe("global harness switches override agent and workflow step defaults", ()
 		expect(userMsg).not.toContain("IP pin reference");
 		expect(compileCalls).toEqual([]);
 	});
+
+	it("enables compile-after-edit for fpga in a workflow run when global switch is true and step/agent omit it, and keeps it off when global is undefined", async () => {
+		const root = await makeTempDir("harness-wf-on-");
+		const agentDir = path.join(root, "agents", "fpga");
+		const workspace = path.join(root, "ws");
+		await mkdir(agentDir, { recursive: true });
+		await mkdir(workspace, { recursive: true });
+		await writeFile(path.join(root, "config.json"), JSON.stringify({
+			servers: { local: { baseUrl: "http://127.0.0.1:9", model: "m" } },
+			commands: { compile: ["iverilog", "-g2012", "-Wall", "{files}"], simulate: [] },
+		}));
+		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "FPGA", tools: ["write_file"] }));
+		await writeFile(path.join(agentDir, "prompt.md"), "You are FPGA.");
+
+		const runWithGlobal = async (compileAfterEdit: boolean | undefined) => {
+			let call = 0;
+			const fetchFn: typeof fetch = async () => {
+				call++;
+				return call === 1 ? sseToolWrite("top.v", "module top; endmodule\n") : sseText("Done.");
+			};
+			const compileCalls: string[] = [];
+			const exec: Exec = async (cmd, args) => {
+				compileCalls.push([cmd, ...args].join(" "));
+				return { code: 0, stdout: "", stderr: "", notFound: false, timedOut: false };
+			};
+			const engine = createEngine({ root, agentsDirs: [path.join(root, "agents")], defaultFolder: workspace, exec, fetchFn });
+			const run = await engine.createWorkflowRun({
+				workflow: { id: "w1", name: "W1", task: "Build", vars: {}, steps: [{ id: "s1", name: "S1", type: "agent", agent: "fpga", task: "{task}" }] },
+				folder: workspace,
+				server: "local",
+				task: "Build",
+				compileAfterEdit,
+			});
+			await new Promise<void>((resolve) => {
+				const unsub = run.subscribe((ev) => {
+					if (ev.type === "state" && ev.state.status !== "running") { unsub(); resolve(); }
+				});
+				run.start();
+			});
+			return compileCalls;
+		};
+
+		expect(await runWithGlobal(true)).toHaveLength(1);
+		expect(await runWithGlobal(undefined)).toEqual([]);
+	});
 });

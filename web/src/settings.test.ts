@@ -3,12 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
-it("starts with everything on and the dark theme, and keeps only known, well-typed values", () => {
-	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: true, vivadoLogDigest: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
+it("starts with everything on except compileAfterEdit and askRemote, and keeps only known, well-typed values", () => {
+	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
 	expect(parseSettings('{"gtkwaveButton":false}', null).gtkwaveButton).toBe(false);
 	expect(parseSettings('{"wiresharkButton":false}', null).wiresharkButton).toBe(false);
-	expect(parseSettings('{"ipPins":false,"compileAfterEdit":false}', null)).toMatchObject({ ipPins: false, compileAfterEdit: false });
-	expect(parseSettings('{"ipPins":"no","compileAfterEdit":0}', null)).toMatchObject({ ipPins: true, compileAfterEdit: true });
+	expect(parseSettings('{"ipPins":false,"compileAfterEdit":true}', null)).toMatchObject({ ipPins: false, compileAfterEdit: true });
+	expect(parseSettings('{"ipPins":"no","compileAfterEdit":0}', null)).toMatchObject({ ipPins: true, compileAfterEdit: false });
 	expect(parseSettings('{"renderMarkdown":false}', null).renderMarkdown).toBe(false);
 	expect(parseSettings('{"renderMarkdown":"off"}', null).renderMarkdown).toBe(true);
 	expect(parseSettings(null, null)).toEqual(DEFAULT_SETTINGS);
@@ -29,7 +29,7 @@ it("renders a gear that opens a VS Code style menu of switches", () => {
 	for (const text of ["Show model thinking", "Send open file and selection", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
 	expect(open).toContain("Render Markdown");
 	expect(open).toContain('<div class="settings-head">Harness</div>');
-	for (const text of ["IP pins up front", "Compile after every edit", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command"]) expect(open).toContain(text);
+	for (const text of ["IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command"]) expect(open).toContain(text);
 	// AGENT_BENCH_GUIDES=off removes the guides switch.
 	expect(renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: false, initiallyOpen: true }))).not.toContain("Beginner guides");
 });

@@ -453,7 +453,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					text = `${text}\nNote: ${target} is over 5 MB and is not restorable by checkpoints.`;
 					changed = true;
 				}
-				if (options.compileAfterEdit !== false && compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit)) {
+				if (compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit)) {
 					const compiled = await compileAfterEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, isError, ctx);
 					if (compiled) {
 						text = `${text}\n${compiled.text}`;

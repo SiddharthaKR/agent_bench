@@ -154,10 +154,10 @@ it("defaults IP pins by agent id and saves the switch independently of its tools
 	expect(JSON.parse(await readFile(path.join(dir, "fpga", "agent.json"), "utf8")).ipPins).toBe(false);
 });
 
-it("defaults compileAfterEdit by agent id and saves the switch to agent.json", async () => {
+it("defaults compileAfterEdit to false and saves the switch to agent.json", async () => {
 	expect(await createAgent(dir, "one", "One")).toHaveProperty("compileAfterEdit", false);
-	expect(await createAgent(dir, "fpga", "FPGA")).toHaveProperty("compileAfterEdit", true);
-	const detail = await saveAgent(dir, "fpga", { ...update(), compileAfterEdit: false });
-	expect(detail.compileAfterEdit).toBe(false);
-	expect(JSON.parse(await readFile(path.join(dir, "fpga", "agent.json"), "utf8")).compileAfterEdit).toBe(false);
+	expect(await createAgent(dir, "fpga", "FPGA")).toHaveProperty("compileAfterEdit", false);
+	const detail = await saveAgent(dir, "fpga", { ...update(), compileAfterEdit: true });
+	expect(detail.compileAfterEdit).toBe(true);
+	expect(JSON.parse(await readFile(path.join(dir, "fpga", "agent.json"), "utf8")).compileAfterEdit).toBe(true);
 });

@@ -535,7 +535,7 @@ describe("trace streaming metrics and stopReason", () => {
 });
 
 describe("compile after every edit", () => {
-	it("appends Compile: PASS on write_file for fpga, records it in trace, and counts for final check", async () => {
+	it("appends Compile: PASS on write_file for fpga when enabled, records it in trace, and counts for final check", async () => {
 		let compiles = 0;
 		const model = fakeModel([
 			"@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end",
@@ -544,7 +544,7 @@ describe("compile after every edit", () => {
 		const result = await run(model, async () => {
 			compiles++;
 			return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
-		});
+		}, true);
 		expect(compiles).toBe(1);
 		expect(model.requests[1]!.messages.at(-1)!.content).toContain("Compile: PASS");
 		const events = await traceEvents(result.traceDir);
@@ -562,7 +562,7 @@ describe("compile after every edit", () => {
 			"Done.",
 		]);
 		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "FPGA", tools: ["write_file", "replace_lines", "compile"], smallFileLines: 0 }));
-		const result = await run(model, async () => ({ code: 1, stdout: "", stderr: "m.v:2: syntax error", stdout2: "" } as unknown as ExecResult));
+		const result = await run(model, async () => ({ code: 1, stdout: "", stderr: "m.v:2: syntax error", stdout2: "" } as unknown as ExecResult), true);
 		expect(model.requests[2]!.messages.at(-1)!.content).toContain("Compile: FAIL");
 		expect(model.requests[2]!.messages.at(-1)!.content).toContain("m.v:2: syntax error");
 		const events = await traceEvents(result.traceDir);
@@ -582,6 +582,7 @@ describe("compile after every edit", () => {
 			server: { baseUrl: "http://fake/v1", model: "fake" },
 			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
 			runsDir,
+			compileAfterEdit: true,
 			exec: async () => { compiles++; return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; },
 			fetchFn: model.fetchFn,
 		});
@@ -589,25 +590,36 @@ describe("compile after every edit", () => {
 		expect(model.requests[1]!.messages.at(-1)!.content).not.toContain("Compile:");
 	});
 
-	it("skips compile after edit when disabled in RunOptions or agent.json", async () => {
-		let compiles = 0;
-		const model = fakeModel([
-			"@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end",
-			"@tool compile\nfiles: m.v\n@end",
-			"Done.",
-		]);
-		await runAgent({
-			agentDir,
-			workspace,
-			task: "Write m.v.",
-			server: { baseUrl: "http://fake/v1", model: "fake" },
-			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
-			runsDir,
-			compileAfterEdit: false,
-			exec: async () => { compiles++; return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; },
-			fetchFn: model.fetchFn,
-		});
-		expect(compiles).toBe(1);
-		expect(model.requests[1]!.messages.at(-1)!.content).not.toContain("Compile:");
+	it("handles the three global compileAfterEdit cases (false, true, undefined)", async () => {
+		const runWith = async (globalValue: boolean | undefined, fileValue: boolean | undefined) => {
+			let compiles = 0;
+			await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({
+				name: "FPGA",
+				tools: ["write_file", "compile"],
+				...(fileValue !== undefined ? { compileAfterEdit: fileValue } : {}),
+			}));
+			const model = fakeModel([
+				"@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end",
+				"@tool compile\nfiles: m.v\n@end",
+				"Done.",
+			]);
+			await runAgent({
+				agentDir,
+				workspace,
+				task: "Write m.v.",
+				server: { baseUrl: "http://fake/v1", model: "fake" },
+				commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
+				runsDir,
+				compileAfterEdit: globalValue,
+				exec: async () => { compiles++; return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; },
+				fetchFn: model.fetchFn,
+			});
+			return model.requests[1]!.messages.at(-1)!.content;
+		};
+		expect(await runWith(false, true)).not.toContain("Compile:");
+		expect(await runWith(true, undefined)).toContain("Compile: PASS");
+		expect(await runWith(true, false)).not.toContain("Compile:");
+		expect(await runWith(undefined, undefined)).not.toContain("Compile:");
+		expect(await runWith(undefined, true)).toContain("Compile: PASS");
 	});
 });

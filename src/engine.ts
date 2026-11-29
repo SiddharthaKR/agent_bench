@@ -299,7 +299,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const config = await readConfig();
 					const result = await runAgent({
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
-						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : step.compileAfterEdit,
+						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),
 						vivadoLogDigest: switches?.vivadoLogDigest,
 						askRemote: switches?.askRemote,
 						hosts: config.hosts ?? switches?.hosts,

@@ -68,7 +68,7 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec = okExec, vivadoRoot?: string) {
+function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec = okExec, vivadoRoot?: string, compileAfterEdit?: boolean) {
 	return createSession({
 		id: "s1",
 		vivadoRoot,
@@ -78,6 +78,7 @@ function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec
 		commands: { compile: ["iverilog"], simulate: ["vvp"] },
 		runsDir: path.join(root, "runs"),
 		askFirst,
+		compileAfterEdit,
 		exec,
 		fetchFn: model.fetchFn,
 	});
@@ -532,17 +533,29 @@ it.each(["starter", "fallback"])("adds IP reference to the first model message f
 	expect(model.requests[1]!.messages.at(-1)!.content).toBe("Next task");
 });
 
-it("appends Compile: PASS to write_file in fpga session", async () => {
+it("appends Compile: PASS to write_file in fpga session when compileAfterEdit is true, and skips when undefined", async () => {
 	let compiles = 0;
 	const model = fakeModel(["@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end", "Done."]);
 	const session = await open(model, false, async () => {
 		compiles++;
 		return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
-	});
+	}, undefined, true);
 	const done = idleAfterWork(session);
 	session.send("Write m.v");
 	await done;
 	expect(compiles).toBe(1);
 	expect(model.requests[1]!.messages.at(-1)!.content).toContain("Compile: PASS");
 	expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "write_file", status: "ok", result: expect.stringContaining("Compile: PASS") }));
+
+	let compilesDefault = 0;
+	const modelDefault = fakeModel(["@tool write_file\npath: m.v\n---\nmodule m; endmodule\n@end", "Done."]);
+	const sessionDefault = await open(modelDefault, false, async () => {
+		compilesDefault++;
+		return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
+	});
+	const doneDefault = idleAfterWork(sessionDefault);
+	sessionDefault.send("Write m.v");
+	await doneDefault;
+	expect(compilesDefault).toBe(0);
+	expect(modelDefault.requests[1]!.messages.at(-1)!.content).not.toContain("Compile:");
 });

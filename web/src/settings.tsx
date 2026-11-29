@@ -31,7 +31,7 @@ export interface Settings {
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: true, vivadoLogDigest: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -118,7 +118,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 			</label>
 			<div className="settings-head">Harness</div>
 			{toggle("ipPins", "IP pins up front", "Include IP pinouts in the first prompt for the fpga agent when Vivado is configured.")}
-			{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file.")}
+			{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file. Off by default; it did not help in a quick measurement.")}
 			{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}
 			{toggle("gtkwaveButton", "GTKWave button", "Show the Open in GTKWave button in the wave viewer when GTKWave is installed.")}
 			{toggle("wiresharkButton", "Wireshark button", "Show the Open in Wireshark button on capture results when Wireshark is installed.")}

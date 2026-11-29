@@ -61,3 +61,11 @@
 - Moved the augmented fields (`ipPins`, `compileAfterEdit`, `enabled`, `vivadoLogDigest`) into `src/shared/api.ts` and `src/shared/agents.ts` and removed the `declare module` augmentations and `IpAgentDetail` / `IpAgentUpdate` wrappers from `src/workflow-settings.ts`, `src/tools/compile_settings.ts`, and `src/tools/ip/settings.ts`.
 - Updated `docs/GUIDE.md`, `web/src/guide/steps.ts`, `web/src/settings.test.ts`, and added `test/harness-switches.test.ts`.
 - Checks: `npx.cmd tsc --noEmit`, `npx.cmd tsc --noEmit -p web/tsconfig.json`, `npm.cmd run web:build`, and `npx.cmd vitest run --testTimeout=60000 --hookTimeout=60000` (with `C:/iverilog/bin` on `PATH`): 157 test files passed, 1097 tests passed.
+
+
+## Off by default
+- Updated `compileAfterEditEnabled(id, fileValue, globalValue)` in `src/tools/compile_settings.ts`: `false` → off, `true` → `fileValue ?? (id === "fpga")`, `undefined` → `fileValue ?? false`.
+- Passed the global `compileAfterEdit` value in `src/agent.ts`, `src/session.ts`, and `src/engine.ts`.
+- Changed `DEFAULT_SETTINGS.compileAfterEdit` to `false` in `web/src/settings.tsx` with help text noting "Off by default; it did not help in a quick measurement.", and updated `docs/GUIDE.md`.
+- Updated tests in `web/src/settings.test.ts`, `test/agent-store.test.ts`, `test/agent.test.ts`, `test/harness-switches.test.ts`, and `test/session.test.ts`.
+- Checks: `npx.cmd tsc --noEmit`, `npx.cmd tsc --noEmit -p web/tsconfig.json`, `npm.cmd run web:build`, and `npx.cmd vitest run --testTimeout=90000 --hookTimeout=90000` (with `C:/iverilog/bin` on `PATH`): 168 test files passed, 1155 tests passed.
