@@ -54,6 +54,10 @@ Agents live in `agents/<name>/agent.json` and `prompt.md`. Skills are Markdown f
 
 Read [PLAN.md](PLAN.md) for the design and progress, [docs/server.md](docs/server.md) for the office server and scoring commands, and [examples/](examples/) for code usage.
 
+## Terminal chat: `bench`
+
+`bench` is a chat with an agent in a terminal (`/help` lists `/new /agent /server /plan /act /compact /stop /sessions /continue /exit`; Esc stops a turn). In the app's Terminal tab, type `bench`: it uses the running app, and its sessions show in the app's session list afterwards. Over ssh or in any other shell, run it from the checkout with `npm run bench -- --folder <project>` (or `node bin/bench.mjs`, or put `bin/` on your PATH yourself); it then starts the same server on a free local port and saves sessions under the checkout's `runs/` (`--data <dir>` picks another data folder). Edits ask `[y]es / [n]o / [d]iff` unless you pass `--no-ask`. Needs Node 22+ and `npm install`; nothing is sent to a model until you type a message.
+
 ## Scoring tasks
 
 The tuning set contains `gain`, `counter`, and `fir4`. The held-out set contains `pwm`, `seqdet`, `regbank`, `fifo`, `accum`, and `uart_tx`. Tune skills and hints only on the tuning set; the held-out set is only measured. Run either set with `bash examples/eval/scripts/eval_set.sh <tuning|heldout>`, followed by the usual `eval_local.sh` options.

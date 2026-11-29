@@ -17,7 +17,7 @@ import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText,
 import { changedFilesWithStats, currentBranch, fileDiff, isRepo } from "../git.ts";
 import { collectTryBothChanges, createTryBothRun, discardTryBoth, keepTryBoth, type TryBothRun } from "../try-both.ts";
 import { killTree, spawnShell } from "../tools/exec.ts";
-import { createPtyManager, PtyError, type PtyFactory } from "../pty.ts";
+import { benchEnv, createPtyManager, PtyError, type PtyFactory } from "../pty.ts";
 import { booleanField, HttpError, readJson, record, sendJson, stringField } from "./responses.ts";
 import { streamEvents } from "./sse.ts";
 import { listTraces, readTrace } from "../traces.ts";
@@ -193,7 +193,15 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 	const runMeta = new Map<string, { startedAt: string; getEndedAt: () => string | undefined; unsubscribe: () => void }>();
 	const tryBothRuns = new Map<string, TryBothRun>();
 	const skillPreviews = new Map<string, SkillCandidate[]>();
-	const ptyManager = createPtyManager({ ptyFactory: options.ptyFactory });
+	// The app's own address is read when a terminal opens, because the port is only known after listen().
+	const ptyManager = createPtyManager({
+		ptyFactory: options.ptyFactory,
+		extraEnv: () => {
+			const address = server.address();
+			const url = address && typeof address !== "string" ? `http://127.0.0.1:${address.port}` : undefined;
+			return benchEnv(process.env, options.root && path.join(options.root, "bin"), url);
+		},
+	});
 	type TerminalEvent = { type: "data"; stream: "stdout" | "stderr"; text: string } | { type: "exit"; code: number | null };
 	type TerminalRun = { events: TerminalEvent[]; subscribe: (fn: (event: TerminalEvent) => void) => () => void; stop: () => Promise<{ ok: boolean; error?: string }> };
 	// shortcut: finished terminal runs stay in memory until the server restarts; add cleanup if long-running servers grow too big.
