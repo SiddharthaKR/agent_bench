@@ -47,7 +47,7 @@ describe("core without examples/eval", () => {
 			const copyDir = await mkdtemp(path.join(os.tmpdir(), "core-no-eval-"));
 			tempDirs.push(copyDir);
 			const root = process.cwd();
-			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "test", "examples", "scripts", "desktop"];
+			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "library", "test", "examples", "scripts", "desktop"];
 			const evalEx = path.join(root, "examples", "eval");
 			for (const entry of copyTargets) {
 				await cp(path.join(root, entry), path.join(copyDir, entry), {

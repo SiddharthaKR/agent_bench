@@ -295,7 +295,7 @@ describe("FPGA skills, workflows, and examples", () => {
 		it("app builds and core tests pass with examples/zcu208 and examples/pyrpl deleted in a temporary copy", async () => {
 			const copyDir = await makeTempDir("starters-no-examples-");
 			const root = process.cwd();
-			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "test", "examples", "scripts", "desktop"];
+			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "library", "test", "examples", "scripts", "desktop"];
 			const zcu208Ex = path.join(root, "examples", "zcu208");
 			const pyrplEx = path.join(root, "examples", "pyrpl");
 			for (const entry of copyTargets) {
