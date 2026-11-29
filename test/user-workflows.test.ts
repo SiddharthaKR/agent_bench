@@ -18,7 +18,46 @@ it("saves an override in user data and reveals the shipped workflow after deleti
 	writeFileSync(installed, JSON.stringify(shipped));
 	await engine.saveWorkflow(edited);
 	expect(JSON.parse(readFileSync(installed, "utf8"))).toEqual(shipped);
-	expect(await engine.listWorkflows()).toEqual([edited]);
+	expect(await engine.listWorkflows()).toEqual([{ ...edited, group: "yours" }]);
 	await engine.deleteWorkflow("flow");
-	expect(await engine.listWorkflows()).toEqual([shipped]);
+	expect(await engine.listWorkflows()).toEqual([{ ...shipped, group: "starters" }]);
+});
+
+it("assigns group from workflow source folder, ignores group in JSON, and omits group when saving", async () => {
+	const dataDir = path.join(root, "user");
+	const starterDir = path.join(root, "workflows");
+	const exampleDir = path.join(root, "examples", "zcu208");
+	const evalDir = path.join(root, "examples", "eval", "workflows");
+	const userDir = path.join(dataDir, "workflows");
+	mkdirSync(starterDir, { recursive: true });
+	mkdirSync(exampleDir, { recursive: true });
+	mkdirSync(evalDir, { recursive: true });
+	mkdirSync(userDir, { recursive: true });
+
+	writeFileSync(path.join(starterDir, "s.json"), JSON.stringify({ id: "s", name: "Starter", task: "", vars: {}, steps: [], group: "yours" }));
+	writeFileSync(path.join(exampleDir, "ex.json"), JSON.stringify({ id: "ex", name: "Example", task: "", vars: {}, steps: [], group: "evaluation" }));
+	writeFileSync(path.join(evalDir, "ev.json"), JSON.stringify({ id: "ev", name: "Eval", task: "", vars: {}, steps: [], group: "starters" }));
+	writeFileSync(path.join(userDir, "u.json"), JSON.stringify({ id: "u", name: "User", task: "", vars: {}, steps: [], group: "examples" }));
+
+	const engine = createEngine({
+		root,
+		dataDir,
+		extraWorkflowDirs: [exampleDir, evalDir],
+		defaultFolder: root,
+	});
+
+	const loaded = await engine.listWorkflows();
+	expect(loaded.map((w) => [w.id, w.group])).toEqual([
+		["ev", "evaluation"],
+		["ex", "examples"],
+		["s", "starters"],
+		["u", "yours"],
+	]);
+
+	await engine.saveWorkflow({ id: "ex", name: "Example copy", task: "", vars: {}, steps: [], group: "examples" });
+	const savedJson = JSON.parse(readFileSync(path.join(userDir, "ex.json"), "utf8")) as Record<string, unknown>;
+	expect("group" in savedJson).toBe(false);
+
+	const afterSave = await engine.listWorkflows();
+	expect(afterSave.find((w) => w.id === "ex")?.group).toBe("yours");
 });

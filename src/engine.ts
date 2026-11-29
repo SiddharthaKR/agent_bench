@@ -49,11 +49,25 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			? [path.join(options.root, "agents")]
 			: [path.join(dataDir, "agents"), path.join(options.root, "agents")]
 	);
+	const resolvedRoot = path.resolve(options.root);
+	const resolvedDataDir = path.resolve(dataDir);
 	const userWorkflowsDir = path.join(dataDir, "workflows");
 	const shippedWorkflowsDir = path.join(options.root, "workflows");
-	const workflowDirs = path.resolve(dataDir) === path.resolve(options.root)
-		? [shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])]
-		: [userWorkflowsDir, shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])];
+	const hasUserWorkflowsDir = resolvedDataDir !== resolvedRoot;
+	const evalWorkflowsDir = path.resolve(options.root, "examples", "eval", "workflows");
+	const examplesDir = path.resolve(options.root, "examples");
+	const workflowDirs = hasUserWorkflowsDir
+		? [userWorkflowsDir, shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])]
+		: [shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])];
+
+	const groupOfWorkflowDir = (dir: string): NonNullable<Workflow["group"]> => {
+		const resolved = path.resolve(dir);
+		if (hasUserWorkflowsDir && resolved === path.resolve(userWorkflowsDir)) return "yours";
+		if (resolved === path.resolve(shippedWorkflowsDir)) return "starters";
+		if (resolved === evalWorkflowsDir || resolved.startsWith(evalWorkflowsDir + path.sep)) return "evaluation";
+		if (resolved === examplesDir || resolved.startsWith(examplesDir + path.sep)) return "examples";
+		return "examples";
+	};
 	const runsDir = path.join(dataDir, "runs");
 	const exec = options.exec ?? realExec;
 
@@ -208,11 +222,12 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		async listWorkflows() {
 			const byId = new Map<string, Workflow>();
 			for (const dir of workflowDirs) {
+				const group = groupOfWorkflowDir(dir);
 				for (const name of await readdir(dir).catch(() => [])) {
 					if (!name.endsWith(".json")) continue;
 					try {
 						const workflow = JSON.parse(await readFile(path.join(dir, name), "utf8")) as Workflow;
-						if (!byId.has(workflow.id)) byId.set(workflow.id, workflow);
+						if (!byId.has(workflow.id)) byId.set(workflow.id, { ...workflow, group });
 					} catch {
 						// An unreadable file is skipped; the others still load.
 					}
@@ -223,7 +238,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 
 		async saveWorkflow(workflow) {
 			await mkdir(userWorkflowsDir, { recursive: true });
-			await writeFile(path.join(userWorkflowsDir, `${workflow.id}.json`), `${JSON.stringify(workflow, null, "\t")}\n`);
+			const { group: _group, ...toSave } = workflow;
+			await writeFile(path.join(userWorkflowsDir, `${workflow.id}.json`), `${JSON.stringify(toSave, null, "\t")}\n`);
 		},
 
 		async deleteWorkflow(id) {

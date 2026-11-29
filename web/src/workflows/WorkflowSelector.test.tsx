@@ -1,13 +1,13 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { WorkflowItem } from "./selector.ts";
+import type { Workflow } from "../../../src/shared/api.ts";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 
-const workflows: WorkflowItem[] = [
-	{ id: "workflow-1", name: "My flow", description: "Custom steps", task: "", vars: {}, steps: [] },
-	{ id: "vivado-feature", name: "Vivado feature", description: "RTL, sim, synth", task: "", vars: {}, steps: [] },
-	{ id: "zcu208-update", name: "ZCU208 base design update", description: "ZCU208 BD Tcl", task: "", vars: {}, steps: [] },
-	{ id: "verilog-compare", name: "VerilogEval: harness against raw", task: "", vars: {}, steps: [] },
+const workflows: Workflow[] = [
+	{ id: "workflow-1", name: "My flow", group: "yours", description: "Custom steps", task: "", vars: {}, steps: [] },
+	{ id: "vivado-feature", name: "Vivado feature", group: "starters", description: "RTL, sim, synth", task: "", vars: {}, steps: [] },
+	{ id: "zcu208-update", name: "ZCU208 base design update", group: "examples", description: "ZCU208 BD Tcl", task: "", vars: {}, steps: [] },
+	{ id: "verilog-compare", name: "VerilogEval: harness against raw", group: "evaluation", task: "", vars: {}, steps: [] },
 ];
 
 describe("WorkflowSelector", () => {

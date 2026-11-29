@@ -1,41 +1,37 @@
 import { describe, expect, it } from "vitest";
-import type { WorkflowItem } from "./selector.ts";
+import type { Workflow } from "../../../src/shared/api.ts";
 import { groupWorkflows, lastWorkflow, nextHighlightIndex, pickInitialWorkflow, workflowGroup } from "./selector.ts";
 
-function wf(id: string, name: string, description?: string, steps: WorkflowItem["steps"] = []): WorkflowItem {
-	return { id, name, ...(description ? { description } : {}), task: "", vars: {}, steps };
+function wf(id: string, name: string, group?: Workflow["group"], description?: string): Workflow {
+	return { id, name, ...(group ? { group } : {}), ...(description ? { description } : {}), task: "", vars: {}, steps: [] };
 }
 
 describe("workflowGroup", () => {
-	it("classifies user, daily starters, examples, and evaluation workflows", () => {
-		expect(workflowGroup(wf("workflow-1", "My flow"), true)).toBe("user");
-		expect(workflowGroup(wf("custom-rtl", "Custom RTL"), false)).toBe("user");
-		expect(workflowGroup(wf("vivado-feature", "Vivado feature"), true)).toBe("starters");
-		expect(workflowGroup(wf("tutorial-counter", "Tutorial"), true)).toBe("starters");
-		expect(workflowGroup(wf("zcu208-update", "ZCU208 base"), true)).toBe("examples");
-		expect(workflowGroup(wf("pyrpl-change", "PyRPL"), true)).toBe("examples");
-		expect(workflowGroup(wf("verilog-compare", "VerilogEval"), true)).toBe("eval");
-		expect(workflowGroup(wf("cheap-first", "Raw then repair"), true)).toBe("eval");
-		expect(workflowGroup(wf("custom-eval", "Custom eval", undefined, [{ id: "j", name: "Judge", type: "judge" }]), true)).toBe("eval");
-		expect(workflowGroup(wf("verilog-compare", "VerilogEval"), false)).toBe("user");
+	it("reads workflow.group and defaults missing group to yours", () => {
+		expect(workflowGroup(wf("workflow-1", "My flow"))).toBe("yours");
+		expect(workflowGroup(wf("custom-rtl", "Custom RTL", "yours"))).toBe("yours");
+		expect(workflowGroup(wf("vivado-feature", "Vivado feature", "starters"))).toBe("starters");
+		expect(workflowGroup(wf("zcu208-update", "ZCU208 base", "examples"))).toBe("examples");
+		expect(workflowGroup(wf("verilog-compare", "VerilogEval", "evaluation"))).toBe("evaluation");
 	});
 });
 
 describe("groupWorkflows", () => {
-	const sample: WorkflowItem[] = [
-		wf("vivado-feature", "Vivado feature: RTL, testbench, sim, synth, timing", "Write or update Vivado RTL and check timing."),
-		wf("zcu208-update", "ZCU208 base design update", "Edit the ZCU208 block design Tcl and HDL."),
-		wf("workflow-1", "My AXI checker", "Verify AXI-Lite handshake."),
-		wf("verilog-compare", "VerilogEval: harness against raw"),
+	const sample: Workflow[] = [
+		wf("vivado-feature", "Vivado feature: RTL, testbench, sim, synth, timing", "starters", "Write or update Vivado RTL and check timing."),
+		wf("zcu208-update", "ZCU208 base design update", "examples", "Edit the ZCU208 block design Tcl and HDL."),
+		wf("workflow-1", "My AXI checker", "yours", "Verify AXI-Lite handshake."),
+		wf("unclassified", "No group yet"),
+		wf("verilog-compare", "VerilogEval: harness against raw", "evaluation"),
 	];
 
 	it("orders non-empty groups and omits empty ones", () => {
 		const groups = groupWorkflows(sample, "", true);
 		expect(groups.map((g) => g.label)).toEqual(["Your workflows", "Daily starters", "Examples", "Evaluation"]);
-		expect(groups[0]!.items.map((w) => w.id)).toEqual(["workflow-1"]);
+		expect(groups[0]!.items.map((w) => w.id)).toEqual(["workflow-1", "unclassified"]);
 
-		const noEvalOrUser = groupWorkflows(sample.filter((w) => w.id !== "workflow-1" && w.id !== "verilog-compare"), "", false);
-		expect(noEvalOrUser.map((g) => g.label)).toEqual(["Daily starters", "Examples"]);
+		const noEval = groupWorkflows(sample, "", false);
+		expect(noEval.map((g) => g.label)).toEqual(["Your workflows", "Daily starters", "Examples"]);
 	});
 
 	it("filters by name and description case-insensitively", () => {

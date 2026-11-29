@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { groupWorkflows, nextHighlightIndex, type WorkflowItem } from "./selector.ts";
+import type { Workflow } from "../../../src/shared/api.ts";
+import { groupWorkflows, nextHighlightIndex } from "./selector.ts";
 
 export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled = false, initiallyOpen = false, onSelect }: {
-	workflows: readonly WorkflowItem[];
+	workflows: readonly Workflow[];
 	selectedId: string;
 	evalLoaded: boolean;
 	disabled?: boolean;

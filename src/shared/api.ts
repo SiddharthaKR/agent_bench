@@ -196,10 +196,15 @@ export interface SpecialStep extends StepBase {
 
 export type WorkflowStep = AgentStep | CommandStep | SpecialStep;
 
+export type WorkflowGroup = "yours" | "starters" | "examples" | "evaluation";
+
 export interface Workflow {
 	protect?: string[];
 	id: string;
 	name: string;
+	description?: string;
+	/** Set by the loader from where the workflow was read; not saved to disk. */
+	group?: WorkflowGroup;
 	/** Default task text shown in the run box. */
 	task: string;
 	/** Values for {name} placeholders, e.g. file paths. */
