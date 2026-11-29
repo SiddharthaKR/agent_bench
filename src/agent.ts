@@ -25,6 +25,9 @@ import type { HostManager, HostToolContext } from "./tools/hosts/index.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
 import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
+import { createCloudTool } from "./cloud/tool.ts";
+import type { CloudConfig } from "./shared/cloud.ts";
+import type { sendCloud } from "./cloud/providers.ts";
 import { pickTools, realExec } from "./tools/index.ts";
 import { buildResearchTools, RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
 import { createTrace } from "./trace.ts";
@@ -53,6 +56,7 @@ export interface AgentFile {
 }
 
 export interface RunOptions {
+	cloud?: CloudConfig;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
@@ -91,6 +95,9 @@ export interface RunOptions {
 }
 
 export interface LoadAgentOptions {
+	cloud?: CloudConfig;
+	hosts?: Record<string, HostConfig>;
+	sendCloud?: typeof sendCloud;
 	vivadoRoot?: string;
 	skills?: string[];
 	depth?: number;
@@ -242,7 +249,8 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const researchNames = new Set(RESEARCH_TOOL_LIST.map((tool) => tool.name));
 	const projectNames = new Set(options.projectToolNames ?? []);
 	const requestedTools = selected ?? agentFile.tools;
-	const specs = pickTools(requestedTools.filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
+	const specs = pickTools(requestedTools.filter((name) => name !== "ask_cloud" && name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
+	if (options.cloud?.enabled === true && requestedTools.includes("ask_cloud")) specs.push(createCloudTool(options.cloud, options.hosts, options.sendCloud));
 	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
 		if (requestedTools.includes(tool.name)) specs.push(tool);
 	}
@@ -266,6 +274,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 	const started = Date.now();
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
+		cloud: options.cloud,
+		hosts: options.hosts,
 		depth: options.depth,
 		vivadoRoot: options.vivadoRoot,
 		skills: options.skills,

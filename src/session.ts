@@ -61,6 +61,7 @@ export interface SessionOptions {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
+	cloud?: import("./shared/cloud.ts").CloudConfig;
 	askRemote?: boolean;
 	hosts?: Record<string, HostConfig>;
 	continueFrom?: { title: string; summary: string };
@@ -194,6 +195,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		: [];
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
+		cloud: options.cloud,
+		hosts: options.hosts,
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
 		projectToolNames: projectCommandToolNames,
 		vivadoRoot: options.vivadoRoot,

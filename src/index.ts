@@ -78,6 +78,8 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 			if (!baseServer) throw new Error(`No model server named "${stepServerId}" in config.json.`);
 			const resolvedModel = step.model ?? (step.server ? baseServer.model : options.model ?? baseServer.model);
 			const result = await runAgent({
+				cloud: config.cloud,
+				hosts: config.hosts,
 				questionBudget,
 				agentDir: path.join(root, "agents", step.agent), workspace, task,
 				server: { ...baseServer, model: resolvedModel, temperature: step.temperature ?? baseServer.temperature, extra: { ...baseServer.extra, ...step.extra } },

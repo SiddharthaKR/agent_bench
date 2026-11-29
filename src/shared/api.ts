@@ -66,6 +66,9 @@ export interface UserQuestion {
 	id: string;
 	question: string;
 	assumption?: string;
+	kind?: "question" | "cloud_preview";
+	previewText?: string;
+	provider?: string;
 	answer: string | null;
 }
 

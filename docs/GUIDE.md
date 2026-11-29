@@ -36,7 +36,10 @@ The gear at the bottom of the left bar: **Show model thinking**, **Render Markdo
 ## 10. Network results, Save run and compare
 Network measurement tools (`net_iperf`, `net_counters`, `net_capture`, `net_latency`, `net_expect`) show a collapsed results card in the Work chat and on workflow step results. Click to open throughput-over-time charts, changed counters (drops and errors in red), capture flow tables, and pass/fail verdicts. Press **Save run** to write a run under `net-results/` in your project; opening a `net-results/*.json` file shows the full card and a **Compare with…** picker for A vs B bars, overlaid throughput lines, and numeric differences.
 
-## 11. Open this guide again
+## 11. Cloud helper
+Off by default. Turn on **Cloud helper** in the gear menu (Harness group) and pick a provider (Copilot CLI, Gemini or GitHub Models). Agents that list `ask_cloud` (FPGA, General, DPU) can then ask it a question. Before anything leaves your PC, names, addresses, hosts, paths and part numbers are replaced by placeholders, and you see the exact text with **Send**, **Edit** or **Cancel**. Edit the list under **Edit redaction list…**. Each project can set `cloudPolicy` to `never`, `ask` (default) or `auto`. Every message is logged in `.agentbench/cloud-log.jsonl`.
+
+## 12. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
 
 ## More

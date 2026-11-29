@@ -146,6 +146,15 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 2. When **Vivado log digest** is on (the default in [`web/src/settings.tsx`](../web/src/settings.tsx)) and a Xilinx tool (`vivado`, `vitis`, `vitis_hls`, `v++`, `xsim`, `xelab`, `xvlog`, `xvhdl`, `xsct`, `xsdb`, or `make`/scripts with Vivado banners or `ERROR: [` / `CRITICAL WARNING: [` lines) outputs more than 80 lines, [`src/tools/xilinx_digest.ts`](../src/tools/xilinx_digest.ts) writes the full output to `.agentbench/logs/<tool>-<timestamp>.log` and returns a header with counts plus deduplicated errors, critical warnings, assertions, timing lines, and the last 10 lines.
 3. **Test:** [`test/xilinx-digest.test.ts`](../test/xilinx-digest.test.ts) using fixtures in `test/fixtures/xilinx-logs/`.
 
+## Set up the private cloud helper
+
+1. **Switch:** the gear menu, Harness group, **Cloud helper** (off by default; off means the `ask_cloud` tool is absent). The provider settings live under `cloud` in `config.local.json` ([`src/shared/cloud.ts`](../src/shared/cloud.ts)).
+2. **Copilot CLI (main way):** install and sign in to the GitHub Copilot CLI yourself, then set `"cloud": { "provider": "copilot-cli" }`. [`src/cloud/providers.ts`](../src/cloud/providers.ts) runs `copilot --silent --available-tools=__none__ --prompt=<text>` in a new empty temporary folder that is deleted afterwards, with a 90 second limit. Use `cloud.copilot.command` and `cloud.copilot.args` if your install differs.
+3. **Gemini:** set `"provider": "gemini", "gemini": { "model": "<model>" }` and put the key in the `GEMINI_API_KEY` environment variable (or name another with `apiKeyEnv`). **GitHub Models** is the fallback: `githubModels: { model, tokenEnv }`. Keys are never written to the log or the trace.
+4. **Redaction list:** gear menu, **Edit redaction list…**. Kinds (modules and signals, addresses, hosts, paths, part numbers) can be switched off; add your own words; the keep list is never replaced. Saved as `cloud.redaction` in `config.local.json`. Placeholders (`MOD_1`, `ADDR_2`) are mapped back in the reply.
+5. **Policy:** `cloudPolicy` in `project.json`: `never` (the tool refuses), `ask` (default; preview with Send, Edit, Cancel) or `auto` (no preview, still redacted and logged).
+6. **Log:** `.agentbench/cloud-log.jsonl` in the project. **Tests:** `test/cloud-*.test.ts`; they use a fake runner and fake HTTP, never the real service.
+
 ## Run the tests and build the desktop app
 
 ### Run the tests

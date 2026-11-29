@@ -7,7 +7,8 @@ export function answerText(text: string): string | undefined {
 }
 
 export function QuestionCard({ question, answer, disabled = false }: { question: UserQuestion; answer: (text: string) => Promise<unknown>; disabled?: boolean }) {
-	const [text, setText] = useState("");
+	const [text, setText] = useState(question.previewText ?? "");
+	const [editing, setEditing] = useState(false);
 	const [sending, setSending] = useState(false);
 	const [error, setError] = useState("");
 	async function submit(value: string) {
@@ -17,6 +18,19 @@ export function QuestionCard({ question, answer, disabled = false }: { question:
 		try { await answer(trimmed); setError(""); }
 		catch (error) { setError(error instanceof Error ? error.message : String(error)); }
 		finally { setSending(false); }
+	}
+	if (question.kind === "cloud_preview") {
+		const waiting = question.answer === null && question.pending !== false;
+		return <section className="card" aria-label="Cloud preview">
+			<p>{question.question}</p>
+			{editing && waiting ? <textarea className="input" aria-label="Outgoing text" value={text} disabled={disabled || sending} onChange={e => setText(e.target.value)} /> : <pre style={{ whiteSpace: "pre-wrap" }}>{question.previewText}</pre>}
+			{waiting && <fieldset disabled={disabled || sending}>
+				<button className="btn btn-primary" disabled={editing && !text.trim()} onClick={() => void submit(editing ? JSON.stringify({ edit: text }) : "Send")}>Send</button>
+				{!editing && <button className="btn" onClick={() => setEditing(true)}>Edit</button>}
+				<button className="btn" onClick={() => void submit("Cancel")}>Cancel</button>
+			</fieldset>}
+			{error && <p role="alert" className="tone-bad">{error}</p>}
+		</section>;
 	}
 	return <section className="card" aria-label="Question from agent">
 		<p>{question.question}</p>

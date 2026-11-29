@@ -25,8 +25,17 @@ export function terminalAnswer(prompt: string, signal?: AbortSignal, onInterrupt
 export function questionReader(enabled: boolean, reader?: (prompt: string) => Promise<string | undefined>, signal?: AbortSignal, onInterrupt?: () => void): ((question: Question) => Promise<string | undefined>) | undefined {
 	if (!enabled) return undefined;
 	return async (question) => {
+		const read = reader ?? ((prompt: string) => terminalAnswer(prompt, signal, onInterrupt));
+		if (question.kind === "cloud_preview") {
+			const choice = (await read(`${question.question}\n${question.previewText}\nSend / Edit / Cancel: `))?.trim().toLowerCase();
+			if (choice === "send") return "Send";
+			if (choice === "edit") {
+				const edit = await read("Enter the replacement text to send: ");
+				if (edit?.trim()) return JSON.stringify({ edit });
+			}
+			return "Cancel";
+		}
 		const prompt = [question.question, question.assumption ? `Assumption: ${question.assumption}` : "", "Answer: "].filter(Boolean).join("\n");
-		if (reader) return reader(prompt);
-		return terminalAnswer(prompt, signal, onInterrupt);
+		return read(prompt);
 	};
 }

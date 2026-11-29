@@ -13,3 +13,9 @@ it("shows the question, assumption, answer box and assumption action", () => {
 	expect(answered).toContain("Answer: Two cycles.");
 	expect(answered).not.toContain("<form");
 });
+
+it("shows the exact cloud preview and Send, Edit and Cancel actions", () => {
+	const question = { id: "q", kind: "cloud_preview" as const, question: "Send to gemini?", previewText: "First line\n  WORD_1", answer: null };
+	const html = renderToStaticMarkup(createElement(QuestionCard, { question, answer: async () => {} }));
+	for (const text of [question.previewText, ">Send<", ">Edit<", ">Cancel<"]) expect(html).toContain(text);
+});

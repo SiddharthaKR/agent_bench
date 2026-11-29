@@ -11,6 +11,7 @@ import type { McpLibraryInfo } from "./shared/agents.ts";
 import type { ServerConfig } from "./model.ts";
 import type { CommandConfig } from "./types.ts";
 import type { QualityCommands } from "./shared/api.ts";
+import { normalizeRedactionConfig, type CloudConfig, type CloudSettings, type RedactionConfig } from "./shared/cloud.ts";
 
 export type McpEnvStore = Record<string, Record<string, Record<string, string>>>;
 
@@ -83,6 +84,7 @@ export interface Config {
 	mcpEnv?: McpEnvStore;
 	mcpServers?: McpLibraryServer[];
 	connectors?: ConnectorsConfig;
+	cloud?: CloudConfig;
 }
 
 function mergeKnowledgeSources(
@@ -227,12 +229,34 @@ function mergeHosts(
 	return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
+function mergeCloud(shared?: CloudConfig, local?: Partial<CloudConfig>): CloudConfig | undefined {
+	if (!shared && !local) return undefined;
+	const provider = local?.provider ?? shared?.provider ?? "copilot-cli";
+	const copilot = shared?.copilot || local?.copilot ? { ...shared?.copilot, ...local?.copilot } : undefined;
+	const gemini = shared?.gemini || local?.gemini ? { ...shared?.gemini, ...local?.gemini } as CloudConfig["gemini"] : undefined;
+	const githubModels = shared?.githubModels || local?.githubModels ? { ...shared?.githubModels, ...local?.githubModels } as CloudConfig["githubModels"] : undefined;
+	const redaction = normalizeRedactionConfig({
+		kinds: { ...shared?.redaction?.kinds, ...local?.redaction?.kinds },
+		words: local?.redaction?.words ?? shared?.redaction?.words,
+		keep: local?.redaction?.keep ?? shared?.redaction?.keep,
+	});
+	return {
+		provider,
+		enabled: (local?.enabled ?? shared?.enabled) === true,
+		...(copilot ? { copilot } : {}),
+		...(gemini ? { gemini } : {}),
+		...(githubModels ? { githubModels } : {}),
+		redaction,
+	};
+}
+
 export async function loadConfig(root: string, configLocal?: string): Promise<Config> {
 	const shared = JSON.parse(await readFile(path.join(root, "config.json"), "utf8")) as Config;
 	const local = await readLocalConfig(configLocal ?? path.join(root, "config.local.json"));
 	const servers: Record<string, ServerConfig> = { ...shared.servers };
 	for (const [id, server] of Object.entries(local.servers ?? {})) servers[id] = { ...servers[id], ...server };
 	const hosts = mergeHosts(shared.hosts, local.hosts);
+	const cloud = mergeCloud(shared.cloud, local.cloud);
 	return {
 		servers,
 		gtkwave: local.gtkwave ?? shared.gtkwave,
@@ -243,6 +267,7 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 		...(local.mcpEnv ? { mcpEnv: local.mcpEnv } : {}),
 		mcpServers: mergeMcpServers(shared.mcpServers, local.mcpServers),
 		connectors: mergeConnectors(shared.connectors, local.connectors),
+		...(cloud ? { cloud } : {}),
 	};
 }
 
@@ -397,6 +422,37 @@ export async function resolveMcpServersEnv(
 		if (!localEnv) return server;
 		return { ...server, env: { ...server.env, ...localEnv } };
 	});
+}
+
+export async function loadCloudSettings(root?: string, configLocal?: string): Promise<CloudSettings> {
+	let cloud: Partial<CloudConfig> | undefined;
+	if (root) {
+		try {
+			cloud = (await loadConfig(root, configLocal)).cloud;
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	if (!cloud && configLocal) cloud = (await readLocalConfig(configLocal)).cloud;
+	return { enabled: cloud?.enabled === true, provider: cloud?.provider ?? "copilot-cli", redaction: normalizeRedactionConfig(cloud?.redaction) };
+}
+
+export async function loadCloudRedaction(root?: string, configLocal?: string): Promise<RedactionConfig> {
+	return (await loadCloudSettings(root, configLocal)).redaction;
+}
+
+export async function saveCloudSettings(configLocalPath: string, patch: Partial<CloudSettings>): Promise<void> {
+	await serializePerFile(configLocalPath, async () => {
+		const local = await readLocalConfig(configLocalPath);
+		const updated = { ...local, cloud: { ...local.cloud, ...patch } };
+		await writeTextAtomic(configLocalPath, JSON.stringify(updated, null, "\t") + "\n");
+	});
+}
+
+export async function saveCloudRedaction(configLocalPath: string, redaction: Partial<RedactionConfig>): Promise<RedactionConfig> {
+	const normalized = normalizeRedactionConfig(redaction);
+	await saveCloudSettings(configLocalPath, { redaction: normalized });
+	return normalized;
 }
 
 /** The beginner guides (first-use tour, Workflow tutorial) are on unless AGENT_BENCH_GUIDES is off, 0, false or no. */

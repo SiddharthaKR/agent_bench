@@ -30,10 +30,11 @@ export function createQuestionHandler(options: {
 		reset() { questions = 0; unanswered = 0; budget.used = 0; },
 		async ask(question: Question, signal?: AbortSignal): Promise<string | undefined> {
 			questions++;
-			budget.used++;
+			const preview = question.kind === "cloud_preview";
+			if (!preview) budget.used++;
 			const started = Date.now();
 			let answer: string | undefined;
-			const available = budget.used <= Math.max(0, options.maxQuestions ?? 2) && options.onQuestion && !signal?.aborted;
+			const available = (preview || budget.used <= Math.max(0, options.maxQuestions ?? 2)) && options.onQuestion && !signal?.aborted;
 			if (available) {
 				options.onWait?.(true);
 				let abort: (() => void) | undefined;

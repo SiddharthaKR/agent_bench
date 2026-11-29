@@ -25,7 +25,8 @@ import type { TraceInfo } from "../shared/trace.ts";
 import { wavePage } from "../wave/tools.ts";
 import { findGtkWave, openGtkWave } from "./gtkwave.ts";
 import { findWireshark, openWireshark, resolveLocalPcap } from "./wireshark.ts";
-import { loadConfig } from "../config.ts";
+import { loadCloudSettings, loadConfig, saveCloudSettings } from "../config.ts";
+import { DEFAULT_REDACTION_KINDS, normalizeRedactionConfig, type CloudSettings } from "../shared/cloud.ts";
 import { regmapTool } from "../regmap/generate.ts";
 import { realExec } from "../tools/exec.ts";
 import { installPreset, templates } from "../command-presets.ts";
@@ -466,6 +467,31 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			} catch (error) {
 				throw new HttpError(400, error instanceof Error ? error.message : String(error));
 			}
+		}
+		if (pathname === "/api/cloud/settings") {
+			if (request.method !== "GET") {
+				method(request, "PUT");
+				if (!options.configLocalPath) throw new HttpError(500, "Local settings path is missing.");
+				const body = record(await readJson(request));
+				const patch: Partial<CloudSettings> = {};
+				if (Object.keys(body).some((key) => !["enabled", "provider", "redaction"].includes(key))) throw new HttpError(400, "Unknown cloud setting.");
+				if ("enabled" in body) patch.enabled = booleanField(body.enabled, "Enabled");
+				if ("provider" in body) {
+					if (body.provider !== "copilot-cli" && body.provider !== "gemini" && body.provider !== "github-models") throw new HttpError(400, "Unknown cloud provider.");
+					patch.provider = body.provider;
+				}
+				if ("redaction" in body) {
+					const { kinds, words, keep } = record(body.redaction);
+					const flags = record(kinds);
+					if (!Object.keys(DEFAULT_REDACTION_KINDS).every((key) => typeof flags[key] === "boolean") ||
+						![words, keep].every((list) => Array.isArray(list) && list.every((word) => typeof word === "string"))) {
+						throw new HttpError(400, "Invalid redaction list.");
+					}
+					patch.redaction = normalizeRedactionConfig({ kinds: flags, words: words as string[], keep: keep as string[] });
+				}
+				await saveCloudSettings(options.configLocalPath, patch);
+			}
+			return sendJson(response, await loadCloudSettings(options.root, options.configLocalPath));
 		}
 		if (pathname === "/api/config") {
 			method(request, "GET");
