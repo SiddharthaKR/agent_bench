@@ -1,0 +1,19 @@
+{
+	"id": "seed-multiple-drivers",
+	"title": "Signal assigned from more than one process or source",
+	"check": "any",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "%Warning-MULTIDRIVEN\\b|\\[Synth 8-6859\\]|\\[Synth 8-3352\\]|multi-driven"
+	},
+	"cause": "The same variable or net is assigned from several procedural or continuous sources.",
+	"fix": "Find every driver and keep one owner for the signal (one process or an explicit mux); split bits into separate signals only if the hardware intent allows it.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://adaptivesupport.amd.com/s/article/000035481?language=en_US",
+		"section": "AMD support article on multi-driven nets; Verilator MULTIDRIVEN. Seed list docs/research/2026-11-29-error-library-sources.md, item 4; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

@@ -1,0 +1,22 @@
+{
+	"id": "compile-concat-indefinite-width",
+	"title": "Unsized constant in a concatenation",
+	"check": "compile",
+	"tool": "icarus",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "concatenation operand.*has indefinite width",
+		"messageOnly": true,
+		"diagnostic": true
+	},
+	"cause": "An unsized constant inside { } has no width, so the concatenation width is undefined.",
+	"fix": "inside { } every constant needs a size, for example 4'd14, not 14 or 'sd14.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/compile.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 40
+}

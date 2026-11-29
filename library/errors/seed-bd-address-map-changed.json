@@ -1,0 +1,19 @@
+{
+	"id": "seed-bd-address-map-changed",
+	"title": "Block design address map moved, missing or overlapping",
+	"check": "command",
+	"tool": "xilinx",
+	"language": "Vivado",
+	"pattern": {
+		"text": "BD address map changed compared to accepted map"
+	},
+	"cause": "The generated map differs from the accepted map or from the software constants.",
+	"fix": "Decide whether the move is intended before changing either side; regenerate and export the platform only after reviewing the map, then smoke-test a read and write at the selected base and range.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/ug994-vivado-ip-subsystems",
+		"section": "UG994 block design guide; src/fpga/bd-address-map.ts. Seed list docs/research/2026-11-29-error-library-sources.md, item 12; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

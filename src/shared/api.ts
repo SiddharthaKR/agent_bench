@@ -134,6 +134,8 @@ export interface CreateSessionRequest {
 	compileAfterEdit?: boolean;
 	speculativeDecoding?: boolean;
 	vivadoLogDigest?: boolean;
+	errorLibraryHints?: boolean;
+	collectErrorCandidates?: boolean;
 	askRemote?: boolean;
 	escalate?: boolean;
 	continueFrom?: string;
@@ -325,6 +327,8 @@ export interface RunWorkflowRequest {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
+	errorLibraryHints?: boolean;
+	collectErrorCandidates?: boolean;
 	askRemote?: boolean;
 	escalate?: boolean;
 }

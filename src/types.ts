@@ -5,6 +5,7 @@
 
 import type { CsvPlotData } from "./shared/api.ts";
 import type { NetResult } from "./shared/net.ts";
+import type { LibraryContext } from "./error-library/match.ts";
 
 // ---------- Tools ----------
 
@@ -64,6 +65,8 @@ export interface ToolContext {
 	exec: Exec;
 	commands: CommandConfig;
 	signal?: AbortSignal;
+	/** Error library switches and state; absent means no library hints and no candidates. */
+	errorLibrary?: LibraryContext;
 	/** Maximum character length for .agentbench/NOTES.md. */
 	notesLimit?: number;
 }

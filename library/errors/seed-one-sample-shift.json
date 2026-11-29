@@ -1,0 +1,19 @@
+{
+	"id": "seed-one-sample-shift",
+	"title": "Output shifted by one sample against the golden file",
+	"check": "symptom",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"symptom": "one-sample-shift"
+	},
+	"cause": "Possible causes: a real pipeline latency difference, a wrong sampling edge, a handshake stall, or a golden file aligned differently.",
+	"fix": "Compare valid/ready and pipeline registers cycle by cycle; derive the expected latency from the specification before moving registers; change only the alignment that is proven wrong.",
+	"source": {
+		"kind": "manual",
+		"ref": "src/wave/diff.ts and src/calc/golden.ts in this repository",
+		"section": "Existing wave diff and golden compare; no external source. Seed list docs/research/2026-11-29-error-library-sources.md, item 8; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

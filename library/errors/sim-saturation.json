@@ -1,0 +1,20 @@
+{
+	"id": "sim-saturation",
+	"title": "Every result is the same fixed value",
+	"check": "sim",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"detector": "saturation"
+	},
+	"cause": "Three or more failures show the same wrong value while the expected values differ.",
+	"fix": "Hint: every result is {value}. If that is a saturation limit, the comparison is probably unsigned or the limits are swapped; declare limits and compared values signed.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/sim_hints.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 100
+}

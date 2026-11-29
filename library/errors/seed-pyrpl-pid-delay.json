@@ -1,0 +1,19 @@
+{
+	"id": "seed-pyrpl-pid-delay",
+	"title": "Cycle lag differs from the model",
+	"check": "symptom",
+	"tool": "pyrpl",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "one-sample-shift"
+	},
+	"cause": "PID delay depends on the pipeline and the enabled filter stages; the documented baseline delay is not a bug.",
+	"fix": "Check whether the waveform matches the documented or configured latency, or shows an extra stage or stall; align stimulus and measurement before changing RTL.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://github.com/pyrpl-fpga/pyrpl/blob/main/pyrpl/hardware_modules/pid.py",
+		"section": "PyRPL pid.py, _delay and _transfer_function comments. Seed list docs/research/2026-11-29-error-library-sources.md, item 25; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

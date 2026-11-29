@@ -1,0 +1,19 @@
+{
+	"id": "seed-verilator-width",
+	"title": "Verilator width expansion or truncation warning",
+	"check": "compile",
+	"tool": "verilator",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "%Warning-WIDTH(?:EXPAND|TRUNC)?\\b"
+	},
+	"cause": "An expression or port is sized differently from its operands; unsized constants and implicit extension or truncation can change arithmetic.",
+	"fix": "Check the declared width and signedness of every operand and port; use sized constants, explicit slices or casts, or a deliberately wider intermediate; rerun compile and boundary tests.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://verilator.org/guide/latest/warnings.html",
+		"section": "Verilator warning reference, WIDTH. Seed list docs/research/2026-11-29-error-library-sources.md, item 1; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

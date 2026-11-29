@@ -1,0 +1,19 @@
+{
+	"id": "seed-rfdc-stream-clock-rate",
+	"title": "AXI4-Stream clock does not match the converter data rate",
+	"check": "symptom",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"symptom": "rfdc-stream-rate-mismatch"
+	},
+	"cause": "The fabric clock times samples per beat must equal the converter data rate after I/Q packing and decimation.",
+	"fix": "Derive the required rate from PG269 (PL data rate = ADC data rate x I/Q factor / decimation; stream clock x words per beat = PL data rate) and compare it with the connected clock on every stream port of the tile.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/pg269-rf-data-converter/RF-ADC-Interface-Data-and-Clock-Rates",
+		"section": "PG269 RF-ADC interface data and clock rates. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 15; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

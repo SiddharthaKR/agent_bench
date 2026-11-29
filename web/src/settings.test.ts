@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
 it("starts with everything on except compileAfterEdit and askRemote, and keeps only known, well-typed values", () => {
-	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
+	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
 	expect(parseSettings('{"speculativeDecoding":true}', null).speculativeDecoding).toBe(true);
 	expect(parseSettings('{"speculativeDecoding":"yes"}', null).speculativeDecoding).toBe(false);
 	expect(parseSettings('{"gtkwaveButton":false}', null).gtkwaveButton).toBe(false);

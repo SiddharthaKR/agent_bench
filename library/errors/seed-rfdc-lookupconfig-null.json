@@ -1,0 +1,19 @@
+{
+	"id": "seed-rfdc-lookupconfig-null",
+	"title": "XRFdc_LookupConfig returns NULL",
+	"check": "command",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"text": "XRFdc_LookupConfig"
+	},
+	"cause": "The device ID or base address does not match the generated BSP or device table (legacy DeviceId versus the SDT flow).",
+	"fix": "Check the generated headers and driver API, use the documented ID or SDT flow, check the returned config pointer, then call XRFdc_CfgInitialize and check its status before any other API call.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/pg269-rf-data-converter/XRFdc_LookupConfig",
+		"section": "PG269 XRFdc_LookupConfig. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 18; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

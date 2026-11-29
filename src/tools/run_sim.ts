@@ -1,6 +1,7 @@
 import type { ToolSpec } from "../types.ts";
 import { compileFiles, expandCommand, interfaceHints, lintFiles, OUT_PATH, outputLines } from "./compile.ts";
 import { simHints } from "./sim_hints.ts";
+import { libraryHints, observeCheck } from "../error-library/index.ts";
 
 const TIMEOUT_MS = 120_000;
 const FAIL_RE = /\b(FAIL|FAILED|ERROR|MISMATCH)\b/i;
@@ -19,6 +20,7 @@ export const runSim: ToolSpec = {
 		{ name: "files", type: "string", required: true, help: "design and testbench files, separated by spaces" },
 	],
 	async run(args, ctx) {
+		const key = `sim ${String(args.files ?? "")}`;
 		const built = await compileFiles(args.files, ctx);
 		if (!built.ok) return { ok: false, text: built.text };
 		const failed = async (text: string) => ({ ok: false, text: [text, ...await interfaceHints(built.files, ctx)].join("\n") });
@@ -45,11 +47,14 @@ export const runSim: ToolSpec = {
 					? [...failures.slice(0, 10), ...(failures.length > 10 ? [`(${failures.length - 10} more lines not shown)`] : [])]
 					: tail(lines, 5);
 			const hints = [...await interfaceHints(built.files, ctx), ...await lintFiles(built.files, ctx.workspace), ...simHints(failures)].slice(0, 3);
-			return { ok: false, text: [head, ...body, ...hints].join("\n") };
+			const errorLines = failures.length > 0 ? failures : lines;
+			observeCheck(ctx.errorLibrary, { check: "sim", key, ok: false, lines: errorLines });
+			return { ok: false, text: [head, ...body, ...hints, ...libraryHints({ check: "sim", text: errorLines }, ctx.errorLibrary)].join("\n") };
 		}
 		if (passes.length === 0) {
 			return { ok: true, text: ["Simulation finished with no PASS or FAIL lines.", ...tail(lines, 5)].join("\n") };
 		}
+		observeCheck(ctx.errorLibrary, { check: "sim", key, ok: true, lines: [] });
 		return {
 			ok: true,
 			text: [`Simulation passed: ${passes.length} pass lines, 0 failures.`, ...tail(lines, 5)].join("\n"),

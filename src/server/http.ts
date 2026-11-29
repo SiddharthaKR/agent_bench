@@ -902,6 +902,8 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
+			if (body.errorLibraryHints !== undefined && typeof body.errorLibraryHints !== "boolean") throw new HttpError(400, "Error library hints must be true or false.");
+			if (body.collectErrorCandidates !== undefined && typeof body.collectErrorCandidates !== "boolean") throw new HttpError(400, "Collect candidates must be true or false.");
 			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
 			if (body.speculativeDecoding !== undefined && typeof body.speculativeDecoding !== "boolean") throw new HttpError(400, "Speculative decoding must be true or false.");
 			if (body.escalate !== undefined && typeof body.escalate !== "boolean") throw new HttpError(400, "Escalate to a bigger model must be true or false.");
@@ -1101,6 +1103,8 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");
+			if (body.errorLibraryHints !== undefined && typeof body.errorLibraryHints !== "boolean") throw new HttpError(400, "Error library hints must be true or false.");
+			if (body.collectErrorCandidates !== undefined && typeof body.collectErrorCandidates !== "boolean") throw new HttpError(400, "Collect candidates must be true or false.");
 			if (body.askRemote !== undefined && typeof body.askRemote !== "boolean") throw new HttpError(400, "Ask before every remote command must be true or false.");
 			if (body.speculativeDecoding !== undefined && typeof body.speculativeDecoding !== "boolean") throw new HttpError(400, "Speculative decoding must be true or false.");
 			if (body.escalate !== undefined && typeof body.escalate !== "boolean") throw new HttpError(400, "Escalate to a bigger model must be true or false.");

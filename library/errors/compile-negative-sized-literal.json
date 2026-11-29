@@ -1,0 +1,21 @@
+{
+	"id": "compile-negative-sized-literal",
+	"title": "Sized constant with a minus sign",
+	"check": "compile",
+	"tool": "icarus",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "syntax error",
+		"line": "\\d+\\s*'s?[dh]\\s*-"
+	},
+	"cause": "A sized literal such as 14'sd-8192 is not legal Verilog.",
+	"fix": "a sized constant cannot contain a minus sign. Write the value as a plain signed decimal, for example -8192.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/compile.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 50
+}

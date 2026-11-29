@@ -1,0 +1,19 @@
+{
+	"id": "seed-pyrpl-pid-pinned",
+	"title": "PID output pinned at its maximum or minimum",
+	"check": "symptom",
+	"tool": "pyrpl",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "stuck-at-max"
+	},
+	"cause": "Possible causes: intended output clipping after strong proportional or integral drive, a setpoint or input-unit mismatch, or a scale mismatch.",
+	"fix": "Check the output, setpoint, min and max limits, integrator state, gain units and input scaling; reduce one gain or correct the scaling only after confirming the control target.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://pyrpl.readthedocs.io/en/latest/basics.html",
+		"section": "PyRPL basics (PID register scaling); pyrpl/hardware_modules/pid.py. Seed list docs/research/2026-11-29-error-library-sources.md, item 21; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

@@ -1,0 +1,21 @@
+{
+	"id": "compile-unable-to-bind",
+	"title": "Name is not declared",
+	"check": "compile",
+	"tool": "icarus",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "Unable to bind wire/reg/memory",
+		"messageOnly": true
+	},
+	"cause": "The name is misspelled, not declared, or declared in another module.",
+	"fix": "this name is not declared in this module.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/compile.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 70
+}

@@ -8,6 +8,7 @@ import { createDeadline } from "./deadline.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
+import { makeLibraryContext } from "./error-library/index.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { hasUnsavedCode, invalidTool, loadAgent, SAVE_REMINDER, toAgentTool } from "./agent.ts";
 import { autofixVerilog } from "./tools/autofix.ts";
@@ -68,6 +69,8 @@ export interface SessionOptions {
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
 	cloud?: import("./shared/cloud.ts").CloudConfig;
+	errorLibraryHints?: boolean;
+	collectErrorCandidates?: boolean;
 	askRemote?: boolean;
 	hosts?: Record<string, HostConfig>;
 	continueFrom?: { title: string; summary: string };
@@ -322,6 +325,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			commands: options.commands,
 			notesLimit,
 			vivadoLogDigest: options.vivadoLogDigest,
+			errorLibrary: makeLibraryContext({ hints: options.errorLibraryHints, collect: options.collectErrorCandidates, runId: options.id }),
 			hosts: options.hosts,
 			askRemote: options.askRemote,
 			hostManager,

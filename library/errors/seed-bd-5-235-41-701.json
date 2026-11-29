@@ -1,0 +1,19 @@
+{
+	"id": "seed-bd-5-235-41-701",
+	"title": "BD 5-235 followed by BD 41-701",
+	"check": "command",
+	"tool": "xilinx",
+	"language": "Vivado",
+	"pattern": {
+		"text": "\\[BD 5-235\\]|\\[BD 41-701\\]"
+	},
+	"cause": "The get_bd_pins lookup found nothing (BD 5-235), so connect_bd_net received fewer than two pins (BD 41-701). The second error is usually a consequence of the first.",
+	"fix": "Check the current cell hierarchy, pin spelling, IP version and whether the pin exists after customization; fix the stale path or the upstream IP configuration instead of the connect call.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://adaptivesupport.amd.com/s/article/59808?language=en_US",
+		"section": "AMD support article 59808 (one old SysGen version issue; do not generalize). Seed list docs/research/2026-11-29-error-library-sources.md, item 11; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

@@ -11,6 +11,7 @@ import type { Exec } from "./types.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { simHints } from "./tools/sim_hints.ts";
+import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
 import { loadSkills, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
 import { realExec, runShellCommand } from "./tools/exec.ts";
@@ -44,6 +45,8 @@ export interface WorkflowDeps {
 	workspace: string;
 	exec: Exec;
 	checkProblem?: () => Promise<{ ok: boolean; text: string }>;
+	/** Error library switches and state for command steps; absent means no library hints and no candidates. */
+	errorLibrary?: LibraryContext;
 	/** Optional hook for special step types handled by a plug-in (for example "judge" or "raw"). Without it those steps fail. */
 	runSpecial?(step: SpecialStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
 	knownServers?: readonly string[] | ReadonlySet<string>;
@@ -206,7 +209,9 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	const selected = ok ? lines.slice(-5) : failures.length ? failures.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");
 	if (!ok && lines.length > selected.length) text += `\n(${lines.length - selected.length} more lines not shown)`;
-	if (!ok) text = [text, ...simHints(failures)].join("\n");
+	const errorLines = failures.length ? failures : lines.slice(-10);
+	if (!ok) text = [text, ...simHints(failures), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
+	observeCheck(deps.errorLibrary, { check: "command", key: `command ${step.id}`, ok, lines: ok ? [] : errorLines });
 	if (ok && !text) text = "Finished with no output.";
 	return { ok, text };
 }

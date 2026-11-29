@@ -1,0 +1,19 @@
+{
+	"id": "seed-sim-unknown-value",
+	"title": "Unknown value x or z at a failing sample",
+	"check": "symptom",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"symptom": "x-or-z-output"
+	},
+	"cause": "Possible causes: uninitialized state, reset not asserted or released as intended, an undriven or multi-driven net, or an out-of-range select.",
+	"fix": "Find the first transition to x or z in a short waveform window; inspect reset, declarations, drivers and index bounds before changing RTL.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://verilator.org/guide/latest/warnings.html",
+		"section": "Verilator warning reference, UNDRIVEN and MULTIDRIVEN; src/wave/tools.ts. Seed list docs/research/2026-11-29-error-library-sources.md, item 7; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

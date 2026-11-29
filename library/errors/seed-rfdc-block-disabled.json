@@ -1,0 +1,19 @@
+{
+	"id": "seed-rfdc-block-disabled",
+	"title": "ADC or DAC tile or block disabled, or data path not running",
+	"check": "symptom",
+	"tool": "rfdc",
+	"language": "RFDC/ZCU208",
+	"pattern": {
+		"symptom": "rfdc-block-disabled"
+	},
+	"cause": "A disabled block, wrong tile or channel, startup order, missing clock or reset, or a stopped stream can look like an RTL numeric failure.",
+	"fix": "Query the RFDC block status and compare it with the Vivado configuration and the software start-up sequence; check clocks, PLL and reset before probing downstream RTL.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://docs.amd.com/r/en-US/pg269-rf-data-converter/User-Parameters",
+		"section": "PG269 configuration parameters; UG1433 command list. Board behavior not verified. Seed list docs/research/2026-11-29-error-library-sources.md, item 20; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

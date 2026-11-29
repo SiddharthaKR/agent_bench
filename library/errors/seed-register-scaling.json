@@ -1,0 +1,19 @@
+{
+	"id": "seed-register-scaling",
+	"title": "Register values wrong despite a successful bus transaction",
+	"check": "symptom",
+	"tool": "pyrpl",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "register-scale-mismatch"
+	},
+	"cause": "Software maps engineering units to codes using register metadata (bits, norm, signedness, offset); a stale map, shift or wrong address gives stable but scaled values.",
+	"fix": "Compare the generated register documentation, the RTL address decode and bit slicing, and the code actually written; test write and readback and one independently computed value.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://pyrpl.readthedocs.io/en/latest/basics.html",
+		"section": "PyRPL register scaling in pid.py; src/regmap/parser.ts and src/tools/register_check.ts. Seed list docs/research/2026-11-29-error-library-sources.md, item 26; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

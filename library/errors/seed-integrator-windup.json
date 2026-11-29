@@ -1,0 +1,19 @@
+{
+	"id": "seed-integrator-windup",
+	"title": "Integrator wind-up or slow recovery after clipping",
+	"check": "symptom",
+	"tool": "pyrpl",
+	"language": "PyRPL/DSP",
+	"pattern": {
+		"symptom": "integrator-windup"
+	},
+	"cause": "The integral state may keep accumulating while the output is clamped, so recovery is slow once the error changes.",
+	"fix": "Check whether the implementation has anti-windup and whether the integrator stays pinned; test entering and leaving saturation separately. Add anti-windup only if the requirements ask for it.",
+	"source": {
+		"kind": "manual",
+		"ref": "https://pyrpl.readthedocs.io/en/latest/user_guide/tutorial/",
+		"section": "PyRPL PID tutorial and pid.py (integrator value, output limits). Seed list docs/research/2026-11-29-error-library-sources.md, item 27; not confirmed on any design."
+	},
+	"status": "candidate",
+	"date": "2026-11-29"
+}

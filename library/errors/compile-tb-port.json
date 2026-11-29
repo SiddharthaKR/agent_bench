@@ -1,0 +1,23 @@
+{
+	"id": "compile-tb-port",
+	"title": "Testbench connects a port the design does not have",
+	"check": "compile",
+	"tool": "icarus",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "port .+ is not a port of",
+		"context": [
+			"testbench"
+		]
+	},
+	"cause": "The testbench instance names a port that is not in the design's module header.",
+	"fix": "connect only the ports of the design's module header; read the header again.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/compile.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 10
+}

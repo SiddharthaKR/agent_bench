@@ -1,0 +1,22 @@
+{
+	"id": "compile-include-not-found",
+	"title": "`include file not found",
+	"check": "compile",
+	"tool": "icarus",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"text": "Include file .+ not found",
+		"messageOnly": true,
+		"diagnostic": true
+	},
+	"cause": "The tool compiles only the files it is given; an include path is not searched.",
+	"fix": "do not use `include. Give every file to compile or run_sim in the files argument instead.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/tools/compile.ts (moved into the library, wording unchanged)"
+	},
+	"status": "confirmed",
+	"date": "2026-11-29",
+	"builtin": true,
+	"order": 30
+}
