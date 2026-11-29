@@ -103,7 +103,7 @@ function validWorkflowId(id: string): void {
 
 export function createAppServer(engine: Engine, options: ServerOptions = {}): Server {
 	const hosts = new Set([...localHosts, ...(options.allowedHosts ?? []).map((host) => host.toLowerCase())]);
-	type Info = CreateSessionRequest & { id: string; title: string; createdAt: string; updatedAt: string; titled: boolean; mode?: "act" | "plan" };
+	type Info = CreateSessionRequest & { id: string; title: string; createdAt: string; updatedAt: string; titled: boolean; mode?: "act" | "plan"; tryBoth?: { run: string; side: "a" | "b"; outcome?: "kept" | "discarded" } };
 	type Live = { info: Info; session: Session; unsubscribe?: () => void };
 	const sessions = new Map<string, Live>();
 	const opening = new Map<string, Promise<Live>>();
@@ -150,6 +150,23 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		}
 		sessions.set(info.id, live);
 		return live;
+	}
+	/** Saves a new session's record and starts checkpointing it; used by chats and by both sides of a try-both run. */
+	function register(request: CreateSessionRequest, session: Session, extra: Partial<Info> = {}) {
+		const now = new Date().toISOString();
+		const info: Info = { ...request, mode: "act", id: session.id, title: "New session", createdAt: now, updatedAt: now, titled: false, ...extra };
+		if (store) mkdirSync(directory(info.id), { recursive: true });
+		touch(info);
+		return attach(info, session);
+	}
+	/** Records which side of a try-both run was kept (the other, or both when nothing was kept, is discarded). */
+	function markTryBoth(run: TryBothRun, kept: "a" | "b" | undefined) {
+		for (const [side, session] of [["a", run.sessionA], ["b", run.sessionB]] as const) {
+			const info = sessions.get(session.id)?.info;
+			if (!info?.tryBoth) continue;
+			info.tryBoth.outcome = side === kept ? "kept" : "discarded";
+			touch(info);
+		}
 	}
 	async function openSession(id: string) {
 		const live = sessions.get(id);
@@ -565,7 +582,11 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					serverB,
 					text,
 					runsDir: options.runsDirs?.[0] ?? path.join(folder, "runs"),
-					createSession: (req) => engine.createSession(req),
+					createSession: async (req, tag) => {
+						const session = await engine.createSession(req);
+						register(req, session, { title: `Try on both, side ${tag.side.toUpperCase()}`, titled: true, tryBoth: tag });
+						return session;
+					},
 				});
 				tryBothRuns.set(run.id, run);
 				return sendJson(response, { id: run.id });
@@ -580,14 +601,10 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (!run) throw new HttpError(404, "No such try-both run.");
 			if (!action) {
 				method(request, "GET");
-				const isDone = (events: readonly { type: string; state?: string }[]) => {
-					let worked = false;
-					for (const e of events) {
-						if (e.type === "status" && e.state !== "idle") worked = true;
-						else if (worked && e.type === "status" && e.state === "idle") return true;
-					}
-					return false;
-				};
+				// A session keeps one status event, updated in place, so "working then idle" never shows in the list.
+				// Sending sets "working" before anything is awaited: a user message plus an idle status means the turn ended.
+				const isDone = (events: readonly { type: string; state?: string }[]) =>
+					events.some((e) => e.type === "user") && events.some((e) => e.type === "status" && e.state === "idle");
 				const [changesA, changesB] = await Promise.all([
 					collectTryBothChanges(run, "a"),
 					collectTryBothChanges(run, "b"),
@@ -609,12 +626,14 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (action === "discard") {
 				await readJson(request, true);
 				await discardTryBoth(run);
+				markTryBoth(run, undefined);
 				tryBothRuns.delete(run.id);
 				return sendJson(response, { ok: true });
 			}
 			const body = record(await readJson(request));
 			if (body.choice !== "a" && body.choice !== "b") throw new HttpError(400, "Choice must be a or b.");
 			const result = await keepTryBoth(run, body.choice);
+			markTryBoth(run, body.choice);
 			tryBothRuns.delete(run.id);
 			return sendJson(response, { ok: true, copied: result.copied });
 		}
@@ -928,11 +947,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				} as CreateSessionRequest);
 			}
 			catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
-			const now = new Date().toISOString();
-			const info: Info = { ...body as unknown as CreateSessionRequest, mode, id: session.id, title: initialTitle, createdAt: now, updatedAt: now, titled: initialTitled };
-			if (store) mkdirSync(directory(info.id), { recursive: true });
-			touch(info);
-			attach(info, session);
+			register(body as unknown as CreateSessionRequest, session, { mode, title: initialTitle, titled: initialTitled });
 			return sendJson(response, { id: session.id });
 		}
 		const savedRoute = /^\/api\/sessions\/([^/]+)$/.exec(pathname);
