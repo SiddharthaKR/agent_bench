@@ -45,6 +45,8 @@ export interface ServerInfo {
 export interface AppConfig {
 	agents: AgentInfo[];
 	servers: ServerInfo[];
+	/** Optional server id used for AI workflow drafts. */
+	draftServer?: string;
 	/** Folder the app was started in; the default project folder. */
 	defaultFolder: string;
 	/** False when AGENT_BENCH_GUIDES=off: hide the first-use tour and the Workflow tutorial. */
@@ -92,6 +94,7 @@ export type SessionEvent =
 			result: string;
 			ms?: number;
 			netResult?: NetResult;
+			workflowDraft?: DraftWorkflowSuccess;
 	  }
 	/** An edit that waits for the user. Answer with POST .../resolve. */
 	| { type: "proposal"; id: string; path: string; isNew: boolean; diff: DiffLine[]; state: "pending" | "accepted" | "rejected" }
@@ -268,3 +271,33 @@ export interface RunWorkflowRequest {
 export interface RunWorkflowResponse {
 	id: string;
 }
+
+export interface DraftNewCommand {
+	name: string;
+	command: string;
+	description: string;
+}
+
+export interface DraftWorkflowRequest {
+	goal: string;
+	folder: string;
+	server?: string;
+}
+
+export interface DraftWorkflowSuccess {
+	ok: true;
+	workflow: Workflow;
+	newCommands: DraftNewCommand[];
+	server: string;
+	notice?: string;
+}
+
+export interface DraftWorkflowFailure {
+	ok: false;
+	errors: string[];
+	raw: string;
+	server: string;
+	notice?: string;
+}
+
+export type DraftWorkflowResponse = DraftWorkflowSuccess | DraftWorkflowFailure;

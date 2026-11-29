@@ -14,6 +14,19 @@ import { showsEvalPanel } from "../eval-panel.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
+import { addProjectCommand } from "../work/project-commands.ts";
+import {
+	DraftBanner,
+	OPEN_WORKFLOW_DRAFT_EVENT,
+	acceptDraftCommand,
+	createDraftState,
+	discardDraftState,
+	draftWorkflowApi,
+	removeDraftCommand,
+	saveDraftWorkflow,
+	type DraftState,
+} from "./draft.tsx";
+import type { DraftWorkflowSuccess } from "../../../src/shared/api.ts";
 import "./workflows.css";
 
 function sentence(error: unknown): string {
@@ -44,7 +57,19 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const active = useRef<{ workflowId: string; id: string } | undefined>(undefined);
 	const cards = useRef(new Map<string, HTMLElement>());
 	const mounted = useRef(true);
-	const workflow = workflows.find((item) => item.id === selected);
+	const screenRef = useRef<HTMLDivElement>(null);
+	const [draftOpen, setDraftOpen] = useState(false);
+	const [draftGoal, setDraftGoal] = useState("");
+	const [drafting, setDrafting] = useState(false);
+	const [draftFail, setDraftFail] = useState<{ errors: string[]; raw: string } | undefined>();
+	const [draftNotice, setDraftNotice] = useState("");
+	const noticeShown = useRef(false);
+	const draftAbort = useRef<AbortController | undefined>(undefined);
+	const [activeDraft, setActiveDraft] = useState<DraftState | undefined>();
+	const priorSelected = useRef("");
+	const isDraft = !!activeDraft;
+	const workflow = activeDraft ? activeDraft.workflow : workflows.find((item) => item.id === selected);
+	const activeId = workflow?.id ?? selected;
 	const run = runs[selected];
 	const state = run?.state;
 	const status = runStatus(state, run?.workflow.steps ?? workflow?.steps ?? []);
@@ -85,9 +110,78 @@ export function WorkflowsScreen(props: ScreenProps) {
 	}
 
 	function edit(next: Workflow) {
+		if (activeDraft && next.id === activeDraft.workflow.id) {
+			setActiveDraft({ ...activeDraft, workflow: next });
+			return;
+		}
 		if (deleting.current.has(next.id)) return;
 		replaceWorkflows(drafts.current.map((item) => item.id === next.id ? next : item));
 		scheduleSave(next);
+	}
+
+	function openDraftResult(result: DraftWorkflowSuccess) {
+		if (!activeDraft) priorSelected.current = selected;
+		const nextDraft = createDraftState(result.workflow, result.newCommands, result.server, result.notice, drafts.current.map((item) => item.id));
+		setActiveDraft(nextDraft);
+		setVariableRows((rows) => ({ ...rows, [nextDraft.workflow.id]: Object.entries(nextDraft.workflow.vars) }));
+		setDraftOpen(false);
+		setDraftFail(undefined);
+		if (result.notice && !noticeShown.current) {
+			noticeShown.current = true;
+			setDraftNotice(result.notice);
+		}
+	}
+
+	function discardDraft() {
+		if (!activeDraft) return;
+		setActiveDraft(discardDraftState(activeDraft));
+		if (priorSelected.current) setSelected(priorSelected.current);
+	}
+
+	async function runDraft() {
+		const goal = draftGoal.trim();
+		if (!goal || drafting) return;
+		draftAbort.current?.abort();
+		const controller = new AbortController();
+		draftAbort.current = controller;
+		setDrafting(true);
+		setDraftFail(undefined);
+		clearError("");
+		try {
+			const res = await draftWorkflowApi({ goal, folder: props.folder, server: props.server }, controller.signal);
+			if (!mounted.current || controller.signal.aborted || draftAbort.current !== controller) return;
+			if (res.notice && !noticeShown.current) {
+				noticeShown.current = true;
+				setDraftNotice(res.notice);
+			}
+			if (res.ok) {
+				openDraftResult(res);
+			} else {
+				setDraftFail({ errors: res.errors, raw: res.raw });
+			}
+		} catch (error) {
+			if (!controller.signal.aborted && mounted.current) report("", error);
+		} finally {
+			if (mounted.current) setDrafting(false);
+			if (draftAbort.current === controller) draftAbort.current = undefined;
+		}
+	}
+
+	function saveDraft() {
+		if (!activeDraft) return;
+		const draftToSave = activeDraft;
+		void action("", async () => {
+			await saveDraftWorkflow(draftToSave, {
+				saveWorkflow: save,
+				addCommand: (cmd) => addProjectCommand(props.folder, cmd),
+			});
+			if (!mounted.current) return;
+			const savedWf = draftToSave.workflow;
+			const rest = drafts.current.filter((item) => item.id !== savedWf.id);
+			replaceWorkflows([...rest, savedWf]);
+			setActiveDraft(undefined);
+			selectWorkflow(savedWf.id);
+		});
 	}
 
 	const refreshPastRuns = () => {
@@ -110,9 +204,31 @@ export function WorkflowsScreen(props: ScreenProps) {
 		return () => {
 			cancelled = true;
 			mounted.current = false;
+			draftAbort.current?.abort();
 			closeStream.current?.();
 			for (const timer of timers.current.values()) clearTimeout(timer);
 		};
+	}, []);
+
+	useEffect(() => {
+		const onOpenDraft = (event: Event) => {
+			const detail = (event as CustomEvent<DraftWorkflowSuccess>).detail;
+			if (detail?.ok) openDraftResult(detail);
+		};
+		window.addEventListener(OPEN_WORKFLOW_DRAFT_EVENT, onOpenDraft);
+		return () => window.removeEventListener(OPEN_WORKFLOW_DRAFT_EVENT, onOpenDraft);
+	});
+
+	useEffect(() => {
+		const parent = screenRef.current?.parentElement;
+		if (!parent || typeof MutationObserver === "undefined") return;
+		const observer = new MutationObserver(() => {
+			if (parent.hasAttribute("hidden")) {
+				setActiveDraft((current) => (current ? discardDraftState(current) : current));
+			}
+		});
+		observer.observe(parent, { attributes: true, attributeFilter: ["hidden"] });
+		return () => observer.disconnect();
 	}, []);
 
 	useEffect(() => {
@@ -164,6 +280,10 @@ export function WorkflowsScreen(props: ScreenProps) {
 			const next = step.fill(current);
 			edit(next);
 			setVariableRows((rows) => ({ ...rows, [next.id]: Object.entries(next.vars) }));
+			if (step.target?.startsWith("step:")) {
+				const stepId = step.target.slice("step:".length);
+				setOpen((previous) => ({ ...previous, [`${next.id}/${stepId}`]: true }));
+			}
 			selectWorkflow(next.id);
 		} else if (step.action === "focus-run") {
 			const run = document.querySelector<HTMLButtonElement>(".wf-actions .btn");
@@ -313,21 +433,49 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const running = !!run && (!state || state.status === "running" || state.status === "waiting");
 	const paused = state?.status === "paused";
 	const mainText = running ? "Stop" : paused ? "Continue" : state && state.status !== "idle" ? "Run again" : "Run workflow";
-	const rows = variableRows[selected] ?? [];
+	const rows = variableRows[activeId] ?? [];
 	const selectedFrom = workflow && startFrom[workflow.id] && workflow.steps.some((s) => s.id === startFrom[workflow.id]) ? startFrom[workflow.id]! : (workflow?.steps[0]?.id ?? "");
 	const selectedTo = workflow && stopAfter[workflow.id] && workflow.steps.some((s) => s.id === stopAfter[workflow.id]) ? stopAfter[workflow.id]! : (workflow?.steps.at(-1)?.id ?? "");
 
-	return <div className="wf-screen">
-		{tutorialOpen && props.config.guides !== false && props.settings.guides && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} />}
+	return <div ref={screenRef} className="wf-screen">
+		{tutorialOpen && props.config.guides !== false && props.settings.guides && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} rootRef={screenRef} />}
 		<header className="wf-row"><h1>Workflows</h1>{props.config.guides !== false && props.settings.guides && <button type="button" className="btn btn-primary small" disabled={tutorialOpen} onClick={() => setTutorialOpen(true)}>Workflow tutorial</button>}<span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
 		<section className="card wf-workflow">
-			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><WorkflowSelector workflows={workflows} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy} onSelect={selectWorkflow} /><button type="button" className="btn btn-dashed small" disabled={loading || busy} onClick={createWorkflow}>+ New workflow</button></div>{workflow && <span className={`pill ${saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
+			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || drafting} onClick={() => setDraftOpen((v) => !v)}>Draft with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
+			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
+			{draftOpen && (
+				<div className="wf-draft-box">
+					<textarea className="input wf-draft-goal" rows={2} placeholder="Describe what the workflow should do…" value={draftGoal} disabled={drafting} onChange={(e) => setDraftGoal(e.target.value)} />
+					<div className="wf-row">
+						{!drafting
+							? <button type="button" className="btn btn-primary small" disabled={!draftGoal.trim()} onClick={() => void runDraft()}>Draft</button>
+							: <><span className="wf-spinner" aria-hidden="true" /><span className="small muted">Drafting…</span><button type="button" className="btn btn-danger small" onClick={() => draftAbort.current?.abort()}>Stop</button></>}
+					</div>
+					{draftFail && (
+						<div className="wf-draft-fail" role="alert">
+							<div className="small tone-bad">{draftFail.errors.join(" ")}</div>
+							<details><summary className="small muted">Raw reply</summary><pre className="mono small wf-output">{draftFail.raw}</pre></details>
+						</div>
+					)}
+				</div>
+			)}
+			{activeDraft && (
+				<DraftBanner
+					draft={activeDraft}
+					busy={busy}
+					onAccept={(name) => setActiveDraft((d) => d ? acceptDraftCommand(d, name) : d)}
+					onRemove={(name) => setActiveDraft((d) => d ? removeDraftCommand(d, name) : d)}
+					onSave={saveDraft}
+					onDiscard={discardDraft}
+				/>
+			)}
 			{!workflow && <p className="muted">{loading ? "Loading workflows…" : "No workflows yet."}</p>}
 			{workflow && <>
-				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label>{workflow.steps.length > 0 && <><label>Start from<select className="input" disabled={busy || running} value={selectedFrom} onChange={(event) => setStartFrom((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label><label>Stop after<select className="input" disabled={busy || running} value={selectedTo} onChange={(event) => setStopAfter((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label></>}<div className="wf-actions"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
+				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task" data-tutorial-target="task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label>{workflow.steps.length > 0 && <><label>Start from<select className="input" disabled={busy || running} value={selectedFrom} onChange={(event) => setStartFrom((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label><label>Stop after<select className="input" disabled={busy || running} value={selectedTo} onChange={(event) => setStopAfter((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label></>}<div className="wf-actions" data-tutorial-target="run-button"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
 				{[errors[selected], saveErrors[selected], errors[""]].filter(Boolean).map((error, index) => <div key={index} role="alert" className="tone-bad">{error}</div>)}
-				<div className="wf-variables"><span className="label">Variables</span>{rows.map(([name, value], index) => <div className="wf-variable" key={index}><label>Name<input className="input" disabled={busy} value={name} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [event.target.value, value] : row))} /></label><label>Value<input className="input" disabled={busy} value={value} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [name, event.target.value] : row))} /></label><button type="button" className="btn btn-ghost" disabled={busy} aria-label={`Remove variable ${name || index + 1}`} onClick={() => updateVariables(rows.filter((_, n) => n !== index))}>Remove</button></div>)}<div><button type="button" className="btn" disabled={busy} onClick={() => updateVariables([...rows, ["", ""]])}>Add variable</button></div><div className="small muted">Use {"{name}"} in tasks and commands. {"{task}"} is the task for this run.</div></div>
-				<div><button type="button" className="btn btn-ghost" disabled={busy} onClick={deleteWorkflow}>Delete workflow</button></div>
+				<div className="wf-variables" data-tutorial-target="variables"><span className="label">Variables</span>{rows.map(([name, value], index) => <div className="wf-variable" key={index}><label>Name<input className="input" disabled={busy} value={name} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [event.target.value, value] : row))} /></label><label>Value<input className="input" disabled={busy} value={value} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [name, event.target.value] : row))} /></label><button type="button" className="btn btn-ghost" disabled={busy} aria-label={`Remove variable ${name || index + 1}`} onClick={() => updateVariables(rows.filter((_, n) => n !== index))}>Remove</button></div>)}<div><button type="button" className="btn" disabled={busy} onClick={() => updateVariables([...rows, ["", ""]])}>Add variable</button></div><div className="small muted">Use {"{name}"} in tasks and commands. {"{task}"} is the task for this run.</div></div>
+				<label className="wf-protect" data-tutorial-target="protect">Protected files<textarea className="input mono" rows={Math.min(4, Math.max(2, (workflow.protect ?? []).length))} disabled={busy} value={(workflow.protect ?? []).join("\n")} placeholder="One path or {variable} per line" onChange={(event) => edit({ ...workflow, protect: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) })} /></label>
+				{!isDraft && <div><button type="button" className="btn btn-ghost" disabled={busy} onClick={deleteWorkflow}>Delete workflow</button></div>}
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
 		</section>
@@ -413,7 +561,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			<div className="wf-columns">
 				<div className="wf-steps">
 					{workflow.steps.length === 0 && <p className="muted">This workflow has no steps yet. Add a step to begin.</p>}
-					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) cards.current.set(step.id, element); else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
+					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
 						const steps = [...workflow.steps];
 						const other = steps[index + direction];
 						if (!other) return;

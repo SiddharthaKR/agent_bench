@@ -242,7 +242,7 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const researchNames = new Set(RESEARCH_TOOL_LIST.map((tool) => tool.name));
 	const projectNames = new Set(options.projectToolNames ?? []);
 	const requestedTools = selected ?? agentFile.tools;
-	const specs = pickTools(requestedTools.filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
+	const specs = pickTools(requestedTools.filter((name) => name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && name !== "propose_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
 	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
 		if (requestedTools.includes(tool.name)) specs.push(tool);
 	}

@@ -19,7 +19,7 @@ Type a task in the Work chat. The open file goes with your message as its path, 
 The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send to agent** puts the selected text (or the last 60 lines) into the message box. Errors from Vivado, XSIM, HLS and Python appear in Problems, so you can jump to the line.
 
 ## 5. Run a workflow
-**Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Run one from this screen, or let the agent start one with its `run_workflow` tool. Saved runs keep each result. You can uncheck **Step enabled** on any step to skip it in a run. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
+**Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Press **Draft with AI** to generate a draft workflow from a goal (reviewed before saving; uses `draftServer` in config when set), run one from this screen, or let the agent start one with `run_workflow`. Saved runs keep each result. You can uncheck **Step enabled** on any step to skip it in a run. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
 
 ## 6. See what happened
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
@@ -35,6 +35,10 @@ The gear at the bottom of the left bar: **Show model thinking**, **Render Markdo
 
 ## 10. Network results, Save run and compare
 Network measurement tools (`net_iperf`, `net_counters`, `net_capture`, `net_latency`, `net_expect`) show a collapsed results card in the Work chat and on workflow step results. Click to open throughput-over-time charts, changed counters (drops and errors in red), capture flow tables, and pass/fail verdicts. Press **Save run** to write a run under `net-results/` in your project; opening a `net-results/*.json` file shows the full card and a **Compare with…** picker for A vs B bars, overlaid throughput lines, and numeric differences.
+
+In Work, choose **Network and Wireshark** from the **Tutorials** menu in the agent chat header for an interactive guide to SSH host configuration, bounded captures, saved results, and Wireshark. It never starts commands or traffic for you.
+
+Choose **RTL waveforms** in the same menu to create a safe counter practice folder, manually run its simulation command, and inspect the generated VCD in the built-in wave viewer.
 
 ## 11. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.

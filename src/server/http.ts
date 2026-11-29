@@ -969,6 +969,27 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			method(request, "GET");
 			return sendJson(response, await engine.listWorkflows());
 		}
+		if (pathname === "/api/workflows/draft") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const goal = stringField(body.goal, "Goal");
+			const folder = await projectFolder(body.folder);
+			const server = typeof body.server === "string" && body.server.trim() ? body.server.trim() : undefined;
+			if (!engine.draftWorkflow) throw new HttpError(501, "Workflow drafting is not available.");
+			const controller = new AbortController();
+			const onClose = () => { if (!response.writableEnded) controller.abort(); };
+			response.on("close", onClose);
+			try {
+				return sendJson(response, await engine.draftWorkflow({ goal, folder, ...(server ? { server } : {}) }, controller.signal));
+			} catch (error) {
+				if (error instanceof HttpError) throw error;
+				const msg = error instanceof Error ? error.message : String(error);
+				if (/No model servers|must not be empty/i.test(msg)) throw new HttpError(400, msg);
+				throw new HttpError(502, msg);
+			} finally {
+				response.off("close", onClose);
+			}
+		}
 		const workflowRoute = /^\/api\/workflows\/([^/]+)$/.exec(pathname);
 		if (workflowRoute) {
 			if (request.method !== "PUT" && request.method !== "DELETE") throw new HttpError(405, "Method not allowed.");

@@ -70,6 +70,7 @@ export interface SessionOptions {
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
 	runWorkflow?: (request: { workflow: string; task: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
+	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
 /** Tools that change a file. Their calls can wait for the user. */
@@ -95,6 +96,7 @@ const READ_ONLY_TOOLS = new Set([
 	"wave_find",
 	"wave_diff",
 	"net_expect",
+	"propose_workflow",
 ]);
 const NET_REMOTE_TOOLS = new Set(["net_iperf", "net_counters", "net_capture", "net_latency"]);
 const MEMORY_CAP = 6000;
@@ -254,6 +256,23 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			};
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
+		}
+		const pendingWorkflowDrafts: import("./shared/api.ts").DraftWorkflowSuccess[] = [];
+		if (agentFile.tools.includes("propose_workflow") && options.proposeWorkflow && !specs.some((spec) => spec.name === "propose_workflow")) {
+			const proposeWfSpec: ToolSpec = {
+				name: "propose_workflow",
+				summary: "Draft a workflow from a goal for the user to review and save in Workflows.",
+				args: [
+					{ name: "goal", type: "string", required: true, help: "Plain-English description of what the workflow should do" },
+				],
+				run: async (args, toolCtx) => {
+					const out = await options.proposeWorkflow!(String(args.goal ?? ""), toolCtx.signal);
+					if (out.ok && out.workflowDraft) pendingWorkflowDrafts.push(out.workflowDraft);
+					return { ok: out.ok, text: out.text };
+				},
+			};
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, proposeWfSpec]));
+			specs.push(proposeWfSpec);
 		}
 		const existingNames = new Set([INVALID_CALL, ...specs.map((spec) => spec.name)]);
 		const projectTools = !project.error
@@ -661,6 +680,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			} else if (event.type === "tool_execution_end") {
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
+				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
 				const step = steps.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
 				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) saved = true;
@@ -668,7 +688,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					noteRecentFile(step.target);
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}) });
-				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}) });
+				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
 				const proposal = proposals.get(event.toolCallId);
 				if (status === "ok" && proposal && EDIT_TOOLS.has(event.toolName)) emit({ type: "file", path: proposal.path });
 			}

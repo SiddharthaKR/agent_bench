@@ -5,6 +5,8 @@
 import type {
 	AppConfig,
 	CreateSessionRequest,
+	DraftWorkflowRequest,
+	DraftWorkflowResponse,
 	RunWorkflowRequest,
 	SessionEvent,
 	Workflow,
@@ -51,4 +53,5 @@ export interface Engine {
 	createWorkflowRun(request: RunWorkflowRequest): Promise<WorkflowRun>;
 	draftNotes?(server: string, source: string): Promise<string>;
 	summarizeSession?(server: string, transcript: string): Promise<string>;
+	draftWorkflow?(request: DraftWorkflowRequest, signal?: AbortSignal): Promise<DraftWorkflowResponse>;
 }

@@ -78,6 +78,8 @@ export interface Config {
 	wireshark?: string;
 	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
+	/** Optional server id used for AI workflow drafts. */
+	draftServer?: string;
 	commands: CommandConfig & QualityCommands;
 	hosts?: Record<string, HostConfig>;
 	mcpEnv?: McpEnvStore;
@@ -233,8 +235,10 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 	const servers: Record<string, ServerConfig> = { ...shared.servers };
 	for (const [id, server] of Object.entries(local.servers ?? {})) servers[id] = { ...servers[id], ...server };
 	const hosts = mergeHosts(shared.hosts, local.hosts);
+	const draftServer = local.draftServer ?? shared.draftServer;
 	return {
 		servers,
+		...(draftServer ? { draftServer } : {}),
 		gtkwave: local.gtkwave ?? shared.gtkwave,
 		wireshark: local.wireshark ?? shared.wireshark,
 		commands: { ...shared.commands, ...local.commands },

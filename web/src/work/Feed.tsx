@@ -238,6 +238,18 @@ export function Feed({
 			<span className="mono work-tool">{item.tool}</span><span className="work-target" title={item.target}>{item.target}</span>
 		</button>
 		{item.tool === "wave_find" && item.status === "ok" && /^.+\.vcd#t=[\d.]+(?:\r?\n|$)/i.test(item.result) && <button className="btn small" onClick={()=>onOpenFile?.(item.result.split(/\r?\n/)[0]!)}>Open at {item.result.split("#t=")[1]?.split(/\s/)[0]}</button>}
+		{item.tool === "propose_workflow" && item.status === "ok" && item.workflowDraft && (
+			<button
+				type="button"
+				className="btn small"
+				onClick={() => {
+					window.dispatchEvent(new CustomEvent("ab:open-workflow-draft", { detail: item.workflowDraft }));
+					document.querySelector<HTMLButtonElement>('nav[aria-label="Views"] button[aria-label="Workflows"]')?.click();
+				}}
+			>
+				Draft ready — open in Workflows
+			</button>
+		)}
 		{["error", "rejected", "blocked"].includes(item.status) && item.result && <div className="small tone-bad">{item.result.split(/\r?\n/)[0]}</div>}
 		{item.netResult && <NetResultCard result={item.netResult} folder={folder} task={taskText} wiresharkButton={wiresharkButton} onOpenFile={onOpenFile} />}
 		{expanded && <div className="work-step-detail">

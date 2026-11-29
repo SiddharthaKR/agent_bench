@@ -92,6 +92,14 @@ The app saves it as `workflows/<id>.json`. You can also write this file by hand:
 - **Custom command** instead of a project command: type the command line in **Command**, for example `make sim`.
 - The agent can start a workflow itself with its `run_workflow` tool, and every run is saved, so you can come back to it.
 
+## Draft with AI
+
+Press **Draft with AI** on the **Workflows** screen, describe the goal, and press **Draft**. The model uses your project commands (`project.json`), agents, and example workflows to build a draft, then opens it in the editor marked **Draft — not saved**.
+
+- **Big model by default:** set `"draftServer": "<server name>"` in `config.json` or `config.local.json`; if unset, it uses the current server and reminds you once.
+- **New commands:** if the draft proposes new commands for `project.json`, **Accept** or **Remove** each one at the top. **Save** writes the workflow and accepted commands; **Discard** or leaving the screen drops the draft without writing anything.
+- **From chat:** agents with the optional `propose_workflow` tool (off by default on General and FPGA) can draft a workflow and show **Draft ready — open in Workflows** without saving or running it.
+
 ## Run it from the terminal
 
 ```

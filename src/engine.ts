@@ -20,6 +20,7 @@ import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
 import { summarizeSessionTranscript } from "./context.ts";
+import { draftWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
 
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
@@ -98,7 +99,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		throw new Error(`There is no agent named "${id}".`);
 	};
 
-	return {
+	const engineApi: CoreEngine = {
 		async config() {
 			const config = await readConfig();
 			const byId = new Map<string, AgentInfo>();
@@ -117,6 +118,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			return {
 				agents,
 				servers: Object.entries(config.servers).map(([id, server]) => ({ id, baseUrl: server.baseUrl, model: server.model })),
+				...(config.draftServer ? { draftServer: config.draftServer } : {}),
 				defaultFolder: options.defaultFolder,
 				guides: guidesEnabled(),
 			};
@@ -150,6 +152,21 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				fetchFn: options.fetchFn,
 				configLocalPath,
 				mcpServers,
+				proposeWorkflow: async (goal, signal) => {
+					const res = await engineApi.draftWorkflow!({ goal, folder: workspace, server: request.server }, signal);
+					if (res.ok) {
+						const cmds = res.newCommands.length ? ` and ${res.newCommands.length} new command(s)` : "";
+						return {
+							ok: true,
+							text: `Drafted workflow "${res.workflow.name}" (${res.workflow.steps.length} steps${cmds}). The user can open it in Workflows to review and save.`,
+							workflowDraft: res,
+						};
+					}
+					return {
+						ok: false,
+						text: `Could not draft a valid workflow:\n${res.errors.map((e) => `- ${e}`).join("\n")}`,
+					};
+				},
 				runWorkflow: async (req, signal) => {
 					if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
 						return { ok: false, text: `Unknown workflow "${req.workflow}".` };
@@ -270,7 +287,38 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const { server } = await pickServer(serverId);
 			return summarizeSessionTranscript(server, transcript, options.fetchFn);
 		},
+
+		async draftWorkflow(request, signal) {
+			const config = await readConfig();
+			const workspace = await checkFolder(request.folder);
+			const byId = new Map<string, DraftAgentSummary>();
+			for (const agentsDir of agentsDirs) {
+				for (const entry of await readdir(agentsDir, { withFileTypes: true }).catch(() => [])) {
+					if (!entry.isDirectory() || byId.has(entry.name)) continue;
+					try {
+						const file = JSON.parse(await readFile(path.join(agentsDir, entry.name, "agent.json"), "utf8")) as AgentFile;
+						byId.set(entry.name, { id: entry.name, name: file.name, tools: file.tools, skills: file.skills ?? [] });
+					} catch {
+						// Skip non-agent folders.
+					}
+				}
+			}
+			const agents = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+			const examples = await engineApi.listWorkflows();
+			return draftWorkflow({
+				goal: request.goal,
+				folder: workspace,
+				servers: config.servers,
+				draftServer: config.draftServer,
+				sessionServer: request.server,
+				agents,
+				examples,
+				fetchFn: options.fetchFn,
+				signal,
+			});
+		},
 	};
+	return engineApi;
 
 	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; askRemote?: boolean; hosts?: Record<string, HostConfig> }) {
 			const hostManager = new HostManager(workspace);
