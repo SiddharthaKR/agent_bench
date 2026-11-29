@@ -235,7 +235,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 5. **Server checks** (below), then push `big-models` when the owner says so.
 
 6. **Escalate to a bigger model** (asked for on 2026-11-29; build after network phase N1). A small model does the task; after N failed checks in one agent run, the same run moves to a bigger model with the trace so far and continues. Idea from PLAN_V5 S8 in the earlier ZCU208 harness (never measured there).
-   - **Status 2026-11-29 14:30:** — **built** (7c1ba63 on `feat/escalate`, worktree `../Harness-esc`; tests pass; merge waits until item 9 is committed in this folder)
+   - **Status 2026-11-29 evening:** — **done** (merged 56f19d2; works alongside item 8: the draft-model probe follows the escalated server)
    - Gear switch in the Harness group, off by default; per agent or step: an ordered list of fallback servers/models.
    - A model that is not loaded or not reachable is skipped with one log line; an empty list means no escalation.
    - The trace and the results card show which model finished the task.
@@ -260,7 +260,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Decided (2026-11-29): no automatic switch-off when a run is slower (you judge by the Speed figure). When no draft is set, Agent Bench suggests one: a small model from the same family found on that server, shown as "Suggested draft: <model>" for you to accept; it never picks one by itself.
 
 9. **CSV summary and plots** (asked for on 2026-11-29). For FPGA simulation output and other CSV data.
-   - **Status 2026-11-29 14:30:** — **in progress** (uncommitted in this folder)
+   - **Status 2026-11-29 evening:** — **done** (82b6a64)
    - `csv_summary(path, columns?, golden?, limits?)` for the agent: rows, per-column min / max / mean / RMS, the first rows that cross a limit, and the first sample where a column differs from a golden CSV (tolerance in LSB or absolute, as `golden_compare`). About 20 lines for a CSV of any size.
    - `csv_plot` as a tool and as a workflow step: pick a CSV, the columns, and the plot type you want (line, step, scatter, bar, histogram; FFT magnitude later), optional golden overlay and fixed-point Q format per column. The plot shows as a card in the chat or the workflow step, like the network results card.
    - **Save as PNG** on every plot (CSV plots, the network results charts, the wave view), for reports. Saved into the project (`plots/<name>.png`), name asked once.
@@ -269,7 +269,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Also decided (2026-11-29): the saved PNG is high resolution (at least 2x the screen size, thicker lines, larger axis labels and legend) so it stays clear in reports and when zoomed. **Same Y axis for all plots**: a "Lock Y axis" option sets one Y range (auto from all selected columns, or typed min/max) shared by every plot in a card, by A-vs-B comparisons and by several plots from one workflow, so they compare at a glance; off means each plot scales itself. The locked range is saved with the PNG and shown on it. **Grid lines**: a light grid on X and Y (on by default, a toggle to hide it), drawn on screen and in the saved PNG.
 
 10. **Cloud and local working together, both directions** (asked for on 2026-11-29). Cloud providers at the office: **GitHub Copilot** and the **Gemini API** (no Claude or Codex); both directions work with both.
-   - **Status 2026-11-29 14:30:** — **10a partly built** (`feat/cloud`, worktree `../Harness-cloud`, not committed: 2 type errors in `src/cloud/providers.ts` and 2 failing credential-log tests; Copilot CLI not installed on the laptop); 10b not started
+   - **Status 2026-11-29 evening:** — **10a done** (merged fe9fff8; tested with a fake runner only, the Copilot CLI is not installed on the laptop); **10b on hold** (owner, 2026-11-29)
    - **Mode A, local main, cloud helper (private).** Agent Bench with the local model holds the project and does all file work. A tool `ask_cloud(question)` asks the chosen cloud model when the local model is stuck. Before anything leaves: redaction (module and signal names, register and IP addresses, paths, part numbers, and your own confidential word list in `config.local.json` become placeholders), a preview you approve or edit, and a log of every outbound message in the project; placeholders in the reply are mapped back. Policy per project: never / ask each time (default) / automatic with redaction.
    - **Mode B, cloud main, local builder.** The cloud model plans and decides; the local model does the work on your machines: writing and editing files, running Vivado, simulations and tools, reading logs, boilerplate. Two ways in:
      - From GitHub Copilot (agent mode): Copilot calls Agent Bench, either as a terminal command (`npm run agent ... --answer-only`) or as an MCP server Agent Bench offers (Copilot agent mode supports MCP). Note: Copilot reads your open files itself, so Mode B with Copilot is not private.
@@ -281,7 +281,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
      - The MCP server for Copilot is built once, as part of this item; it also covers the earlier "local model as a helper" idea in the network plan's "Later" list.
 
 11. **Terminal chat, `bench`** (asked for on 2026-11-29; mockup shown in the session). Type `bench` in a terminal tab of the app (or over ssh on a server) and chat with the agent there, like Pi in a terminal.
-   - **Status 2026-11-29 14:30:** — not started
+   - **Status 2026-11-29 evening:** — **done** (merged 139ddc6; unit and HTTP tests with a fake model, no live model turn yet; not in the packaged app, works from a checkout and over ssh)
    - Header line: agent, server, model, folder, and the Harness switches that are on.
    - Each tool call is one short line with its time; digests and compile results under it.
    - Edits ask `[y]es / [n]o / [d]iff` when "Ask me before edits" is on.
@@ -291,7 +291,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Decided (2026-11-29): the command is `bench`; a terminal session is saved and shows in the app's session list afterwards, not live in the chat panel.
 
 12. **Debugging flows for existing RTL** (asked for on 2026-11-29; research in `docs/research/2026-11-29-rtl-debugging.md`). Two daily starters for any Verilog project, plus a debug skill and two small tools. The model reasons at each step; the workflow and tools give the structure (open models need it, per the research).
-   - **Status 2026-11-29 14:30:** — not started
+   - **Status 2026-11-29 evening:** — **on hold** (owner, 2026-11-29); item 13 exposes `queryLibrary` and `libraryHints` for it
    - **Workflow A, "Debug: reproduce, then fix"** (a known symptom, e.g. "WINDOW_START off by 8 after a second ARM"):
      1. Scan: read the RTL around the symptom (repo map, the failing signal and its drivers).
      2. Reproduce: write a small directed testbench (`tb_skeleton` + `tb_checks`) for exactly that scenario.
@@ -311,7 +311,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Decided (2026-11-29): both workflows ship as daily starters but are **off by default**: they are not in your workflow list until you add them. The workflow dropdown gets an "Add a starter…" entry that lists the available starters with a one-line description each; you pick one and it is added to your list (removing it again only takes it off the list). Workflow B takes the register sequence from a file you name (CSV or text: address, value, in order) if you give one; otherwise the agent extracts it from the software you point to and shows it for you to confirm or edit first. The board helper proposes `MARK_DEBUG` attributes as a normal edit ("ask before edits" applies) and can remove them again with one command after debugging.
 
 13. **Error library: known error → probable cause → fix** (asked for on 2026-11-29). Grows the hints that helped small models into a checked database, and later feeds a fine-tune.
-   - **Status 2026-11-29 14:30:** — not started (a source list exists: docs/research/2026-11-29-error-library-sources.md, uncommitted)
+   - **Status 2026-11-29 evening:** — **done** (merged e177b53; 40 entries in `library/errors/`: 12 confirmed built-in hints, 28 sourced seeds as candidates, which show only after a fresh run confirms them)
    - **Entries:** error pattern (message text or simulation symptom, tool), probable cause, fix, language/tool (Verilog/SystemVerilog, Vivado, xsim, Vitis, RFDC/ZCU208), the run or source that proved it, status (candidate / confirmed / rejected), date. Stored as plain files in the repo (one per entry), like the experience library in the earlier ZCU208 harness.
    - **Growing it:** from runs (a failed check followed by a passing one proposes a candidate: what the error was, what changed); from explanations by the big model or the cloud helper (item 10). A candidate becomes **confirmed only when the fix passes the check again** on a fresh run; rejected entries stay so nobody retries them. You can add, edit or delete entries by hand.
    - **Using it:** when a check fails, matching confirmed entries are added under the error, at most 2, short. **Every such hint says where it comes from**, for example: "Hint from the error library (a database of known error patterns and fixes collected from earlier runs; it may not apply to this design): …" so the model and you treat it as a suggestion, not a fact.
