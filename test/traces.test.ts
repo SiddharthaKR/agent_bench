@@ -138,3 +138,28 @@ it("shows question rows and summary counts", async () => {
 	expect(detail!.rows).toHaveLength(1);
 	expect(detail!.rows[0]).toMatchObject({ kind: "question", text: "Reset?\nAssumption: Synchronous.\nUnanswered\nWaited 1.5 s" });
 });
+
+describe("chat session traces", () => {
+	it("shows approvals, session id and speed from a summary", async () => {
+		const dir = await trace("chat", [
+			{ type: "run_start", agent: "General", model: "m" },
+			{ type: "proposal", id: "c1", kind: "command", path: "run_shell: ls", label: "Run command", command: "iverilog a.v", state: "pending", isNew: true },
+			{ type: "proposal", id: "c1", kind: "command", path: "run_shell: ls", label: "Run command", command: "iverilog a.v", state: "accepted", isNew: true },
+		]);
+		await writeFile(path.join(dir, "summary.json"), JSON.stringify({ sessionId: "s9", task: "hi", tokensPerSec: 12.5, contextTokens: 300, running: true }));
+		const detail = await readTrace(root, "chat");
+		expect(detail?.rows.map((row) => [row.kind, row.title])).toEqual([["approval", "asked: Run command iverilog a.v → pending"], ["approval", "asked: Run command iverilog a.v → accepted"]]);
+		expect(detail?.info).toMatchObject({ sessionId: "s9", task: "hi", tokensPerSec: 12.5, contextTokens: 300, ended: false });
+	});
+
+	it("lists traces nested in verilog-eval runs and opens them", async () => {
+		await trace("verilog-eval-x/set/problem1/traces/t1", [{ type: "run_start", agent: "A", model: "m", task: "p1" }]);
+		await trace("top", [{ type: "run_start", agent: "A", model: "m", task: "top" }]);
+		const list = await listTraces(root);
+		expect(list.map((info) => info.task).sort()).toEqual(["p1", "top"]);
+		const nested = list.find((info) => info.task === "p1")!;
+		expect(nested.id).toBe("verilog-eval-x~set~problem1~traces~t1");
+		expect((await readTrace(root, nested.id))?.info.task).toBe("p1");
+		expect(await readTrace(root, "..~x")).toBeNull();
+	});
+});
