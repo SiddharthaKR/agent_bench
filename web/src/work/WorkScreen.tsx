@@ -89,7 +89,7 @@ function Tree({ nodes, depth = 0, selected, modified, open, sticky = true }: {
 	})}</>;
 }
 
-export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: string) => void }) {
+export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) => void }) {
 	const treePanel = usePanel("tree");
 	const chatPanel = usePanel("chat");
 	const bottomPanel = usePanel("bottom");
@@ -113,7 +113,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [state, dispatch] = useReducer(reduce, undefined, initialState);
 	const [metrics, setMetrics] = useState(initialFigures);
 	const [now, setNow] = useState(() => performance.now());
-	const onTraceFolder = props.onTraceFolder;
+	const onTraceSession = props.onTraceSession;
 	useEffect(() => {
 		if (state.status !== "working" && state.status !== "waiting") return;
 		const timer = window.setInterval(() => setNow(performance.now()), 250);
@@ -171,6 +171,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [askFirst, setAskFirst] = useState(true);
 	const askRef = useRef(askFirst);
 	askRef.current = askFirst;
+	const [yolo, setYolo] = useState(false);
+	const [changingYolo, setChangingYolo] = useState(false);
 	const [mode, setMode] = useState<SessionMode>("act");
 	const modeRef = useRef<SessionMode>(mode);
 	modeRef.current = mode;
@@ -232,13 +234,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		creating.current = null;
 		setSending(false);
 		setResolving(false);
+		setYolo(false);
+		setChangingYolo(false);
 		setMessage("");
 		setSessionChips([]);
 		setMetrics(initialFigures());
-		onTraceFolder?.("");
+		onTraceSession?.("");
 		pinned.current = true;
 		dispatch({ type: "reset" });
-	}, [onTraceFolder]);
+	}, [onTraceSession]);
 	const loadTree = useCallback(async () => {
 		const version = ++treeRequest.current;
 		setLoadingTree(true);
@@ -383,12 +387,14 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			session.current = id;
 			setActive(info);
 			setAskFirst(info.askFirst);
+			setYolo(info.yolo === true);
 			setMode(info.mode ?? "act");
 			lastSession(props.folder, id);
+			onTraceSession?.(id);
 			close.current = listen<SessionEvent>(sessionEventsUrl(id), (event) => { if (version === generation.current) receive(event); });
 		} catch (error) { if (version === generation.current) report(error); }
 		finally { if (version === generation.current) setOpening(false); }
-	}, [props.folder, receive, reset, report]);
+	}, [props.folder, receive, reset, report, onTraceSession]);
 	const previous = useRef({ folder: "", agent: "", server: "" });
 	useEffect(() => {
 		const changedSettings = previous.current.folder === props.folder &&
@@ -457,7 +463,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		}
 	};
 	const send = async (text: string) => {
-		if (!text.trim() || opening) return;
+		if (!text.trim() || opening || changingYolo) return;
 		const version = generation.current;
 		setSending(true);
 		try {
@@ -472,6 +478,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						folder: props.folder,
 						server: props.server,
 						askFirst: initialAsk,
+						...(yolo ? { yolo: true } : {}),
 						mode: initialMode,
 						loadNotes: props.settings.loadNotes,
 						notesLimit: props.settings.notesLimit,
@@ -486,7 +493,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					if (version !== generation.current) return null;
 					session.current = result.id;
 					lastSession(props.folder, result.id);
-					if ("traceFolder" in result && typeof result.traceFolder === "string") onTraceFolder?.(result.traceFolder);
+					onTraceSession?.(result.id);
 					close.current = listen<SessionEvent>(sessionEventsUrl(result.id), (event) => { if (version === generation.current) receive(event); });
 					if (initialAsk !== askRef.current) await api.setAskFirst(result.id, askRef.current);
 					if (initialMode !== modeRef.current) await setSessionMode(result.id, modeRef.current);
@@ -838,7 +845,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					open={bottomOpen}
 					tab={bottomTab}
 					items={state.items}
-					stream={state.stream}
+					output={state.output}
 					commandTools={projectCommands?.agentTools}
 					externalRun={externalRun}
 					onCommandEvent={handleCommandEvent}
@@ -903,11 +910,25 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						setCompacting(true);
 						void compactSession(session.current).catch(report).finally(() => setCompacting(false));
 					}}>Compact</button>
-					<label className="check work-ask"><input type="checkbox" checked={askFirst} onChange={(event) => {
+					<label className="check work-ask"><input type="checkbox" checked={askFirst} disabled={yolo || changingYolo} onChange={(event) => {
 						const next = event.target.checked;
 						setAskFirst(next);
 						if (session.current) void api.setAskFirst(session.current, next).catch(report);
-					}} />Ask me before edits</label>
+					}} />Ask before edits and shell commands</label>
+					<label className={`check work-yolo${yolo ? " work-yolo-on" : ""}`} title="Automatically approve edits, commands, and tool permissions, including cloud previews. Agent questions still need an answer.">
+						<input type="checkbox" checked={yolo} disabled={opening || sending || changingYolo} onChange={async (event) => {
+							const next = event.target.checked;
+							const id = session.current;
+							if (!id) { setYolo(next); return; }
+							const version = generation.current;
+							setChangingYolo(true);
+							try {
+								await api.setYolo(id, next);
+								if (version === generation.current) setYolo(next);
+							} catch (error) { if (version === generation.current) report(error); }
+							finally { if (version === generation.current) setChangingYolo(false); }
+						}} />YOLO · auto-approve
+					</label>
 					{gitStatus?.repo && !active && <label className="check small"><input type="checkbox" checked={workOnBranch} onChange={(event) => setWorkOnBranch(event.target.checked)} />Work on a branch</label>}
 					<div className="work-mode-switch" role="group" aria-label="Session mode">
 						<button type="button" className={`btn ${mode === "act" ? "btn-primary" : ""}`} aria-pressed={mode === "act"} onClick={() => {
@@ -941,6 +962,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								wiresharkButton={props.settings.wiresharkButton}
 								taskText={currentTask}
 								commandProposal={item.type === "step" ? pendingCommandFor(state.items, item.id) : undefined}
+								resolvingCommand={resolving || changingYolo}
 								onResolveCommand={resolve}
 								item={item}
 								key={`${item.type}:${item.id}`}

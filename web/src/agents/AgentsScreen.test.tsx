@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { McpCard, ToolsCard } from "./AgentsScreen.tsx";
+import { McpCard, SkillsPicker, ToolsCard } from "./AgentsScreen.tsx";
 import type { McpLibraryInfo, ToolInfo } from "../../../src/shared/agents.ts";
 
 describe("ToolsCard", () => {
@@ -14,16 +14,32 @@ describe("ToolsCard", () => {
 			{ name: "sim", summary: "Run simulation.", enabled: false, group: "project" },
 		];
 		const html = renderToStaticMarkup(<ToolsCard tools={tools} onChange={() => {}} />);
-		expect(html).toContain('label="Built-in"');
+		expect(html).toContain('aria-label="Search tools"');
+		expect(html).toContain('aria-label="Enabled tools"');
+		expect(html).toContain('aria-label="Available tools"');
+		expect(html).toContain("Built-in");
 		expect(html).toContain("Network");
 		expect(html).toContain("net_iperf");
-		expect(html).toContain('label="Research"');
-		expect(html).toContain('label="Project"');
+		expect(html).toContain("Research");
+		expect(html).toContain("Project");
 		expect(html).toContain("repo_map");
-		expect(html).toContain("web_search: Search web.");
-		expect(html).toContain("web_fetch (connector off)");
-		expect(html).toContain("sim (project)");
+		expect(html).toContain('aria-label="Enable tool web_search"');
+		expect(html).toContain("(connector off)");
+		expect(html).toContain('aria-label="Enable tool sim"');
 	});
+});
+
+it("makes a global skill available to enable without offering an agent-local editor", () => {
+	const html = renderToStaticMarkup(<SkillsPicker skills={[
+		{ name: "shared-rules", description: "Shared", always: false, enabled: false, global: true },
+		{ name: "local-rules", description: "Local", always: true, enabled: true },
+	]} onChange={() => {}} onEdit={() => {}} />);
+	expect(html).toContain('aria-label="Search skills"');
+	expect(html).toContain('aria-label="Available skills"');
+	expect(html).toContain("Global library");
+	expect(html).toContain('aria-label="Enable skill shared-rules"');
+	expect(html).not.toContain('aria-label="Edit skill shared-rules"');
+	expect(html).toContain('aria-label="Edit skill local-rules"');
 });
 
 describe("McpCard", () => {

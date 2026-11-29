@@ -4,7 +4,7 @@ import { cloudToolInfo } from "./cloud/tool.ts";
 import { loadAgent } from "./agent.ts";
 import { saveMcpEnv, type ConnectorsConfig, type McpLibraryServer } from "./config.ts";
 import { isValidSkillName } from "./skill-import.ts";
-import { loadSkills } from "./skills.ts";
+import { agentSkillEnabled, globalSkillDirsForAgents, loadAgentSkillCatalog, loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
 import { netTools } from "./tools/net/index.ts";
 import { isResearchToolEnabled, RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
@@ -83,8 +83,9 @@ export async function listAgentDetails(agentsDirs: AgentDirs, options?: AgentSto
 }
 export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options?: AgentStoreOptions): Promise<AgentDetail> {
 	const folder = await existing(agentsDirs, id);
+	const globalSkillDirs = globalSkillDirsForAgents(toDirs(agentsDirs));
 	const projectToolNames = [...(options?.projectTools?.map((tool) => tool.name) ?? []), ...(options?.extraToolNames ?? [])];
-	const { agentFile: file, systemPrompt } = await loadAgent(folder, { projectToolNames });
+	const { agentFile: file, systemPrompt } = await loadAgent(folder, { projectToolNames, globalSkillDirs });
 	const raw = JSON.parse(await readFile(path.join(folder, "agent.json"), "utf8")) as Record<string, unknown>;
 	const library = options?.mcpLibrary ?? [];
 	const mcp: McpServerInfo[] = (file.mcp ?? []).map((entry) => {
@@ -137,7 +138,10 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 	return {
 		id, ipPins: ipPinsEnabled(id, file.ipPins), compileAfterEdit: compileAfterEditEnabled(id, file.compileAfterEdit), ...(Array.isArray(file.escalate) ? { escalate: file.escalate.filter((item): item is string => typeof item === "string") } : {}), name: file.name, prompt: await readFile(path.join(folder, "prompt.md"), "utf8"),
 		tools,
-		skills: (await loadSkills(folder)).map(({ name, description, always }) => ({ name, description, always, enabled: !file.skills || file.skills.includes(name) })),
+		skills: (await loadAgentSkillCatalog(folder, globalSkillDirs)).map((skill) => ({
+			name: skill.name, description: skill.description, always: skill.always,
+			enabled: agentSkillEnabled(skill, file.skills), ...(skill.global ? { global: true as const } : {}),
+		})),
 		subagents: (await entries(agentsDirs)).filter((entry) => entry.id !== id).map((entry) => ({ id: entry.id, name: String(entry.file.name), enabled: Array.isArray(raw.subagents) && raw.subagents.includes(entry.id) })),
 		mcp,
 		maxTurns: file.maxTurns ?? 40, maxSeconds: file.maxSeconds ?? null, smallFileLines: file.smallFileLines ?? 0, trimContext: file.trimContext !== false,
@@ -181,7 +185,7 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 		const isExtra = options?.extraToolNames?.includes(name) || options?.projectTools?.some((tool) => tool.name === name);
 		if (!isListed && !isExtra) invalid(`No such tool: ${name}.`);
 	}
-	const skills = await loadSkills(source);
+	const skills = await loadAgentSkillCatalog(source, globalSkillDirsForAgents(toDirs(agentsDirs)));
 	for (const name of update.skills) if (!skills.some((skill) => skill.name === name)) invalid(`No such skill: ${name}.`);
 	const agents = await entries(agentsDirs);
 	for (const name of update.subagents) {
@@ -234,7 +238,7 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 		...(update.ipPins !== undefined ? { ipPins: update.ipPins } : {}),
 		...(update.compileAfterEdit !== undefined ? { compileAfterEdit: update.compileAfterEdit } : {}),
 		...(update.escalate !== undefined ? { escalate: update.escalate } : {}),
-		name: update.name, tools: update.tools, skills: update.skills, subagents: update.subagents,
+		name: update.name, tools: update.tools, skills: [...new Set(update.skills)], subagents: update.subagents,
 		maxTurns: update.maxTurns, maxSeconds: update.maxSeconds, smallFileLines: update.smallFileLines, trimContext: update.trimContext,
 	});
 	if (update.maxSeconds === null) delete file.maxSeconds;
@@ -302,6 +306,9 @@ export async function saveAgentSkill(
 	if (typeof update.always !== "boolean") invalid("Always must be a boolean.");
 	if (typeof update.text !== "string") invalid("Skill text must be text.");
 	if (update.text.length > 50_000) invalid("Skill text must be at most 50 000 characters.");
+	const source = await existing(agentsDirs, id);
+	const catalog = await loadAgentSkillCatalog(source, globalSkillDirsForAgents(toDirs(agentsDirs)));
+	if (catalog.some((skill) => skill.name === skillName && skill.global)) invalid("Global skills are edited in the skill library.");
 	const folder = await writableAgentDir(agentsDirs, id);
 	const skillsDir = path.join(folder, "skills");
 	await mkdir(skillsDir, { recursive: true });

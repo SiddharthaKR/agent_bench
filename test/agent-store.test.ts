@@ -1,10 +1,12 @@
-import { mkdtemp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, mkdir, readdir, rm, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { createAgent, deleteAgent, listAgentDetails, readAgentDetail, saveAgent } from "../src/agent-store.ts";
+import { createAgent, deleteAgent, listAgentDetails, readAgentDetail, saveAgent, saveAgentSkill } from "../src/agent-store.ts";
 import { loadAgent } from "../src/agent.ts";
 import type { AgentUpdate } from "../src/shared/agents.ts";
+import type { Workflow } from "../src/shared/api.ts";
+import { prepareWorkflowSkills } from "../src/workflow.ts";
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(os.tmpdir(), "agents-test-")); });
@@ -12,6 +14,75 @@ afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
 function update(): AgentUpdate {
 	return { name: "Edited", prompt: "Work carefully.", tools: ["read_file"], skills: [], subagents: [], mcp: [], maxTurns: 25, maxSeconds: null, smallFileLines: 50, trimContext: true };
 }
+it("enables a global skill by reference only for the selected agent", async () => {
+	const agents = path.join(dir, "agents");
+	const globalDir = path.join(dir, "skills", "global-checks");
+	await mkdir(globalDir, { recursive: true });
+	const skillPath = path.join(globalDir, "SKILL.md");
+	const original = "---\nname: global-checks\ndescription: Global checks\nalways: true\n---\nGlobal skill instructions.";
+	await writeFile(skillPath, original);
+	await createAgent(agents, "one", "One");
+	await createAgent(agents, "two", "Two");
+	// Old agents without a skills allowlist still require explicit global activation.
+	await writeFile(path.join(agents, "two", "agent.json"), JSON.stringify({ name: "Two", tools: ["read_file"] }));
+	expect((await readAgentDetail(agents, "one")).skills).toContainEqual({ name: "global-checks", description: "Global checks", always: true, global: true, enabled: false });
+	expect((await loadAgent(path.join(agents, "one"))).systemPrompt).not.toContain("Global skill instructions.");
+	const workflow: Workflow = {
+		id: "check", name: "Check", task: "Check", vars: {},
+		steps: [{ id: "one", name: "One", type: "agent", agent: "one", task: "Check", skills: ["global-checks"] }],
+	};
+	const agentDirOf = async (id: string) => path.join(agents, id);
+	await expect(prepareWorkflowSkills(workflow, undefined, agentDirOf)).rejects.toThrow(/unknown skill/i);
+	const saved = await saveAgent(agents, "one", { ...update(), skills: ["global-checks", "global-checks"] });
+	expect(saved.skills.find((skill) => skill.name === "global-checks")?.enabled).toBe(true);
+	expect(JSON.parse(await readFile(path.join(agents, "one", "agent.json"), "utf8")).skills).toEqual(["global-checks"]);
+	expect((await loadAgent(path.join(agents, "one"))).systemPrompt).toContain("Global skill instructions.");
+	await expect(prepareWorkflowSkills(workflow, undefined, agentDirOf)).resolves.toEqual(workflow);
+	expect((await loadAgent(path.join(agents, "two"))).systemPrompt).not.toContain("Global skill instructions.");
+	expect(await readdir(path.join(agents, "one"))).toEqual(["agent.json", "prompt.md"]);
+	await expect(saveAgentSkill(agents, "one", "global-checks", { description: "Replace", always: false, text: "Replace" })).rejects.toThrow(/global skill/i);
+	expect(await readFile(skillPath, "utf8")).toBe(original);
+	await saveAgent(agents, "one", update());
+	expect((await loadAgent(path.join(agents, "one"))).systemPrompt).not.toContain("Global skill instructions.");
+});
+
+it("validates global skill names and keeps a same-name local skill", async () => {
+	const agents = path.join(dir, "agents");
+	const root = path.join(dir, "skills");
+	await mkdir(root);
+	await writeFile(path.join(root, "invalid.md"), "---\nname: ../escape\ndescription: Invalid\n---\nInvalid instructions.");
+	await writeFile(path.join(root, "rules.md"), "---\nname: rules\ndescription: Global rules\nalways: true\n---\nGlobal rules.");
+	await writeFile(path.join(root, "other.md"), "---\nname: other\ndescription: >-\n  A skill with\n  standard front matter.\n---\nOther instructions.");
+	await createAgent(agents, "one", "One");
+	await saveAgentSkill(agents, "one", "rules-local", { description: "Local rules", always: true, text: "Local rules." });
+	await writeFile(path.join(agents, "one", "skills", "rules-local.md"), "---\nname: rules\ndescription: Local rules\nalways: true\n---\nLocal rules.");
+	expect((await readAgentDetail(agents, "one")).skills).toEqual([
+		{ name: "rules", description: "Local rules", always: true, enabled: false },
+		{ name: "other", description: "A skill with standard front matter.", always: false, enabled: false, global: true },
+	]);
+	await expect(saveAgent(agents, "one", { ...update(), skills: ["../escape"] })).rejects.toThrow(/no such skill/i);
+	await saveAgent(agents, "one", { ...update(), skills: ["rules"] });
+	const prompt = (await loadAgent(path.join(agents, "one"))).systemPrompt;
+	expect(prompt).toContain("Local rules.");
+	expect(prompt).not.toContain("Global rules.");
+});
+
+it("ignores linked directories when discovering global skills", async ({ skip }) => {
+	const agents = path.join(dir, "agents");
+	const root = path.join(dir, "skills");
+	const outside = path.join(dir, "outside");
+	await mkdir(root);
+	await mkdir(outside);
+	await writeFile(path.join(outside, "SKILL.md"), "---\nname: escape\ndescription: Outside\n---\nOutside instructions.");
+	await writeFile(path.join(root, "valid.md"), "---\nname: valid\ndescription: Inside\n---\nInside instructions.");
+	try { await symlink(outside, path.join(root, "escape"), "junction"); }
+	catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EPERM") skip("This environment does not allow directory links.");
+		throw error;
+	}
+	await createAgent(agents, "one", "One");
+	expect((await readAgentDetail(agents, "one")).skills.map((skill) => skill.name)).toEqual(["valid"]);
+});
 it("round-trips MCP settings while keeping env private and preserving it by name", async () => {
 	await createAgent(dir, "one", "One");
 	const file = path.join(dir, "one", "agent.json");

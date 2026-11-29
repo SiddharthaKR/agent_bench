@@ -4,6 +4,7 @@ import type { WalkthroughItem } from "./safety.ts";
 export type FeedItem =
 	| (Extract<SessionEvent, { id: string }> & { turn?: number; plan?: boolean })
 	| WalkthroughItem;
+export const COMMAND_OUTPUT_TOOLS = new Set(["compile", "lint", "run_sim", "run_shell", "host_run", "host_start", "host_logs"]);
 export interface WorkState {
 	items: FeedItem[];
 	status: "idle" | "working" | "waiting";
@@ -32,7 +33,7 @@ export function reduce(state: WorkState, event: SessionEvent | { type: "reset" }
 			const items = [...state.items];
 			if (index < 0) items.push(event);
 			else items[index] = event;
-			const output = event.type === "step" && ["compile", "run_sim"].includes(event.tool)
+			const output = event.type === "step" && COMMAND_OUTPUT_TOOLS.has(event.tool) && event.result
 				&& !["running", "waiting"].includes(event.status) ? event : state.output;
 			return { ...state, items, output, stream: ["step", "agent", "user"].includes(event.type) ? "" : state.stream };
 		}

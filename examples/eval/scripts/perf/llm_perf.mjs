@@ -59,10 +59,8 @@ export async function fetchModelInfo(baseUrl, configuredModel, timeoutMs = 15000
 		if (!list.length) {
 			return { info: null, note: "GET /api/v0/models returned no models" };
 		}
-		const match =
-			list.find((m) => m.id === configuredModel) ??
-			list.find((m) => m.state === "loaded") ??
-			list[0];
+		const match = list.find((m) => m.id === configuredModel);
+		if (!match) return { info: null, note: `Configured model ${configuredModel} is not listed by the metadata endpoint.` };
 		return {
 			info: {
 				id: match.id ?? configuredModel,
@@ -122,6 +120,7 @@ export async function streamChatCompletion({ baseUrl, model, apiKey, messages, m
 		} catch {
 			return;
 		}
+		if (parsed.error) throw new Error(typeof parsed.error === "string" ? parsed.error : parsed.error.message || "The model returned an error event.");
 		if (parsed.usage) usage = parsed.usage;
 		const delta = parsed.choices?.[0]?.delta;
 		const piece = delta?.content ?? delta?.reasoning_content ?? delta?.reasoning ?? "";
@@ -133,21 +132,26 @@ export async function streamChatCompletion({ baseUrl, model, apiKey, messages, m
 		}
 	};
 
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		buffer += decoder.decode(value, { stream: true });
-		const lines = buffer.split(/\r?\n/);
-		buffer = lines.pop() ?? "";
-		for (const line of lines) processLine(line);
+	try {
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			const lines = buffer.split(/\r?\n/);
+			buffer = lines.pop() ?? "";
+			for (const line of lines) processLine(line);
+		}
+		if (buffer.trim()) processLine(buffer);
+	} finally {
+		await reader.cancel().catch(() => {});
+		reader.releaseLock();
 	}
-	if (buffer.trim()) processLine(buffer);
 
-	const tEnd = performance.now();
-	const effectiveFirst = firstTokenTime ?? tEnd;
-	const effectiveLast = lastTokenTime ?? effectiveFirst;
+	if (firstTokenTime === null) throw new Error("The response stream contained no generated content.");
+	const effectiveFirst = firstTokenTime;
+	const effectiveLast = lastTokenTime;
 	const ttftMs = effectiveFirst - t0;
-	const decodeMs = Math.max(1, effectiveLast - effectiveFirst);
+	const decodeMs = effectiveLast - effectiveFirst;
 	const outputTokens = typeof usage?.completion_tokens === "number" ? usage.completion_tokens : chunkTokens;
 	const approxOutput = typeof usage?.completion_tokens !== "number";
 	const promptChars = messages.reduce((sum, m) => sum + (m.content?.length ?? 0), 0);
@@ -163,7 +167,7 @@ export async function streamChatCompletion({ baseUrl, model, apiKey, messages, m
 		promptTokens,
 		approxOutput,
 		approxPrompt,
-		tokPerSec: outputTokens > 0 ? outputTokens / (decodeMs / 1000) : 0,
+		tokPerSec: chunkTokens > 1 && decodeMs > 0 && outputTokens > 0 ? outputTokens / (decodeMs / 1000) : null,
 	};
 }
 
@@ -239,7 +243,7 @@ async function sampleNvidiaDuring(gpuState) {
 
 async function measureServer(server, opts) {
 	const { repeats, timeoutMs, prefillSizes, concurrencyLevels, sshTargets } = opts;
-	const { info: modelInfo, note: modelInfoNote } = await fetchModelInfo(server.baseUrl, server.model);
+	const { info: modelInfo, note: modelInfoNote } = await fetchModelInfo(server.baseUrl, server.model, Math.min(15_000, timeoutMs));
 	const effectiveModel = modelInfo?.id ?? server.model;
 	const contextLimit = modelInfo?.loadedContextLength ?? server.contextTokens ?? null;
 
@@ -297,6 +301,7 @@ async function measureServer(server, opts) {
 				maxTokens: 1024,
 				timeoutMs,
 			});
+			if (!Number.isFinite(res.tokPerSec)) throw new Error("Decode speed requires more than one timed content chunk.");
 			decodeSamples.push(res.tokPerSec);
 			if (res.approxOutput) decodeApprox = true;
 		} catch (err) {
@@ -386,6 +391,7 @@ async function measureServer(server, opts) {
 					setTimeout(() => { void sampleNvidiaDuring(gpu); }, 1000).unref?.();
 				}
 				const results = await Promise.all(batch);
+				if (results.some(result => !Number.isFinite(result.tokPerSec))) throw new Error("Concurrency throughput requires timed content chunks.");
 				const minFirst = Math.min(...results.map((r) => r.firstTokenTime));
 				const maxLast = Math.max(...results.map((r) => r.lastTokenTime));
 				const wallSec = Math.max(0.001, (maxLast - minFirst) / 1000);

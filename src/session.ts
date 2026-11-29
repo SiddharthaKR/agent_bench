@@ -50,6 +50,7 @@ export interface SessionOptions {
 	protect?: string[];
 	id: string;
 	agentDir: string;
+	globalSkillDirs?: readonly string[];
 	workspace: string;
 	server: ServerConfig;
 	serverId?: string;
@@ -61,6 +62,7 @@ export interface SessionOptions {
 	vivadoRoot?: string;
 	runsDir: string;
 	askFirst: boolean;
+	yolo?: boolean;
 	mode?: SessionMode;
 	branch?: boolean;
 	loadNotes?: boolean;
@@ -177,6 +179,7 @@ export interface SessionSnapshot {
 }
 
 export interface ResumableSession extends Session {
+	setYolo(yolo: boolean): void;
 	snapshot(): SessionSnapshot;
 	restore(saved: SessionSnapshot): void;
 	compact(): Promise<void>;
@@ -208,6 +211,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		: [];
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
+		globalSkillDirs: options.globalSkillDirs,
 		cloud: options.cloud,
 		hosts: options.hosts,
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
@@ -333,12 +337,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
-		trace.write({ type: "run_start", agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
+		trace.write({ type: "run_start", sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
 		trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: "" });
 		const events: SessionEvent[] = [];
 		const listeners = new Set<(event: SessionEvent) => void>();
 		let askFirst = options.askFirst;
+		let yolo = options.yolo === true;
 		let busy = false;
 		let guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 		let counter = 0;
@@ -394,6 +399,25 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			}
 		};
 		const nextId = (prefix: string) => `${prefix}${++counter}`;
+		const requestApproval = async (request: Omit<Extract<SessionEvent, { type: "proposal" }>, "state">, ask: boolean): Promise<boolean> => {
+			const proposal = { ...request, state: ask && !yolo ? "pending" as const : "accepted" as const };
+			proposals.set(proposal.id, proposal);
+			if (proposal.state === "accepted") {
+				emit(proposal);
+				return true;
+			}
+			const decision = new Promise<boolean>((resolve) => waiting.set(proposal.id, resolve));
+			const step = steps.get(proposal.id);
+			if (step) emit({ ...step, status: "waiting" });
+			emit({ type: "status", state: "waiting" });
+			emit(proposal);
+			const accepted = await decision;
+			waiting.delete(proposal.id);
+			emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
+			if (busy) emit({ type: "status", state: "working" });
+			if (accepted && step) emit({ ...step, status: "running" });
+			return accepted;
+		};
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
 		if (options.continueFrom) {
 			note(`Continuing from ${options.continueFrom.title}`, "info", options.continueFrom.summary);
@@ -414,6 +438,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			onQuestion: (question) => new Promise((resolve) => {
 				const id = nextId("q");
 				const event: Extract<SessionEvent, { type: "question" }> = { type: "question", id, ...question, answer: null, pending: true };
+				if (yolo && question.kind === "cloud_preview") {
+					emit({ ...event, answer: "Send", pending: false });
+					resolve("Send");
+					return;
+				}
 				pendingQuestion = { id, event, resolve };
 				emit({ type: "status", state: "waiting" });
 				if (pendingQuestion?.id === id) emit(event);
@@ -566,7 +595,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return { block: true, reason: verdict.reason ?? "Command is refused." };
 					}
 					if (verdict.decision === "ask") {
-						const proposal: Extract<SessionEvent, { type: "proposal" }> = {
+						const accepted = await requestApproval({
 							type: "proposal",
 							id: toolCall.id,
 							path: `${toolCall.name} (${hostName}): ${cmd}`,
@@ -575,30 +604,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 							command: cmd,
 							isNew: true,
 							diff: lineDiff("", cmd),
-							state: "pending",
-						};
-						proposals.set(toolCall.id, proposal);
-						emit(proposal);
-						const step = steps.get(toolCall.id);
-						if (step) emit({ ...step, status: "waiting" });
-						emit({ type: "status", state: "waiting" });
-						const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
-						waiting.delete(toolCall.id);
-						emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
-						if (busy) emit({ type: "status", state: "working" });
+						}, true);
 						if (!accepted) {
 							refused.set(toolCall.id, "rejected");
 							return { block: true, reason: "The user rejected this command. Do not repeat it. Ask what they want, or make a different change." };
 						}
 						ctx.hostCallApproved = true;
-						if (step) emit({ ...step, status: "running" });
 					}
 					return undefined;
 				}
-				if (NET_REMOTE_TOOLS.has(toolCall.name) && ctx.askRemote) {
+				if (NET_REMOTE_TOOLS.has(toolCall.name) && (ctx.askRemote || yolo)) {
 					const hostLabel = String(typed.host ?? typed.hosts ?? typed.from ?? typed.client ?? "").trim();
 					const summary = `${toolCall.name}${hostLabel ? ` (${hostLabel})` : ""}`;
-					const proposal: Extract<SessionEvent, { type: "proposal" }> = {
+					const accepted = await requestApproval({
 						type: "proposal",
 						id: toolCall.id,
 						path: summary,
@@ -607,23 +625,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						command: `${toolCall.name} ${JSON.stringify(typed)}`,
 						isNew: true,
 						diff: lineDiff("", JSON.stringify(typed)),
-						state: "pending",
-					};
-					proposals.set(toolCall.id, proposal);
-					emit(proposal);
-					const step = steps.get(toolCall.id);
-					if (step) emit({ ...step, status: "waiting" });
-					emit({ type: "status", state: "waiting" });
-					const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
-					waiting.delete(toolCall.id);
-					emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
-					if (busy) emit({ type: "status", state: "working" });
+					}, true);
 					if (!accepted) {
 						refused.set(toolCall.id, "rejected");
 						return { block: true, reason: "The user rejected this command. Do not repeat it. Ask what they want, or make a different change." };
 					}
 					ctx.hostCallApproved = true;
-					if (step) emit({ ...step, status: "running" });
 					return undefined;
 				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
@@ -637,8 +644,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					: delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
 					: await previewEdit(toolCall.name, typed, ctx.workspace, notesLimit);
-				if (preview && (delegation ? askFirst : true)) {
-					const proposal: Extract<SessionEvent, { type: "proposal" }> = {
+				if (preview && (!delegation || askFirst || yolo)) {
+					const accepted = await requestApproval({
 						type: "proposal",
 						id: toolCall.id,
 						path: preview.path,
@@ -649,23 +656,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						} : { kind: "edit" as const }),
 						isNew: preview.isNew,
 						diff: lineDiff(preview.before, preview.after),
-						state: askFirst ? "pending" : "accepted",
-					};
-					proposals.set(toolCall.id, proposal);
-					emit(proposal);
-					if (askFirst) {
-						const step = steps.get(toolCall.id);
-						if (step) emit({ ...step, status: "waiting" });
-						emit({ type: "status", state: "waiting" });
-						const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
-						waiting.delete(toolCall.id);
-						emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
-						if (busy) emit({ type: "status", state: "working" });
-						if (!accepted) {
-							refused.set(toolCall.id, "rejected");
-							return { block: true, reason: "The user rejected this change. Do not repeat it. Ask what they want, or make a different change." };
-						}
-						if (step) emit({ ...step, status: "running" });
+					}, askFirst);
+					if (!accepted) {
+						refused.set(toolCall.id, "rejected");
+						return { block: true, reason: "The user rejected this change. Do not repeat it. Ask what they want, or make a different change." };
 					}
 				}
 				if (isEdit) {
@@ -743,6 +737,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				steps.set(event.toolCallId, step);
 				emit(step);
 			} else if (event.type === "tool_execution_end") {
+				ctx.hostCallApproved = false;
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
@@ -985,6 +980,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			setAskFirst(value) {
 				askFirst = value;
+			},
+			setYolo(value: boolean) {
+				yolo = value;
+				if (yolo) {
+					for (const resolve of waiting.values()) resolve(true);
+					if (pendingQuestion?.event.kind === "cloud_preview") finishAnswer(pendingQuestion.id, "Send");
+				}
 			},
 			proposeSkill(walkthroughId: string, targetTurn: number) {
 				return proposeSkillFromTurn({

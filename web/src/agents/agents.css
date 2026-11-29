@@ -51,6 +51,10 @@
 }
 .agents-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .agents-card-head h2 { margin: 0; }
-.agents-add { width: auto; max-width: 60%; }
 .agents-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.agents-item > span { min-width: 0; overflow-wrap: anywhere; }
+.agents-item-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .agents-item:last-of-type { border-bottom: 0; }
+.agents-picker-group h3 { margin: 0 0 4px; font-size: 12px; font-weight: 600; }
+.agents-picker-list { max-height: 10rem; overflow: auto; overscroll-behavior: contain; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.agents-picker-list h4 { margin: 4px 0; }

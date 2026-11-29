@@ -49,7 +49,7 @@ export function cleanSkillName(raw: string): string {
 	return cleaned || "skill";
 }
 
-function parseFrontMatter(raw: string): { fields: Record<string, string>; body: string } {
+export function parseSkillFrontMatter(raw: string): { fields: Record<string, string>; body: string } {
 	const normalized = raw.replace(/\r\n/g, "\n");
 	const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(normalized);
 	if (!match) throw new Error("SKILL.md is missing YAML front matter.");
@@ -124,7 +124,7 @@ async function existingSkillNames(agentDir: string): Promise<Set<string>> {
 		if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
 		names.add(entry.name.slice(0, -3));
 		try {
-			const { fields } = parseFrontMatter(await readFile(path.join(dir, entry.name), "utf8"));
+			const { fields } = parseSkillFrontMatter(await readFile(path.join(dir, entry.name), "utf8"));
 			if (fields.name) names.add(fields.name);
 		} catch { /* Ignore invalid existing files when checking names. */ }
 	}
@@ -133,7 +133,7 @@ async function existingSkillNames(agentDir: string): Promise<Set<string>> {
 
 async function buildCandidate(skillFile: string, sourceLabel: string, existing: Set<string>): Promise<SkillCandidate> {
 	const raw = await readFile(skillFile, "utf8");
-	const { fields, body } = parseFrontMatter(raw);
+	const { fields, body } = parseSkillFrontMatter(raw);
 	const rawName = fields.name ?? path.basename(path.dirname(skillFile));
 	const nameValid = isValidSkillName(rawName);
 	const suggestedName = nameValid ? rawName : cleanSkillName(rawName);

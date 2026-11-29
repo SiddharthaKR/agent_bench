@@ -46,6 +46,14 @@ describe("work events", () => {
 		expect(state.output?.id).toBe("a");
 		expect(reduce(state, { type: "reset" })).toEqual(initialState());
 	});
+	it("retains completed shell output after the agent's reply and unrelated tool results", () => {
+		const base = { type: "step", status: "ok", target: "", thinking: "", call: "" } as const;
+		const command = { ...base, id: "shell", tool: "run_shell", result: "Exit code: 0\nhello" };
+		let state = reduce(initialState(), command);
+		state = reduce(state, { ...base, id: "file", tool: "read_file", result: "source code" });
+		state = reduce(state, { type: "agent", id: "a", text: "Done" });
+		expect(state.output).toEqual(command);
+	});
 });
 
 it("keeps a question and its answer in the work feed", () => {

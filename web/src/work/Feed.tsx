@@ -31,6 +31,7 @@ interface FeedProps {
 	taskText?: string;
 	/** A command waiting for approval at this step: shown as a card under the step row. */
 	commandProposal?: ProposalEvent;
+	resolvingCommand?: boolean;
 	onResolveCommand?: (proposal: ProposalEvent, accept: boolean) => void | Promise<void>;
 }
 
@@ -56,6 +57,7 @@ export function Feed({
 	wiresharkButton = true,
 	taskText,
 	commandProposal,
+	resolvingCommand = false,
 	onResolveCommand,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
@@ -70,7 +72,7 @@ export function Feed({
 	const [skillError, setSkillError] = useState("");
 	const [skillSaved, setSkillSaved] = useState(false);
 
-	if (item.type === "question") return <QuestionCard question={item} disabled={!waiting} answer={(text) => answer(item.id, text)} />;
+	if (item.type === "question") return <div className="work-question"><QuestionCard question={item} disabled={!waiting} answer={(text) => answer(item.id, text)} /></div>;
 	if (item.type === "proposal") return null;
 	if (item.type === "user") {
 		const effectiveTurn = item.turn ?? turn;
@@ -247,8 +249,8 @@ export function Feed({
 			<span className="work-approval-label">{commandProposal.label || "Run command"}</span>
 			<code className="mono work-approval-command">{commandProposal.command ?? commandProposal.path}</code>
 			<div className="work-actions">
-				<button type="button" className="btn btn-primary small" onClick={() => void onResolveCommand?.(commandProposal, true)}>Run</button>
-				<button type="button" className="btn small" onClick={() => void onResolveCommand?.(commandProposal, false)}>Skip</button>
+				<button type="button" className="btn btn-primary small" disabled={resolvingCommand} onClick={() => void onResolveCommand?.(commandProposal, true)}>Run</button>
+				<button type="button" className="btn small" disabled={resolvingCommand} onClick={() => void onResolveCommand?.(commandProposal, false)}>Skip</button>
 			</div>
 		</div>}
 		{item.tool === "wave_find" && item.status === "ok" && /^.+\.vcd#t=[\d.]+(?:\r?\n|$)/i.test(item.result) && <button className="btn small" onClick={()=>onOpenFile?.(item.result.split(/\r?\n/)[0]!)}>Open at {item.result.split("#t=")[1]?.split(/\s/)[0]}</button>}

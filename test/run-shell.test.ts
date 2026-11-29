@@ -76,6 +76,35 @@ it("ships a General agent with a plain prompt and edit + shell tools", async () 
 	expect(prompt).not.toMatch(/FPGA|Verilog/i);
 });
 
+it("YOLO accepts pending commands and later edits and disclosures while keeping validation and questions", async () => {
+	const agentDir = path.join(root, "agent");
+	await mkdir(agentDir);
+	await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "General", tools: ["run_shell", "write_file", "ask_cloud", "ask_user"] }));
+	await writeFile(path.join(agentDir, "prompt.md"), "You are a helpful assistant.");
+	const model = fakeModel([
+		"@tool run_shell\ncommand: exit 3\n@end",
+		"@tool write_file\npath: made.txt\n---\nMade\n@end",
+		"@tool ask_cloud\nquestion: How does this test work?\n@end",
+		"@tool ask_user\nassumption: One\n---\nWhat value should I use?\n@end",
+		"Done.",
+	]);
+	const exec: Exec = async () => ({ code: 0, stdout: "Fake cloud reply", stderr: "", timedOut: false, notFound: false });
+	const session = await createSession({ id: "yolo", agentDir, workspace: root, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, exec, fetchFn: model.fetchFn, cloud: { enabled: true, provider: "copilot-cli" } });
+	try {
+		session.send("Run the command, write the file and ask about the value");
+		await until(session, (e) => e.type === "proposal" && e.state === "pending");
+		session.setYolo(true);
+		const question = await until(session, (e) => e.type === "question" && e.pending === true);
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "proposal", kind: "command", state: "accepted" }));
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "run_shell", status: "error", result: "Exit code: 3" }));
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "proposal", kind: "edit", path: "made.txt", state: "accepted" }));
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "question", kind: "cloud_preview", answer: "Send", pending: false }));
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "ask_cloud", status: "ok", result: "Fake cloud reply" }));
+		expect(session.answer?.(question.type === "question" ? question.id : "", "Two")).toBe(true);
+		await until(session, (e) => e.type === "status" && e.state === "idle");
+	} finally { session.close(); }
+}, 10_000);
+
 it("writes the approval and the session id into the trace", async () => {
 	const { readFile, readdir } = await import("node:fs/promises");
 	const agentDir = path.join(root, "agents", "general");

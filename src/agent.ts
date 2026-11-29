@@ -17,7 +17,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { LoopGuard } from "./guard.ts";
 import { fitContext, trimContext } from "./context.ts";
-import { loadSkills, skillTool, validateSkillNames } from "./skills.ts";
+import { agentSkillEnabled, loadAgentSkillCatalog, skillTool, validateSkillNames } from "./skills.ts";
 import { createSubagentRunner, subagentTool } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
 import type { ProtectedContext } from "./tools/edit_policy.ts";
@@ -76,6 +76,7 @@ export interface RunOptions {
 	protect?: string[];
 	/** Names of this agent's skills to include in the system prompt. */
 	skills?: string[];
+	globalSkillDirs?: readonly string[];
 	/** Folder holding agent.json and prompt.md. */
 	agentDir: string;
 	/** Project folder the agent works in. */
@@ -112,6 +113,7 @@ export interface LoadAgentOptions {
 	sendCloud?: typeof sendCloud;
 	vivadoRoot?: string;
 	skills?: string[];
+	globalSkillDirs?: readonly string[];
 	depth?: number;
 	overrides?: RunOptions["overrides"];
 	runSubagent?: SubagentRunner;
@@ -269,12 +271,13 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
 		if (requestedTools.includes(tool.name)) specs.push(tool);
 	}
-	// The agent's skills list decides what is always on or offered; a run may preload any skill in the folder.
+	// Workflow preloads can override a local skill's setting. Global skills require agent activation.
 	const skillNotes: string[] = [];
-	const allSkills = await loadSkills(agentDir, undefined, (note) => skillNotes.push(note));
+	const catalog = await loadAgentSkillCatalog(agentDir, options.globalSkillDirs, (note) => skillNotes.push(note));
+	const allSkills = catalog.filter((skill) => !skill.global || agentSkillEnabled(skill, agentFile.skills));
 	validateSkillNames(allSkills, options.skills ?? [], agentFile.name);
 	const preloaded = new Set(options.skills);
-	const skills = allSkills.filter((skill) => preloaded.has(skill.name) || !agentFile.skills || agentFile.skills.includes(skill.name));
+	const skills = allSkills.filter((skill) => preloaded.has(skill.name) || agentSkillEnabled(skill, agentFile.skills));
 	const optional = skills.filter((skill) => !skill.always && !preloaded.has(skill.name));
 	if (optional.length && keepSkills) specs.push(skillTool(optional));
 	if (agentFile.subagents?.length && (options.depth ?? 0) === 0 && keepAgents) {
@@ -294,6 +297,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		depth: options.depth,
 		vivadoRoot: options.vivadoRoot,
 		skills: options.skills,
+		globalSkillDirs: options.globalSkillDirs,
 		overrides: options.overrides,
 		runSubagent: (...args) => runSubagent(...args),
 		connectors: options.connectors,

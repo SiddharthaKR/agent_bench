@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { PanelClose } from "./panel-visibility.tsx";
 import { listen } from "../api.ts";
 import type { FeedItem } from "./reduce.ts";
-import { parseProblems } from "./problems.ts";
+import { parseProblems, problemsFromTools } from "./problems.ts";
 import { TerminalTabs } from "./TerminalTabs.tsx";
 import {
 	appendTerminalLines,
@@ -27,7 +27,7 @@ interface BottomPanelProps {
 	open: boolean;
 	tab: BottomTab;
 	items: FeedItem[];
-	stream: string;
+	output: Extract<FeedItem, { type: "step" }> | null;
 	commandTools?: string[];
 	externalRun?: { key: number; name: string; command: string } | null;
 	onCommandEvent?: (name: string, event: TerminalEvent) => void;
@@ -101,13 +101,7 @@ export function BottomPanel(props: BottomPanelProps) {
 	});
 
 	const problems = useMemo(() => {
-		const rows = [];
-		const tools = new Set(["compile", "lint", "run_sim", ...(props.commandTools ?? [])]);
-		for (const item of props.items) {
-			if (item.type === "step" && tools.has(item.tool) && item.result) {
-				rows.push(...parseProblems(item.result, item.tool));
-			}
-		}
+		const rows = problemsFromTools(props.items, props.commandTools);
 		const termText = lines.filter((l) => l.stream !== "info").map((l) => l.text).join("\n");
 		if (termText) rows.push(...parseProblems(termText, "terminal"));
 		return rows;
@@ -167,7 +161,7 @@ export function BottomPanel(props: BottomPanelProps) {
 				</form>
 			</div>}
 			{props.open && props.tab === "Problems" && <div className="work-problems">
-				{problems.length === 0 ? <p className="muted work-padding">No problems reported.</p> : problems.map((p, i) => (
+				{problems.length === 0 ? <p className="muted work-padding">No recognized diagnostics in command output.</p> : problems.map((p, i) => (
 					<button key={i} type="button" className="btn btn-ghost work-problem-row" disabled={!p.file} onClick={() => { if (p.file) props.onOpenFile(p.file, p.line || 1); }}>
 						<span className={p.severity === "error" ? "tone-bad" : "tone-warn"}>{p.severity}</span>
 						<span className="mono">{p.file ? `${p.file}:${p.line}${p.column ? `:${p.column}` : ""}` : "—"}</span>
@@ -177,7 +171,10 @@ export function BottomPanel(props: BottomPanelProps) {
 				))}
 			</div>}
 			{props.open && props.tab === "Output" && <div className="work-bottom-output mono">
-				{props.stream ? <pre className="work-block">{props.stream}</pre> : <p className="muted work-padding">No live output yet.</p>}
+				{props.output ? <>
+					<p className="small muted work-output-label">{[props.output.tool, props.output.target].filter(Boolean).join(" · ")}</p>
+					<pre className="work-block">{props.output.result}</pre>
+				</> : <p className="muted work-padding">No agent command output yet.</p>}
 			</div>}
 		</div>
 	</section>;

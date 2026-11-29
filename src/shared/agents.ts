@@ -1,4 +1,4 @@
-export interface SkillInfo { name: string; description: string; always: boolean; enabled: boolean; }
+export interface SkillInfo { name: string; description: string; always: boolean; enabled: boolean; global?: true; }
 export type ToolGroup = "built-in" | "research" | "project";
 export interface ToolInfo { name: string; summary: string; enabled: boolean; group?: ToolGroup; subgroup?: string; connectorEnabled?: boolean; }
 export interface McpServerInfo { name: string; command: string; args: string[]; enabled: boolean; use?: string; missing?: boolean; tools?: string[]; envKeys?: string[]; }

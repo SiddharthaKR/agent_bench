@@ -27,6 +27,7 @@ export interface Session {
 	/** Accept or reject a proposed edit. */
 	resolve(proposalId: string, accept: boolean): void;
 	setAskFirst(askFirst: boolean): void;
+	setYolo?(yolo: boolean): void;
 	answer?(questionId: string, text: string): boolean;
 }
 

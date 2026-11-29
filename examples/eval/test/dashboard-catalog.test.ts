@@ -25,8 +25,8 @@ it("bounds discovery when the benchmark root points at an unrelated large direct
 it("lists all four suites with explicit setup issues when unavailable", async () => {
 	const { root, evalRoot } = await fixture();
 	const result = await readEvalCatalog(root, new URLSearchParams(), { evalRoot, probe: async () => false, verilogProblems: noProblems, bash: undefined });
-	expect(result.suites.map(s => s.id)).toEqual(["verilog-eval", "rtllm", "cvdp", "project"]);
-	for (const suite of result.suites) { expect(suite.ready).toBe(false); expect(suite.issues.length).toBeGreaterThan(0); }
+	expect(result.suites.map(s => s.id)).toEqual(["performance", "verilog-eval", "rtllm", "cvdp", "project"]);
+	for (const suite of result.suites.filter(item => item.id !== "performance")) { expect(suite.ready).toBe(false); expect(suite.issues.length).toBeGreaterThan(0); }
 });
 
 it("discovers RTLLM metadata in paths with spaces and excludes unsupported tasks", async () => {

@@ -15,19 +15,25 @@ The left column has folding sections like VS Code (▾/▸ on the header, × to 
 ## 3. Ask the agent
 Type a task in the Work chat. The open file goes with your message as its path, and any lines you selected go as text; they show as chips above the box, and × leaves one out. Each change is checkpointed, so you can step back to an earlier state. Plan mode makes the agent propose a plan before it acts. The session list (top of the chat) has rename and delete on each row.
 
+**YOLO · auto-approve** is an explicit choice for the current session. It approves pending and later edits, commands and tool permission requests, including cloud previews. Normal agent questions still wait for an answer; tool validation and plan-mode restrictions still apply. It starts off for new sessions, and its state is saved with that session.
+
 ## 4. Use the terminal
 The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send to agent** puts the selected text (or the last 60 lines) into the message box. Errors from Vivado, XSIM, HLS and Python appear in Problems, so you can jump to the line.
+
+**Problems** collects recognized file/line errors and warnings from commands. **Output** keeps the agent's command results, including completed shell output, after its final answer. A command without a recognized diagnostic can appear in Output while Problems stays empty.
 
 ## 5. Run a workflow
 **Workflows** chain agent steps and command steps, for example: add a feature, build, check timing. Press **Draft with AI** to generate a draft workflow from a goal (reviewed before saving; uses `draftServer` in config when set), run one from this screen, or let the agent start one with `run_workflow`. Saved runs keep each result. You can uncheck **Step enabled** on any step to skip it in a run. New to workflows? Press **Workflow tutorial**, or read `docs/WORKFLOW-GUIDE.md`.
 
-With **Lab mode** enabled, **Evals** opens VerilogEval, RTLLM, CVDP, and repository project tasks. Each suite shows required tools and dataset/source folders. Start with one task, watch its output, and use Stop when needed. Managed runs remain in run history; the Results tab also opens existing saved results. See `examples/eval/README.md` for setup and CLI options. Evals is available when the optional evaluation example is present.
+With **Lab tools** enabled, **Evals** starts at **Model and hardware**. Select model servers and run the default performance workflow for latency, token throughput, prefill and concurrency reports. **Model quality** offers independently checked VerilogEval tasks with Quick check, All tasks and Choose tasks. RTLLM, CVDP and repository project tasks remain available. Watch run output, use Stop when needed, and reopen saved history. See `examples/eval/README.md` for prerequisites and CLI options.
 
 ## 6. See what happened
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
 
+Opening Trace refreshes the list and selects the current chat. Filter by model, agent, status, session or task/session text. The list refreshes while visible and explains when filters hide the current chat.
+
 ## 7. Change agents and skills
-**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**, including the **Network** measurement tools `net_iperf`, `net_counters`, `net_capture`, `net_latency`, and `net_expect`), skills (**+ New skill**, **Import skill**), and MCP servers.
+**Agents** lets you edit an agent's system prompt, tools, skills and MCP servers. Search the contained Enabled and Available lists, then use Enable or Disable. Global skills appear with a Global library label and are enabled by reference, without copying the file. The libraries are the app data and repository `skills/` folders, `~/.agents/skills`, and `~/.codex/skills`; they support Markdown files and `<skill>/SKILL.md`. Local same-name skills take precedence. **+ New skill** and **Import skill** remain available.
 
 ## 8. Calculators
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.

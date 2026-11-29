@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { evalTotals, pickProblems } from "../web/eval-logic.ts";
+import { evalTotals, pickProblems, evaluationSample } from "../web/eval-logic.ts";
 
 describe("VerilogEval panel helpers", () => {
+	it("selects a bounded stable sample across all tasks without research split choices", () => {
+		expect(evaluationSample({ dev: ["z", "b"], heldout: ["a", "b"] }, 2)).toEqual(["a", "b"]);
+		expect(evaluationSample({ dev: ["b"], heldout: ["a"] }, 0)).toEqual(["a"]);
+	});
 	it("picks problems for each choice", () => {
 		const problems = { dev: ["b"], heldout: ["c", "a"] };
 		expect(pickProblems(problems, "dev", [])).toEqual(["b"]);

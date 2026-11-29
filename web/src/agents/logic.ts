@@ -33,6 +33,21 @@ export function toggleName(names: readonly string[], name: string): string[] {
 	return names.includes(name) ? names.filter((item) => item !== name) : [...names, name];
 }
 
+export function filterAgentItems<T extends { name: string; enabled: boolean }>(
+	items: readonly T[],
+	query: string,
+	description: (item: T) => string,
+): { enabled: T[]; available: T[] } {
+	const search = query.trim().toLowerCase();
+	const enabled: T[] = [];
+	const available: T[] = [];
+	for (const item of items) {
+		if (!`${item.name} ${description(item)}`.toLowerCase().includes(search)) continue;
+		(item.enabled ? enabled : available).push(item);
+	}
+	return { enabled, available };
+}
+
 export function parseMcpArguments(text: string): string[] {
 	const args: string[] = [];
 	let value = "";

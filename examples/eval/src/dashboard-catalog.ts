@@ -100,5 +100,5 @@ export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, 
 	project.tasks.sort((a, b) => a.id.localeCompare(b.id));
 	if (!project.tasks.length) project.issues.push("Provide a repository source folder containing the task files. Matching tasks also need their simulator or Vivado on PATH.");
 	project.ready = project.tasks.length > 0 && project.issues.length === 0;
-	return { suites: [verilog, rtllm, cvdp, project] };
+	return { suites: [{ id: "performance", name: "Model and hardware", description: "Measure first-token latency, decode throughput, prefill and concurrency on your model servers.", ready: true, issues: [], tasks: [] }, verilog, rtllm, cvdp, project] };
 }

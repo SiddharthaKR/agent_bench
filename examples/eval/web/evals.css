@@ -4,6 +4,7 @@
 .evals-header p { margin: .25rem 0 0; }
 .evals-tabs, .evals-fields, .evals-detail-head { display: flex; align-items: end; flex-wrap: wrap; gap: .6rem; }
 .evals-config, .evals-jobs, .evals-detail { display: grid; gap: .8rem; padding: 1rem; min-width: 0; box-sizing: border-box; }
+.evals-screen .wf-eval { padding: 1rem; }
 .evals-config h2, .evals-jobs h2, .evals-detail h2 { margin: 0; }
 .evals-config label { display: grid; gap: .35rem; width: min(24rem, 100%); min-width: 0; }
 .evals-config input, .evals-config select { box-sizing: border-box; max-width: 100%; }
@@ -15,4 +16,9 @@
 .evals-detail-head { justify-content: flex-start; }
 .evals-detail-head h2 { margin-right: auto; }
 .evals-detail pre { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.evals-server-list { display: grid; gap: .55rem; max-height: 15rem; overflow-y: auto; border: 1px solid var(--border); padding: .8rem; min-width: 0; }
+.evals-server-list label.check { display: flex; width: 100%; overflow-wrap: anywhere; }
+.evals-results-table { overflow-x: auto; }
+.evals-results-table table { width: 100%; border-collapse: collapse; text-align: left; }
+.evals-results-table th, .evals-results-table td { padding: .6rem; border-bottom: 1px solid var(--border); }
 @media (max-width: 700px) { .evals-screen { padding: .75rem; } .evals-job { grid-template-columns: 1fr 1fr; } }

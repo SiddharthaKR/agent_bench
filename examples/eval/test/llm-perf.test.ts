@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Workflow } from "../../../src/shared/api.ts";
 import { validateWorkflow } from "../../../src/workflow.ts";
 // @ts-expect-error -- pure JS module under scripts/perf/
-import { runPerfBenchmark } from "../scripts/perf/llm_perf.mjs";
+import { runPerfBenchmark, fetchModelInfo } from "../scripts/perf/llm_perf.mjs";
 
 interface FakeServerOptions {
 	modelId?: string;
@@ -120,6 +120,14 @@ async function startFakeServer(opts: FakeServerOptions = {}) {
 }
 
 describe("llm_perf", () => {
+	it("does not substitute a different loaded model for the configured model", async () => {
+		const fake = await startFakeServer({ modelId: "another-loaded-model" });
+		try {
+			const result = await fetchModelInfo(fake.baseUrl, "requested-model");
+			expect(result.info).toBeNull();
+			expect(result.note).toContain("requested-model");
+		} finally { await fake.close(); }
+	});
 	const tempDirs: string[] = [];
 	const closers: Array<() => Promise<void>> = [];
 

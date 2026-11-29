@@ -32,13 +32,15 @@ export const dashboardApi = {
 };
 
 export const suiteLabels: Record<EvalSuiteId, string> = {
-	"verilog-eval": "VerilogEval",
+	performance: "Model and hardware",
+	"verilog-eval": "Model quality",
 	rtllm: "RTLLM",
 	cvdp: "CVDP",
 	project: "Project tasks",
 };
 
 export function modesForSuite(suite: Exclude<EvalSuiteId, "verilog-eval">): EvalJobRequest["mode"][] {
+	if (suite === "performance") return ["raw"];
 	return suite === "project" ? ["raw", "harness", "cheap"] : ["raw", "harness"];
 }
 
@@ -47,6 +49,8 @@ export function scopeJobRequest(request: EvalJobRequest): EvalJobRequest {
 	if (request.suite !== "project") { delete scoped.task; delete scoped.pyrplSource; delete scoped.zcu208Source; }
 	if (request.suite !== "cvdp") delete scoped.dataset;
 	if (request.suite === "cvdp") { delete scoped.repeats; delete scoped.seconds; }
+	if (request.suite === "performance") { delete scoped.repeats; delete scoped.limit; }
+	else delete scoped.servers;
 	if (request.suite !== "rtllm" && request.suite !== "cvdp") delete scoped.root;
 	if (request.suite !== "project" && request.mode === "cheap") scoped.mode = "raw";
 	return scoped;

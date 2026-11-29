@@ -4,7 +4,7 @@ import { canStartEvalRun, dashboardApi, modesForSuite, scopeJobRequest, suiteLab
 afterEach(() => vi.unstubAllGlobals());
 
 it("exposes all evaluation tabs including Results", () => {
-	expect(Object.values(suiteLabels)).toEqual(["VerilogEval", "RTLLM", "CVDP", "Project tasks"]);
+	expect(Object.values(suiteLabels)).toEqual(["Model and hardware", "Model quality", "RTLLM", "CVDP", "Project tasks"]);
 });
 
 it("limits cheap mode to project tasks", () => {

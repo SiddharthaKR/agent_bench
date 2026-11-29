@@ -65,7 +65,7 @@ export function App() {
 	const [server, setServer] = useState(() => stored("ab.server", ""));
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
 
-	const [traceFolder, setTraceFolder] = useState("");
+	const [traceSessionId, setTraceSessionId] = useState("");
 	// The first-use tour opens until it is finished or skipped; the Guide button opens it again.
 	const [tour, setTour] = useState(() => shouldShowTour(stored(TOUR_KEY, "") || null));
 	const closeTour = useCallback(() => { setTour(false); store(TOUR_KEY, "done"); }, []);
@@ -174,13 +174,13 @@ export function App() {
 				{config && <>
 				{/* Screens stay mounted so a running session or workflow survives a tab switch. */}
 				<div hidden={view !== "work"} style={{ height: "100%" }}>
-					<WorkScreen {...props} onChangeSettings={changeSettings} onTraceFolder={setTraceFolder} />
+					<WorkScreen {...props} onChangeSettings={changeSettings} onTraceSession={setTraceSessionId} />
 				</div>
 				<div hidden={view !== "workflows"} style={{ height: "100%" }}>
 					<WorkflowsScreen {...props} />
 				</div>
 				<div hidden={view !== "trace"} style={{ height: "100%" }}>
-					<TraceScreen {...props} />
+					<TraceScreen {...props} sessionId={traceSessionId} visible={view === "trace"} />
 				</div>
 				<div hidden={view !== "agents"} style={{ height: "100%" }}>
 					<AgentsScreen {...props} onChanged={reloadConfig} />
@@ -192,7 +192,7 @@ export function App() {
 				</>}
 			</main>
 			{tour && config && guidesOn && <GuideTour onClose={closeTour} onView={go} />}
-			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span><span title={traceFolder}>{traceFolder}</span></footer>
+			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span></footer>
 		</div>
 	);
 }

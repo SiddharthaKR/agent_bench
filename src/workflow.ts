@@ -12,7 +12,7 @@ import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { simHints } from "./tools/sim_hints.ts";
 import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
-import { loadSkills, validateSkillNames } from "./skills.ts";
+import { agentSkillEnabled, loadAgentSkillCatalog, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
 import { realExec, runShellCommand } from "./tools/exec.ts";
 import { checkTimingReport } from "./fpga/timing-paths.ts";
@@ -20,7 +20,7 @@ import { checkBdAddressMap } from "./fpga/bd-address-map.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
-export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>): Promise<Workflow> {
+export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>, globalSkillDirs?: readonly string[]): Promise<Workflow> {
 	const prepared = structuredClone(workflow);
 	for (const step of prepared.steps) {
 		if (step.type !== "agent" || step.enabled === false) continue;
@@ -33,7 +33,8 @@ export async function prepareWorkflowSkills(workflow: Workflow, names: string[] 
 		if (!selected.length) continue;
 		const dir = await agentDirOf(step.agent);
 		const agent = JSON.parse(await readFile(join(dir, "agent.json"), "utf8")) as { name: string; skills?: string[] };
-		validateSkillNames(await loadSkills(dir), selected, agent.name);
+		const catalog = await loadAgentSkillCatalog(dir, globalSkillDirs);
+		validateSkillNames(catalog.filter((skill) => !skill.global || agentSkillEnabled(skill, agent.skills)), selected, agent.name);
 	}
 	return prepared;
 }

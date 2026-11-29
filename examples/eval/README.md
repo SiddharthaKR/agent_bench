@@ -4,11 +4,15 @@ All evaluation scripts, tasks, datasets, workflows, and the Evals screen live in
 
 ## Run evaluations in the app
 
-Enable **Lab mode** and open **Evals** in the sidebar. Choose **VerilogEval**, **RTLLM**, **CVDP**, or **Project tasks**. The page checks prerequisites and shows setup issues before allowing a run. Choose a configured model in the app header.
+Enable **Lab tools** and open **Evals**. The default **Model and hardware** page lets you select model servers and run one performance workflow, with warm-up, first-token latency, decode throughput, 1k-token prefill, and concurrency 1 and 2. It uses one repeat and a configurable per-request timeout, and saves CSV, JSON, Markdown and HTML reports in a unique job folder. Endpoint or streaming errors remain unavailable metrics, rather than successful scores. This measures the endpoint and its serving stack together; it does not invent GPU utilization or coding-quality scores.
 
-VerilogEval uses the existing workflow selector and problem splits. RTLLM uses a benchmark checkout with Icarus Verilog on PATH. CVDP needs its checkout, Python dependencies, a working Docker engine, and Bash (Git Bash on Windows); use a no-commercial-tool dataset. Project tasks need a PyRPL or ZCU208 source checkout and the task's simulator or Vivado. Sources are copied into a fresh evaluation workspace.
+The same default workflow, **Evaluate model and hardware performance**, appears in Workflows. Set its `servers` variable to configured IDs separated by spaces or commas. Its script and local configuration paths are resolved by the plugin, so commands work from another project folder.
 
-RTLLM, CVDP, and project tasks default to a one-task limit. RTLLM supports raw and harness modes; project tasks also support cheap mode. CVDP runs one limited batch using its runner timeout, without custom repeats or seconds controls. VerilogEval retains its split/problem picker and custom workflow selection. Nothing downloads or starts automatically.
+For correctness, choose **Model quality**, **RTLLM**, **CVDP**, or **Project tasks**. The page checks prerequisites and shows setup issues before allowing a run. Choose the quality run's model in the app header.
+
+Model quality uses VerilogEval with a stable five-task Quick check, All tasks, or manually chosen tasks. Its workflow selector includes scoring workflows and defaults to harness against raw. The app does not show research split controls. RTLLM uses a benchmark checkout with Icarus Verilog on PATH. CVDP needs its checkout, Python dependencies, a working Docker engine, and Bash (Git Bash on Windows); use a no-commercial-tool dataset. Project tasks need a PyRPL or ZCU208 source checkout and the task's simulator or Vivado. Sources are copied into a fresh evaluation workspace.
+
+RTLLM, CVDP, and project tasks default to a one-task limit. RTLLM supports raw and harness modes; project tasks also support cheap mode. CVDP runs one limited batch using its runner timeout, without custom repeats or seconds controls. Nothing downloads or starts automatically. The research split CLI commands below remain compatible with historical evaluation scripts.
 
 Managed RTLLM, CVDP, and project runs show live output, a Stop button, and run history. Each job keeps its artifacts under the app data directory's `runs/eval-jobs/<id>/artifact/`. Jobs active when the app exits are stopped; unfinished records found after a restart are marked interrupted. The **Results** tab retains the existing saved-result browser alongside managed run history. The CLI commands below remain available.
 

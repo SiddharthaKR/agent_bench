@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { TraceDetail, TraceInfo, TraceRow } from "../../../src/shared/trace.ts";
 import { api } from "../api.ts";
-import { filterRows, formatElapsed, formatTokens, isTraceError } from "./logic.ts";
+import { filterRows, filterRuns, formatElapsed, formatTokens, isTraceError, selectTrace, traceStatus, type TraceFilters } from "./logic.ts";
 import "./trace.css";
 
 function TimelineRow({ row }: { row: TraceRow }) {
@@ -43,9 +43,12 @@ function TimelineRow({ row }: { row: TraceRow }) {
 	);
 }
 
-export function TraceScreen(_props: ScreenProps) {
+const noFilters: TraceFilters = { query: "", model: "", agent: "", status: "", session: "" };
+
+export function TraceScreen({ sessionId, visible }: ScreenProps & { sessionId: string; visible: boolean }) {
 	const [runs, setRuns] = useState<TraceInfo[]>([]);
-	const [selected, setSelected] = useState("");
+	const [selection, setSelection] = useState({ id: "", sessionId: "" });
+	const [filters, setFilters] = useState(noFilters);
 	const [detail, setDetail] = useState<TraceDetail | null>(null);
 	const [errorsOnly, setErrorsOnly] = useState(false);
 	const [follow, setFollow] = useState(false);
@@ -53,8 +56,20 @@ export function TraceScreen(_props: ScreenProps) {
 	const [revision, setRevision] = useState(0);
 	const [listError, setListError] = useState("");
 	const [detailError, setDetailError] = useState("");
+	const [loaded, setLoaded] = useState(false);
+	const filtered = filterRuns(runs, filters, sessionId);
+	const currentChat = sessionId && runs.find((run) => run.sessionId === sessionId);
+	const selected = selectTrace(filtered, selection.sessionId === sessionId ? selection.id : "", sessionId, follow);
+	const currentChatHidden = currentChat && !filtered.some((run) => run.sessionId === sessionId);
+	const activeFilters = Object.values(filters).some(Boolean);
+	const optionsFor = (key: "model" | "agent") => [...new Set([...runs.map((run) => run[key]), filters[key]].filter(Boolean))].sort();
+
+	function setFilter<K extends keyof TraceFilters>(key: K, value: TraceFilters[K]) {
+		setFilters((previous) => ({ ...previous, [key]: value }));
+	}
 
 	useEffect(() => {
+		if (!visible) return;
 		let active = true;
 		let pending = false;
 		async function refresh() {
@@ -64,19 +79,20 @@ export function TraceScreen(_props: ScreenProps) {
 				const list = await api.traces();
 				if (!active) return;
 				setRuns(list);
+				setLoaded(true);
 				setListError("");
-				setSelected((previous) => follow ? (list[0]?.id ?? "") : list.some((run) => run.id === previous) ? previous : (list[0]?.id ?? ""));
 				setRevision((value) => value + 1);
 			} catch (error) {
 				if (active) setListError(error instanceof Error ? error.message : "Could not load traces.");
 			} finally { pending = false; }
 		}
 		void refresh();
-		const interval = follow ? setInterval(() => void refresh(), 3000) : undefined;
+		const interval = setInterval(() => void refresh(), 5000);
 		return () => { active = false; clearInterval(interval); };
-	}, [follow, reload]);
+	}, [visible, sessionId, reload]);
 
 	useEffect(() => {
+		if (!visible) return;
 		let active = true;
 		setDetailError("");
 		if (!selected) { setDetail(null); return; }
@@ -89,7 +105,7 @@ export function TraceScreen(_props: ScreenProps) {
 			}
 		});
 		return () => { active = false; };
-	}, [selected, revision]);
+	}, [selected, revision, visible]);
 
 	const current = detail?.info.id === selected ? detail : null;
 	const info = current?.info ?? runs.find((run) => run.id === selected);
@@ -100,27 +116,49 @@ export function TraceScreen(_props: ScreenProps) {
 				<h1>Trace</h1>
 				<span className="muted trace-agent">{info && [info.agent, info.server, info.model].filter(Boolean).join(" · ")}</span>
 				<label className="check"><input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />Errors only</label>
-				<label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />Follow the latest run</label>
+				<label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />Follow latest match</label>
 				<button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Reload</button>
 			</header>
+			<div className="trace-filters" role="group" aria-label="Trace filters">
+				<label>Search<input className="input" type="search" value={filters.query} onChange={(event) => setFilter("query", event.target.value)} placeholder="Task or session ID" /></label>
+				<label>Agent<select className="input" value={filters.agent} onChange={(event) => setFilter("agent", event.target.value)}>
+					<option value="">All agents</option>{optionsFor("agent").map((agent) => <option key={agent}>{agent}</option>)}
+				</select></label>
+				<label>Model<select className="input" value={filters.model} onChange={(event) => setFilter("model", event.target.value)}>
+					<option value="">All models</option>{optionsFor("model").map((model) => <option key={model}>{model}</option>)}
+				</select></label>
+				<label>Status<select className="input" value={filters.status} onChange={(event) => setFilter("status", event.target.value as TraceFilters["status"])}>
+					<option value="">All statuses</option><option value="running">Running</option><option value="idle">Idle chats</option><option value="ended">Ended runs</option>
+				</select></label>
+				<label>Session<select className="input" value={filters.session} onChange={(event) => setFilter("session", event.target.value as TraceFilters["session"])}>
+					<option value="">All sessions</option><option value="current" disabled={!sessionId}>Current chat</option><option value="chat">Any chat</option><option value="standalone">Standalone runs</option>
+				</select></label>
+				{activeFilters && <button type="button" className="btn" onClick={() => setFilters(noFilters)}>Clear filters</button>}
+			</div>
 			{(listError || detailError) && <div className="tone-bad" role="alert">{listError || detailError}</div>}
 			<div className="trace-columns">
 				<aside className="trace-runs card" aria-label="Runs">
-					<div className="label">Runs</div>
-					{runs.length === 0 && <p className="muted">No runs yet. Every agent run is recorded here.</p>}
-					{runs.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => setSelected(run.id)}>
-						<span>{run.task.slice(0, 60) || "Chat session"}</span>
-						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {run.modelCalls} model calls · {run.ended ? `ended: ${run.reason ?? "unknown"}` : "running"}{run.sessionId ? ` · session ${run.sessionId}` : ""}</span>
+					<div className="label">Runs {loaded && `· ${filtered.length} of ${runs.length}`}</div>
+					{currentChatHidden && <p className="small muted">The current chat is hidden by the filters.</p>}
+					{sessionId && loaded && !currentChat && <p className="small muted">The current chat has no trace in the recent runs.</p>}
+					{!loaded && !listError && <p className="muted">Loading traces…</p>}
+					{loaded && runs.length === 0 && <p className="muted">No runs yet.</p>}
+					{runs.length > 0 && filtered.length === 0 && <p className="muted">No runs match the filters.</p>}
+					{filtered.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => { setFollow(false); setSelection({ id: run.id, sessionId }); }}>
+						<span>{run.task.slice(0, 60) || (run.sessionId ? "Chat session" : "Agent run")}</span>
+						{run.sessionId === sessionId && sessionId && <span className="small">Current chat</span>}
+						<span className="small muted">{[run.agent, run.model].filter(Boolean).join(" · ")}</span>
+						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {run.modelCalls} model calls · {traceStatus(run)}{run.reason ? ` (${run.reason})` : ""}{run.sessionId ? ` · session ${run.sessionId}` : ""}</span>
 					</button>)}
 				</aside>
-				<div className="trace-content">
+				{current ? <div className="trace-content">
 					<div className="trace-stats">
-						{[["Questions", current?.info.questions ?? 0], ["Unanswered", current?.info.unanswered ?? 0], ["LLM calls", current?.info.modelCalls ?? 0], ["Context (last)", formatTokens(current?.contextTokens ?? 0)], ["Tool errors", current?.info.toolErrors ?? 0], ["Elapsed", formatElapsed(current?.elapsedMs ?? 0)], ...(current?.info.tokensPerSec !== undefined ? [["Speed", `${current.info.tokensPerSec} tok/s`]] : [])].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{label}</div><div>{value}</div></div>)}
+						{[["Questions", current.info.questions ?? 0], ["Unanswered", current.info.unanswered ?? 0], ["LLM calls", current.info.modelCalls], ["Context (last)", formatTokens(current.contextTokens)], ["Tool errors", current.info.toolErrors], ["Elapsed", formatElapsed(current.elapsedMs)], ...(current.info.tokensPerSec !== undefined ? [["Speed", `${current.info.tokensPerSec} tok/s`]] : [])].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{label}</div><div>{value}</div></div>)}
 					</div>
 					<div className="trace-timeline">
-						{rows.length === 0 ? <p className="muted">Nothing to show.</p> : rows.map((row) => <TimelineRow key={`${selected}:${row.id}`} row={row} />)}
+						{rows.length === 0 ? <p className="muted">{errorsOnly ? "No errors or guards recorded." : "No events to show yet."}</p> : rows.map((row) => <TimelineRow key={`${selected}:${row.id}`} row={row} />)}
 					</div>
-				</div>
+				</div> : selected && !detailError && <p className="muted">Loading timeline…</p>}
 			</div>
 		</section>
 	);

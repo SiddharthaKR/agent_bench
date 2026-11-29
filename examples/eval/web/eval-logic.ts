@@ -1,5 +1,10 @@
 import type { EvalRunState } from "../src/eval-types.ts";
 
+export function evaluationSample(problems: { dev: string[]; heldout: string[] }, count: number): string[] {
+	const all = [...new Set([...problems.dev, ...problems.heldout])].sort();
+	return all.slice(0, Math.max(1, Math.min(all.length, Math.floor(count) || 1)));
+}
+
 /** Problems a VerilogEval run covers for a choice in the picker. */
 export function pickProblems(problems: { dev: string[]; heldout: string[] }, choice: "dev" | "heldout" | "all" | "pick", ticked: readonly string[]): string[] {
 	if (choice === "dev") return [...problems.dev];

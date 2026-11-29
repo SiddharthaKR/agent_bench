@@ -107,7 +107,7 @@ describe("workflow", () => {
 		vi.useFakeTimers();
 		try {
 			await mkdir(join(root, "agents", "fpga"), { recursive: true });
-			await writeFile(join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"], maxSeconds: 0.01 }));
+			await writeFile(join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"], maxSeconds: 0.01, ipPins: false }));
 			await writeFile(join(root, "agents", "fpga", "prompt.md"), "Work.");
 			await writeFile(join(root, "config.json"), JSON.stringify({ servers: { local: { baseUrl: "http://fake/v1", model: "base", extra: { a: 1, b: 2 } } }, commands: { compile: [], simulate: [] } }));
 			const bodies: Record<string, unknown>[] = [];

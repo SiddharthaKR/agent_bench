@@ -1,6 +1,35 @@
 import { describe, expect, it } from "vitest";
-import type { TraceRow } from "../../../src/shared/trace.ts";
-import { filterRows, formatElapsed, formatTokens, isTraceError } from "./logic.ts";
+import type { TraceInfo, TraceRow } from "../../../src/shared/trace.ts";
+import { filterRows, filterRuns, formatElapsed, formatTokens, isTraceError, selectTrace, traceStatus, type TraceFilters } from "./logic.ts";
+
+const base: TraceInfo = { id: "t1", agent: "General", model: "m1", server: "local", task: "Check timing", startedAt: "2026-01-01T00:00:00Z", ended: true, modelCalls: 1, toolErrors: 0 };
+const runs: TraceInfo[] = [
+	{ ...base, id: "t3", reason: "aborted" },
+	{ ...base, id: "t2", agent: "FPGA", model: "m2", sessionId: "chat-2", ended: false },
+	{ ...base, sessionId: "chat-1" },
+];
+
+describe("trace selection", () => {
+	it("prefers the current chat on entry, preserves a manual selection, and can follow the latest match", () => {
+		expect(selectTrace(runs, "", "chat-1", false)).toBe("t1");
+		expect(selectTrace(runs, "t2", "chat-1", false)).toBe("t2");
+		expect(selectTrace(runs, "t1", "chat-1", true)).toBe("t3");
+		expect(selectTrace(runs.slice(0, 1), "t1", "chat-1", false)).toBe("t3");
+		expect(selectTrace([], "t1", "chat-1", false)).toBe("");
+	});
+
+	it("combines model, agent, status, session scope and case-insensitive metadata search", () => {
+		const filters: TraceFilters = { model: "m2", agent: "FPGA", status: "running", session: "current", query: "  CHAT-2 timing  " };
+		expect(filterRuns(runs, filters, "chat-2").map((run) => run.id)).toEqual(["t2"]);
+		expect(filterRuns(runs, filters, "chat-1")).toEqual([]);
+		for (const patch of [{ model: "m1" }, { agent: "General" }, { status: "idle" }, { query: "unknown" }] as const) {
+			expect(filterRuns(runs, { ...filters, ...patch }, "chat-2")).toEqual([]);
+		}
+		expect(traceStatus(runs[0]!)).toBe("ended");
+		expect(traceStatus(runs[1]!)).toBe("running");
+		expect(traceStatus(runs[2]!)).toBe("idle");
+	});
+});
 
 describe("trace formatting", () => {
 	it("formats elapsed time as minutes and whole seconds", () => {

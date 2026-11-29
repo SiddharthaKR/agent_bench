@@ -106,6 +106,18 @@ it("reuses a live session on open", async () => {
 	expect((await call("/" + id)).status).toBe(200);
 	expect(live).toHaveLength(1);
 });
+it("keeps the YOLO opt-in scoped to one session across server restart", async () => {
+	const enabled = await create();
+	const regular = await create();
+	expect((await call(`/${enabled}/yolo`, "POST", { yolo: "true" })).status).toBe(400);
+	expect((await call(`/${enabled}/yolo`, "POST", { yolo: true })).status).toBe(200);
+	await close();
+	await start();
+	expect(await (await call(`/${enabled}`)).json()).toMatchObject({ id: enabled, yolo: true });
+	expect(await (await call(`/${regular}`)).json()).not.toHaveProperty("yolo");
+	expect((await call(`/${enabled}/yolo`, "POST", { yolo: false })).status).toBe(200);
+	expect(await (await call(`/${enabled}`)).json()).toMatchObject({ id: enabled, yolo: false });
+});
 it("lists only the folder newest first and titles from the first 60 characters", async () => {
 	const first = await create();
 	await send(first, "x".repeat(80));

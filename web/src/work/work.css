@@ -14,7 +14,9 @@
 }
 .work-heading { flex-shrink: 0; }
 .work-folder { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.work-ask { margin-left: auto; }
+.work-ask, .work-yolo { min-width: 0; font-size: 12px; }
+.work-yolo { padding: 3px 6px; border: 1px solid var(--line); border-radius: 5px; }
+.work-yolo-on { color: var(--tintink); border-color: currentColor; font-weight: 600; }
 .work-panels {
 	display: flex;
 	gap: 1px;
@@ -108,6 +110,15 @@
 .work-tool { font-weight: 500; }
 .work-step-detail { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
 .work-block { max-height: 240px; overflow: auto; margin: 0 0 8px; }
+.work-bottom-output .work-block { max-height: none; }
+.work-output-label { margin: 4px 0 8px; overflow-wrap: anywhere; }
+.work-question { min-width: 0; }
+.work-question > .card { padding: 8px 10px; }
+.work-question p { margin: 0 0 6px; }
+.work-question p:last-child { margin-bottom: 0; }
+.work-question form, .work-question fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.work-question .input { flex: 1 1 100%; width: 100%; min-width: 0; }
+.work-question pre { max-height: 150px; overflow: auto; overflow-wrap: anywhere; }
 .work-compose { border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
 
 .work-message { display: flex; flex-direction: column; gap: 8px; }
@@ -524,6 +535,6 @@
 
 .work-approval { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .work-approval-label { font-weight: 600; font-size: 12px; }
-.work-approval-command { white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; }
+.work-approval-command { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
 .work-proposal-tab { font-style: italic; }
 .work-proposal.work-proposal-full { flex: 1; max-height: none; min-height: 0; }

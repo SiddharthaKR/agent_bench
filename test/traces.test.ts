@@ -140,6 +140,15 @@ it("shows question rows and summary counts", async () => {
 });
 
 describe("chat session traces", () => {
+	it("identifies a chat and its prompt from the event log if the summary is missing", async () => {
+		await trace("chat", [
+			{ type: "run_start", agent: "General", model: "local", sessionId: "s9" },
+			{ type: "request", request: 1, newMessages: [{ role: "system", content: "Instructions" }, { role: "user", content: "Review the timing" }] },
+			{ type: "request", request: 2, newMessages: [{ role: "user", content: "@result read ok\nDone" }] },
+		]);
+		expect(await listTraces(root)).toMatchObject([{ sessionId: "s9", task: "Review the timing", ended: false }]);
+	});
+
 	it("shows approvals, session id and speed from a summary", async () => {
 		const dir = await trace("chat", [
 			{ type: "run_start", agent: "General", model: "m" },

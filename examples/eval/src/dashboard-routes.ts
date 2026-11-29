@@ -9,6 +9,7 @@ import { findBash, readEvalCatalog } from "./dashboard-catalog.ts";
 import type { RouteHandler } from "../../../src/server/http.ts";
 import { HttpError } from "../../../src/server/responses.ts";
 import type { EvalJob, EvalJobRequest } from "./dashboard-types.ts";
+import { performanceArgs, performanceSummary } from "./performance.ts";
 
 const EVAL = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const LIMIT = 200_000;
@@ -29,7 +30,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (!fileStat?.isFile() || fileStat.isSymbolicLink() || fileStat.size > LIMIT * 6 + 64_000) return [];
 			const job = readJsonSafe<EvalJob>(file);
 			const artifact = safeStoreDir(dir, "artifact");
-			if (!job || job.id !== id || !job.request || !["rtllm", "cvdp", "project"].includes(job.request.suite) || typeof job.request.server !== "string" || !["raw", "harness", "cheap"].includes(job.request.mode) || typeof job.startedAt !== "string" || !Number.isFinite(Date.parse(job.startedAt)) || typeof job.output !== "string" || job.output.length > LIMIT || !["running", "done", "failed", "stopped", "interrupted"].includes(job.status) || typeof job.artifactFolder !== "string" || !artifact || path.resolve(job.artifactFolder) !== artifact || !within(path.resolve(job.artifactFolder), dir)) return [];
+			if (!job || job.id !== id || !job.request || !["performance", "rtllm", "cvdp", "project"].includes(job.request.suite) || typeof job.request.server !== "string" || !["raw", "harness", "cheap"].includes(job.request.mode) || typeof job.startedAt !== "string" || !Number.isFinite(Date.parse(job.startedAt)) || typeof job.output !== "string" || job.output.length > LIMIT || !["running", "done", "failed", "stopped", "interrupted"].includes(job.status) || typeof job.artifactFolder !== "string" || !artifact || path.resolve(job.artifactFolder) !== artifact || !within(path.resolve(job.artifactFolder), dir)) return [];
 			return [job];
 		}).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 100);
 	}
@@ -43,6 +44,10 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 	function executable(suite: EvalJobRequest["suite"], request: EvalJobRequest, id: string): { command: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv } {
 		const args = ["--import", "tsx"];
 		const env = { ...process.env, AGENT_BENCH_CONFIG_LOCAL: path.join(options.dataDir, "config.local.json") };
+		if (suite === "performance") {
+			args.push(path.join(EVAL, "scripts/perf/dashboard.ts"), ...performanceArgs(request.servers ?? [request.server], request.seconds ?? 60, path.join(store, id, "artifact")));
+			return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } };
+		}
 		if (suite === "rtllm") { args.push(path.join(EVAL, "scripts", "bench", "rtllm.ts"), "--server", request.server, "--mode", request.mode, "--results", path.join(store, id, "results.tsv"), "--output", path.join(store, id, "artifact")); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); if (request.task) args.push("--task", request.task); if (request.root) args.push("--root", request.root); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
 		if (suite === "project") { args.push(path.join(EVAL, "scripts", "project_tasks.ts"), "--server", request.server, "--mode", request.mode, "--output", path.join(store, id, "artifact")); if (request.pyrplSource) args.push("--source", `pyrpl=${request.pyrplSource}`); if (request.zcu208Source) args.push("--source", `zcu208=${request.zcu208Source}`); for (const task of (request.task ?? "").split(",").filter(Boolean)) args.push("--task", task); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
 		const script = path.join(EVAL, "scripts", "bench", "cvdp.sh");
@@ -57,11 +62,17 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 		if (pathname === "/api/evals/runs") {
 			if (request.method === "GET") { sendJson(response, load().map((j) => ({ ...(live.get(j.id)?.job ?? j), output: "" }))); return true; }
 			method(request, "POST"); const body = record(await readJson(request));
-			if (!["rtllm", "cvdp", "project"].includes(String(body.suite))) throw new HttpError(400, "Unknown evaluation suite.");
+			if (!["performance", "rtllm", "cvdp", "project"].includes(String(body.suite))) throw new HttpError(400, "Unknown evaluation suite.");
 			const suite = body.suite as EvalJobRequest["suite"];
 			if (typeof body.server !== "string" || !body.server || !["raw", "harness", "cheap"].includes(String(body.mode))) throw new HttpError(400, "Choose a configured server and supported mode.");
 			const config = await options.getEngine().config(); if (!config.servers.some((s) => s.id === body.server)) throw new HttpError(400, "Unknown model server.");
 			const requestData: EvalJobRequest = { suite, server: body.server, mode: body.mode as EvalJobRequest["mode"] };
+			if (suite === "performance") {
+				if (body.mode !== "raw") throw new HttpError(400, "Performance measurements use raw model requests.");
+				const servers = body.servers ?? [body.server];
+				if (!Array.isArray(servers) || !servers.length || servers.length > 8 || !servers.every(id => typeof id === "string" && config.servers.some(server => server.id === id))) throw new HttpError(400, "Choose 1–8 configured model servers.");
+				requestData.servers = [...new Set(servers as string[])];
+			}
 			for (const key of ["repeats", "limit", "seconds"] as const) if (body[key] !== undefined) { const max = key === "seconds" ? 3600 : key === "repeats" ? 10 : 25; if (!Number.isInteger(body[key]) || Number(body[key]) < 1 || Number(body[key]) > max) throw new HttpError(400, `${key} must be an integer between 1 and ${max}.`); requestData[key] = Number(body[key]); }
 			for (const key of ["task", "dataset", "root", "pyrplSource", "zcu208Source"] as const) if (body[key] !== undefined) { if (typeof body[key] !== "string" || !body[key]) throw new HttpError(400, `Invalid ${key}.`); requestData[key] = body[key] as never; }
 			requestData.repeats ??= 1; requestData.limit ??= 1;
@@ -88,7 +99,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (suite === "project" && !requestData.task) requestData.task = suiteInfo.tasks.slice(0, requestData.limit).map((task) => task.id).join(",");
 			if (suite === "project" && !requestData.task) throw new HttpError(400, "No runnable project tasks match the selected sources.");
 			if ([...live.values()].some((item) => item.job.status === "running")) throw new HttpError(409, "Another evaluation job is already running.");
-			if (suite !== "cvdp") requestData.seconds ??= 120;
+			if (suite !== "cvdp") requestData.seconds ??= suite === "performance" ? 60 : 120;
 			const id = randomUUID(); const folder = path.join(store, id); mkdirSync(folder, { recursive: true });
 			const artifactFolder = path.join(folder, "artifact"); mkdirSync(artifactFolder);
 			const job: EvalJob = { id, request: requestData, status: "running", startedAt: new Date().toISOString(), output: "", artifactFolder };
@@ -102,7 +113,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 		}
 		const match = /^\/api\/evals\/runs\/([^/]+)(?:\/(stop))?$/.exec(pathname); if (!match) return false;
 		const id = match[1]!; if (!safeId.test(id)) throw new HttpError(404, "No such run.");
-		if (!match[2]) { method(request, "GET"); const job = live.get(id)?.job ?? load().find((j) => j.id === id); if (!job) throw new HttpError(404, "No such run."); sendJson(response, job); return true; }
+		if (!match[2]) { method(request, "GET"); const job = live.get(id)?.job ?? load().find((j) => j.id === id); if (!job) throw new HttpError(404, "No such run."); const copy = { ...job }; if (job.request.suite === "performance" && job.status !== "running") { const folder = safeStoreDir(store, id); const artifact = folder && safeStoreDir(folder, "artifact"); const file = artifact && path.join(artifact, "results.json"); if (file && lstatSync(file, { throwIfNoEntry: false })?.isFile() && !lstatSync(file).isSymbolicLink() && lstatSync(file).size < 1_000_000) copy.performance = performanceSummary(readJsonSafe(file)); } sendJson(response, copy); return true; }
 		method(request, "POST"); await readJson(request, true); const item = live.get(id); if (!item) throw new HttpError(404, "No running job.");
 		item.stopPromise ??= (async () => { item.stopping = true; try { return await (options.killTreeFn ?? killTree)(item.child); } catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; } })();
 		const result = await item.stopPromise; item.stopPromise = undefined;

@@ -1,3 +1,5 @@
+import { COMMAND_OUTPUT_TOOLS, type FeedItem } from "./reduce.ts";
+
 export interface Problem {
 	file: string;
 	line: number;
@@ -5,6 +7,13 @@ export interface Problem {
 	severity: "error" | "warning";
 	message: string;
 	source: string;
+}
+
+export function problemsFromTools(items: readonly FeedItem[], commandTools: readonly string[] = []): Problem[] {
+	const tools = new Set([...COMMAND_OUTPUT_TOOLS, ...commandTools]);
+	return items.flatMap((item) => item.type === "step" && tools.has(item.tool) && item.result
+		? parseProblems(item.result, item.tool)
+		: []);
 }
 
 /** Parses compiler, linter, and simulator output into clickable problem rows. */

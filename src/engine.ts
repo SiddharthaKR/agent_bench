@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
+import { globalSkillDirsForAgents } from "./skills.ts";
 import { guidesEnabled, loadConfig, setServerDraftModel as saveServerDraftModel, type HostConfig } from "./config.ts";
 import { isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
 import { HostManager } from "./tools/hosts/index.ts";
@@ -52,6 +53,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			? [path.join(options.root, "agents")]
 			: [path.join(dataDir, "agents"), path.join(options.root, "agents")]
 	);
+	const globalSkillDirs = globalSkillDirsForAgents(agentsDirs);
 	const resolvedRoot = path.resolve(options.root);
 	const resolvedDataDir = path.resolve(dataDir);
 	const userWorkflowsDir = path.join(dataDir, "workflows");
@@ -150,6 +152,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				vivadoRoot,
 				runsDir,
 				askFirst: request.askFirst,
+				yolo: request.yolo,
+				globalSkillDirs,
 				mode: reqExtra.mode,
 				branch: request.branch,
 				loadNotes: request.loadNotes,
@@ -197,7 +201,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						}
 					}
 					if (!workflow) return { ok: false, text: `Unknown workflow "${req.workflow}".` };
-					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf);
+					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirs);
 					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
@@ -282,14 +286,14 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		async createSpecialWorkflowRun(request, runSpecial) {
 			const { server, servers, commands } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
-			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
+			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf, globalSkillDirs);
 			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, runSpecial);
 		},
 
 		async createWorkflowRun(request) {
 			const { server, servers, commands, hosts } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
-			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
+			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf, globalSkillDirs);
 			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
 			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts });
 		},
@@ -375,6 +379,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					};
 					const config = await readConfig();
 					const result = await runAgent({
+						globalSkillDirs,
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
 						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),
 						vivadoLogDigest: switches?.vivadoLogDigest,

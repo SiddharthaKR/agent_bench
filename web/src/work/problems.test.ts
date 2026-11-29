@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { parseProblems } from "./problems.ts";
+import { parseProblems, problemsFromTools } from "./problems.ts";
+
+it("extracts diagnostics from shell results while ignoring source text returned by read tools", () => {
+	const step = { type: "step", status: "error", target: "", thinking: "", call: "" } as const;
+	const result = "Exit code: 1\ntop.sv:4:2: error: bad syntax";
+	expect(problemsFromTools([
+		{ ...step, id: "shell", tool: "run_shell", result },
+		{ ...step, id: "file", tool: "read_file", result },
+	])).toEqual([{ file: "top.sv", line: 4, column: 2, severity: "error", message: "bad syntax", source: "run_shell" }]);
+});
 
 describe("parseProblems", () => {
 	it("parses Icarus Verilog errors and warnings", () => {

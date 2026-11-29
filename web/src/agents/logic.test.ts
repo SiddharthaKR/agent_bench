@@ -1,6 +1,14 @@
 import { expect, it } from "vitest";
-import { agentUpdate, toggleName, parseMcpArguments, formatMcpArguments, toggleMcpTool, allMcpToolsEnabled } from "./logic.ts";
+import { agentUpdate, filterAgentItems, toggleName, parseMcpArguments, formatMcpArguments, toggleMcpTool, allMcpToolsEnabled } from "./logic.ts";
 import type { AgentDetail } from "../../../src/shared/agents.ts";
+it("searches names and descriptions and separates available items from enabled items", () => {
+	const items = [
+		{ name: "read_file", summary: "Read a file.", enabled: true },
+		{ name: "lint", summary: "Check a file.", enabled: false },
+		{ name: "plot", summary: "Plot values.", enabled: false },
+	];
+	expect(filterAgentItems(items, " FILE ", (item) => item.summary)).toEqual({ enabled: [items[0]], available: [items[1]] });
+});
 it("sends only editable values and enabled names", () => {
 	const detail: AgentDetail = { id: "one", name: "One", prompt: "Work", tools: [{ name: "read_file", summary: "Read", enabled: true }, { name: "write_file", summary: "Write", enabled: false }], skills: [{ name: "practice", description: "Practice", always: true, enabled: false }], subagents: [{ id: "two", name: "Two", enabled: true }], mcp: [{ name: "docs", command: "node", args: ["server.js"], enabled: true }], maxTurns: 40, maxSeconds: null, smallFileLines: 150, trimContext: true, promptChars: 200 };
 	expect(agentUpdate(detail)).toEqual({ name: "One", prompt: "Work", tools: ["read_file"], skills: [], subagents: ["two"], mcp: detail.mcp, maxTurns: 40, maxSeconds: null, smallFileLines: 150, trimContext: true });

@@ -82,6 +82,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 					if (string(event.server)) info.server = string(event.server);
 					info.model = string(event.model) || info.model;
 					info.task = string(event.task) || info.task;
+					if (!info.sessionId && string(event.sessionId)) info.sessionId = string(event.sessionId);
 					break;
 				case "request":
 					call = number(event.request);
@@ -91,6 +92,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 						const text = string(message.content);
 						if (message.role !== "system" && message.role !== "user") continue;
 						const kind = message.role === "system" ? "system" : text.startsWith("@result ") ? ((text.split(/\r?\n/)[0] ?? "").endsWith(" error") ? "tool error" : "tool result") : "user";
+						if (kind === "user" && !info.task && info.sessionId) info.task = text;
 						add(kind, "sent", text, { request: call, role: message.role, content: text });
 					}
 					break;

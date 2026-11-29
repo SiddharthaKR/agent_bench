@@ -1,4 +1,4 @@
-export type EvalSuiteId = "verilog-eval" | "rtllm" | "cvdp" | "project";
+export type EvalSuiteId = "performance" | "verilog-eval" | "rtllm" | "cvdp" | "project";
 export interface EvalSuiteInfo {
 	id: EvalSuiteId;
 	name: string;
@@ -11,6 +11,7 @@ export interface EvalCatalog { suites: EvalSuiteInfo[] }
 export interface EvalJobRequest {
 	suite: Exclude<EvalSuiteId, "verilog-eval">;
 	server: string;
+	servers?: string[];
 	mode: "raw" | "harness" | "cheap";
 	repeats?: number;
 	limit?: number;
@@ -30,4 +31,5 @@ export interface EvalJob {
 	exitCode?: number | null;
 	output: string;
 	artifactFolder: string;
+	performance?: import("./performance.ts").PerformanceRow[];
 }

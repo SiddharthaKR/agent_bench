@@ -1,5 +1,7 @@
-import { readdir, readFile } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
+import { isValidSkillName, parseSkillFrontMatter } from "./skill-import.ts";
 import type { ToolSpec } from "./types.ts";
 
 export interface Skill {
@@ -7,6 +9,7 @@ export interface Skill {
 	description: string;
 	always: boolean;
 	text: string;
+	global?: true;
 }
 
 export async function loadSkills(agentDir: string, enabled?: string[], onSkip?: (note: string) => void): Promise<Skill[]> {
@@ -46,6 +49,67 @@ export async function loadSkills(agentDir: string, enabled?: string[], onSkip?: 
 		skills.push({ name, description, always: always === "true", text: raw.slice(match[0].length).trim() });
 	}
 	return skills;
+}
+
+export function globalSkillDirsForAgents(agentsDirs: readonly string[]): string[] {
+	const home = homedir();
+	return [...new Set([
+		...agentsDirs
+			.map((dir) => path.resolve(dir))
+			.filter((dir) => path.basename(dir) === "agents")
+			.map((dir) => path.join(path.dirname(dir), "skills")),
+		path.join(home, ".agents", "skills"),
+		path.join(home, ".codex", "skills"),
+	])];
+}
+
+async function loadGlobalSkill(root: string, file: string): Promise<Skill | undefined> {
+	try {
+		const info = await lstat(file);
+		if (!info.isFile() || info.size > 256 * 1024) return;
+		const resolved = await realpath(file);
+		const relative = path.relative(root, resolved);
+		if (relative.startsWith(".." + path.sep) || relative === ".." || path.isAbsolute(relative)) return;
+		const { fields, body } = parseSkillFrontMatter(await readFile(resolved, "utf8"));
+		const { name, description, always } = fields;
+		if (!name || !isValidSkillName(name) || !description || body.length > 50_000) return;
+		if (always !== undefined && always !== "true" && always !== "false") return;
+		return { name, description, always: always === "true", text: body, global: true };
+	} catch {
+		// A deleted, unreadable, or invalid library entry does not prevent opening an agent.
+	}
+}
+
+export async function loadAgentSkillCatalog(
+	agentDir: string,
+	globalDirs: readonly string[] = globalSkillDirsForAgents([path.dirname(agentDir)]),
+	onSkip?: (note: string) => void,
+): Promise<Skill[]> {
+	const skills = await loadSkills(agentDir, undefined, onSkip);
+	const names = new Set(skills.map((skill) => skill.name));
+	for (const dir of globalDirs) {
+		const info = await lstat(dir).catch(() => undefined);
+		if (!info?.isDirectory()) continue;
+		const root = await realpath(dir).catch(() => undefined);
+		if (!root) continue;
+		const entries = await readdir(root, { withFileTypes: true }).catch(() => []);
+		for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+			if (entry.name.startsWith(".")) continue;
+			const file = entry.isDirectory()
+				? path.join(root, entry.name, "SKILL.md")
+				: entry.isFile() && entry.name.endsWith(".md") ? path.join(root, entry.name) : undefined;
+			if (!file) continue;
+			const skill = await loadGlobalSkill(root, file);
+			if (!skill || names.has(skill.name)) continue;
+			names.add(skill.name);
+			skills.push(skill);
+		}
+	}
+	return skills;
+}
+
+export function agentSkillEnabled(skill: Skill, enabled: readonly string[] | undefined): boolean {
+	return enabled?.includes(skill.name) ?? !skill.global;
 }
 
 export function validateSkillNames(skills: Skill[], names: string[], agent: string): void {

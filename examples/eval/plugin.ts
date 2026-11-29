@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../src/config.ts";
 import type { CoreEngine } from "../../src/engine.ts";
-import { safeStoreDir } from "../../src/run-store.ts";
+import { safeStoreDir, writeJsonAtomic } from "../../src/run-store.ts";
 import type { RouteHandler } from "../../src/server/http.ts";
 import { HttpError } from "../../src/server/responses.ts";
 import { prepareWorkflowSkills } from "../../src/workflow.ts";
@@ -13,6 +13,8 @@ import { createEvalRun, evalProblems } from "./src/eval-run.ts";
 import type { EvalRunHandle, EvalRunState, StartEvalRequest } from "./src/eval-types.ts";
 import { readResults } from "./src/results.ts";
 import { createEvalDashboardRoutes } from "./src/dashboard-routes.ts";
+import { performanceWorkflow } from "./src/performance.ts";
+import { globalSkillDirsForAgents } from "../../src/skills.ts";
 
 const EVAL_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
@@ -69,8 +71,9 @@ export function createEvalRouteHandler(options: {
 			const workflows = await engine.listWorkflows();
 			const workflow = workflows.find((item) => item.id === evalRequest.workflowId);
 			if (!workflow) throw new HttpError(400, `There is no workflow named "${evalRequest.workflowId}".`);
-			const agentDirOf = async (id: string) => path.join(options.root, "agents", id);
-			const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf);
+			const agentsDirs = [...new Set([path.join(options.dataDir, "agents"), path.join(options.root, "agents")])];
+			const agentDirOf = async (id: string) => agentsDirs.map(dir => path.join(dir, id)).find(dir => existsSync(path.join(dir, "agent.json"))) ?? path.join(options.root, "agents", id);
+			const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirsForAgents(agentsDirs));
 			const activeRunsDir = runsDir ?? path.join(options.dataDir, "runs");
 
 			let run: EvalRunHandle;
@@ -155,6 +158,10 @@ export function registerEval(options: {
 	getEngine: () => CoreEngine;
 }): () => Promise<void> {
 	options.extraWorkflowDirs.push(path.join(EVAL_ROOT, "workflows"));
+	const generated = path.join(options.dataDir, "runs", "eval-workflows");
+	mkdirSync(generated, { recursive: true });
+	writeJsonAtomic(path.join(generated, "model-hardware.json"), performanceWorkflow(options.root, options.dataDir));
+	options.extraWorkflowDirs.push(generated);
 	const verilog = createEvalRouteHandler(options);
 	const dashboard = createEvalDashboardRoutes(options);
 	options.extraRoutes.push(verilog, dashboard);

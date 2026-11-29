@@ -44,6 +44,7 @@ export const api = {
 	resolveProposal: (id: string, proposalId: string, accept: boolean) =>
 		call<{ ok: true }>("POST", `/api/sessions/${id}/resolve`, { proposalId, accept }),
 	setAskFirst: (id: string, askFirst: boolean) => call<{ ok: true }>("POST", `/api/sessions/${id}/ask-first`, { askFirst }),
+	setYolo: (id: string, yolo: boolean) => call<{ ok: true }>("POST", `/api/sessions/${id}/yolo`, { yolo }),
 
 	workflows: () => call<Workflow[]>("GET", "/api/workflows"),
 	saveWorkflow: (workflow: Workflow) => call<{ ok: true }>("PUT", `/api/workflows/${workflow.id}`, workflow),

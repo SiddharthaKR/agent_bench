@@ -127,6 +127,7 @@ export interface CreateSessionRequest {
 	server: string;
 	model?: string;
 	askFirst: boolean;
+	yolo?: boolean;
 	branch?: boolean;
 	loadNotes?: boolean;
 	notesLimit?: number;

@@ -21,6 +21,21 @@ function child() {
 }
 
 describe("evaluation dashboard routes", () => {
+	it("runs the performance workflow for only explicitly selected configured models", async () => {
+		const temp = mkdtempSync(path.join(os.tmpdir(), "eval-dashboard-")); const spawned = child();
+		const spawnFn = vi.fn((_command: string, _args: string[]) => spawned);
+		const route = createEvalDashboardRoutes({ root: process.cwd(), dataDir: temp, getEngine: () => ({ config: async () => ({ servers: [{ id: "local" }, { id: "second" }] }) }), spawnFn: spawnFn as never, catalogFn: async () => ({ suites: [{ id: "performance", ready: true, issues: [], tasks: [] }] } as never) });
+		try {
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "performance", server: "local", servers: ["unknown"], mode: "raw" }).call()).rejects.toThrow(/configured/);
+			const post = harness(route, "POST", "/api/evals/runs", { suite: "performance", server: "local", servers: ["local", "second"], mode: "raw", seconds: 20 }); await post.call();
+			expect(spawnFn.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(["--server", "local", "second", "--seconds", "20"]));
+			expect(spawnFn.mock.calls[0]?.[1].join(" ")).toContain("dashboard.ts");
+			writeFileSync(path.join(post.result().artifactFolder, "results.json"), JSON.stringify({ servers: [{ name: "local", model: "test", ttft: { ok: true, medianMs: 15 }, decode: { ok: true, medianTokPerSec: 30 } }] }));
+			spawned.emit("close", 0);
+			const detail = harness(route, "GET", `/api/evals/runs/${post.result().id}`); await detail.call();
+			expect(detail.result().performance).toEqual([{ server: "local", model: "test", ttftMs: 15, decodeTokensPerSec: 30 }]);
+		} finally { await route.close(); rmSync(temp, { recursive: true, force: true }); }
+	});
 	it("keeps bounded Unicode output readable after a restart", async () => {
 		const temp = mkdtempSync(path.join(os.tmpdir(), "eval-dashboard-")); const spawned = child();
 		const options = { root: process.cwd(), dataDir: temp, getEngine: () => ({ config: async () => ({ servers: [{ id: "local" }] }) }), spawnFn: (() => spawned) as never, catalogFn: async () => ({ suites: [{ id: "rtllm", ready: true, issues: [], tasks: [] }] } as never) };

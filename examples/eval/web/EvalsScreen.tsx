@@ -6,19 +6,20 @@ import type { RunView } from "../../../web/src/workflows/logic.ts";
 import { EvalPanel } from "./EvalPanel.tsx";
 import { ResultsScreen } from "./results/ResultsScreen.tsx";
 import { WorkflowSelector } from "../../../web/src/workflows/WorkflowSelector.tsx";
+import { PerformancePanel, PerformanceResults } from "./PerformancePanel.tsx";
 import "./evals.css";
 
-const suites: EvalSuiteId[] = ["verilog-eval", "rtllm", "cvdp", "project"];
+const suites: EvalSuiteId[] = ["performance", "verilog-eval", "rtllm", "cvdp", "project"];
 const emptyPaths: CatalogPaths = { rtllmRoot: "", cvdpRoot: "", pyrplSource: "", zcu208Source: "" };
 
 export function EvalsScreen({ server }: { server: string }) {
-	const [tab, setTab] = useState<EvalSuiteId | "results">("verilog-eval");
+	const [tab, setTab] = useState<EvalSuiteId | "results">("performance");
 	const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof dashboardApi.catalog>>>();
 	const [paths, setPaths] = useState<CatalogPaths>(emptyPaths);
 	const [jobs, setJobs] = useState<EvalJob[]>([]);
 	const [workflows, setWorkflows] = useState<Workflow[]>([]);
 	const [workflowId, setWorkflowId] = useState("");
-	const [modes, setModes] = useState<Record<EvalSuiteId, EvalJobRequest["mode"]>>({ "verilog-eval": "raw", rtllm: "raw", cvdp: "raw", project: "raw" });
+	const [modes, setModes] = useState<Record<EvalSuiteId, EvalJobRequest["mode"]>>({ performance: "raw", "verilog-eval": "raw", rtllm: "raw", cvdp: "raw", project: "raw" });
 	const [catalogLoading, setCatalogLoading] = useState(true);
 	const [repeats, setRepeats] = useState(1);
 	const [limit, setLimit] = useState(1);
@@ -50,8 +51,9 @@ export function EvalsScreen({ server }: { server: string }) {
 		void Promise.all([dashboardApi.catalog({ ...paths, cvdpDataset: dataset, cvdpMode: modes.cvdp }), fetch("/api/workflows").then((r) => r.json() as Promise<Workflow[]>), dashboardApi.list()]).then(([nextCatalog, nextWorkflows, nextJobs]) => {
 			if (!active) return;
 			if (catalogRequest.current === requestId) { setCatalog(nextCatalog); setCatalogLoading(false); }
-			setWorkflows(nextWorkflows); setJobs(nextJobs);
-			if (!workflowId && nextWorkflows.length) setWorkflowId((nextWorkflows.find((item) => item.id === "verilog-compare" || item.steps.some((step) => step.type === "judge")) ?? nextWorkflows[0]!).id);
+			const qualityWorkflows = nextWorkflows.filter(item => item.steps.some(step => step.type === "judge"));
+			setWorkflows(qualityWorkflows); setJobs(nextJobs);
+			if (!workflowId && qualityWorkflows.length) setWorkflowId((qualityWorkflows.find(item => item.id === "verilog-compare") ?? qualityWorkflows[0]!).id);
 		}, (reason: unknown) => { if (active) { if (catalogRequest.current === requestId) setCatalogLoading(false); setError(reason instanceof Error ? reason.message : String(reason)); } });
 		return () => { active = false; };
 	}, []);
@@ -82,6 +84,11 @@ export function EvalsScreen({ server }: { server: string }) {
 		if (suiteId === "cvdp") requestCatalog(paths, dataset, value);
 	};
 	const refreshPrerequisites = () => requestCatalog(paths, dataset, modes.cvdp);
+	async function startPerformance(request: EvalJobRequest) {
+		setBusy(true); setError("");
+		try { const created = await dashboardApi.start(request); setDetail(created); detailId.current = created.id; await refresh(); }
+		finally { setBusy(false); }
+	}
 	async function start() {
 		if (tab === "verilog-eval" || tab === "results" || !canStart || !modesForSuite(tab).includes(mode)) return;
 		setBusy(true); setError("");
@@ -102,11 +109,12 @@ export function EvalsScreen({ server }: { server: string }) {
 	function closeDetail() { detailId.current = ""; detailRequest.current++; setDetail(undefined); }
 
 	return <main className="evals-screen">
-		<header className="evals-header"><div><h1>Evals</h1><p className="muted">Run bounded benchmark checks against {server}.</p></div></header>
+		<header className="evals-header"><div><h1>Evals</h1><p className="muted">Compare model quality and serving hardware performance.</p></div></header>
 		<nav className="evals-tabs" aria-label="Evaluation suites">
 			{[...suites.map((id) => [id, suiteLabels[id]] as const), ["results", "Results"] as const].map(([id, label]) => <button type="button" key={id} className={`btn ${tab === id ? "btn-primary" : "btn-ghost"}`} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
 		</nav>
 		{error && <p role="alert" className="tone-bad">{error}</p>}
+		{tab === "performance" && <PerformancePanel server={server} disabled={busy || activeJobs.length > 0 || verilogRunning} start={startPerformance} />}
 		{!server.trim() && <p className="evals-issue" role="status">Select a model server before starting an evaluation.</p>}
 		<div hidden={tab !== "results"}><ResultsScreen /></div>
 		<div hidden={tab !== "verilog-eval"}>
@@ -116,7 +124,7 @@ export function EvalsScreen({ server }: { server: string }) {
 				<EvalPanel workflow={workflow} server={server} busy={busy || !server.trim() || activeJobs.length > 0 || catalogLoading || catalog?.suites.find((item) => item.id === "verilog-eval")?.ready === false} show={setProblemView} />
 			</>}
 		</div>
-		{tab !== "results" && tab !== "verilog-eval" && <>
+		{tab !== "results" && tab !== "verilog-eval" && tab !== "performance" && <>
 			<section className="card evals-config">
 				<h2>{suiteLabels[tab]}</h2>{suite?.description ? <p>{suite.description}</p> : <p className="muted" role="status">{catalogLoading ? "Checking setup…" : "Could not load suite setup details."}</p>}
 				{catalogLoading && <p className="muted" role="status">Checking setup…</p>}{suite?.issues.map((issue) => <p className="evals-issue" key={issue}>{issue}</p>)}
@@ -134,7 +142,7 @@ export function EvalsScreen({ server }: { server: string }) {
 			</section>
 		</>}
 		<section className="card evals-jobs"><h2>Run history</h2>{jobs.length === 0 ? <p className="muted">No managed runs yet.</p> : <div className="evals-job-list">{jobs.map((job) => <button className="btn btn-ghost evals-job" type="button" key={job.id} onClick={() => void openJob(job.id)}><span>{suiteLabels[job.request.suite]}</span><span>{job.request.mode}</span><span>{job.status}</span><time>{new Date(job.startedAt).toLocaleString()}</time></button>)}</div>}</section>
-		{detail && <section className="card evals-detail"><div className="evals-detail-head"><h2>Run details · {detail.status}</h2>{detail.status === "running" && <button className="btn btn-danger" type="button" onClick={() => void stopJob(detail.id)}>Stop</button>}<button className="btn btn-ghost" type="button" onClick={closeDetail}>Close</button></div><p className="small muted">{detail.id} · {detail.artifactFolder}</p><pre aria-label="Run output">{detail.output || "Waiting for output…"}</pre></section>}
+		{detail && <section className="card evals-detail"><div className="evals-detail-head"><h2>Run details · {detail.status}</h2>{detail.status === "running" && <button className="btn btn-danger" type="button" onClick={() => void stopJob(detail.id)}>Stop</button>}<button className="btn btn-ghost" type="button" onClick={closeDetail}>Close</button></div><PerformanceResults job={detail} /><p className="small muted">{detail.id} · {detail.artifactFolder}</p><pre aria-label="Run output">{detail.output || "Waiting for output…"}</pre></section>}
 		{activeJobs.length > 0 && <p className="small muted" role="status">{activeJobs.length} managed run{activeJobs.length === 1 ? "" : "s"} active. This view keeps polling while hidden.</p>}
 	</main>;
 }

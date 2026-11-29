@@ -916,6 +916,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			stringField(body.folder, "Folder");
 			stringField(body.server, "Server");
 			booleanField(body.askFirst, "Ask first");
+			if (body.yolo !== undefined) booleanField(body.yolo, "YOLO");
 			if (body.branch !== undefined && typeof body.branch !== "boolean") throw new HttpError(400, "Branch must be true or false.");
 			if (body.loadNotes !== undefined && typeof body.loadNotes !== "boolean") throw new HttpError(400, "Load notes must be true or false.");
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");
@@ -979,7 +980,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const { summary } = await getSessionSummary(summaryRoute[1]!);
 			return sendJson(response, { summary });
 		}
-		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|answer|compact|mode|checkpoints|restore|restore-preview|propose-skill)$/.exec(pathname);
+		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|yolo|answer|compact|mode|checkpoints|restore|restore-preview|propose-skill)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
 			method(request, action === "events" || action === "checkpoints" || action === "restore-preview" ? "GET" : "POST");
@@ -1030,6 +1031,13 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				if (action === "ask-first") {
 					info.askFirst = booleanField(body.askFirst, "Ask first");
 					session.setAskFirst(info.askFirst);
+					touch(info);
+				}
+				if (action === "yolo") {
+					const enabled = booleanField(body.yolo, "YOLO");
+					if (!session.setYolo) throw new HttpError(501, "YOLO mode is unavailable.");
+					session.setYolo(enabled);
+					info.yolo = enabled;
 					touch(info);
 				}
 				if (action === "mode") {

@@ -1,53 +1,82 @@
-﻿import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ScreenProps } from "../App.tsx";
-import type { AgentDetail, McpLibraryInfo, McpServerInfo, ToolInfo } from "../../../src/shared/agents.ts";
+import type { AgentDetail, McpLibraryInfo, McpServerInfo, SkillInfo, ToolInfo } from "../../../src/shared/agents.ts";
 import { api } from "../api.ts";
 import { agentExtraApi, type SkillPreviewCandidate } from "./api.ts";
-import { agentUpdate, allMcpToolsEnabled, formatMcpArguments, parseMcpArguments, toggleMcpTool, type McpServerWithTools } from "./logic.ts";
+import { agentUpdate, allMcpToolsEnabled, filterAgentItems, formatMcpArguments, parseMcpArguments, toggleMcpTool, type McpServerWithTools } from "./logic.ts";
 import "./agents.css";
 
 const snapshot = (agent: AgentDetail) => JSON.stringify(agentUpdate(agent));
 const sentence = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-export function ToolsCard({ tools, onChange }: { tools: ToolInfo[]; onChange: (tools: ToolInfo[]) => void }) {
-	const available = tools.filter((tool) => !tool.enabled);
-	const builtIn = available.filter((tool) => !tool.group || tool.group === "built-in");
-	const builtInGeneral = builtIn.filter((tool) => tool.subgroup !== "network");
-	const builtInNetwork = builtIn.filter((tool) => tool.subgroup === "network");
-	const research = available.filter((tool) => tool.group === "research");
-	const project = available.filter((tool) => tool.group === "project");
-	const enabled = tools.filter((tool) => tool.enabled);
+function AgentItemList({ label, empty, children }: { label: string; empty?: boolean; children: ReactNode }) {
+	return <div className="agents-picker-group">
+		<h3>{label}</h3>
+		{empty ? <p className="small muted">None</p> : <div className="agents-picker-list" role="region" aria-label={label} tabIndex={0}>{children}</div>}
+	</div>;
+}
 
-	return <section className="card agents-card"><div className="agents-card-head"><h2>Tools</h2>
-		{/* Only the tools this agent uses are listed; "+ Add tool" offers the rest. */}
-		{available.length > 0 && <select className="input agents-add" aria-label="Add a tool" value="" onChange={(event) => {
-			const name = event.target.value;
-			if (name) onChange(tools.map((item) => item.name === name ? { ...item, enabled: true } : item));
-		}}>
-			<option value="">+ Add tool</option>
-			{builtIn.length > 0 && <optgroup label="Built-in">
-				{builtInGeneral.map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
-				{builtInNetwork.length > 0 && <option disabled>── Network ──</option>}
-				{builtInNetwork.map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
-			</optgroup>}
-			{research.length > 0 && <optgroup label="Research">
-				{research.map((tool) => {
-					const off = tool.connectorEnabled === false;
-					return <option key={tool.name} value={tool.name} className={off ? "muted" : undefined}>{tool.name}{off ? " (connector off)" : ""}: {tool.summary}</option>;
-				})}
-			</optgroup>}
-			{project.length > 0 && <optgroup label="Project">
-				{project.map((tool) => <option key={tool.name} value={tool.name}>{tool.name} (project): {tool.summary}</option>)}
-			</optgroup>}
-		</select>}</div>
-		{enabled.map((tool) => <div className="agents-item" key={tool.name}>
-			<span><span className="mono agents-tool">{tool.name}</span>{tool.group === "project" ? <span className="small muted"> (project)</span> : tool.group === "research" && tool.connectorEnabled === false ? <span className="small muted"> (connector off)</span> : null}<span className="small muted agents-description">{tool.summary}</span></span>
-			<button type="button" className="btn btn-ghost small" aria-label={`Remove tool ${tool.name}`} title="Remove from this agent" onClick={() => onChange(tools.map((item) => item.name === tool.name ? { ...item, enabled: false } : item))}>×</button>
-		</div>)}
-		{enabled.length === 0 && <p className="muted small">No tools: this agent can only chat.</p>}
+export function ToolsCard({ tools, onChange }: { tools: ToolInfo[]; onChange: (tools: ToolInfo[]) => void }) {
+	const [query, setQuery] = useState("");
+	const { enabled, available } = filterAgentItems(tools, query, (tool) => tool.summary);
+	const groups = [
+		{ name: "Built-in", items: available.filter((tool) => (!tool.group || tool.group === "built-in") && tool.subgroup !== "network") },
+		{ name: "Network", items: available.filter((tool) => tool.subgroup === "network") },
+		{ name: "Research", items: available.filter((tool) => tool.group === "research") },
+		{ name: "Project", items: available.filter((tool) => tool.group === "project") },
+	];
+
+	function renderTool(tool: ToolInfo) {
+		const action = tool.enabled ? "Disable" : "Enable";
+		return <div className="agents-item" key={tool.name}>
+			<span><span className="mono agents-tool">{tool.name}</span>{tool.connectorEnabled === false && <span className="small muted"> (connector off)</span>}
+				<span className="small muted agents-description">{tool.summary}</span></span>
+			<button type="button" className="btn btn-ghost small" aria-label={`${action} tool ${tool.name}`} onClick={() => onChange(tools.map((item) => item.name === tool.name ? { ...item, enabled: !item.enabled } : item))}>{action}</button>
+		</div>;
+	}
+
+	return <section className="card agents-card">
+		<h2>Tools</h2>
+		<input type="search" className="input" aria-label="Search tools" placeholder="Search tools" value={query} onChange={(event) => setQuery(event.target.value)} />
+		<AgentItemList label="Enabled tools" empty={!enabled.length}>{enabled.map(renderTool)}</AgentItemList>
+		<AgentItemList label="Available tools" empty={!available.length}>
+			{groups.filter((group) => group.items.length > 0).map((group) => <div key={group.name}>
+				<h4 className="small muted">{group.name}</h4>
+				{group.items.map(renderTool)}
+			</div>)}
+		</AgentItemList>
 	</section>;
 }
 
+export function SkillsPicker({ skills, onChange, onEdit }: {
+	skills: SkillInfo[];
+	onChange: (skills: SkillInfo[]) => void;
+	onEdit: (name: string) => void;
+}) {
+	const [query, setQuery] = useState("");
+	const { enabled, available } = filterAgentItems(skills, query, (skill) => skill.description);
+
+	function renderSkill(skill: SkillInfo) {
+		const action = skill.enabled ? "Disable" : "Enable";
+		return <div className="agents-item" key={skill.name}>
+			<span><span className="mono agents-tool">{skill.name}</span>
+				{skill.global && <span className="small muted"> · Global library</span>}
+				<span className="small muted agents-description">{skill.description}</span>
+				<span className="small muted">{skill.always ? "Always in the prompt when enabled" : "Loaded on request"}</span>
+			</span>
+			<div className="agents-item-actions">
+				<button type="button" className="btn btn-ghost small" aria-label={`${action} skill ${skill.name}`} onClick={() => onChange(skills.map((item) => item.name === skill.name ? { ...item, enabled: !item.enabled } : item))}>{action}</button>
+				{!skill.global && <button type="button" className="btn btn-ghost small" aria-label={`Edit skill ${skill.name}`} onClick={() => onEdit(skill.name)}>Edit</button>}
+			</div>
+		</div>;
+	}
+
+	return <>
+		<input type="search" className="input" aria-label="Search skills" placeholder="Search skills" value={query} onChange={(event) => setQuery(event.target.value)} />
+		<AgentItemList label="Enabled skills" empty={!enabled.length}>{enabled.map(renderSkill)}</AgentItemList>
+		<AgentItemList label="Available skills" empty={!available.length}>{available.map(renderSkill)}</AgentItemList>
+	</>;
+}
 export function McpCard({
 	agentId,
 	servers,
@@ -281,10 +310,16 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 			void save(item).catch((error: unknown) => report(item.id, error));
 		}, 800));
 	}
-	function edit(next: AgentDetail) {
+	function edit(next: AgentDetail, persistImmediately = false) {
 		if (deleting.current.has(next.id)) return;
 		replace(drafts.current.map((item) => item.id === next.id ? next : item));
-		schedule(next);
+		if (persistImmediately) {
+			clearTimeout(timers.current.get(next.id));
+			timers.current.delete(next.id);
+			void save(next).catch((error: unknown) => report(next.id, error));
+		} else {
+			schedule(next);
+		}
 	}
 
 	useEffect(() => {
@@ -367,16 +402,13 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						<label className="field">Rewrite whole file under this many lines<input className="input" type="number" min={0} max={2000} value={agent.smallFileLines} onChange={(event) => edit({ ...agent, smallFileLines: Number(event.target.value) })} /></label>
 						<label className="check"><input type="checkbox" checked={agent.trimContext} onChange={(event) => edit({ ...agent, trimContext: event.target.checked })} />Trim old tool output from the context</label>
 					</section>
-					<ToolsCard tools={agent.tools} onChange={(tools) => edit({ ...agent, tools })} />
+					<ToolsCard key={agent.id} tools={agent.tools} onChange={(tools) => edit({ ...agent, tools }, true)} />
 					<section className="card agents-card"><div className="agents-card-head"><h2>Skills</h2>
 						<button type="button" className="btn btn-ghost small" onClick={() => { setSkillError(""); setNewSkill(true); setEditingSkill({ name: "", description: "", always: false, text: "" }); }}>+ New skill</button></div>
-						{agent.skills.length ? agent.skills.map((skill) => <div className="agents-mcp-row" key={skill.name}>
-							<label className="agents-check"><input type="checkbox" checked={skill.enabled} onChange={(event) => edit({ ...agent, skills: agent.skills.map((item) => item.name === skill.name ? { ...item, enabled: event.target.checked } : item) })} /><span>{skill.name}<span className="small muted agents-description">{skill.description}</span><span className="pill">{skill.always ? "always in the prompt" : "loaded on request"}</span></span></label>
-							<button type="button" className="btn" onClick={() => {
-								setSkillError("");
-								void agentExtraApi.readSkill(agent.id, skill.name).then((loaded) => { setNewSkill(false); setEditingSkill(loaded); }).catch((e) => setSkillError(sentence(e)));
-							}}>Edit</button>
-						</div>) : <p className="muted">No skills yet. Use + New skill or Import skill.</p>}
+						<SkillsPicker key={agent.id} skills={agent.skills} onChange={(skills) => edit({ ...agent, skills }, true)} onEdit={(name) => {
+							setSkillError("");
+							void agentExtraApi.readSkill(agent.id, name).then((loaded) => { setNewSkill(false); setEditingSkill(loaded); }).catch((e) => setSkillError(sentence(e)));
+						}} />
 						{skillError && <div className="tone-bad small" role="alert">{skillError}</div>}
 						{editingSkill && <form className="agents-form" onSubmit={(event) => {
 							event.preventDefault();
@@ -419,29 +451,36 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 								<button type="button" className="btn" onClick={() => { setImporting(false); setCandidates([]); setPreviewId(""); }}>Cancel</button>
 							</div>
 							{importError && <div className="tone-bad small" role="alert">{importError}</div>}
-							{candidates.length > 0 && <div className="agents-form">
-								{candidates.map((c, idx) => <div key={idx} className="agents-mcp-item">
-									<label className="agents-check">
-										<input type="checkbox" disabled={Boolean(c.error)} checked={c.selected} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, selected: e.target.checked } : item))} />
-										<span>{c.name} <span className="small muted">({c.bodyChars} chars{c.supportingCount ? `, ${c.supportingCount} files` : ""})</span><span className="small muted agents-description">{c.description}</span></span>
-									</label>
-									{c.error ? <div className="tone-bad small">{c.error}</div> : <div className="agents-row">
-										<input className="input mono" value={c.targetName} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, targetName: e.target.value } : item))} />
-										{c.hasConflict && <label className="check small"><input type="checkbox" checked={c.replace} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, replace: e.target.checked } : item))} />Replace existing</label>}
-									</div>}
-								</div>)}
+							{candidates.length > 0 && <>
+								<div className="agents-form agents-picker-list" role="region" aria-label="Skills to import" tabIndex={0}>
+									{candidates.map((c, idx) => <div key={idx} className="agents-mcp-item">
+										<label className="agents-check">
+											<input type="checkbox" disabled={Boolean(c.error)} checked={c.selected} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, selected: e.target.checked } : item))} />
+											<span>{c.name} <span className="small muted">({c.bodyChars} chars{c.supportingCount ? `, ${c.supportingCount} files` : ""})</span><span className="small muted agents-description">{c.description}</span></span>
+										</label>
+										{c.error ? <div className="tone-bad small">{c.error}</div> : <div className="agents-row">
+											<input className="input mono" value={c.targetName} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, targetName: e.target.value } : item))} />
+											{c.hasConflict && <label className="check small"><input type="checkbox" checked={c.replace} onChange={(e) => setCandidates((old) => old.map((item, i) => i === idx ? { ...item, replace: e.target.checked } : item))} />Replace existing</label>}
+										</div>}
+									</div>)}
+								</div>
 								<button type="button" className="btn" disabled={importBusy || !candidates.some((c) => c.selected)} onClick={() => {
 									setImportBusy(true);
 									setImportError("");
 									const selections = candidates.filter((c) => c.selected).map((c) => ({ index: c.index, name: c.targetName, ...(c.replace ? { conflict: "replace" as const } : {}) }));
 									void agentExtraApi.importSkills(agent.id, previewId, selections).then(async () => {
 										const refreshed = await api.agent(agent.id);
-										replace(drafts.current.map((cur) => cur.id === agent.id ? refreshed : cur));
+										replace(drafts.current.map((cur) => cur.id === agent.id ? {
+											...cur,
+											skills: refreshed.skills.map((skill) => ({
+												...skill, enabled: cur.skills.find((old) => old.name === skill.name)?.enabled ?? skill.enabled,
+											})),
+										} : cur));
 										setImporting(false); setCandidates([]); setPreviewId("");
 										await changed.current();
 									}).catch((e) => setImportError(sentence(e))).finally(() => setImportBusy(false));
 								}}>Import selected</button>
-							</div>}
+							</>}
 						</div>}
 					</section>
 					<section className="card agents-card"><h2>Sub-agents</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agents.find((item) => item.id === subagent.id)?.name ?? subagent.name}</label>) : <p className="muted">No other agents yet.</p>}</section>

@@ -7,6 +7,7 @@ export interface SessionInfo {
 	agent: string;
 	server: string;
 	askFirst: boolean;
+	yolo?: boolean;
 	mode?: SessionMode;
 }
 
