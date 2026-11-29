@@ -269,7 +269,10 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
      - From GitHub Copilot (agent mode): Copilot calls Agent Bench, either as a terminal command (`npm run agent ... --answer-only`) or as an MCP server Agent Bench offers (Copilot agent mode supports MCP). Note: Copilot reads your open files itself, so Mode B with Copilot is not private.
      - From inside Agent Bench: a workflow or session whose planning step uses a Gemini API server (or GitHub Copilot, see the open question) and whose work steps use the local model.
    - A gear setting picks the mode per project (off / A / B) and the cloud provider (Copilot or Gemini). Off by default.
-   - Open questions (one at a time, before the brief): how Agent Bench may call GitHub Copilot as a model in Mode A and in Agent Bench's own Mode B (Copilot has no general chat API for other apps; options to check: GitHub Models with a GitHub token, or going through VS Code's language model API in an extension); which items redaction covers by default; whether the MCP server for Copilot is part of this item or the later "local model as a helper" item.
+   - Decided (2026-11-29):
+     - Calling GitHub Copilot: the **Copilot CLI** (non-interactive prompt, answer read back, like agy and Codex), used for Mode A and for Agent Bench's own Mode B. For private Mode A it runs in an empty temporary folder with only the redacted question. GitHub Models with a GitHub token only as a fallback when the CLI is not allowed.
+     - Redaction default list: module, signal and port names from the RTL; register and memory addresses; IP addresses and host names; file paths and folder names; FPGA part numbers; plus your own words (project and customer names). **You can edit, add or delete every entry**, including the default kinds (each kind can be switched off), in `config.local.json` and from an "Edit redaction list…" entry in the gear Harness group.
+     - The MCP server for Copilot is built once, as part of this item; it also covers the earlier "local model as a helper" idea in the network plan's "Later" list.
 
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 

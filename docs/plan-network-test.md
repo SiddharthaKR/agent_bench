@@ -35,7 +35,7 @@ Goal: the agent runs a network test across several servers (for example iperf3 s
 DOCA Flow test: start capture on B → start the DOCA app on the BlueField and wait for its ready line → run iperf3 for N seconds → stop all → counters, capture digest and expected-vs-observed → the agent fixes the app and the workflow loops back (at most 2 rounds).
 
 ### Later (separate briefs, after N4)
-- **Local model as a helper for other tools:** an option on `npm run agent` that prints only the final answer, so GitHub Copilot can hand cheap jobs (boilerplate, TCL, Vivado log reading) to the local model and save cloud usage. At the office the cloud models are GitHub Copilot and the Gemini API (no Claude or Codex).
+- **Local model as a helper for other tools** (now covered by item 10 of docs/plan-big-models.md, the MCP server for Copilot): an option on `npm run agent` that prints only the final answer, so GitHub Copilot can hand cheap jobs (boilerplate, TCL, Vivado log reading) to the local model and save cloud usage. At the office the cloud models are GitHub Copilot and the Gemini API (no Claude or Codex).
 - **Agent status in terminal tabs (OSC 7501):** the terminal panel shows whether an agent running in a tab is working or waiting. Low priority.
 
 ## Known limits
