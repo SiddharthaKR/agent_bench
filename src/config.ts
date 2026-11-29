@@ -75,6 +75,7 @@ export interface HostConfig {
 export interface Config {
 	vivado?: { root?: string };
 	gtkwave?: string;
+	wireshark?: string;
 	/** Named profiles supply model limits and request settings. */
 	servers: Record<string, ServerConfig>;
 	commands: CommandConfig & QualityCommands;
@@ -235,6 +236,7 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 	return {
 		servers,
 		gtkwave: local.gtkwave ?? shared.gtkwave,
+		wireshark: local.wireshark ?? shared.wireshark,
 		commands: { ...shared.commands, ...local.commands },
 		vivado: { ...shared.vivado, ...local.vivado },
 		...(hosts ? { hosts } : {}),

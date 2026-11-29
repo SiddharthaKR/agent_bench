@@ -384,3 +384,128 @@
 .work-agent-actions { display: flex; gap: 4px; }
 .notes-backdrop { position: fixed; inset: 0; z-index: 70; background: rgba(0, 0, 0, .55); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .notes-dialog { width: min(560px, 100%); max-height: 90vh; overflow: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+
+/* Network measurement results card, saved run view, and compare */
+.net-card {
+	margin-top: 6px;
+	overflow: hidden;
+}
+.net-card-summary {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	text-align: left;
+	padding: 6px 10px;
+}
+.net-summary-text {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.net-card-body {
+	padding: 10px;
+	border-top: 1px solid var(--line);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.net-kpis {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px 18px;
+}
+.net-kpi {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.net-chart-wrap {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.net-svg {
+	width: 100%;
+	max-width: 560px;
+	height: auto;
+	background: var(--bg);
+	border: 1px solid var(--line);
+	border-radius: 6px;
+}
+.net-chart-foot {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.net-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+}
+.net-legend-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+.net-swatch {
+	width: 10px;
+	height: 3px;
+	border-radius: 2px;
+	display: inline-block;
+}
+.net-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+.net-table th,
+.net-table td {
+	text-align: left;
+	padding: 4px 6px;
+	border-bottom: 1px solid var(--line);
+}
+.net-table th {
+	color: var(--muted);
+	font-weight: 600;
+}
+.net-card-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.net-save-form {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.net-saved-view {
+	padding: 12px;
+	overflow: auto;
+	height: 100%;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.net-saved-task {
+	padding: 0 2px;
+}
+.net-compare-picker {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	margin-left: auto;
+}
+.net-compare {
+	padding: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.net-compare-head {
+	font-size: 13px;
+}

@@ -6,6 +6,7 @@ import { createQuestionHandler } from "./tools/ask_user.ts";
 import { compileFiles } from "./tools/compile.ts";
 import { createDeadline } from "./deadline.ts";
 import type { Question } from "./types.ts";
+import type { NetResult } from "./shared/net.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
@@ -124,6 +125,7 @@ export interface RunResult {
 	outputTokens: number;
 	ms: number;
 	traceDir: string;
+	netResults?: NetResult[];
 }
 
 const INVALID_HELP = "Write the call again in exactly this form:\n@tool name\nkey: value\n---\ntext (only if the tool takes it)\n@end";
@@ -481,6 +483,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		else if (error) reason = "error";
 		else if (stoppedBy) reason = stoppedBy;
 
+		const netResults = (ctx as { netResults?: Map<string, NetResult> }).netResults;
 		const result: RunResult = {
 			...questions.counts(),
 			reason,
@@ -499,6 +502,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			outputTokens,
 			ms: Date.now() - started,
 			traceDir: trace.dir,
+			...(netResults && netResults.size > 0 ? { netResults: [...netResults.values()] } : {}),
 		};
 		trace.write({ type: "run_end", ...result });
 		trace.close({ ...result, agent: agentFile.name, model: options.server.model, ...(options.serverName ? { server: options.serverName } : {}), task: options.task });

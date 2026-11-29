@@ -1,5 +1,7 @@
 import { useState } from "react";
 import type { AgentInfo, AgentStep, CommandStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
+import type { NetResult } from "../../../src/shared/net.ts";
+import { NetResultCard } from "../work/NetResultCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
 import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
 
@@ -10,6 +12,9 @@ interface Props {
 	agents: AgentInfo[];
 	servers: ServerInfo[];
 	result?: StepRun;
+	folder?: string;
+	taskText?: string;
+	wiresharkButton?: boolean;
 	line?: string;
 	open: boolean;
 	canResume: boolean;
@@ -49,6 +54,11 @@ export function StepCard(props: Props) {
 			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.pause ? " · pauses for me after" : ""}</div>
 			{(result?.server || result?.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
 			{result?.text && result.text !== status.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
+			{(() => {
+				const ext = result as (StepRun & { netResult?: NetResult; netResults?: NetResult[] }) | undefined;
+				const list = ext?.netResults ?? (ext?.netResult ? [ext.netResult] : []);
+				return list.map((nr, idx) => <NetResultCard key={`${nr.id}:${idx}`} result={nr} folder={props.folder} task={props.taskText} wiresharkButton={props.wiresharkButton} />);
+			})()}
 			{result?.status === "running" && props.line && <div className="small muted wf-live">{props.line}</div>}
 			{props.canResume && <button type="button" className="btn" disabled={props.busy} onClick={props.resume}>Run from this step</button>}
 			{props.open && <fieldset id={editorId} className="wf-editor" disabled={props.busy} aria-label={`Edit step ${index + 1}`}>

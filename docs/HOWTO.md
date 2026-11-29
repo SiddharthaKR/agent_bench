@@ -28,6 +28,15 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 5. **Run an iperf3 test:** once two hosts (or one host with two ports, putting one port in a network namespace via `clientNetns` / `serverNetns` so traffic crosses the wire) are configured, call `net_iperf` (`client`, `server`, `target`, `time`, `parallel`), optionally bracketed by `net_counters` (`action: "start"` / `"stop"`), and check expectations with `net_expect` (`result: "last"`, `rules: "throughput >= 90 Gbit/s"`).
 6. **Test:** [`test/hosts-config.test.ts`](../test/hosts-config.test.ts), [`test/hosts-safety.test.ts`](../test/hosts-safety.test.ts), [`test/hosts-tools.test.ts`](../test/hosts-tools.test.ts), [`test/hosts-ask.test.ts`](../test/hosts-ask.test.ts), and [`test/net-tools.test.ts`](../test/net-tools.test.ts).
 
+## Compare two network test runs
+
+1. Run a network measurement tool (`net_iperf`, `net_counters`, `net_capture`, `net_latency`, or `net_expect`) in the Work chat or a workflow step.
+2. Expand the collapsed results card and click **Save run**. Give it a short name (default is tool + time); it writes `net-results/<name>.json` in your project. Unsaved runs are not written to disk.
+3. Run your second test (for example after tuning or changing the app) and click **Save run** with a second name.
+4. Open either `net-results/*.json` file from the project file tree. The editor opens the full-size results view.
+5. Choose the other file from **Compare with…** to see side-by-side total bars, overlaid throughput-over-time lines, a table with numeric differences and % change, and side-by-side counters.
+6. For a capture whose pcap was copied with `host_fetch` into `.agentbench/fetched/`, click **Open in Wireshark** (controlled by `wireshark` in `config.local.json` and the **Wireshark button** switch in Settings).
+
 ## Add a project command and make it an agent tool
 
 1. Open `project.json` in your project folder (or create it from the UI's Project Commands panel).

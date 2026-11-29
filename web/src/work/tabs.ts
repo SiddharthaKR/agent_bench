@@ -4,7 +4,7 @@ export interface TabDoc {
 	text: string;
 	saved: string;
 	conflict: boolean;
-	kind?: "text" | "image" | "diff" | "wave";
+	kind?: "text" | "image" | "diff" | "wave" | "netResult";
 	diffTarget?: string;
 	focus?: number;
 	revision?: number;

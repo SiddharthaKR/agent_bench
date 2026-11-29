@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api.ts";
 import { fetchGitDiff } from "./git.ts";
+import { isNetResultPath } from "./net-results.ts";
 import { activateTab, closeTab, emptyTabs, isDirty, isImagePath, leavingUnsaved, openTab, type TabDoc, type TabState } from "./tabs.ts";
 
 export function useFile(folder: string, report: (error: unknown) => void) {
@@ -77,7 +78,7 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		try {
 			const result = await api.readFile(folder, path);
 			if (version !== request.current || folder !== folderRef.current) return;
-			const doc: TabDoc = { folder, path, text: result.text, saved: result.text, conflict: false };
+			const doc: TabDoc = { folder, path, text: result.text, saved: result.text, conflict: false, ...(isNetResultPath(path) ? { kind: "netResult" as const } : {}) };
 			publish((prev) => openTab(prev, doc));
 		} catch (error) { reportRef.current(error); }
 	}, [folder, publish, saveLeaving]);

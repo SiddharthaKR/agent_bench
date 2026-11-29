@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentStep, CommandStep, SpecialStep, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { AgentStep, CommandStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { NetResult } from "./shared/net.ts";
 import "./workflow-settings.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
 import { randomUUID } from "node:crypto";
@@ -48,7 +49,7 @@ export interface WorkflowDeps {
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
 	hostManager?: HostManager;
-	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<{ ok: boolean; text: string; limit?: "time" | "turns"; server?: string; model?: string }>;
+	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<{ ok: boolean; text: string; limit?: "time" | "turns"; server?: string; model?: string; netResults?: NetResult[] }>;
 }
 
 export function fillPlaceholders(text: string, vars: Record<string, string>): string {
@@ -297,7 +298,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	};
 
-	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string }; special: boolean }> {
+	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[] }; special: boolean }> {
 		const previousRound = passed.get(step.id);
 		// A run-once step is kept in later rounds, and on a resume unless the user resumed from that very step.
 		if (step.once && previousRound !== undefined && (previousRound < state.round || stepIndex !== first)) {
@@ -307,7 +308,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		const started = Date.now();
 		let waited = 0;
-		let outcome: { ok: boolean; text: string; server?: string; model?: string };
+		let outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[] };
 		try {
 			if (step.type === "agent") {
 				const count = agentRuns.get(step.id) ?? 0;
@@ -355,7 +356,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					state.log.push(text);
 					emit({ type: "line", stepId: step.id, text });
 				}
-				outcome = { ok: result.ok || checksDecide, text: result.text, ...(result.server ? { server: result.server } : {}), ...(result.model ? { model: result.model } : {}) };
+				outcome = { ok: result.ok || checksDecide, text: result.text, ...(result.server ? { server: result.server } : {}), ...(result.model ? { model: result.model } : {}), ...(result.netResults ? { netResults: result.netResults } : {}) };
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
 			} else if (step.type === "command") {
@@ -380,7 +381,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			ms: Date.now() - started - waited,
 			...(outcome.server ? { server: outcome.server } : {}),
 			...(outcome.model ? { model: outcome.model } : {}),
-		};
+			...(outcome.netResults ? { netResults: outcome.netResults } : {}),
+		} as StepRun;
 		if (outcome.ok) {
 			passed.set(step.id, state.round);
 			// Once the failed check passes, later agent steps no longer need its report.

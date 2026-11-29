@@ -24,6 +24,7 @@ import { listTraces, readTrace } from "../traces.ts";
 import type { TraceInfo } from "../shared/trace.ts";
 import { wavePage } from "../wave/tools.ts";
 import { findGtkWave, openGtkWave } from "./gtkwave.ts";
+import { findWireshark, openWireshark, resolveLocalPcap } from "./wireshark.ts";
 import { loadConfig } from "../config.ts";
 import { regmapTool } from "../regmap/generate.ts";
 import { realExec } from "../tools/exec.ts";
@@ -575,6 +576,25 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (!viewer) throw new HttpError(404, "GTKWave was not found.");
 			const body = record(await readJson(request));
 			await openGtkWave(viewer, await projectFolder(body.folder), body.path);
+			return sendJson(response, { ok: true });
+		}
+		if (pathname === "/api/wireshark") {
+			const config = options.root ? await loadConfig(options.root, options.configLocalPath) : undefined;
+			const viewer = await findWireshark(config?.wireshark);
+			if (request.method === "GET") {
+				const folderParam = query.get("folder");
+				const pathParam = query.get("path");
+				if (folderParam && pathParam) {
+					const folder = await projectFolder(folderParam);
+					const local = await resolveLocalPcap(folder, pathParam);
+					return sendJson(response, { available: Boolean(viewer), exists: Boolean(local) });
+				}
+				return sendJson(response, { available: Boolean(viewer) });
+			}
+			method(request, "POST");
+			if (!viewer) throw new HttpError(404, "Wireshark was not found.");
+			const body = record(await readJson(request));
+			await openWireshark(viewer, await projectFolder(body.folder), body.path);
 			return sendJson(response, { ok: true });
 		}
 		if (pathname === "/api/regmap") {

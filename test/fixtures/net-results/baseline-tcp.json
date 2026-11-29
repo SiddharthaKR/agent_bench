@@ -1,0 +1,45 @@
+{
+	"version": 1,
+	"name": "baseline-tcp",
+	"savedAt": "2026-11-29T09:00:00.000Z",
+	"task": "Measure baseline TCP throughput between srvA and srvB",
+	"hosts": ["srvA", "srvB"],
+	"result": {
+		"kind": "iperf",
+		"id": "iperf-1",
+		"client": "srvA",
+		"server": "srvB",
+		"protocol": "tcp",
+		"durationSec": 2,
+		"totalGbps": 94.710528947,
+		"intervals": [
+			{ "startSec": 0, "endSec": 1.0001, "gbps": 94.790520947, "retransmits": 1 },
+			{ "startSec": 1.0001, "endSec": 2.0002, "gbps": 94.790520947, "retransmits": 0 }
+		],
+		"streams": [
+			{ "id": 5, "senderGbps": 47.795220477, "receiverGbps": 47.755224477, "retransmits": 0 },
+			{ "id": 6, "senderGbps": 46.995300469, "receiverGbps": 46.955304469, "retransmits": 1 }
+		],
+		"retransmits": 1,
+		"cpuHostPercent": 18.4,
+		"cpuRemotePercent": 22.1,
+		"raw": {
+			"intervals": [
+				{
+					"streams": [
+						{ "socket": 5, "start": 0, "end": 1.0001, "bits_per_second": 47595240475, "retransmits": 0 },
+						{ "socket": 6, "start": 0, "end": 1.0001, "bits_per_second": 47195280471, "retransmits": 1 }
+					],
+					"sum": { "start": 0, "end": 1.0001, "bits_per_second": 94790520947, "retransmits": 1 }
+				},
+				{
+					"streams": [
+						{ "socket": 5, "start": 1.0001, "end": 2.0002, "bits_per_second": 47995200479, "retransmits": 0 },
+						{ "socket": 6, "start": 1.0001, "end": 2.0002, "bits_per_second": 46795320467, "retransmits": 0 }
+					],
+					"sum": { "start": 1.0001, "end": 2.0002, "bits_per_second": 94790520947, "retransmits": 0 }
+				}
+			]
+		}
+	}
+}

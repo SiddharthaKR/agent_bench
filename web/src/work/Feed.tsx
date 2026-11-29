@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { FeedItem } from "./reduce.ts";
 import { filesAffectedFromTurn, summarizeRestorePreview, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
+import { NetResultCard } from "./NetResultCard.tsx";
 
 interface FeedProps {
 	item: FeedItem;
@@ -24,6 +25,9 @@ interface FeedProps {
 	/** Setting "Show model thinking": false hides the model's thinking everywhere in the feed. */
 	showThinking?: boolean;
 	renderMarkdown?: boolean;
+	folder?: string;
+	wiresharkButton?: boolean;
+	taskText?: string;
 }
 
 export function Feed({
@@ -44,6 +48,9 @@ export function Feed({
 	onAddToNotes,
 	showThinking = true,
 	renderMarkdown = true,
+	folder,
+	wiresharkButton = true,
+	taskText,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
 	const [restoreOpen, setRestoreOpen] = useState(false);
@@ -232,6 +239,7 @@ export function Feed({
 		</button>
 		{item.tool === "wave_find" && item.status === "ok" && /^.+\.vcd#t=[\d.]+(?:\r?\n|$)/i.test(item.result) && <button className="btn small" onClick={()=>onOpenFile?.(item.result.split(/\r?\n/)[0]!)}>Open at {item.result.split("#t=")[1]?.split(/\s/)[0]}</button>}
 		{["error", "rejected", "blocked"].includes(item.status) && item.result && <div className="small tone-bad">{item.result.split(/\r?\n/)[0]}</div>}
+		{item.netResult && <NetResultCard result={item.netResult} folder={folder} task={taskText} wiresharkButton={wiresharkButton} onOpenFile={onOpenFile} />}
 		{expanded && <div className="work-step-detail">
 			{showThinking && <><div className="label">What the model thought</div><div className="work-block">{item.thinking || "Nothing recorded."}</div></>}
 			<div className="label">Tool call it made</div><pre className="work-block mono">{item.call}</pre>

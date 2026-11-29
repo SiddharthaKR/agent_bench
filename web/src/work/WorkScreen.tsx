@@ -8,6 +8,7 @@ import { MarkdownPreviewToggle } from "./MarkdownPreviewToggle.tsx";
 import { Editor } from "./Editor.tsx";
 import { appendSelectionDraft, type EditorSelection } from "./editor-selection.ts";
 import { WaveView } from "./WaveView.tsx";
+import { SavedRunView } from "./SavedRunView.tsx";
 import { RegisterMenu } from "./RegisterMenu.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { Feed } from "./Feed.tsx";
@@ -715,6 +716,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						if (kept) { void loadTree(); void loadGitStatus(); }
 					}} /> : file.document ? file.document.kind === "wave"
 						? <WaveView key={props.folder + file.document.path + (file.document.revision ?? 0)} folder={props.folder} path={file.document.path} focus={file.document.focus} gtkwaveButton={props.settings.gtkwaveButton} />
+						: file.document.kind === "netResult"
+						? <SavedRunView key={props.folder + file.document.path + (file.document.revision ?? 0)} folder={props.folder} path={file.document.path} text={file.document.text} wiresharkButton={props.settings.wiresharkButton} />
 						: file.document.kind === "image"
 						? <ImagePreview folder={props.folder} path={file.document.path} revision={file.document.revision ?? 0} onReload={() => void file.reload()} />
 						: file.document.kind === "diff"
@@ -815,16 +818,21 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 					{!state.items.some((item) => item.type !== "proposal") && <p className="muted">Start a session. Type what you want this agent to do in the box below.</p>}
 					{(() => {
 						let userTurn = 0;
+						let currentTask = "";
 						let lastAgentIndex = -1;
 						for (let i = state.items.length - 1; i >= 0; i--) {
 							if (state.items[i]!.type === "agent") { lastAgentIndex = i; break; }
 						}
 						return state.items.map((item, index) => {
+							if (item.type === "user") currentTask = item.text;
 							const turn = item.type === "user" ? ++userTurn : undefined;
 							const showPlanActions = item.type === "agent" && mode === "plan" && state.status === "idle" && index === lastAgentIndex && Boolean(item.plan);
 							return <Feed
 								renderMarkdown={props.settings.renderMarkdown}
 								showThinking={props.settings.showThinking}
+								folder={props.folder}
+								wiresharkButton={props.settings.wiresharkButton}
+								taskText={currentTask}
 								item={item}
 								key={`${item.type}:${item.id}`}
 								waiting={state.status === "waiting"}

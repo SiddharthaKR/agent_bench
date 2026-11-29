@@ -308,7 +308,14 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						onQuestion,
 						signal,
 					});
-					return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: serverId, model: resolvedModel };
+					return {
+						ok: result.reason === "done",
+						text: result.finalText || result.error || `The agent ended with: ${result.reason}.`,
+						limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
+						server: serverId,
+						model: resolvedModel,
+						...(result.netResults ? { netResults: result.netResults } : {}),
+					};
 				},
 			}, runOptions);
 	}

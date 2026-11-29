@@ -16,6 +16,8 @@ export interface Settings {
 	compileAfterEdit: boolean;
 	/** Show the Open in GTKWave button in the wave view header when GTKWave is installed. */
 	gtkwaveButton: boolean;
+	/** Show the Open in Wireshark button on capture results when Wireshark is installed and the pcap is fetched. */
+	wiresharkButton: boolean;
 	/** The Guide button, first-use tour and Workflow tutorial (AGENT_BENCH_GUIDES=off still wins). */
 	guides: boolean;
 	/** Load .agentbench/NOTES.md into new sessions. */
@@ -29,7 +31,7 @@ export interface Settings {
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: true, vivadoLogDigest: true, gtkwaveButton: true, askRemote: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: true, vivadoLogDigest: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -38,7 +40,7 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "renderMarkdown", "contextChips", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "gtkwaveButton", "askRemote", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "renderMarkdown", "contextChips", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "gtkwaveButton", "wiresharkButton", "askRemote", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
 	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
@@ -78,7 +80,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "gtkwaveButton" | "askRemote" | "guides" | "loadNotes", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "guides" | "loadNotes", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -119,6 +121,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 			{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file.")}
 			{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}
 			{toggle("gtkwaveButton", "GTKWave button", "Show the Open in GTKWave button in the wave viewer when GTKWave is installed.")}
+			{toggle("wiresharkButton", "Wireshark button", "Show the Open in Wireshark button on capture results when Wireshark is installed.")}
 			{toggle("askRemote", "Ask before every remote command", "Ask for approval before every host_run and host_start command, including measurement commands.")}
 		</div>}
 	</div>;

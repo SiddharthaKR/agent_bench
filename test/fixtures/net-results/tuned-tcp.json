@@ -1,0 +1,45 @@
+{
+	"version": 1,
+	"name": "tuned-tcp",
+	"savedAt": "2026-11-29T09:10:00.000Z",
+	"task": "Measure tuned TCP throughput between srvA and srvB",
+	"hosts": ["srvA", "srvB"],
+	"result": {
+		"kind": "iperf",
+		"id": "iperf-2",
+		"client": "srvA",
+		"server": "srvB",
+		"protocol": "tcp",
+		"durationSec": 2,
+		"totalGbps": 98.2,
+		"intervals": [
+			{ "startSec": 0, "endSec": 1.0, "gbps": 98.1, "retransmits": 0 },
+			{ "startSec": 1.0, "endSec": 2.0, "gbps": 98.3, "retransmits": 0 }
+		],
+		"streams": [
+			{ "id": 5, "senderGbps": 49.1, "receiverGbps": 49.1, "retransmits": 0 },
+			{ "id": 6, "senderGbps": 49.1, "receiverGbps": 49.1, "retransmits": 0 }
+		],
+		"retransmits": 0,
+		"cpuHostPercent": 16.2,
+		"cpuRemotePercent": 19.5,
+		"raw": {
+			"intervals": [
+				{
+					"streams": [
+						{ "socket": 5, "start": 0, "end": 1.0, "bits_per_second": 49050000000, "retransmits": 0 },
+						{ "socket": 6, "start": 0, "end": 1.0, "bits_per_second": 49050000000, "retransmits": 0 }
+					],
+					"sum": { "start": 0, "end": 1.0, "bits_per_second": 98100000000, "retransmits": 0 }
+				},
+				{
+					"streams": [
+						{ "socket": 5, "start": 1.0, "end": 2.0, "bits_per_second": 49150000000, "retransmits": 0 },
+						{ "socket": 6, "start": 1.0, "end": 2.0, "bits_per_second": 49150000000, "retransmits": 0 }
+					],
+					"sum": { "start": 1.0, "end": 2.0, "bits_per_second": 98300000000, "retransmits": 0 }
+				}
+			]
+		}
+	}
+}

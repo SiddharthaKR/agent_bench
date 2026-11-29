@@ -362,6 +362,9 @@ export function WorkflowsScreen(props: ScreenProps) {
 								agents={props.config.agents}
 								servers={props.config.servers}
 								result={openedPastRun.state.steps.find((r) => r.stepId === step.id)}
+								folder={openedPastRun.folder}
+								taskText={openedPastRun.task}
+								wiresharkButton={props.settings.wiresharkButton}
 								open={true}
 								canResume={false}
 								busy={true}
@@ -395,7 +398,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			<div className="wf-columns">
 				<div className="wf-steps">
 					{workflow.steps.length === 0 && <p className="muted">This workflow has no steps yet. Add a step to begin.</p>}
-					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) cards.current.set(step.id, element); else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
+					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) cards.current.set(step.id, element); else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
 						const steps = [...workflow.steps];
 						const other = steps[index + direction];
 						if (!other) return;
