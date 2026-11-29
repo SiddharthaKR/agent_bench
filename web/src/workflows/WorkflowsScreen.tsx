@@ -12,6 +12,8 @@ import { TutorialTour } from "./TutorialTour.tsx";
 import { freeTutorialFolder, TUTORIAL_FILES, TUTORIAL_WORKFLOW_ID, tutorialWorkflow, type TutorialStep } from "./tutorial.ts";
 import { showsEvalPanel } from "../eval-panel.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
+import { WorkflowSelector } from "./WorkflowSelector.tsx";
+import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
 import "./workflows.css";
 
 function sentence(error: unknown): string {
@@ -53,6 +55,10 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const replaceWorkflows = (next: Workflow[]) => {
 		drafts.current = next;
 		setWorkflows(next);
+	};
+	const selectWorkflow = (id: string) => {
+		setSelected(id);
+		if (id) lastWorkflow(props.folder, id);
 	};
 
 	function save(item: Workflow): Promise<void> {
@@ -97,7 +103,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			replaceWorkflows(items);
 			setSaved(Object.fromEntries(items.map((item) => [item.id, JSON.stringify(item)])));
 			setVariableRows(Object.fromEntries(items.map((item) => [item.id, Object.entries(item.vars)])));
-			setSelected(items[0]?.id ?? "");
+			setSelected(pickInitialWorkflow(items, lastWorkflow(props.folder)));
 		}, (error: unknown) => { if (!cancelled) report("", error); }).finally(() => {
 			if (!cancelled) setLoading(false);
 		});
@@ -108,6 +114,11 @@ export function WorkflowsScreen(props: ScreenProps) {
 			for (const timer of timers.current.values()) clearTimeout(timer);
 		};
 	}, []);
+
+	useEffect(() => {
+		if (drafts.current.length === 0) return;
+		setSelected(pickInitialWorkflow(drafts.current, lastWorkflow(props.folder)));
+	}, [props.folder]);
 
 	async function action(id: string, operation: () => Promise<unknown>) {
 		setBusy(true);
@@ -121,7 +132,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			const item: Workflow = { id: nextId("workflow", drafts.current.map((item) => item.id)), name: "New workflow", task: "", vars: {}, steps: [] };
 			await save(item);
 			replaceWorkflows([...drafts.current, item]);
-			setSelected(item.id);
+			selectWorkflow(item.id);
 			setVariableRows((rows) => ({ ...rows, [item.id]: [] }));
 		});
 	}
@@ -145,7 +156,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			await save(item);
 			replaceWorkflows([...drafts.current, item]);
 			setVariableRows((rows) => ({ ...rows, [id]: [] }));
-			setSelected(id);
+			selectWorkflow(id);
 			tutorialId.current = id;
 		} else if (step.action === "fill" && step.fill) {
 			const current = drafts.current.find((item) => item.id === tutorialId.current);
@@ -153,7 +164,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			const next = step.fill(current);
 			edit(next);
 			setVariableRows((rows) => ({ ...rows, [next.id]: Object.entries(next.vars) }));
-			setSelected(next.id);
+			selectWorkflow(next.id);
 		} else if (step.action === "focus-run") {
 			const run = document.querySelector<HTMLButtonElement>(".wf-actions .btn");
 			run?.scrollIntoView({ block: "center" });
@@ -173,7 +184,11 @@ export function WorkflowsScreen(props: ScreenProps) {
 				await api.deleteWorkflow(id);
 				const remaining = drafts.current.filter((item) => item.id !== id);
 				replaceWorkflows(remaining);
-				setSelected((current) => current === id ? remaining[0]?.id ?? "" : current);
+				setSelected((current) => {
+					const nextId = current === id ? remaining[0]?.id ?? "" : current;
+					if (nextId) lastWorkflow(props.folder, nextId);
+					return nextId;
+				});
 				setRuns((previous) => { const next = { ...previous }; delete next[id]; return next; });
 			} catch (error) {
 				const draft = drafts.current.find((item) => item.id === id);
@@ -263,7 +278,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			if (!mounted.current) return;
 			await api.resumeRun(detail.id, stepId);
 			setOpenedPastRun(undefined);
-			setSelected(detail.workflow.id);
+			selectWorkflow(detail.workflow.id);
 			connect({ id: detail.id, workflow: detail.workflow, folder: detail.folder, lines: {} });
 			refreshPastRuns();
 		});
@@ -306,7 +321,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 		{tutorialOpen && props.config.guides !== false && props.settings.guides && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} />}
 		<header className="wf-row"><h1>Workflows</h1>{props.config.guides !== false && props.settings.guides && <button type="button" className="btn btn-primary small" disabled={tutorialOpen} onClick={() => setTutorialOpen(true)}>Workflow tutorial</button>}<span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
 		<section className="card wf-workflow">
-			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span>{workflows.map((item) => <button type="button" className="btn wf-choice" key={item.id} aria-label={item.name || "Unnamed workflow"} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}>{item.name || "Unnamed workflow"}</button>)}<button type="button" className="btn btn-dashed" disabled={loading || busy} onClick={createWorkflow}>New workflow</button></div>{workflow && <span className={`pill ${saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
+			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><WorkflowSelector workflows={workflows} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy} onSelect={selectWorkflow} /><button type="button" className="btn btn-dashed small" disabled={loading || busy} onClick={createWorkflow}>+ New workflow</button></div>{workflow && <span className={`pill ${saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{!workflow && <p className="muted">{loading ? "Loading workflows…" : "No workflows yet."}</p>}
 			{workflow && <>
 				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label>{workflow.steps.length > 0 && <><label>Start from<select className="input" disabled={busy || running} value={selectedFrom} onChange={(event) => setStartFrom((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label><label>Stop after<select className="input" disabled={busy || running} value={selectedTo} onChange={(event) => setStopAfter((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label></>}<div className="wf-actions"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
