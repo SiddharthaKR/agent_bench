@@ -1,0 +1,61 @@
+{
+	"id": "one-server-netns",
+	"name": "One-server netns loopback test",
+	"description": "Put one of two cabled ports on a single server into a network namespace, run iperf3 across the wire, check expectations, and clean up.",
+	"task": "Run an iperf3 test across two cabled ports on one server using a network namespace.",
+	"vars": {
+		"server": "local",
+		"iface_a": "enp1s0f0",
+		"iface_b": "enp1s0f1",
+		"ns": "ns1",
+		"ip_a": "10.10.0.1/24",
+		"ip_b": "10.10.0.2/24",
+		"target": "10.10.0.2",
+		"seconds": "10",
+		"expect": "throughput >= 90 Gbit/s; loss < 0.1 %"
+	},
+	"steps": [
+		{
+			"id": "setup_netns",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Set up network namespace",
+			"task": "On host \"{server}\", use host_run to create namespace \"{ns}\" (sudo ip netns add {ns}), move \"{iface_b}\" into it (sudo ip link set {iface_b} netns {ns}), assign {ip_a} to \"{iface_a}\" and {ip_b} to \"{iface_b}\" inside \"{ns}\", and bring both interfaces up. These setup commands will ask the user for approval."
+		},
+		{
+			"id": "counters_start",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Start interface counters",
+			"task": "Call net_counters with hosts: \"{server}\", ifaces: \"{iface_a},{iface_b}\", action: \"start\"."
+		},
+		{
+			"id": "iperf",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Run iperf3 across namespaces",
+			"task": "On host \"{server}\", start the iperf3 server inside \"{ns}\" with host_start (name: \"netns-iperf-server\", cmd: \"ip netns exec {ns} iperf3 -s -1\"), run \"iperf3 -c {target} -t {seconds} -J\" with host_run, and stop \"netns-iperf-server\" with host_stop."
+		},
+		{
+			"id": "counters_stop",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Stop interface counters",
+			"task": "Call net_counters with hosts: \"{server}\", ifaces: \"{iface_a},{iface_b}\", action: \"stop\"."
+		},
+		{
+			"id": "expect",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Check expectations",
+			"task": "Call net_expect with result: \"last\" and rules: \"{expect}\"."
+		},
+		{
+			"id": "cleanup_netns",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Remove network namespace",
+			"task": "On host \"{server}\", use host_run to delete namespace \"{ns}\" (sudo ip netns del {ns}) and flush {ip_a} from \"{iface_a}\". These cleanup commands will ask the user for approval."
+		}
+	]
+}

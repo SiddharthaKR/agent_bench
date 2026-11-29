@@ -1,0 +1,86 @@
+{
+	"id": "doca-flow-test",
+	"name": "DOCA Flow test",
+	"description": "Measure throughput, interface counters, and a short packet capture across sender, receiver, and DPU, then let the dpu agent fix failures for up to 2 rounds.",
+	"task": "Run the DOCA Flow throughput test and fix failures if needed.",
+	"vars": {
+		"sender": "sender",
+		"receiver": "receiver",
+		"dpu": "dpu",
+		"iface": "eth0",
+		"app_cmd": "sudo /opt/mellanox/doca/applications/flow/doca_flow_sample",
+		"app_ready": "ready",
+		"seconds": "10",
+		"expect": "throughput >= 90 Gbit/s; loss < 0.1 %"
+	},
+	"steps": [
+		{
+			"id": "counters_start",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Start interface counters",
+			"task": "Call net_counters with hosts: \"{sender},{receiver}\", ifaces: \"{iface}\", action: \"start\"."
+		},
+		{
+			"id": "capture_start",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Start receiver capture",
+			"task": "Call host_start on host \"{receiver}\" with name \"doca-capture\" and cmd \"tcpdump -i {iface} -s 128 -c 5000 -w /tmp/doca-capture.pcap\"."
+		},
+		{
+			"id": "start_app",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Start DOCA app on DPU",
+			"task": "Call host_start on host \"{dpu}\" with name \"doca-app\", cmd \"{app_cmd}\", and ready \"{app_ready}\".",
+			"maxSeconds": 120,
+			"retry": {
+				"skills": [
+					"doca-flow-test"
+				],
+				"task": "{task}\n\nThe previous run failed. Read the results card / tool outputs and host_logs for \"doca-app\", identify the root cause, change one thing in the DOCA Flow app, rebuild if needed, and restart it with host_start (host: \"{dpu}\", name: \"doca-app\", cmd: \"{app_cmd}\", ready: \"{app_ready}\").",
+				"maxSeconds": 300
+			}
+		},
+		{
+			"id": "iperf",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Run iperf3 traffic",
+			"task": "Call net_iperf with client: \"{sender}\", server: \"{receiver}\", time: {seconds}."
+		},
+		{
+			"id": "stop_app_and_capture",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Stop DOCA app and capture",
+			"task": "Call host_stop for \"doca-app\" and \"doca-capture\"."
+		},
+		{
+			"id": "counters_stop",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Stop interface counters",
+			"task": "Call net_counters with hosts: \"{sender},{receiver}\", ifaces: \"{iface}\", action: \"stop\"."
+		},
+		{
+			"id": "capture_digest",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Digest receiver capture",
+			"task": "Run tshark via host_run on \"{receiver}\" against /tmp/doca-capture.pcap to summarize packet count, 5-tuples, VLAN/VXLAN/GENEVE headers, and malformed or reordered packets. Use host_fetch if you need the pcap locally."
+		},
+		{
+			"id": "expect",
+			"type": "agent",
+			"agent": "dpu",
+			"name": "Check expectations",
+			"task": "Call net_expect with result: \"last\" and rules: \"{expect}\". Report any failed rule clearly.",
+			"onFail": {
+				"goTo": "start_app",
+				"maxRounds": 2
+			}
+		}
+	]
+}
