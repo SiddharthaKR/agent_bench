@@ -46,6 +46,7 @@ export interface WalkthroughItem {
 	toolCalls: number;
 	seconds: number;
 	tokensPerSec?: number;
+	model?: string;
 }
 
 export function filesAffectedFromTurn(

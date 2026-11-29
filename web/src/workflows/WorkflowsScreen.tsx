@@ -366,6 +366,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				compileAfterEdit: props.settings.compileAfterEdit,
 				vivadoLogDigest: props.settings.vivadoLogDigest,
 				askRemote: props.settings.askRemote,
+				escalate: props.settings.escalate,
 				...(fromStep ? { fromStep } : {}),
 				...(toStep ? { toStep } : {}),
 			});

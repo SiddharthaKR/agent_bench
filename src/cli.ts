@@ -57,6 +57,9 @@ async function main(): Promise<number> {
 		workspace: args.folder,
 		task,
 		server: chosen,
+		serverName,
+		servers: config.servers,
+		escalate: args.escalate === "false" ? false : true,
 		commands: config.commands,
 		vivadoRoot: config.vivado?.root,
 		connectors: config.connectors,
@@ -72,7 +75,7 @@ async function main(): Promise<number> {
 	if (result.finalText) console.log(result.finalText);
 	console.log("");
 	const agentFile = JSON.parse(await readFile(path.join(ROOT, "agents", agentName, "agent.json"), "utf8")) as { maxSeconds?: number };
-	console.log(`Ended: ${result.reason}${result.reason === "time" ? ` (limit ${maxSeconds ?? chosen.seconds ?? agentFile.maxSeconds} s)` : result.error ? ` (${result.error})` : ""}`);
+	console.log(`Ended: ${result.reason}${result.reason === "time" ? ` (limit ${maxSeconds ?? chosen.seconds ?? agentFile.maxSeconds} s)` : result.error ? ` (${result.error})` : ""}${result.model ? ` · model ${result.model}` : ""}`);
 	console.log(
 		`Model calls ${result.modelCalls} · tool calls ${result.toolCalls} · tool errors ${result.toolErrors} · unreadable calls ${result.invalidCalls} · blocked ${result.blocked}`,
 	);

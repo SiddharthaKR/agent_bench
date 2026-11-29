@@ -25,6 +25,8 @@ export interface TraceStep {
 }
 
 export interface TraceSummary {
+	server?: string;
+	model?: string;
 	modelCalls?: number;
 	toolCalls?: number;
 	tokensIn?: number;
@@ -37,6 +39,8 @@ export interface TraceSummary {
 	ttftS?: number;
 	genTokPerSec?: number;
 	runaway?: boolean;
+	finishedServer?: string;
+	finishedModel?: string;
 	steps: TraceStep[];
 }
 
@@ -46,6 +50,8 @@ export interface TaskRecord {
 	level: LevelName;
 	server: string;
 	model: string;
+	finishedServer?: string;
+	finishedModel?: string;
 	mode: ModeName;
 	attempt: number;
 	pass: boolean;
@@ -90,6 +96,8 @@ export interface SummaryRow {
 	suite: SuiteName;
 	server: string;
 	model: string;
+	finishedServer?: string;
+	finishedModel?: string;
 	mode: ModeName;
 	runs: number;
 	passed: number;

@@ -25,6 +25,7 @@ export interface WalkthroughEvent {
 	toolCalls: number;
 	seconds: number;
 	tokensPerSec?: number;
+	model?: string;
 }
 
 export interface BuildWalkthroughInput {
@@ -33,6 +34,7 @@ export interface BuildWalkthroughInput {
 	modelCalls: number;
 	seconds: number;
 	tokensPerSec?: number;
+	model?: string;
 	checkTools?: ReadonlySet<string>;
 }
 
@@ -119,5 +121,6 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	if (input.tokensPerSec !== undefined && Number.isFinite(input.tokensPerSec) && input.tokensPerSec > 0) {
 		out.tokensPerSec = Math.round(input.tokensPerSec * 10) / 10;
 	}
+	if (input.model) out.model = input.model;
 	return out;
 }

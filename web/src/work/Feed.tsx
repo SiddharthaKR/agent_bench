@@ -188,7 +188,7 @@ export function Feed({
 	if (item.type === "walkthrough") {
 		return <div className="work-walkthrough" aria-label="Turn walkthrough">
 			<div className="small muted">
-				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}
+				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}{item.model ? ` · ${item.model}` : ""}
 				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
 			{item.files.length > 0 && <div className="work-walkthrough-files">

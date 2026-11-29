@@ -46,6 +46,7 @@ export interface RunWorkflowOptions {
 	exec?: Exec;
 	fetchFn?: typeof fetch;
 	maxSeconds?: number;
+	escalate?: boolean;
 }
 
 /** Shared setup for the command line and code API. */
@@ -82,6 +83,9 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				agentDir: path.join(root, "agents", step.agent), workspace, task,
 				server: { ...baseServer, model: resolvedModel, temperature: step.temperature ?? baseServer.temperature, extra: { ...baseServer.extra, ...step.extra } },
 				serverName: stepServerId,
+				servers: config.servers,
+				escalate: options.escalate ?? true,
+				escalateList: step.escalate,
 				ipPins: step.ipPins,
 				compileAfterEdit: step.compileAfterEdit,
 				vivadoRoot: config.vivado?.root,
@@ -92,7 +96,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");
-			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: stepServerId, model: resolvedModel };
+			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? resolvedModel };
 		},
 	});
 	return { workflow, run };

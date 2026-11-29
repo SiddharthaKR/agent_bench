@@ -36,10 +36,12 @@ import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
+import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 
 export interface AgentFile {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
+	escalate?: string[];
 	maxQuestions?: number;
 	name: string;
 	tools: string[];
@@ -74,6 +76,12 @@ export interface RunOptions {
 	server: ServerConfig;
 	/** Config key of the server, recorded in traces. */
 	serverName?: string;
+	/** Configured servers for escalation, keyed by server name. */
+	servers?: Record<string, ServerConfig>;
+	/** Whether the "Escalate to a bigger model" switch is on. */
+	escalate?: boolean;
+	/** Optional per-step fallback server list, overriding agent.json. */
+	escalateList?: string[];
 	commands: CommandConfig;
 	/** Folder where run traces are written. */
 	runsDir: string;
@@ -107,6 +115,9 @@ export interface RunResult {
 	questions?: number;
 	unanswered?: number;
 	reason: EndReason;
+	/** Server key and model that finished the run. */
+	server?: string;
+	model?: string;
 	/** Last thing the model said. */
 	finalText: string;
 	error?: string;
@@ -320,12 +331,27 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit);
 		let reminded = 0;
 		const say = options.onStep ?? (() => {});
+		let currentServer = options.server;
+		let currentServerName = options.serverName ?? options.server.baseUrl;
+		let currentStreamFn = createStreamFn({ server: currentServer, tools: specs, trace, fetchFn: options.fetchFn });
+		const escalation = new EscalationTracker({
+			enabled: options.escalate === true && Boolean(options.servers),
+			candidates: options.escalateList ?? agentFile.escalate ?? [],
+			servers: options.servers ?? {},
+			currentServerName,
+			currentServer,
+			fetchFn: options.fetchFn,
+			onLog: (line) => {
+				trace.write({ type: "note", text: line });
+				say(`     ${line}`);
+			},
+		});
 
 		trace.write({
 			type: "run_start",
 			agent: agentFile.name,
-			model: options.server.model,
-			server: options.serverName ?? options.server.baseUrl,
+			model: currentServer.model,
+			server: currentServerName,
 			workspace: ctx.workspace,
 			task: options.task,
 			tools: specs.map((spec) => spec.name),
@@ -336,14 +362,14 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const agent = new Agent({
 			initialState: {
 				systemPrompt,
-				model: makeModel(options.server),
+				model: makeModel(currentServer),
 				tools: [...specs.map((spec) => toAgentTool(spec, ctx)), makeInvalidTool(specs)],
 			},
-			streamFn: createStreamFn({ server: options.server, tools: specs, trace, fetchFn: options.fetchFn }),
+			streamFn: (model, context, streamOptions) => currentStreamFn(model, context, streamOptions),
 			toolExecution: "sequential",
 			transformContext: agentFile.trimContext === false
 				? undefined
-				: async (messages) => fitContext(trimContext(messages), { budget: options.server.contextTokens, systemPrompt }),
+				: async (messages) => fitContext(trimContext(messages), { budget: currentServer.contextTokens, systemPrompt }),
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
 				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				let changed = false;
@@ -359,6 +385,15 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				if (hint) {
 					text = `${text}\n${hint}`;
 					changed = true;
+				}
+				const move = await escalation.noteToolResult(toolCall.name, !isError, options.signal);
+				if (move.moved) {
+					currentServer = move.server;
+					currentServerName = move.toServer;
+					currentStreamFn = createStreamFn({ server: currentServer, tools: specs, trace, fetchFn: options.fetchFn });
+					agent.state.model = makeModel(currentServer);
+					trace.write({ type: "escalate", fromServer: move.fromServer, fromModel: move.fromModel, toServer: move.toServer, toModel: move.toModel, failedChecks: ESCALATE_AFTER_FAILS });
+					say(move.message);
 				}
 				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
@@ -487,6 +522,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const result: RunResult = {
 			...questions.counts(),
 			reason,
+			server: currentServerName,
+			model: currentServer.model,
 			finalText,
 			...(error ? { error } : {}),
 			modelCalls,
@@ -505,7 +542,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			...(netResults && netResults.size > 0 ? { netResults: [...netResults.values()] } : {}),
 		};
 		trace.write({ type: "run_end", ...result });
-		trace.close({ ...result, agent: agentFile.name, model: options.server.model, ...(options.serverName ? { server: options.serverName } : {}), task: options.task });
+		trace.close({ ...result, agent: agentFile.name, model: currentServer.model, ...(currentServerName ? { server: currentServerName } : {}), task: options.task });
 		return result;
 	} finally { await mcp?.close(); }
 }

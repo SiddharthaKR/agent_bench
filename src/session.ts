@@ -41,6 +41,7 @@ import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
+import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 
 export type SessionMode = "act" | "plan";
 
@@ -52,6 +53,9 @@ export interface SessionOptions {
 	server: ServerConfig;
 	serverId?: string;
 	speculativeDecoding?: boolean;
+	serverName?: string;
+	servers?: Record<string, ServerConfig>;
+	escalate?: boolean;
 	commands: CommandConfig;
 	vivadoRoot?: string;
 	runsDir: string;
@@ -319,8 +323,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			askRemote: options.askRemote,
 			hostManager,
 		};
+		let currentServer = options.server;
+		let currentServerName = options.serverName ?? options.server.baseUrl;
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
-		trace.write({ type: "run_start", agent: agentFile.name, model: options.server.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
+		trace.write({ type: "run_start", agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
 		const events: SessionEvent[] = [];
 		const listeners = new Set<(event: SessionEvent) => void>();
@@ -337,9 +343,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let modelCalls = 0;
 		const totals = { questions: 0, unanswered: 0 };
 		let outputTokens = 0;
+		let lastContextTokens = 0;
 		let saved = false;
 		let reminded = false;
-		const summarizer = options.summarizer ?? createSummarizer(options.server, options.fetchFn);
+		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
 		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
 		const applyCompaction = (messages: AgentMessage[]): AgentMessage[] => {
 			if (!compaction || messages.length <= compaction.upToCount) return messages;
@@ -418,9 +425,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		runSubagent = createSubagentRunner({ ...options, task: "", onStep: (line) => note(line) }, trace,
 			() => deadline?.remaining());
 
-		const baseStreamFn = createStreamFn({
-			server: options.server,
-			serverId: options.serverId,
+		const makeStream = (server: ServerConfig) => createStreamFn({
+			server,
+			serverId: server === options.server ? options.serverId : undefined,
 			speculativeDecoding: options.speculativeDecoding,
 			onSpeculativeStatus: (status) => {
 				emit({ type: "speculative", ...status });
@@ -436,18 +443,32 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				emit({ type: "stream", kind, delta });
 			},
 		});
+		let currentStreamFn = makeStream(currentServer);
+		const escalation = new EscalationTracker({
+			enabled: options.escalate === true && Boolean(options.servers),
+			candidates: agentFile.escalate ?? [],
+			servers: options.servers ?? {},
+			currentServerName,
+			currentServer,
+			projectToolNames,
+			fetchFn: options.fetchFn,
+			onLog: (line) => {
+				trace.write({ type: "note", text: line });
+				note(line);
+			},
+		});
 
 		const agent = new Agent({
 			initialState: {
 				systemPrompt: activePrompt(),
-				model: makeModel(options.server),
+				model: makeModel(currentServer),
 				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
 			},
 			streamFn: (model, context, streamOptions) => {
 				const messages = context.messages.map((m) =>
 					m.role === "system" ? { ...m, content: activePrompt() } : m
 				);
-				return baseStreamFn(model, { ...context, messages }, streamOptions);
+				return currentStreamFn(model, { ...context, messages }, streamOptions);
 			},
 			toolExecution: "sequential",
 			transformContext: agentFile.trimContext === false
@@ -455,7 +476,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				: async (messages) => {
 					const promptNow = activePrompt();
 					const base = applyCompaction(trimContext(messages));
-					const budget = options.server.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+					const budget = currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
 					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
 						return fitContext(base, { budget, systemPrompt: promptNow });
 					}
@@ -493,6 +514,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (hint) {
 					text = `${text}\n${hint}`;
 					changed = true;
+				}
+				const move = await escalation.noteToolResult(toolCall.name, !isError);
+				if (move.moved) {
+					currentServer = move.server;
+					currentServerName = move.toServer;
+					currentStreamFn = makeStream(currentServer);
+					agent.state.model = makeModel(currentServer);
+					trace.write({ type: "escalate", fromServer: move.fromServer, fromModel: move.fromModel, toServer: move.toServer, toModel: move.toModel, failedChecks: ESCALATE_AFTER_FAILS });
+					note(move.message);
+					emit({ type: "usage", modelCalls, contextTokens: lastContextTokens, outputTokens, server: currentServerName, model: currentServer.model });
 				}
 				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
@@ -652,7 +683,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const message = event.message as AssistantMessage;
 				modelCalls++;
 				outputTokens += message.usage.output;
-				emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens });
+				lastContextTokens = message.usage.input;
+				emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model });
 				const reasoning = message.content.filter((b) => b.type === "thinking").map((b) => (b as { thinking: string }).thinking);
 				const text = message.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text);
 				const hasCall = message.content.some((b) => b.type === "toolCall");
@@ -752,7 +784,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				trace.write({ type: "run_end", ...questions.counts() });
 				totals.questions += questions.counts().questions;
 				totals.unanswered += questions.counts().unanswered;
-				trace.updateSummary?.({ agent: agentFile.name, model: options.server.model, task: text, modelCalls, outputTokens, ...totals });
+				trace.updateSummary?.({ agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, ...totals });
 			}
 			busy = false;
 			if (guard.blocked > 0 && guard.allowed >= (agentFile.maxTurns ?? 40)) note(`Stopped after ${guard.allowed} tool calls. Tell the agent how to continue.`, "bad");
@@ -766,6 +798,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				modelCalls: modelCalls - turnModelStart,
 				seconds: (Date.now() - turnStartMs) / 1000,
 				tokensPerSec,
+				model: currentServer.model,
 				checkTools: projectToolNames,
 			});
 			if (sessionBranch) {

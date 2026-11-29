@@ -20,6 +20,7 @@ export function agentUpdate(agent: AgentDetail): AgentUpdate {
 	return {
 		...(agent.ipPins !== undefined ? { ipPins: agent.ipPins } : {}),
 		...(agent.compileAfterEdit !== undefined ? { compileAfterEdit: agent.compileAfterEdit } : {}),
+		...(agent.escalate !== undefined ? { escalate: agent.escalate } : {}),
 		name: agent.name, prompt: agent.prompt,
 		tools: agent.tools.filter((tool) => tool.enabled).map((tool) => tool.name),
 		skills: agent.skills.filter((skill) => skill.enabled).map((skill) => skill.name),

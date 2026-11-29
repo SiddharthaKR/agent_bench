@@ -133,7 +133,7 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 			})),
 	];
 	return {
-		id, ipPins: ipPinsEnabled(id, file.ipPins), compileAfterEdit: compileAfterEditEnabled(id, file.compileAfterEdit), name: file.name, prompt: await readFile(path.join(folder, "prompt.md"), "utf8"),
+		id, ipPins: ipPinsEnabled(id, file.ipPins), compileAfterEdit: compileAfterEditEnabled(id, file.compileAfterEdit), ...(Array.isArray(file.escalate) ? { escalate: file.escalate.filter((item): item is string => typeof item === "string") } : {}), name: file.name, prompt: await readFile(path.join(folder, "prompt.md"), "utf8"),
 		tools,
 		skills: (await loadSkills(folder)).map(({ name, description, always }) => ({ name, description, always, enabled: !file.skills || file.skills.includes(name) })),
 		subagents: (await entries(agentsDirs)).filter((entry) => entry.id !== id).map((entry) => ({ id: entry.id, name: String(entry.file.name), enabled: Array.isArray(raw.subagents) && raw.subagents.includes(entry.id) })),
@@ -191,6 +191,10 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 	integer(update.smallFileLines, 0, 2000, "Whole file line limit");
 	if (update.ipPins !== undefined && typeof update.ipPins !== "boolean") invalid("IP pins up front must be a boolean.");
 	if (update.compileAfterEdit !== undefined && typeof update.compileAfterEdit !== "boolean") invalid("Compile after every edit must be a boolean.");
+	if (update.escalate !== undefined) {
+		strings(update.escalate, "Escalate servers");
+		if (update.escalate.some((s) => !s.trim())) invalid("Escalate server names must not be blank.");
+	}
 	if (typeof update.trimContext !== "boolean") invalid("Trim context must be a boolean.");
 	const file = JSON.parse(await readFile(path.join(source, "agent.json"), "utf8")) as Record<string, unknown>;
 	if (update.mcp !== undefined) {
@@ -227,6 +231,7 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 	Object.assign(file, {
 		...(update.ipPins !== undefined ? { ipPins: update.ipPins } : {}),
 		...(update.compileAfterEdit !== undefined ? { compileAfterEdit: update.compileAfterEdit } : {}),
+		...(update.escalate !== undefined ? { escalate: update.escalate } : {}),
 		name: update.name, tools: update.tools, skills: update.skills, subagents: update.subagents,
 		maxTurns: update.maxTurns, maxSeconds: update.maxSeconds, smallFileLines: update.smallFileLines, trimContext: update.trimContext,
 	});

@@ -38,6 +38,8 @@ export interface StreamFnOptions {
 	serverId?: string;
 	speculativeDecoding?: boolean;
 	onSpeculativeStatus?: (status: { active: boolean; draftModel?: string; statusLine?: string }) => void;
+	/** Optional dynamic server getter, used when a run escalates to another server mid-flight. */
+	getServer?: () => ServerConfig;
 	tools: ToolHelp[];
 	trace: TraceWriter;
 	/** Injected in tests. */
@@ -321,6 +323,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 
 		void (async () => {
 			if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
+			const server = options.getServer ? options.getServer() : options.server;
 			const messages = toChatMessages(context.messages);
 			const n = ++requestNo;
 			const chars = messages.reduce((sum, m) => sum + m.content.length, 0);
@@ -332,19 +335,20 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			// No stop sequence: on a thinking model it also cuts the thinking, which left the reply
 			// empty (seen with Gemma 4 on Ollama). Text after @end is ignored by the parser instead.
 			const body: Record<string, unknown> = {
-				...options.server.extra,
-				...(replyTokenLimit(options.server) !== undefined ? { max_tokens: replyTokenLimit(options.server) } : {}),
-				model: options.server.model,
+				...server.extra,
+				...(replyTokenLimit(server) !== undefined ? { max_tokens: replyTokenLimit(server) } : {}),
+				model: server.model,
 				messages,
 				stream: true,
 				stream_options: { include_usage: true },
 			};
-			if (options.server.temperature !== undefined) body.temperature = options.server.temperature;
-			if (options.speculativeDecoding && options.server.draftModel?.trim()) {
-				const draft = options.server.draftModel.trim();
+			if (server.temperature !== undefined) body.temperature = server.temperature;
+			if (options.speculativeDecoding && server.draftModel?.trim()) {
+				const draft = server.draftModel.trim();
+				// After an escalation `server` is the new one; key its probe by its own address.
 				const probe = await probeSpeculativeDecoding({
-					serverId: options.serverId ?? options.server.baseUrl,
-					server: options.server,
+					serverId: server === options.server ? (options.serverId ?? server.baseUrl) : server.baseUrl,
+					server,
 					fetchFn: doFetch,
 				});
 				if (probe.compatible) {
@@ -365,11 +369,11 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				options.onDelta?.(kind, delta);
 			};
 			try {
-				const response = await doFetch(`${options.server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+				const response = await doFetch(`${server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
 					method: "POST",
 					headers: {
 						"content-type": "application/json",
-						...(options.server.apiKey ? { authorization: `Bearer ${options.server.apiKey}` } : {}),
+						...(server.apiKey ? { authorization: `Bearer ${server.apiKey}` } : {}),
 					},
 					body: JSON.stringify(body),
 					signal: streamOptions?.signal,
@@ -381,7 +385,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				reply = await readReply(response, onDelta);
 			} catch (error) {
 				if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
-				return fail("error", `Could not reach the model server at ${options.server.baseUrl}: ${(error as Error).message}`);
+				return fail("error", `Could not reach the model server at ${server.baseUrl}: ${(error as Error).message}`);
 			}
 			const ended = Date.now();
 

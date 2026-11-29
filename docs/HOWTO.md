@@ -147,6 +147,13 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 2. When **Vivado log digest** is on (the default in [`web/src/settings.tsx`](../web/src/settings.tsx)) and a Xilinx tool (`vivado`, `vitis`, `vitis_hls`, `v++`, `xsim`, `xelab`, `xvlog`, `xvhdl`, `xsct`, `xsdb`, or `make`/scripts with Vivado banners or `ERROR: [` / `CRITICAL WARNING: [` lines) outputs more than 80 lines, [`src/tools/xilinx_digest.ts`](../src/tools/xilinx_digest.ts) writes the full output to `.agentbench/logs/<tool>-<timestamp>.log` and returns a header with counts plus deduplicated errors, critical warnings, assertions, timing lines, and the last 10 lines.
 3. **Test:** [`test/xilinx-digest.test.ts`](../test/xilinx-digest.test.ts) using fixtures in `test/fixtures/xilinx-logs/`.
 
+## Set up model escalation
+
+1. Add `"escalate": ["<server-name>", ...]` to `agents/<id>/agent.json` or to an `"agent"` step in a workflow JSON file. Each entry must name a server in `config.json` / `config.local.json`.
+2. In the app, open **Settings** (gear icon) → **Harness** and turn on **Escalate to a bigger model** (off by default).
+3. During an agent run (chat session, workflow agent step, or `npm run agent`), after 2 failed check tool results (`compile`, `run_sim`, `lint`, `check`, `judge`, `timing`, `synth`, Vivado commands, or project command tools), the run checks `/models` on each candidate server in order, skips any unreachable or unloaded server, switches to the first reachable one with the full history, and stays on it until the end of the run.
+4. **Test:** [`test/escalate.test.ts`](../test/escalate.test.ts).
+
 ## Run the tests and build the desktop app
 
 ### Run the tests
