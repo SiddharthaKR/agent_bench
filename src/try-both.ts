@@ -92,6 +92,12 @@ export interface TryBothRun {
 	cleaned: boolean;
 }
 
+/** Which run and side a session belongs to, so the server can save it like a normal chat. */
+export interface TryBothTag {
+	run: string;
+	side: "a" | "b";
+}
+
 export interface CreateTryBothOptions {
 	agent: string;
 	folder: string;
@@ -99,7 +105,7 @@ export interface CreateTryBothOptions {
 	serverB: string;
 	text: string;
 	runsDir: string;
-	createSession: (req: CreateSessionRequest) => Promise<Session>;
+	createSession: (req: CreateSessionRequest, tag: TryBothTag) => Promise<Session>;
 }
 
 function waitSessionIdle(session: Session): Promise<void> {
@@ -162,8 +168,8 @@ export async function createTryBothRun(options: CreateTryBothOptions): Promise<T
 	let sessionB: Session;
 	try {
 		[sessionA, sessionB] = await Promise.all([
-			options.createSession({ agent: options.agent, folder: copyA, server: options.serverA, askFirst: false }),
-			options.createSession({ agent: options.agent, folder: copyB, server: options.serverB, askFirst: false }),
+			options.createSession({ agent: options.agent, folder: copyA, server: options.serverA, askFirst: false }, { run: id, side: "a" }),
+			options.createSession({ agent: options.agent, folder: copyB, server: options.serverB, askFirst: false }, { run: id, side: "b" }),
 		]);
 	} catch (error) {
 		if (gitRepo) {
