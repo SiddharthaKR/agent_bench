@@ -1,6 +1,18 @@
 # Handoff: where the work stands and what comes next
 
-## Branch `big-models`, 2026-11-29: read this first
+## Branch `big-models`, 2026-11-29 (afternoon): read this first
+
+- **State:** local, not pushed (push only when the owner says so). About 1,155 tests pass.
+- **Built and merged today:** Markdown in chat and `.md` preview; shared tool and MCP library; ZCU208 ASG/scope example workflow and skill; README restore steps for examples and workflows; Vivado IP lookup (`ip_search`, `ip_pins`, `ip_params`) and IP pins up front; turning single workflow steps off; Open in GTKWave; Vivado log digest; compile after edit (off by default after measurement); all harness switches in one gear "Harness" group; network tests N1–N4 (`host_*`, `net_*` tools, safety check, results card, Save run, compare, Wireshark button, `examples/network`); workflow dropdown with search and groups, with a real `group` field.
+- **Paused by builder quotas, resuming from their uncommitted work:** item 7 AI workflow drafts (in this folder), item 6 escalation (`../Harness-esc`, `feat/escalate`), item 10a private cloud helper (`../Harness-cloud`, `feat/cloud`). Briefs: `briefs/item7-workflow-drafts.md`, `briefs/item6-escalate.md`, `briefs/item10a-cloud-helper.md`.
+- **Planned and fully decided (docs/plan-big-models.md "Next"):** 8 speculative decoding only when compatible (off by default); 9 CSV summary, plots (line, step, scatter), lock Y axis, grid, high-resolution light PNG; 10b MCP server for Copilot and cloud-in-charge mode; 11 terminal chat `bench`; 12 debugging flows (reproduce then fix; output is zero, find where); 13 error library with seed list (Verilog/SV, Vivado, BD, Vitis, ZCU208/RFDC, PyRPL/DSP numerics), hints in every flow, debug advisor only in debug flows.
+- **Measurements:** `docs/rounds/2026-11-29-quick-runs.md` (E4B, laptop): compile after edit no gain; Z2 26 vs 27 control (no gain, fewer time-outs); F2 rerun pending.
+- **Research:** `docs/research/2026-11-29-assessment.md` (what helps local models; what to reuse from the earlier ZCU208 harness), `docs/research/2026-11-29-rtl-debugging.md`.
+- **Only the owner can do:** big-model runs on the Mac Studio and .126; network tools on real servers; ZCU208 250 MHz timing (needs an xczu48dr synthesis licence); enterprise RAG contract; SearXNG/n8n addresses; Linux AppImage; CVDP with Docker; push.
+- **Office cloud models:** GitHub Copilot (Copilot CLI) and the Gemini API; no Claude or Codex at the office.
+- **Lessons:** stage named files only when a builder edits the same checkout (a `commit -a` swept unfinished N1 code into plan commits); `*.log` in `.gitignore` had hidden test fixtures (now un-ignored under `test/fixtures`).
+
+## Branch `big-models`, 2026-11-29 (morning)
 
 - **State:** every planned phase is built and merged on `big-models` (local, not pushed; push only when the owner says so). The full suite passes (about 1000 tests) and every UI change was tried in the app; the local Gemma model was used for live checks.
 - **What changed on 2026-11-28 and 29, and what comes next:** `docs/plan-big-models.md`, sections "Added on 2026-11-28 and 29" and "Next (planned, in order)".
