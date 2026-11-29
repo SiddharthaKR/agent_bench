@@ -868,7 +868,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							/>;
 						});
 					})()}
-					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <div className="work-live-text">{state.stream.slice(-600)}</div>}</div>}
+					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <details className="work-thinking"><summary>Thinking</summary><div className="work-live-text">{state.stream.slice(-600)}</div></details>}</div>}
 				</div>
 				<div className="work-compose"><ContextChips
 					file={chatContext.current.file}
