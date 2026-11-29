@@ -96,10 +96,18 @@ export type SessionEvent =
 			result: string;
 			ms?: number;
 			netResult?: NetResult;
+			plotData?: CsvPlotData;
 			workflowDraft?: DraftWorkflowSuccess;
 	  }
 	/** An edit that waits for the user. Answer with POST .../resolve. */
-	| { type: "proposal"; id: string; path: string; isNew: boolean; diff: DiffLine[]; state: "pending" | "accepted" | "rejected" }
+	| {
+		type: "proposal"; id: string; path: string; isNew: boolean; diff: DiffLine[]; state: "pending" | "accepted" | "rejected";
+		/** "command" is a tool run (shell, host, remote, agent) approved in the chat; a missing kind means "edit", a file change shown in its own editor tab. */
+		kind?: "edit" | "command";
+		/** For a command: a short label ("Run command", "Ask agent x", "Run on host") and the text being approved. */
+		label?: string;
+		command?: string;
+	}
 	/** The agent's message to the user. */
 	| { type: "agent"; id: string; text: string; /** What the model thought before this answer, if it said. */ thinking?: string }
 	/** A line from the app itself: stopped, error, loop guard. */
@@ -192,6 +200,47 @@ export interface CommandStep extends StepBase {
 	timeoutSec?: number;
 }
 
+export type CsvPlotType = "line" | "step" | "scatter";
+
+export interface CsvPlotPoint {
+	x: number;
+	y: number;
+}
+
+export interface CsvPlotSeries {
+	name: string;
+	points: CsvPlotPoint[];
+	isGolden?: boolean;
+	qFormat?: string;
+}
+
+export interface CsvPlotData {
+	title: string;
+	plotType: CsvPlotType;
+	xLabel: string;
+	yLabel: string;
+	grid: boolean;
+	yMin?: number;
+	yMax?: number;
+	rowCount: number;
+	series: CsvPlotSeries[];
+}
+
+/** A workflow step that plots a project CSV file. */
+export interface CsvPlotStep extends StepBase {
+	type: "csv_plot";
+	path: string;
+	plotType?: CsvPlotType;
+	columns: string[];
+	xColumn?: string;
+	golden?: string;
+	keyColumn?: string;
+	qFormats?: Record<string, string>;
+	yMin?: number;
+	yMax?: number;
+	grid?: boolean;
+}
+
 /** A step handled by an optional plug-in (for example "judge" or "raw" in the eval example). */
 export interface SpecialStep extends StepBase {
 	type: "judge" | "raw";
@@ -201,7 +250,7 @@ export interface SpecialStep extends StepBase {
 	maxSeconds?: number;
 }
 
-export type WorkflowStep = AgentStep | CommandStep | SpecialStep;
+export type WorkflowStep = AgentStep | CommandStep | CsvPlotStep | SpecialStep;
 
 export type WorkflowGroup = "yours" | "starters" | "examples" | "evaluation";
 
@@ -232,6 +281,7 @@ export interface StepRun {
 	ms: number;
 	server?: string;
 	model?: string;
+	plotData?: CsvPlotData;
 }
 
 export interface WorkflowRunState {

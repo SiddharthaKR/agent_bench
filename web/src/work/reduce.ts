@@ -38,3 +38,20 @@ export function reduce(state: WorkState, event: SessionEvent | { type: "reset" }
 		}
 	}
 }
+
+export type ProposalEvent = Extract<SessionEvent, { type: "proposal" }>;
+
+/** A command proposal (shell, host, remote, agent) is approved in the chat. A missing kind is an older file edit. */
+export function isCommandProposal(item: { type: string; kind?: string }): boolean {
+	return item.type === "proposal" && item.kind === "command";
+}
+
+/** Pending file edits, oldest first. Each is shown on its own editor tab, never over another file. */
+export function pendingEdits(items: FeedItem[]): ProposalEvent[] {
+	return items.filter((item): item is ProposalEvent => item.type === "proposal" && item.kind !== "command" && item.state === "pending");
+}
+
+/** The command proposal waiting on this step, if any (a proposal shares its id with its step). */
+export function pendingCommandFor(items: FeedItem[], stepId: string): ProposalEvent | undefined {
+	return items.find((item): item is ProposalEvent => item.type === "proposal" && item.kind === "command" && item.id === stepId && item.state === "pending");
+}

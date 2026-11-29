@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialState, reduce } from "./reduce.ts";
+import { initialState, reduce, isCommandProposal, pendingCommandFor, pendingEdits } from "./reduce.ts";
 
 describe("work events", () => {
 	it("updates an item without moving it or mutating earlier state", () => {
@@ -57,3 +57,15 @@ it("keeps a question and its answer in the work feed", () => {
 	expect(answered.items).toEqual([{ ...question, answer: "Two cycles." }]);
 	expect(waiting.items).toEqual([question]);
 });
+	it("tells command proposals from file edits and binds a command to its step", () => {
+		const step = { type: "step", id: "c1", tool: "run_shell", target: "iverilog", status: "waiting", thinking: "", call: "", result: "" } as const;
+		let state = reduce(initialState(), step);
+		state = reduce(state, { type: "proposal", id: "c1", kind: "command", label: "Run command", command: "iverilog -o a a.v", path: "run_shell: iverilog -o a a.v", isNew: true, diff: [], state: "pending" });
+		state = reduce(state, { type: "proposal", id: "e1", path: "new.v", isNew: true, diff: [], state: "pending" });
+		expect(isCommandProposal(state.items[1]!)).toBe(true);
+		expect(pendingCommandFor(state.items, "c1")?.command).toBe("iverilog -o a a.v");
+		expect(pendingCommandFor(state.items, "e1")).toBeUndefined();
+		expect(pendingEdits(state.items).map((p) => p.path)).toEqual(["new.v"]);
+		state = reduce(state, { ...state.items[1]!, state: "accepted" } as never);
+		expect(pendingCommandFor(state.items, "c1")).toBeUndefined();
+	});

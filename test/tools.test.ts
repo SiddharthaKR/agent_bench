@@ -615,6 +615,8 @@ describe("pickTools", () => {
 			"calc_float",
 			"calc_sizing",
 			"golden_compare",
+			"csv_summary",
+			"csv_plot",
 			"wave_signals",
 			"wave_window",
 			"wave_find",

@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { AgentStep, CommandStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { AgentStep, CommandStep, CsvPlotStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
 import "./workflow-settings.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
@@ -88,9 +89,11 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			currentGroup = undefined;
 			groupServers = new Set<string>();
 		}
-		if (step.type !== "command" && step.server !== undefined) {
-			if (!step.server.trim() || (servers && !servers.has(step.server))) {
-				problems.push(`Step "${step.id}" uses unknown server "${step.server}".`);
+		// csv_plot steps have no server field; only agent/judge/raw steps do.
+		if ((step.type === "agent" || step.type === "judge" || step.type === "raw") && (step as { server?: string }).server !== undefined) {
+			const srv = (step as { server?: string }).server!;
+			if (!srv.trim() || (servers && !servers.has(srv))) {
+				problems.push(`Step "${step.id}" uses unknown server "${srv}".`);
 			}
 		}
 		if (step.type === "agent") {
@@ -119,6 +122,9 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			const specialStep = step as SpecialStep;
 			if (step.type === "judge" && step.onFail) problems.push(`Step "${step.id}" is a judge step; it never sends its result back, so it cannot have "if it fails".`);
 			if (specialStep.maxSeconds !== undefined && (!Number.isFinite(specialStep.maxSeconds) || specialStep.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
+		} else if (step.type === "csv_plot") {
+			const csvStep = step as CsvPlotStep;
+			if (!csvStep.path || !csvStep.path.trim()) problems.push(`Step "${step.id}" needs a CSV path.`);
 		} else {
 			problems.push(`Step "${(step as { id: string }).id}" has an unknown type.`);
 		}
@@ -298,7 +304,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	};
 
-	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[] }; special: boolean }> {
+	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData }; special: boolean }> {
 		const previousRound = passed.get(step.id);
 		// A run-once step is kept in later rounds, and on a resume unless the user resumed from that very step.
 		if (step.once && previousRound !== undefined && (previousRound < state.round || stepIndex !== first)) {
@@ -308,7 +314,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		const started = Date.now();
 		let waited = 0;
-		let outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[] };
+		let outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData };
 		try {
 			if (step.type === "agent") {
 				const count = agentRuns.get(step.id) ?? 0;
@@ -366,6 +372,31 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					buildCreated = true;
 				}
 				outcome = await runCommand(step as CommandStep, vars, deps, owner.signal);
+			} else if (step.type === "csv_plot") {
+				const csvStep = step as CsvPlotStep;
+				const csvPath = join(deps.workspace, csvStep.path);
+				let csvText = "";
+				let csvReadError = "";
+				try {
+					csvText = await readFile(csvPath, "utf8");
+				} catch {
+					csvReadError = `Could not read CSV: ${csvStep.path}`;
+				}
+				if (csvReadError) {
+					outcome = { ok: false, text: csvReadError };
+				} else {
+					const plotOpts = {
+						title: csvStep.name ?? csvStep.path,
+						plotType: csvStep.plotType ?? "line",
+						columns: csvStep.columns ?? [],
+						xColumn: csvStep.xColumn,
+						grid: true,
+					};
+					const plotData = buildCsvPlotData(csvText, plotOpts);
+					const summaryLines = [`CSV plot: ${csvStep.path}`, `${plotData.rowCount} rows, ${plotData.series.length} series`];
+					for (const s of plotData.series) summaryLines.push(`  ${s.name}: ${s.points.length} points`);
+					outcome = { ok: true, text: summaryLines.join("\n"), plotData };
+				}
 			} else {
 				outcome = deps.runSpecial ? await deps.runSpecial(step as SpecialStep, vars, owner.signal) : { ok: false, text: "This step type needs the eval example." };
 			}
@@ -382,6 +413,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			...(outcome.server ? { server: outcome.server } : {}),
 			...(outcome.model ? { model: outcome.model } : {}),
 			...(outcome.netResults ? { netResults: outcome.netResults } : {}),
+			...(outcome.plotData ? { plotData: outcome.plotData } : {}),
 		} as StepRun;
 		if (outcome.ok) {
 			passed.set(step.id, state.round);
@@ -389,7 +421,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			if (failure?.name === step.name) failure = undefined;
 		}
 		emitState();
-		const special = step.type !== "agent" && step.type !== "command" && deps.runSpecial !== undefined;
+		const special = step.type !== "agent" && step.type !== "command" && step.type !== "csv_plot" && deps.runSpecial !== undefined;
 		return { kept: false, outcome, special };
 	}
 

@@ -59,6 +59,7 @@ it("asks before running a shell command when 'ask me before edits' is on, and a 
 	session.send("make a file");
 	const proposal = await until(session, (e) => e.type === "proposal" && e.state === "pending") as Extract<SessionEvent, { type: "proposal" }>;
 	expect(proposal.path).toBe("run_shell: echo made > made.txt");
+	expect(proposal).toMatchObject({ kind: "command", label: "Run command", command: "echo made > made.txt" });
 	session.resolve(proposal.id, false);
 	await until(session, (e) => e.type === "proposal" && e.state === "rejected");
 	await until(session, (e) => e.type === "status" && e.state === "idle");

@@ -16,7 +16,7 @@ import { fetchGitStatus, parseUnifiedDiff, type GitStatusResponse } from "./git.
 import { TryBothView } from "./TryBothView.tsx";
 import { canTryOnBoth, defaultTryServers, startTryBoth } from "./try-both.ts";
 import { proposeSessionSkill, saveSessionLearnedSkill } from "./skill-learn.ts";
-import { initialState, reduce } from "./reduce.ts";
+import { initialState, pendingCommandFor, pendingEdits, reduce, type ProposalEvent } from "./reduce.ts";
 import { SearchBox } from "./SearchBox.tsx";
 import { isDirty } from "./tabs.ts";
 import { useFile } from "./useFile.ts";
@@ -107,6 +107,9 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 	const [active, setActive] = useState<SessionInfo | null>(null);
 	const [opening, setOpening] = useState(false);
 	const pendingNewFile = useRef<string | null>(null);
+	/** Path of a new-file proposal whose own tab is in front, or null when a real file tab is. */
+	const [viewProposal, setViewProposal] = useState<string | null>(null);
+	const shownProposals = useRef(new Set<string>());
 	const [state, dispatch] = useReducer(reduce, undefined, initialState);
 	const [metrics, setMetrics] = useState(initialFigures);
 	const [now, setNow] = useState(() => performance.now());
@@ -358,7 +361,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			const shouldOpen = pendingNewFile.current === event.path;
 			if (shouldOpen) pendingNewFile.current = null;
 			void fileRef.current.changed(event.path);
-			if (shouldOpen) void fileRef.current.open(event.path, { replaceActive: true });
+			if (shouldOpen) { setViewProposal(null); void fileRef.current.open(event.path); }
 			if (!hasPath(treeRef.current, event.path)) void loadTree();
 			void loadGitStatus();
 		} else if (event.type === "status" && event.state === "idle") pendingNewFile.current = null;
@@ -503,13 +506,24 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 		} catch (error) { if (version === generation.current) { creating.current = null; report(error); } }
 		finally { if (version === generation.current) setSending(false); }
 	};
-	const proposals = state.items.filter((item): item is Extract<SessionEvent, { type: "proposal" }> => item.type === "proposal");
-	const pendingProposals = proposals.filter((item) => item.state === "pending");
-	const pendingDiffPaths = new Set(pendingProposals.map((p) => p.path));
-	const proposal = pendingProposals.at(-1) ?? proposals.at(-1);
-	const resolve = async (accept: boolean) => {
-		if (!session.current || !proposal) return;
-		const acceptedNewFile = accept && proposal.isNew;
+	// File edits wait on their own editor tab. Commands wait in the chat feed, on the step that asked.
+	const edits = pendingEdits(state.items);
+	const pendingDiffPaths = new Set(edits.map((p) => p.path));
+	const newFileProposals = edits.filter((p) => p.isNew && !file.tabs.some((t) => t.path === p.path));
+	const viewing = newFileProposals.find((p) => p.path === viewProposal);
+	const activeEdit = viewing ?? (viewProposal === null ? edits.find((p) => !p.isNew && p.path === file.active) : undefined);
+	const openProposalTab = edits.map((p) => p.id).join();
+	useEffect(() => {
+		for (const p of edits) {
+			if (shownProposals.current.has(p.id)) continue;
+			shownProposals.current.add(p.id);
+			if (p.isNew && !file.tabs.some((t) => t.path === p.path)) setViewProposal(p.path);
+			else { setViewProposal(null); void fileRef.current.open(p.path).catch(report); }
+		}
+	}, [openProposalTab]);
+	const resolve = async (proposal: ProposalEvent, accept: boolean) => {
+		if (!session.current) return;
+		const acceptedNewFile = accept && proposal.isNew && proposal.kind !== "command";
 		const acceptedPath = proposal.path;
 		if (acceptedNewFile) pendingNewFile.current = acceptedPath;
 		setResolving(true);
@@ -724,15 +738,15 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 			</section>
 			<div className="work-tree-sep"><Separator {...treePanel} /></div>
 			<section className="card work-code" aria-label="Code and results">
-				{file.tabs.length > 0 && <div className="work-tabs" role="tablist" aria-label="Open files">
+				{(file.tabs.length > 0 || newFileProposals.length > 0) && <div className="work-tabs" role="tablist" aria-label="Open files">
 					{file.tabs.map((tabDoc) => {
 						const rawName = tabDoc.diffTarget ?? tabDoc.path;
 						const name = (tabDoc.kind === "diff" ? "Diff: " : "") + (rawName.split("/").at(-1) ?? rawName);
-						const activeTab = tabDoc.path === file.active;
+						const activeTab = tabDoc.path === file.active && !viewing;
 						const tabDirty = isDirty(tabDoc);
 						const hasDiff = pendingDiffPaths.has(tabDoc.path);
 						return <div key={tabDoc.path} className={`work-tab ${activeTab ? "work-tab-active" : ""}`}>
-							<button type="button" role="tab" aria-selected={activeTab} className="btn btn-ghost work-tab-btn" title={tabDoc.path} onClick={() => file.activate(tabDoc.path)}>
+							<button type="button" role="tab" aria-selected={activeTab} className="btn btn-ghost work-tab-btn" title={tabDoc.path} onClick={() => { setViewProposal(null); file.activate(tabDoc.path); }}>
 								{tabDirty && <span className="work-tab-dot" aria-label="Unsaved" title="Unsaved" />}
 								<span>{name}</span>
 								{hasDiff && <span className="pill tint work-tab-badge">AI diff</span>}
@@ -740,6 +754,11 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 							<button type="button" className="btn btn-ghost work-tab-close" aria-label={`Close ${name}`} onClick={() => requestCloseTab(tabDoc.path)}>×</button>
 						</div>;
 					})}
+					{newFileProposals.map((p) => <div key={p.id} className={`work-tab ${viewing?.id === p.id ? "work-tab-active" : ""}`}>
+						<button type="button" role="tab" aria-selected={viewing?.id === p.id} className="btn btn-ghost work-tab-btn work-proposal-tab" title={p.path} onClick={() => setViewProposal(p.path)}>
+							<span>{p.path.split("/").at(-1)}</span><span className="pill tint work-tab-badge">New</span>
+						</button>
+					</div>)}
 				</div>}
 				{confirmClose && <div className="work-notice" role="alert">
 					<span>Save changes to <span className="mono">{confirmClose.split("/").at(-1)}</span> before closing?</span>
@@ -757,22 +776,22 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						<button type="button" className="btn btn-ghost" onClick={() => setConfirmClose(null)}>Cancel</button>
 					</div>
 				</div>}
-				{proposal && proposal.state === "pending" && <section className="work-proposal" aria-label="Agent change">
+				{activeEdit && <section className={`work-proposal ${viewing ? "work-proposal-full" : ""}`} aria-label="Agent change">
 					<div className="work-result-heading">
-						<span>{proposal.isNew ? "New file" : "Proposed change to"} <span className="mono">{proposal.path}</span></span>
+						<span>{activeEdit.isNew ? "New file" : "Proposed change to"} <span className="mono">{activeEdit.path}</span></span>
 						<div className="work-actions">
-							<button type="button" className="btn btn-primary" disabled={resolving} onClick={() => void resolve(true)}>Accept</button>
-							<button type="button" className="btn" disabled={resolving} onClick={() => void resolve(false)}>Reject</button>
+							<button type="button" className="btn btn-primary" disabled={resolving} onClick={() => void resolve(activeEdit, true)}>Accept</button>
+							<button type="button" className="btn" disabled={resolving} onClick={() => void resolve(activeEdit, false)}>Reject</button>
 						</div>
 					</div>
-					<div className="work-diff mono">{proposal.diff.map((line, index) =>
+					<div className="work-diff mono">{activeEdit.diff.map((line, index) =>
 						<div key={index} className={`work-diff-line ${line.kind}`}>
 							<span>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : ""}</span>
 							<span className="muted">{line.line}</span><span>{line.text || " "}</span>
 						</div>)}</div>
 				</section>}
 				<div className="work-code-body">
-					{tryBothId ? <TryBothView id={tryBothId} onError={report} onDone={(kept) => {
+					{viewing ? null : tryBothId ? <TryBothView id={tryBothId} onError={report} onDone={(kept) => {
 						setTryBothId(null);
 						if (kept) { void loadTree(); void loadGitStatus(); }
 					}} /> : file.document ? file.document.kind === "wave"
@@ -915,6 +934,8 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 								folder={props.folder}
 								wiresharkButton={props.settings.wiresharkButton}
 								taskText={currentTask}
+								commandProposal={item.type === "step" ? pendingCommandFor(state.items, item.id) : undefined}
+								onResolveCommand={resolve}
 								item={item}
 								key={`${item.type}:${item.id}`}
 								waiting={state.status === "waiting"}

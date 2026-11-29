@@ -1,10 +1,11 @@
 import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
-import type { FeedItem } from "./reduce.ts";
+import type { FeedItem, ProposalEvent } from "./reduce.ts";
 import { filesAffectedFromTurn, summarizeRestorePreview, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 import { NetResultCard } from "./NetResultCard.tsx";
+import { PlotChart } from "./PlotChart.tsx";
 
 interface FeedProps {
 	item: FeedItem;
@@ -28,6 +29,9 @@ interface FeedProps {
 	folder?: string;
 	wiresharkButton?: boolean;
 	taskText?: string;
+	/** A command waiting for approval at this step: shown as a card under the step row. */
+	commandProposal?: ProposalEvent;
+	onResolveCommand?: (proposal: ProposalEvent, accept: boolean) => void | Promise<void>;
 }
 
 export function Feed({
@@ -51,6 +55,8 @@ export function Feed({
 	folder,
 	wiresharkButton = true,
 	taskText,
+	commandProposal,
+	onResolveCommand,
 }: FeedProps) {
 	const [expanded, setExpanded] = useState(false);
 	const [restoreOpen, setRestoreOpen] = useState(false);
@@ -237,6 +243,14 @@ export function Feed({
 			<span className={tone} title={status} aria-label={status} role="img">{item.status === "ok" ? "✓" : item.status === "running" ? "●" : item.status === "waiting" ? "◷" : "×"}</span>
 			<span className="mono work-tool">{item.tool}</span><span className="work-target" title={item.target}>{item.target}</span>
 		</button>
+		{commandProposal && <div className="work-approval" role="group" aria-label="Approve command">
+			<span className="work-approval-label">{commandProposal.label || "Run command"}</span>
+			<code className="mono work-approval-command">{commandProposal.command ?? commandProposal.path}</code>
+			<div className="work-actions">
+				<button type="button" className="btn btn-primary small" onClick={() => void onResolveCommand?.(commandProposal, true)}>Run</button>
+				<button type="button" className="btn small" onClick={() => void onResolveCommand?.(commandProposal, false)}>Skip</button>
+			</div>
+		</div>}
 		{item.tool === "wave_find" && item.status === "ok" && /^.+\.vcd#t=[\d.]+(?:\r?\n|$)/i.test(item.result) && <button className="btn small" onClick={()=>onOpenFile?.(item.result.split(/\r?\n/)[0]!)}>Open at {item.result.split("#t=")[1]?.split(/\s/)[0]}</button>}
 		{item.tool === "propose_workflow" && item.status === "ok" && item.workflowDraft && (
 			<button
@@ -251,6 +265,7 @@ export function Feed({
 			</button>
 		)}
 		{["error", "rejected", "blocked"].includes(item.status) && item.result && <div className="small tone-bad">{item.result.split(/\r?\n/)[0]}</div>}
+		{item.plotData && <PlotChart data={item.plotData} folder={folder} onOpenFile={onOpenFile} />}
 		{item.netResult && <NetResultCard result={item.netResult} folder={folder} task={taskText} wiresharkButton={wiresharkButton} onOpenFile={onOpenFile} />}
 		{expanded && <div className="work-step-detail">
 			{showThinking && <><div className="label">What the model thought</div><div className="work-block">{item.thinking || "Nothing recorded."}</div></>}

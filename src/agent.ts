@@ -159,7 +159,7 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal });
 				return {
 					content: [{ type: "text", text: out.text }],
-					details: { ok: out.ok, ...(out.netResult ? { netResult: out.netResult } : {}) },
+					details: { ok: out.ok, ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}) },
 					isError: !out.ok,
 				};
 			} catch (error) {

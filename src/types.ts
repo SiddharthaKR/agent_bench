@@ -3,6 +3,7 @@
  * nothing else, so modules can be built and tested on their own.
  */
 
+import type { CsvPlotData } from "./shared/api.ts";
 import type { NetResult } from "./shared/net.ts";
 
 // ---------- Tools ----------
@@ -24,6 +25,8 @@ export interface ToolOutput {
 	text: string;
 	/** Structured measurement result for N3 graphs and session events. */
 	netResult?: NetResult;
+	/** Structured CSV plot payload for session and workflow plot cards. */
+	plotData?: CsvPlotData;
 }
 
 export interface ExecResult {

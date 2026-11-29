@@ -1,6 +1,7 @@
 import { useState } from "react";
-import type { AgentInfo, AgentStep, CommandStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
+import type { AgentInfo, AgentStep, CommandStep, CsvPlotStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
 import type { NetResult } from "../../../src/shared/net.ts";
+import { PlotChart } from "../work/PlotChart.tsx";
 import { NetResultCard } from "../work/NetResultCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
 import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
@@ -59,12 +60,13 @@ export function StepCard(props: Props) {
 				const list = ext?.netResults ?? (ext?.netResult ? [ext.netResult] : []);
 				return list.map((nr, idx) => <NetResultCard key={`${nr.id}:${idx}`} result={nr} folder={props.folder} task={props.taskText} wiresharkButton={props.wiresharkButton} />);
 			})()}
+			{result?.plotData && <PlotChart data={result.plotData} folder={props.folder} />}
 			{result?.status === "running" && props.line && <div className="small muted wf-live">{props.line}</div>}
 			{props.canResume && <button type="button" className="btn" disabled={props.busy} onClick={props.resume}>Run from this step</button>}
 			{props.open && <fieldset id={editorId} className="wf-editor" disabled={props.busy} aria-label={`Edit step ${index + 1}`}>
 				<label>Step name<input className="input" value={step.name} onChange={(event) => change({ ...step, name: event.target.value })} /></label>
 				<label className="check"><input type="checkbox" checked={step.enabled !== false} onChange={event => change(setStepSwitch(step, "enabled", event.target.checked))} />Step enabled</label>
-				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option>{(getEvalPlugin() !== null || step.type === "raw" || step.type === "judge") && <><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></>}</select></label>
+				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option><option value="csv_plot">CSV plot, no model</option>{(getEvalPlugin() !== null || step.type === "raw" || step.type === "judge") && <><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></>}</select></label>
 				{step.type === "agent" ? (() => { const agentStep = step as AgentStep; return <>
 					<label>Agent<select className="input" value={agentStep.agent} onChange={(event) => change(setStepTools({ ...agentStep, agent: event.target.value }, []))}>
 						{!props.agents.some((agent) => agent.id === agentStep.agent) && <option value={agentStep.agent}>{agentStep.agent || "Choose an agent"}</option>}
@@ -94,6 +96,15 @@ export function StepCard(props: Props) {
 					<label>Model<input className="input" placeholder="server default" value={rawStep.model ?? ""} onChange={(event) => { const { model: _, ...rest } = rawStep; change(event.target.value.trim() ? { ...rest, model: event.target.value } : rest); }} /></label>
 					<label>Time limit, seconds<input className="input" type="number" min={1} placeholder="120" value={rawStep.maxSeconds ?? ""} onChange={(event) => { const { maxSeconds: _, ...rest } = rawStep; change(event.target.value ? { ...rest, maxSeconds: Number(event.target.value) } : rest); }} /></label>
 					<div className="small muted wf-wide">One request with the benchmark's own prompt; no tools, no retries. Only in a VerilogEval run.</div>
+				</>; })() : step.type === "csv_plot" ? (() => { const plotStep = step as CsvPlotStep; return <>
+					<label>CSV file<input className="input mono" placeholder="results/out.csv" value={plotStep.path} onChange={(event) => change({ ...plotStep, path: event.target.value })} /></label>
+					<label>Plot type<select className="input" value={plotStep.plotType ?? "line"} onChange={(event) => change({ ...plotStep, plotType: event.target.value as CsvPlotStep["plotType"] })}><option value="line">Line</option><option value="step">Step</option><option value="scatter">Scatter</option></select></label>
+					<label>Columns to plot<input className="input mono" placeholder="a, b" value={plotStep.columns.join(", ")} onChange={(event) => change({ ...plotStep, columns: event.target.value.split(",").map((c) => c.trim()).filter(Boolean) })} /></label>
+					<label>X column<input className="input mono" placeholder="sample index" value={plotStep.xColumn ?? ""} onChange={(event) => { const { xColumn: _, ...rest } = plotStep; change(event.target.value.trim() ? { ...rest, xColumn: event.target.value.trim() } : rest); }} /></label>
+					<label>Golden CSV<input className="input mono" placeholder="optional overlay" value={plotStep.golden ?? ""} onChange={(event) => { const { golden: _, ...rest } = plotStep; change(event.target.value.trim() ? { ...rest, golden: event.target.value } : rest); }} /></label>
+					<label>Y min<input className="input" type="number" value={plotStep.yMin ?? ""} onChange={(event) => { const { yMin: _, ...rest } = plotStep; change(event.target.value ? { ...rest, yMin: Number(event.target.value) } : rest); }} /></label>
+					<label>Y max<input className="input" type="number" value={plotStep.yMax ?? ""} onChange={(event) => { const { yMax: _, ...rest } = plotStep; change(event.target.value ? { ...rest, yMax: Number(event.target.value) } : rest); }} /></label>
+					<label className="check wf-wide"><input type="checkbox" checked={plotStep.grid !== false} onChange={(event) => change({ ...plotStep, grid: event.target.checked })} />Show grid</label>
 				</>; })() : (() => { const cmdStep = step as CommandStep; const usingProject = cmdStep.projectCommand !== undefined; return <>
 					<label>Run<select className="input" value={usingProject ? "project" : "inline"} onChange={(event) => {
 						if (event.target.value === "project") {

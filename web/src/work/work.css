@@ -521,3 +521,9 @@
 .net-compare-head {
 	font-size: 13px;
 }
+
+.work-approval { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.work-approval-label { font-weight: 600; font-size: 12px; }
+.work-approval-command { white-space: pre-wrap; word-break: break-all; max-height: 120px; overflow: auto; }
+.work-proposal-tab { font-style: italic; }
+.work-proposal.work-proposal-full { flex: 1; max-height: none; min-height: 0; }

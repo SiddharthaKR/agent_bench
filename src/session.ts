@@ -90,6 +90,8 @@ const READ_ONLY_TOOLS = new Set([
 	"calc_float",
 	"calc_sizing",
 	"golden_compare",
+	"csv_summary",
+	"csv_plot",
 	"wave_signals",
 	"wave_window",
 	"ip_search",
@@ -525,6 +527,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 							type: "proposal",
 							id: toolCall.id,
 							path: `${toolCall.name} (${hostName}): ${cmd}`,
+							kind: "command",
+							label: `Run on ${hostName || "host"}`,
+							command: cmd,
 							isNew: true,
 							diff: lineDiff("", cmd),
 							state: "pending",
@@ -554,6 +559,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						type: "proposal",
 						id: toolCall.id,
 						path: summary,
+						kind: "command",
+						label: hostLabel ? `Run on ${hostLabel}` : "Run network tool",
+						command: `${toolCall.name} ${JSON.stringify(typed)}`,
 						isNew: true,
 						diff: lineDiff("", JSON.stringify(typed)),
 						state: "pending",
@@ -591,6 +599,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						type: "proposal",
 						id: toolCall.id,
 						path: preview.path,
+						...(delegation ? {
+							kind: "command" as const,
+							label: shell ? "Run command" : `Ask agent ${String(typed.agent ?? "").trim()}`.trim(),
+							command: preview.after,
+						} : { kind: "edit" as const }),
 						isNew: preview.isNew,
 						diff: lineDiff(preview.before, preview.after),
 						state: askFirst ? "pending" : "accepted",
@@ -688,6 +701,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			} else if (event.type === "tool_execution_end") {
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
+				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
 				const step = steps.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
@@ -695,8 +709,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (status === "ok" && (event.toolName === "read_file" || EDIT_TOOLS.has(event.toolName)) && step?.target) {
 					noteRecentFile(step.target);
 				}
-				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}) });
-				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
+				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
+				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
 				const proposal = proposals.get(event.toolCallId);
 				if (status === "ok" && proposal && EDIT_TOOLS.has(event.toolName)) emit({ type: "file", path: proposal.path });
 			}

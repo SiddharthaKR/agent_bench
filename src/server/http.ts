@@ -14,6 +14,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, Session, WorkflowRun } from "../shared/engine.ts";
 import type { CreateSessionRequest, RunWorkflowRequest, Workflow } from "../shared/api.ts";
 import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic, filePath } from "./files.ts";
+import { savePlotPng } from "./plot-export.ts";
 import { changedFilesWithStats, currentBranch, fileDiff, isRepo } from "../git.ts";
 import { collectTryBothChanges, createTryBothRun, discardTryBoth, keepTryBoth, type TryBothRun } from "../try-both.ts";
 import { killTree, spawnShell } from "../tools/exec.ts";
@@ -777,6 +778,23 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const body = record(await readJson(request));
 			await writeText(await projectFolder(body.folder), body.path, body.text, options.configLocalPath);
 			return sendJson(response, { ok: true });
+		}
+		if (pathname === "/api/plots/png") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			const folder = await projectFolder(body.folder);
+			const name = stringField(body.name, "Plot name");
+			const data = stringField(body.data, "PNG data");
+			const overwrite = body.overwrite === true;
+			try {
+				const result = await savePlotPng({ folder, name, data, overwrite });
+				if (!result.ok) {
+					return sendJson(response, result, 409);
+				}
+				return sendJson(response, result);
+			} catch (error) {
+				throw new HttpError(400, error instanceof Error ? error.message : String(error));
+			}
 		}
 		if (pathname === "/api/notes") {
 			if (request.method === "GET") {

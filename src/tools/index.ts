@@ -9,6 +9,7 @@ import { writeFile } from "./write_file.ts";
 import { runShell } from "./run_shell.ts";
 import { tbSkeleton } from "./tb_skeleton.ts";
 import { tbChecks } from "./tb_checks.ts";
+import { csvSummary, csvPlot } from "./csv.ts";
 import { CALC_TOOLS } from "./calc.ts";
 
 import { waveTools } from "../wave/tools.ts";
@@ -19,7 +20,7 @@ import { netTools } from "./net/index.ts";
 export { realExec } from "./exec.ts";
 export { resolveInWorkspace } from "./paths.ts";
 
-export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, compile, runSim, askUser, tbSkeleton, tbChecks, ...CALC_TOOLS, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
+export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, compile, runSim, askUser, tbSkeleton, tbChecks, ...CALC_TOOLS, csvSummary, csvPlot, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
 
 export function pickTools(names: string[], vivadoRoot?: string): ToolSpec[] {
 	const configured = vivadoRoot ? ipTools(vivadoRoot) : [];

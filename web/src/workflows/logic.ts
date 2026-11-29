@@ -1,4 +1,4 @@
-import type { AgentStep, CommandStep, SpecialStep, StepRun, StepRunStatus, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "../../../src/shared/api.ts";
+import type { AgentStep, CommandStep, CsvPlotStep, SpecialStep, StepRun, StepRunStatus, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "../../../src/shared/api.ts";
 export { setStepSwitch } from "../../../src/workflow-settings.ts";
 
 export interface RunView {
@@ -110,7 +110,7 @@ export function runStatus(state: WorkflowRunState | undefined, steps: readonly {
 
 /** Short word for a step's kind, for cards and the graph. */
 export function stepKind(step: WorkflowStep): string {
-	return { agent: "Agent", command: "Command", judge: "VerilogEval judge", raw: "Raw model" }[step.type] ?? "Special";
+	return { agent: "Agent", command: "Command", judge: "VerilogEval judge", raw: "Raw model", csv_plot: "CSV plot" }[step.type] ?? "Special";
 }
 
 /** The second line under a step's name. */
@@ -121,6 +121,7 @@ export function stepDetail(step: WorkflowStep): string {
 		if (cmd.projectCommand?.trim()) return `project.json: ${cmd.projectCommand.trim()}`;
 		return cmd.command?.[0] ? commandToText(cmd.command) : "No command";
 	}
+	if (step.type === "csv_plot") return (step as CsvPlotStep).path || "No CSV file";
 	return (step as SpecialStep).file ?? "{design}";
 }
 
@@ -131,6 +132,8 @@ export function changeStepType(step: WorkflowStep, type: WorkflowStep["type"], a
 	if (type === "agent") return { ...base, type, agent, task: "" };
 	if (type === "command") return { ...base, type, command: [], timeoutSec: 60 };
 	if (type === "raw") return { ...base, type };
+	if (type === "csv_plot") return { ...base, type, path: "", columns: [] };
+	if (type === "judge") return { id, name, pause, once, enabled, type };
 	return { id, name, pause, once, enabled, type };
 }
 
