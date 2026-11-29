@@ -1,6 +1,17 @@
 # Handoff: where the work stands and what comes next
 
-## Branch `big-models`, 2026-11-29 (afternoon): read this first
+## Branch `big-models`, 2026-11-29 (14:30): read this first
+
+- **State:** `big-models` at ab84e9e passes both type checks and the full suite (1,205 tests) in a clean copy. Local, not pushed.
+- **Since the afternoon section below:** everyday fixes from real app use (f4d1c12: file tree, tabs, Icarus PATH on Windows, desktop settings across ports, icons, tutorials incl. network/Wireshark and RTL waveform); item 7 AI workflow drafts (0ad1a80); item 8 speculative decoding when compatible, off by default (ab84e9e); the small-file "rewrite the whole file" rule is off by default (eb554c7) and live thinking is folded (a4a51b8).
+- **Waiting to merge:** item 6 escalation, committed as 7c1ba63 on `feat/escalate` (`../Harness-esc`); tests pass. Merge after item 9 is committed here (both touch `src/session.ts` and others).
+- **In progress here (uncommitted):** item 9 CSV summary and plots (`src/calc/csv.ts`, `src/tools/csv.ts`, `web/src/work/PlotChart.tsx`, plot export). Builder briefs for items 8–13 are in `briefs/` (untracked).
+- **Unfinished:** item 10a cloud helper on `feat/cloud` (`../Harness-cloud`), not committed: 2 type errors in `src/cloud/providers.ts`, 2 failing tests about keeping credentials out of the cloud log; the Copilot CLI is not installed on the laptop (only tested with a fake runner).
+- **Not started:** items 10b, 11, 12, 13 (all decided in docs/plan-big-models.md).
+- **Cleanup done:** worktrees and branches `feat/md`, `feat/lib`, `feat/n4` removed; the folder `../Harness-md` is still on disk because a program holds it open (git no longer tracks it; delete it after closing that program). `Harness-exp/*` kept on purpose.
+- **Measurements today (E4B, laptop):** compile after edit, Z2 and F2 gave no gain; the cold testbench cuts wrong answers. docs/rounds/2026-11-29-quick-runs.md.
+
+## Branch `big-models`, 2026-11-29 (afternoon)
 
 - **State:** local, not pushed (push only when the owner says so). About 1,155 tests pass.
 - **Built and merged today:** Markdown in chat and `.md` preview; shared tool and MCP library; ZCU208 ASG/scope example workflow and skill; README restore steps for examples and workflows; Vivado IP lookup (`ip_search`, `ip_pins`, `ip_params`) and IP pins up front; turning single workflow steps off; Open in GTKWave; Vivado log digest; compile after edit (off by default after measurement); all harness switches in one gear "Harness" group; network tests N1–N4 (`host_*`, `net_*` tools, safety check, results card, Save run, compare, Wireshark button, `examples/network`); workflow dropdown with search and groups, with a real `group` field.
