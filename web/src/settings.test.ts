@@ -34,6 +34,9 @@ it("renders a gear that opens a VS Code style menu of switches", () => {
 	expect(open).toContain("Render Markdown");
 	expect(open).toContain('<div class="settings-head">Harness</div>');
 	for (const text of ["IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
+	expect(open).toContain("Cloud helper");
+	expect(open).toContain("Cloud provider");
+	expect(open).toContain("Edit redaction list");
 	// AGENT_BENCH_GUIDES=off removes the guides switch.
 	expect(renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: false, initiallyOpen: true }))).not.toContain("Beginner guides");
 });

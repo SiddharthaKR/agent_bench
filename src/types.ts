@@ -71,6 +71,9 @@ export interface ToolContext {
 export interface Question {
 	question: string;
 	assumption?: string;
+	kind?: "question" | "cloud_preview";
+	previewText?: string;
+	provider?: string;
 }
 
 export interface ToolSpec {

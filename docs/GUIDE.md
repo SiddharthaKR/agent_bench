@@ -40,7 +40,10 @@ In Work, choose **Network and Wireshark** from the **Tutorials** menu in the age
 
 Choose **RTL waveforms** in the same menu to create a safe counter practice folder, manually run its simulation command, and inspect the generated VCD in the built-in wave viewer.
 
-## 11. Open this guide again
+## 11. Cloud helper
+Off by default. Turn on **Cloud helper** in the gear menu (Harness group) and pick a provider (Copilot CLI, Gemini or GitHub Models). Agents that list `ask_cloud` (FPGA, General, DPU) can then ask it a question. Before anything leaves your PC, names, addresses, hosts, paths and part numbers are replaced by placeholders, and you see the exact text with **Send**, **Edit** or **Cancel**. Edit the list under **Edit redaction list…**. Each project can set `cloudPolicy` to `never`, `ask` (default) or `auto`. Every message is logged in `.agentbench/cloud-log.jsonl`.
+
+## 12. Open this guide again
 Press **Guide** at the top any time. The full guide is `docs/GUIDE.md`.
 
 ## More

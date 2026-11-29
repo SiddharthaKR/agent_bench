@@ -1,6 +1,7 @@
 {
 	"name": "FPGA agent",
 	"tools": [
+		"ask_cloud",
 		"read_file",
 		"write_file",
 		"replace_lines",

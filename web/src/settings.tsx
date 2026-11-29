@@ -1,6 +1,7 @@
 // User settings, opened from the gear at the bottom of the left bar (a small menu, like VS Code's).
 // Saved per user in browser storage ("ab.settings"); the desktop app keeps it in its own profile.
 import { useEffect, useRef, useState } from "react";
+import { CloudSettingsControls } from "./cloud-settings.tsx";
 
 export interface Settings {
 	/** Live thinking while the agent works, and the folded "Thinking" above answers. */
@@ -97,7 +98,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		}}>
 			<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></svg>
 		</button>
-		{open && <div className="settings-menu" role="menu" aria-label="Settings" style={place}>
+		{open && <div className="settings-menu" role="menu" aria-label="Settings" style={{ ...place, maxHeight: "calc(100dvh - 24px)", overflowY: "auto" }}>
 			<div className="settings-head">Settings</div>
 			{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
 			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
@@ -121,6 +122,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 				</select>
 			</label>
 			<div className="settings-head">Harness</div>
+			<CloudSettingsControls />
 			{toggle("ipPins", "IP pins up front", "Include IP pinouts in the first prompt for the fpga agent when Vivado is configured.")}
 			{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file. Off by default; it did not help in a quick measurement.")}
 			{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}

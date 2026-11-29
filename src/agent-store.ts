@@ -1,5 +1,6 @@
 import { cp, lstat, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { cloudToolInfo } from "./cloud/tool.ts";
 import { loadAgent } from "./agent.ts";
 import { saveMcpEnv, type ConnectorsConfig, type McpLibraryServer } from "./config.ts";
 import { isValidSkillName } from "./skill-import.ts";
@@ -12,6 +13,7 @@ const NET_TOOL_NAMES = new Set(netTools.map((tool) => tool.name));
 
 /** Tools the session builds itself (not in ALL_TOOLS) that an agent can still switch on. */
 const SESSION_TOOLS: { name: string; summary: string }[] = [
+	cloudToolInfo,
 	{ name: "repo_map", summary: "Show a compact map of project files, modules, ports, and functions." },
 	{ name: "run_workflow", summary: "Run a saved workflow on this project and wait for its result." },
 	{ name: "propose_workflow", summary: "Draft a workflow for the user to review and save in Workflows." },

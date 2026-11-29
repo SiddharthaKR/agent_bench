@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { templates } from "./command-presets.ts";
 import path from "node:path";
+import type { CloudPolicy } from "./shared/cloud.ts";
 
 export const COMMAND_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 export const DEFAULT_COMMAND_SECONDS = 600;
@@ -17,6 +18,7 @@ export interface ProjectCommand {
 export interface ProjectConfig {
 	commands: ProjectCommand[];
 	agentTools: string[];
+	cloudPolicy?: CloudPolicy;
 }
 
 export type ParseProjectResult =
@@ -91,7 +93,15 @@ export function parseProjectConfig(raw: string): ParseProjectResult {
 		}
 	}
 
-	return { ok: true, config: { commands, agentTools } };
+	let cloudPolicy: CloudPolicy | undefined;
+	if (obj.cloudPolicy !== undefined) {
+		if (obj.cloudPolicy !== "never" && obj.cloudPolicy !== "ask" && obj.cloudPolicy !== "auto") {
+			return { ok: false, error: "project.json: \"cloudPolicy\" must be \"never\", \"ask\", or \"auto\"." };
+		}
+		cloudPolicy = obj.cloudPolicy;
+	}
+
+	return { ok: true, config: { commands, agentTools, ...(cloudPolicy ? { cloudPolicy } : {}) } };
 }
 
 export async function loadProjectConfig(folder: string): Promise<{ exists: boolean; config: ProjectConfig; error?: string }> {

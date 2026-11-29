@@ -61,6 +61,8 @@ async function main(): Promise<number> {
 		servers: config.servers,
 		escalate: args.escalate === "false" ? false : true,
 		commands: config.commands,
+		cloud: config.cloud,
+		hosts: config.hosts,
 		vivadoRoot: config.vivado?.root,
 		connectors: config.connectors,
 		runsDir: args.runs ?? path.join(ROOT, "runs"),

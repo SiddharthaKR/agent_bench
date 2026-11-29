@@ -5,6 +5,7 @@ import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Session, WorkflowRun } from "../src/shared/engine.ts";
 import type { Workflow } from "../src/shared/api.ts";
+import type { CloudSettings } from "../src/shared/cloud.ts";
 import { createAppServer } from "../src/server/http.ts";
 import { killTree as realKillTree } from "../src/tools/exec.ts";
 
@@ -35,7 +36,7 @@ let folder: string;
 
 beforeEach(async () => {
 	folder = await fs.mkdtemp(path.join(os.tmpdir(), "server-panels-test-"));
-	server = createAppServer(fakeEngine(), { runsDirs: [folder] });
+	server = createAppServer(fakeEngine(), { runsDirs: [folder], root: folder, configLocalPath: path.join(folder, "local.json") });
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const address = server.address();
 	if (!address || typeof address === "string") throw new Error("Missing server address.");
@@ -48,6 +49,34 @@ afterEach(async () => {
 		server.closeAllConnections();
 	});
 	await fs.rm(folder, { recursive: true, force: true });
+});
+
+describe("cloud helper settings", () => {
+	const put = (body: unknown) => fetch(base + "/api/cloud/settings", {
+		method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+	});
+	it("loads defaults and persists independent edits while preserving provider configuration", async () => {
+		const local = path.join(folder, "local.json");
+		await fs.writeFile(path.join(folder, "config.json"), JSON.stringify({ servers: {}, cloud: { provider: "gemini" } }));
+		await fs.writeFile(local, JSON.stringify({ theme: "dark", cloud: { gemini: { model: "internal" } } }));
+		const get = () => fetch(base + "/api/cloud/settings").then((r) => r.json() as Promise<CloudSettings>);
+		const initial = await get();
+		expect(initial).toMatchObject({ enabled: false, provider: "gemini", redaction: { kinds: { words: true }, keep: [], words: [] } });
+		expect(initial).not.toHaveProperty("gemini");
+		const redaction = { ...initial.redaction, kinds: { ...initial.redaction.kinds, hosts: false }, words: ["Board X"], keep: ["clk"] };
+		const updates = await Promise.all([put({ enabled: true }), put({ provider: "github-models" }), put({ redaction })]);
+		expect(updates.map((r) => r.status)).toEqual([200, 200, 200]);
+		expect(await get()).toEqual({ enabled: true, provider: "github-models", redaction });
+		expect(JSON.parse(await fs.readFile(local, "utf8"))).toMatchObject({ theme: "dark", cloud: { gemini: { model: "internal" } } });
+		await put({ redaction: { ...redaction, words: [] } });
+		expect((await get()).redaction.words).toEqual([]);
+	});
+	it("rejects invalid settings without replacing existing values", async () => {
+		for (const body of [{ enabled: "yes" }, { provider: "other" }, { redaction: { words: 42 } }, { copilot: { command: "other" } }]) {
+			expect((await put(body)).status).toBe(400);
+		}
+		expect((await fs.readdir(folder))).not.toContain("local.json");
+	});
 });
 
 describe("find in files (/api/search)", () => {
