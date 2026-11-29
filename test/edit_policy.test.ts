@@ -18,3 +18,19 @@ it("counts lines consistently and honors the boundary and disabling", async () =
 		expect(await smallFileRefusal("replace_lines", { path: "a.v" }, workspace)).toContain("has 0 lines.");
 	} finally { await rm(workspace, { recursive: true, force: true }); }
 });
+
+it("lets small non-HDL files be edited by line range", async () => {
+	const workspace = await mkdtemp(path.join(os.tmpdir(), "policy-"));
+	try {
+		for (const name of ["boards.md", "build.tcl", "notes.txt", "run.py"]) {
+			await writeFile(path.join(workspace, name), "a\nb\nc\n");
+			expect(await smallFileRefusal("replace_lines", { path: name }, workspace, 150)).toBeUndefined();
+		}
+		for (const name of ["top.v", "top.sv", "defs.vh", "pkg.svh"]) {
+			await writeFile(path.join(workspace, name), "a\nb\nc\n");
+			expect(await smallFileRefusal("replace_lines", { path: name }, workspace, 150)).toContain("For a file this small");
+		}
+	} finally {
+		await rm(workspace, { recursive: true, force: true });
+	}
+});

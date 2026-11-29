@@ -41,6 +41,8 @@ export async function smallFileRefusal(tool: string, args: Record<string, unknow
 	if (tool !== "replace_lines" || limit <= 0) return undefined;
 	const resolved = resolveInWorkspace(workspace, String(args.path ?? ""));
 	if (!resolved.ok) return undefined;
+	// Only small HDL files: rewriting a whole module helped small models; for docs, scripts and data it only wastes turns.
+	if (!/\.(v|sv|vh|svh)$/i.test(resolved.rel)) return undefined;
 	try {
 		const count = splitLines(await readFile(resolved.abs, "utf8")).length;
 		if (count <= limit) return `${resolved.rel} has ${count} lines. For a file this small, read it and rewrite the whole file with write_file.`;
