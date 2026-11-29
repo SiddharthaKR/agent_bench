@@ -23,7 +23,7 @@ Run these PowerShell commands from the Agent Bench repository root. To recover a
 git checkout -- examples/zcu208/zcu208-update.json
 ```
 
-If you deleted the whole folder, use `git checkout -- examples/zcu208` (or `git checkout -- examples/pyrpl`). This replaces local edits to tracked files in that folder. For a committed deletion, use `git checkout <commit-containing-the-file> -- <path>`.
+If you deleted the whole folder, use `git checkout -- examples/zcu208` (or `git checkout -- examples/pyrpl`, or `git checkout -- examples/network`). This replaces local edits to tracked files in that folder. For a committed deletion, use `git checkout <commit-containing-the-file> -- <path>`.
 
 The ZCU208 and PyRPL folders hold templates. To add the ASG/scope sample to a repository-run app, copy the workflow to the list the server reads and the skill to the FPGA agent:
 
