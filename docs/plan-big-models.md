@@ -252,7 +252,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 8. **Speculative decoding, only when compatible** (asked for on 2026-11-29). A server entry may name a draft model (`draftModel`); Agent Bench sends it to LM Studio as `draft_model` only after checking it works.
    - Check once per server and model pair (at the first session or workflow run, cached until the app restarts or the entry changes): the draft model is listed by the server, and one tiny test request with `draft_model` succeeds. LM Studio refuses drafts that do not share the big model's tokenizer, so a refusal means "not compatible".
    - Compatible: speculative decoding is on for that server. Not compatible, not listed, or the server is not LM Studio: it stays off, with one plain line in the log and on the server's status ("Draft model off: not compatible with <model>"). Runs never fail because of the draft.
-   - Gear switch in the Harness group, "Speculative decoding when compatible", default on; off means no draft is ever sent.
+   - Gear switch in the Harness group, "Speculative decoding when compatible", **off by default** (owner, 2026-11-29); off means no draft is ever sent and no check runs.
    - The Speed figure in the chat panel shows "draft on" so you can compare tokens per second.
    - Open questions (one at a time, before the brief): whether to also turn it off automatically when a run turns out slower than without it, and whether to suggest a draft model when none is set.
 
