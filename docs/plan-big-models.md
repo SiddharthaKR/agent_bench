@@ -256,6 +256,13 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - The Speed figure in the chat panel shows "draft on" so you can compare tokens per second.
    - Decided (2026-11-29): no automatic switch-off when a run is slower (you judge by the Speed figure). When no draft is set, Agent Bench suggests one: a small model from the same family found on that server, shown as "Suggested draft: <model>" for you to accept; it never picks one by itself.
 
+9. **CSV summary and plots** (asked for on 2026-11-29). For FPGA simulation output and other CSV data.
+   - `csv_summary(path, columns?, golden?, limits?)` for the agent: rows, per-column min / max / mean / RMS, the first rows that cross a limit, and the first sample where a column differs from a golden CSV (tolerance in LSB or absolute, as `golden_compare`). About 20 lines for a CSV of any size.
+   - `csv_plot` as a tool and as a workflow step: pick a CSV, the columns, and the plot type you want (line, step, scatter, bar, histogram; FFT magnitude later), optional golden overlay and fixed-point Q format per column. The plot shows as a card in the chat or the workflow step, like the network results card.
+   - **Save as PNG** on every plot (CSV plots, the network results charts, the wave view), for reports. Saved into the project (`plots/<name>.png`), name asked once.
+   - Plain SVG in the existing theme, no new screen; works in light and dark.
+   - Open questions (one at a time, before the brief): the exact list of plot types for v1, whether opening a `.csv` in the editor should also offer the plot view, and whether PNG export uses the light or the current theme.
+
 Codex or agy builds each step from a short brief in its own worktree. Claude reviews it, runs every test, tries each feature in the app (with a real local model where it matters), and commits each change with why, what and how it was checked.
 
 ## To run on the servers later (only you can reach them)
