@@ -111,7 +111,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		async createSession(request) {
 			const { server, servers, commands, vivadoRoot, mcpServers, hosts } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
-			const reqExtra = request as { id?: string; mode?: "act" | "plan"; askRemote?: boolean; continueFromContext?: { title: string; summary: string } };
+			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
 			return createSession({
 				id: reqExtra.id ?? randomUUID(),
 				agentDir: await agentDirOf(request.agent),
@@ -128,7 +128,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				ipPins: request.ipPins,
 				compileAfterEdit: request.compileAfterEdit,
 				vivadoLogDigest: request.vivadoLogDigest,
-				askRemote: reqExtra.askRemote,
+				askRemote: request.askRemote,
 				hosts,
 				continueFrom: reqExtra.continueFromContext,
 				protect: request.protect,
@@ -154,7 +154,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: reqExtra.askRemote, hosts });
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, hosts });
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -241,8 +241,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const { server, servers, commands, hosts } = await pickServer(request.server, request.model);
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf);
-			const extra = request as { id?: string; askRemote?: boolean; restore?: import("./shared/api.ts").WorkflowRunState };
-			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: extra.askRemote, hosts });
+			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };
+			return workflowRun(workflow, request.task, workspace, request.server, server, servers, commands, undefined, { fromStep: request.fromStep, toStep: request.toStep, restore: extra.restore }, extra.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, askRemote: request.askRemote, hosts });
 		},
 
 		async draftNotes(serverId, source) {

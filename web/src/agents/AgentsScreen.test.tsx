@@ -8,12 +8,15 @@ describe("ToolsCard", () => {
 		const tools: ToolInfo[] = [
 			{ name: "read_file", summary: "Read a file.", enabled: true, group: "built-in" },
 			{ name: "repo_map", summary: "Show a map.", enabled: false, group: "built-in" },
+			{ name: "net_iperf", summary: "Run iperf3.", enabled: false, group: "built-in", subgroup: "network" },
 			{ name: "web_search", summary: "Search web.", enabled: false, group: "research", connectorEnabled: true },
 			{ name: "web_fetch", summary: "Fetch page.", enabled: false, group: "research", connectorEnabled: false },
 			{ name: "sim", summary: "Run simulation.", enabled: false, group: "project" },
 		];
 		const html = renderToStaticMarkup(<ToolsCard tools={tools} onChange={() => {}} />);
 		expect(html).toContain('label="Built-in"');
+		expect(html).toContain("Network");
+		expect(html).toContain("net_iperf");
 		expect(html).toContain('label="Research"');
 		expect(html).toContain('label="Project"');
 		expect(html).toContain("repo_map");

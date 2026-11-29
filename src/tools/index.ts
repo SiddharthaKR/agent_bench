@@ -14,11 +14,12 @@ import { CALC_TOOLS } from "./calc.ts";
 import { waveTools } from "../wave/tools.ts";
 import { regmapTool } from "../regmap/generate.ts";
 import { hostTools } from "./hosts/index.ts";
+import { netTools } from "./net/index.ts";
 
 export { realExec } from "./exec.ts";
 export { resolveInWorkspace } from "./paths.ts";
 
-export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, compile, runSim, askUser, tbSkeleton, tbChecks, ...CALC_TOOLS, ...waveTools, regmapTool, ...ipTools(), ...hostTools];
+export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, compile, runSim, askUser, tbSkeleton, tbChecks, ...CALC_TOOLS, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
 
 export function pickTools(names: string[], vivadoRoot?: string): ToolSpec[] {
 	const configured = vivadoRoot ? ipTools(vivadoRoot) : [];

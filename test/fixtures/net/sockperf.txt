@@ -1,0 +1,19 @@
+sockperf: == version #3.10 ==
+sockperf[CLIENT] send on:
+[ 0] IP = 10.0.0.2 PORT = 11111 # UDP
+sockperf: Warmup stage (sending a few dummy messages)...
+sockperf: Starting test...
+sockperf: Test end (interrupted by timer)
+sockperf: Test ended
+sockperf: [Total Run] RunTime=2.000 sec; sent=120000; received=119998
+sockperf: ========= Printing statistics for Server No: 0
+sockperf: [Valid Duration] RunTime=1.999 sec; sent=119990; received=119988
+sockperf: ====> avg-lat= 14.250 (std-dev=3.120)
+sockperf: # dropped messages = 2; # duplicated messages = 0; # out-of-order messages = 0
+sockperf: Summary: Latency is 14.250 usec
+sockperf: Total 119988 observations; each percentile contains 1199.88 observations
+sockperf: ---> <MAX> observation =  82.400
+sockperf: ---> percentile 99.990 =  64.100
+sockperf: ---> percentile 99.000 =  28.500
+sockperf: ---> percentile 50.000 =  13.800
+sockperf: ---> <MIN> observation =   9.100

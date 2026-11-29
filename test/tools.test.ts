@@ -630,6 +630,11 @@ describe("pickTools", () => {
 			"host_wait",
 			"host_stop",
 			"host_fetch",
+			"net_iperf",
+			"net_counters",
+			"net_capture",
+			"net_latency",
+			"net_expect",
 		]);
 	});
 	it("throws on an unknown name", () => {

@@ -1,0 +1,38 @@
+{
+	"start": {
+		"connected": [{ "socket": 5, "local_host": "10.0.0.1", "local_port": 44120, "remote_host": "10.0.0.2", "remote_port": 5201 }],
+		"timestamp": { "time": "Sun, 29 Nov 2026 09:00:00 GMT", "timesecs": 1795942800 },
+		"test_start": { "protocol": "TCP", "num_streams": 2, "blksize": 131072, "duration": 2 }
+	},
+	"intervals": [
+		{
+			"streams": [
+				{ "socket": 5, "start": 0, "end": 1.0001, "seconds": 1.0001, "bytes": 5950000000, "bits_per_second": 47595240475, "retransmits": 0 },
+				{ "socket": 6, "start": 0, "end": 1.0001, "seconds": 1.0001, "bytes": 5900000000, "bits_per_second": 47195280471, "retransmits": 1 }
+			],
+			"sum": { "start": 0, "end": 1.0001, "seconds": 1.0001, "bytes": 11850000000, "bits_per_second": 94790520947, "retransmits": 1 }
+		},
+		{
+			"streams": [
+				{ "socket": 5, "start": 1.0001, "end": 2.0002, "seconds": 1.0001, "bytes": 6000000000, "bits_per_second": 47995200479, "retransmits": 0 },
+				{ "socket": 6, "start": 1.0001, "end": 2.0002, "seconds": 1.0001, "bytes": 5850000000, "bits_per_second": 46795320467, "retransmits": 0 }
+			],
+			"sum": { "start": 1.0001, "end": 2.0002, "seconds": 1.0001, "bytes": 11850000000, "bits_per_second": 94790520947, "retransmits": 0 }
+		}
+	],
+	"end": {
+		"streams": [
+			{
+				"sender": { "socket": 5, "start": 0, "end": 2.0002, "seconds": 2.0002, "bytes": 11950000000, "bits_per_second": 47795220477, "retransmits": 0 },
+				"receiver": { "socket": 5, "start": 0, "end": 2.0002, "seconds": 2.0002, "bytes": 11940000000, "bits_per_second": 47755224477 }
+			},
+			{
+				"sender": { "socket": 6, "start": 0, "end": 2.0002, "seconds": 2.0002, "bytes": 11750000000, "bits_per_second": 46995300469, "retransmits": 1 },
+				"receiver": { "socket": 6, "start": 0, "end": 2.0002, "seconds": 2.0002, "bytes": 11740000000, "bits_per_second": 46955304469 }
+			}
+		],
+		"sum_sent": { "start": 0, "end": 2.0002, "seconds": 2.0002, "bytes": 23700000000, "bits_per_second": 94790520947, "retransmits": 1 },
+		"sum_received": { "start": 0, "end": 2.0002, "seconds": 2.0002, "bytes": 23680000000, "bits_per_second": 94710528947 },
+		"cpu_utilization_percent": { "host_total": 18.4, "remote_total": 22.1 }
+	}
+}

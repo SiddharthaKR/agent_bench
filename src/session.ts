@@ -94,7 +94,9 @@ const READ_ONLY_TOOLS = new Set([
 	"ip_params",
 	"wave_find",
 	"wave_diff",
+	"net_expect",
 ]);
+const NET_REMOTE_TOOLS = new Set(["net_iperf", "net_counters", "net_capture", "net_latency"]);
 const MEMORY_CAP = 6000;
 
 async function readMemoryFile(filePath: string, cap = MEMORY_CAP): Promise<string | null> {
@@ -518,6 +520,34 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 					return undefined;
 				}
+				if (NET_REMOTE_TOOLS.has(toolCall.name) && ctx.askRemote) {
+					const hostLabel = String(typed.host ?? typed.hosts ?? typed.from ?? typed.client ?? "").trim();
+					const summary = `${toolCall.name}${hostLabel ? ` (${hostLabel})` : ""}`;
+					const proposal: Extract<SessionEvent, { type: "proposal" }> = {
+						type: "proposal",
+						id: toolCall.id,
+						path: summary,
+						isNew: true,
+						diff: lineDiff("", JSON.stringify(typed)),
+						state: "pending",
+					};
+					proposals.set(toolCall.id, proposal);
+					emit(proposal);
+					const step = steps.get(toolCall.id);
+					if (step) emit({ ...step, status: "waiting" });
+					emit({ type: "status", state: "waiting" });
+					const accepted = await new Promise<boolean>((resolve) => waiting.set(toolCall.id, resolve));
+					waiting.delete(toolCall.id);
+					emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
+					if (busy) emit({ type: "status", state: "working" });
+					if (!accepted) {
+						refused.set(toolCall.id, "rejected");
+						return { block: true, reason: "The user rejected this command. Do not repeat it. Ask what they want, or make a different change." };
+					}
+					ctx.hostCallApproved = true;
+					if (step) emit({ ...step, status: "running" });
+					return undefined;
+				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
 				// "Ask me before edits" on, wait for the user like an edit does.
 				const shell = toolCall.name === "run_shell";
@@ -630,14 +660,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				emit(step);
 			} else if (event.type === "tool_execution_end") {
 				const result: string = event.result?.content?.[0]?.text ?? "";
+				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
 				const step = steps.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
 				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) saved = true;
 				if (status === "ok" && (event.toolName === "read_file" || EDIT_TOOLS.has(event.toolName)) && step?.target) {
 					noteRecentFile(step.target);
 				}
-				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result });
-				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}) });
+				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}) });
+				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}) });
 				const proposal = proposals.get(event.toolCallId);
 				if (status === "ok" && proposal && EDIT_TOOLS.has(event.toolName)) emit({ type: "file", path: proposal.path });
 			}

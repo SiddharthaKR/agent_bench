@@ -1,0 +1,6 @@
+3: ens1f0np0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq state UP mode DEFAULT group default qlen 1000
+    link/ether b8:ce:f6:12:34:56 brd ff:ff:ff:ff:ff:ff
+    RX:  bytes packets errors dropped  missed   mcast
+    3750000000 2500000      0      17       0       0
+    TX:  bytes packets errors dropped carrier collsns
+    1800000000 1200000      0       0       0       0

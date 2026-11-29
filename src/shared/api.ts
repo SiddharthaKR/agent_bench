@@ -2,6 +2,7 @@
  * Types shared by the engine, the local server and the browser app.
  * Types only: nothing here may import Node or browser code.
  */
+import type { NetResult } from "./net.ts";
 
 // ---------- Files ----------
 
@@ -90,6 +91,7 @@ export type SessionEvent =
 			/** What the tool answered. Empty while running. */
 			result: string;
 			ms?: number;
+			netResult?: NetResult;
 	  }
 	/** An edit that waits for the user. Answer with POST .../resolve. */
 	| { type: "proposal"; id: string; path: string; isNew: boolean; diff: DiffLine[]; state: "pending" | "accepted" | "rejected" }
@@ -114,6 +116,7 @@ export interface CreateSessionRequest {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
+	askRemote?: boolean;
 	continueFrom?: string;
 }
 
@@ -254,6 +257,7 @@ export interface RunWorkflowRequest {
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
 	vivadoLogDigest?: boolean;
+	askRemote?: boolean;
 }
 
 export interface RunWorkflowResponse {

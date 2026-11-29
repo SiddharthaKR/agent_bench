@@ -233,7 +233,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				askRemote: props.settings.askRemote,
 				...(fromStep ? { fromStep } : {}),
 				...(toStep ? { toStep } : {}),
-			} as Parameters<typeof api.startRun>[0]);
+			});
 			setOpenedPastRun(undefined);
 			const initial: RunView = { id, workflow: currentWorkflow, folder: props.folder, lines: {} };
 			connect(initial);

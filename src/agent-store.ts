@@ -5,7 +5,10 @@ import { saveMcpEnv, type ConnectorsConfig, type McpLibraryServer } from "./conf
 import { isValidSkillName } from "./skill-import.ts";
 import { loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
+import { netTools } from "./tools/net/index.ts";
 import { isResearchToolEnabled, RESEARCH_TOOL_LIST } from "./tools/research/index.ts";
+
+const NET_TOOL_NAMES = new Set(netTools.map((tool) => tool.name));
 
 /** Tools the session builds itself (not in ALL_TOOLS) that an agent can still switch on. */
 const SESSION_TOOLS: { name: string; summary: string }[] = [
@@ -110,6 +113,7 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 			summary: tool.summary,
 			enabled: file.tools.includes(tool.name),
 			group: "built-in" as const,
+			...(NET_TOOL_NAMES.has(tool.name) ? { subgroup: "network" } : {}),
 		})),
 		...RESEARCH_TOOL_LIST.map((tool) => ({
 			name: tool.name,

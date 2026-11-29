@@ -3,6 +3,8 @@
  * nothing else, so modules can be built and tested on their own.
  */
 
+import type { NetResult } from "./shared/net.ts";
+
 // ---------- Tools ----------
 
 export type ArgType = "string" | "number";
@@ -20,6 +22,8 @@ export interface ToolOutput {
 	ok: boolean;
 	/** Short text sent back to the model. Keep it small: it costs context. */
 	text: string;
+	/** Structured measurement result for N3 graphs and session events. */
+	netResult?: NetResult;
 }
 
 export interface ExecResult {

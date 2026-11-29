@@ -25,7 +25,7 @@ The bottom panel has a real terminal. Add tabs and split panes like tmux. **Send
 **Trace** shows every model call and tool call of a session, with time and tokens, so you can see where the agent went wrong.
 
 ## 7. Change agents and skills
-**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**), skills (**+ New skill**, **Import skill**), and MCP servers.
+**Agents** lets you edit an agent's system prompt, tools (**+ Add tool**, including the **Network** measurement tools `net_iperf`, `net_counters`, `net_capture`, `net_latency`, and `net_expect`), skills (**+ New skill**, **Import skill**), and MCP servers.
 
 ## 8. Calculators
 Fixed/float and hex conversion, float bit patterns (float32, float16, bfloat16), CORDIC, CRC and MMCM settings. The agent can use the same calculators as tools.

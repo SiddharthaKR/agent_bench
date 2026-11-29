@@ -155,7 +155,11 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 		execute: async (_id, params, signal) => {
 			try {
 				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal });
-				return { content: [{ type: "text", text: out.text }], details: { ok: out.ok }, isError: !out.ok };
+				return {
+					content: [{ type: "text", text: out.text }],
+					details: { ok: out.ok, ...(out.netResult ? { netResult: out.netResult } : {}) },
+					isError: !out.ok,
+				};
 			} catch (error) {
 				return { content: [{ type: "text", text: `${spec.name} crashed: ${(error as Error).message}` }], details: { ok: false }, isError: true };
 			}

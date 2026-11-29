@@ -418,7 +418,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 				askRemote: props.settings.askRemote,
 				...(branchRef.current ? { branch: true } : {}),
 				continueFrom: row.id,
-			} as Parameters<typeof createSessionWithMode>[0]);
+			});
 			if (version !== generation.current) return;
 			await list();
 			await select(result.id);
@@ -448,7 +448,7 @@ export function WorkScreen(props: ScreenProps & { onTraceFolder?: (folder: strin
 						vivadoLogDigest: props.settings.vivadoLogDigest,
 						askRemote: props.settings.askRemote,
 						...(initialBranch ? { branch: true } : {}),
-					} as Parameters<typeof createSessionWithMode>[0]);
+					});
 					if (version !== generation.current) return null;
 					session.current = result.id;
 					lastSession(props.folder, result.id);

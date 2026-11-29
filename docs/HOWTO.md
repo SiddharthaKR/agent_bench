@@ -24,8 +24,9 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
    - Omit `"ssh"` to run commands on the local machine Agent Bench runs on.
    - `"allow"` lists extra command prefixes that run without asking. Always-refused commands (`reboot`, `shutdown`, `poweroff`, `halt`, `init 0`/`6`, `systemctl reboot|poweroff|halt`, writes to `/sys/bus/pci/**/reset` or `remove`) are blocked even with `"allow"`.
 3. **One server with two NIC ports cabled together:** put one port in a Linux network namespace (`ip netns`) so traffic crosses the wire instead of routing internally. Commands run via `ip netns exec <ns> <cmd>` are classified by the inner `<cmd>`.
-4. Enable `host_run`, `host_start`, `host_logs`, `host_send`, `host_wait`, `host_stop`, and `host_fetch` on an agent from **Agents** → **+ Add tool** (under **Built-in**; off by default on `fpga` and `dpu`).
-5. **Test:** [`test/hosts-config.test.ts`](../test/hosts-config.test.ts), [`test/hosts-safety.test.ts`](../test/hosts-safety.test.ts), [`test/hosts-tools.test.ts`](../test/hosts-tools.test.ts), and [`test/hosts-ask.test.ts`](../test/hosts-ask.test.ts).
+4. Enable `host_run`, `host_start`, `host_logs`, `host_send`, `host_wait`, `host_stop`, and `host_fetch` (or the measurement tools `net_iperf`, `net_counters`, `net_capture`, `net_latency`, and `net_expect` under **Built-in → Network**) on an agent from **Agents** → **+ Add tool** (off by default on `fpga` and `dpu`).
+5. **Run an iperf3 test:** once two hosts (or one host with two ports, putting one port in a network namespace via `clientNetns` / `serverNetns` so traffic crosses the wire) are configured, call `net_iperf` (`client`, `server`, `target`, `time`, `parallel`), optionally bracketed by `net_counters` (`action: "start"` / `"stop"`), and check expectations with `net_expect` (`result: "last"`, `rules: "throughput >= 90 Gbit/s"`).
+6. **Test:** [`test/hosts-config.test.ts`](../test/hosts-config.test.ts), [`test/hosts-safety.test.ts`](../test/hosts-safety.test.ts), [`test/hosts-tools.test.ts`](../test/hosts-tools.test.ts), [`test/hosts-ask.test.ts`](../test/hosts-ask.test.ts), and [`test/net-tools.test.ts`](../test/net-tools.test.ts).
 
 ## Add a project command and make it an agent tool
 

@@ -1,0 +1,12 @@
+NIC statistics:
+     rx_packets: 2500000
+     rx_bytes: 3750000000
+     tx_packets: 1200000
+     tx_bytes: 1800000000
+     rx_out_of_buffer: 14
+     rx_discards_phy: 3
+     tx_discards_phy: 0
+     rx_crc_errors_phy: 0
+     rx_pci_signal_integrity: 0
+     tx_pause_ctrl_phy: 0
+     rx_prio0_packets: 2500000

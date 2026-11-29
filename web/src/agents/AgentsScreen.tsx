@@ -12,6 +12,8 @@ const sentence = (error: unknown) => error instanceof Error ? error.message : St
 export function ToolsCard({ tools, onChange }: { tools: ToolInfo[]; onChange: (tools: ToolInfo[]) => void }) {
 	const available = tools.filter((tool) => !tool.enabled);
 	const builtIn = available.filter((tool) => !tool.group || tool.group === "built-in");
+	const builtInGeneral = builtIn.filter((tool) => tool.subgroup !== "network");
+	const builtInNetwork = builtIn.filter((tool) => tool.subgroup === "network");
 	const research = available.filter((tool) => tool.group === "research");
 	const project = available.filter((tool) => tool.group === "project");
 	const enabled = tools.filter((tool) => tool.enabled);
@@ -24,7 +26,9 @@ export function ToolsCard({ tools, onChange }: { tools: ToolInfo[]; onChange: (t
 		}}>
 			<option value="">+ Add tool</option>
 			{builtIn.length > 0 && <optgroup label="Built-in">
-				{builtIn.map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
+				{builtInGeneral.map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
+				{builtInNetwork.length > 0 && <option disabled>── Network ──</option>}
+				{builtInNetwork.map((tool) => <option key={tool.name} value={tool.name}>{tool.name}: {tool.summary}</option>)}
 			</optgroup>}
 			{research.length > 0 && <optgroup label="Research">
 				{research.map((tool) => {
