@@ -22,6 +22,8 @@ npm run web:install
 npm run web:build
 ```
 
+`bash scripts/linux/setup.sh` does these three steps and first checks Node, npm, python3, make, g++, the AppImage libraries and the optional tools (iverilog, Vivado, tcpdump, iperf3, copilot, and others); it prints the `apt` or `dnf` command for what is missing (`--check` only reports). `npm run app` also rebuilds `web/dist` when it is older than `web/src`.
+
 Create config.local.json in the repository root. Use the exact model ID from your model server; change the URL and executable paths for this machine. Local settings override config.json:
 ```json
 {
@@ -34,6 +36,8 @@ Create config.local.json in the repository root. Use the exact model ID from you
   }
 }
 ```
+Other keys in `config.local.json` that you may need on the server: `hosts` (network tests over ssh aliases from `~/.ssh/config`), `cloud` (private cloud helper: GitHub Copilot CLI or Gemini through the `GEMINI_API_KEY` environment variable), `draftServer`, `wireshark` and `vivado.root`. See [HOWTO.md](HOWTO.md).
+
 Start with an absolute project folder:
 ```bash
 npm run app -- --folder <project>
@@ -44,6 +48,8 @@ Recommended: from another PC, keep an SSH tunnel open:
 ssh -L 4600:localhost:4600 <user>@172.20.1.126
 ```
 Then open http://localhost:4600 in that PC's browser.
+
+On a machine with a screen you can instead build the desktop app with `bash scripts/linux/build-desktop.sh` (see [HOWTO.md](HOWTO.md#install-on-linux-office-servers-linux-desktop)).
 
 Alternatively, on a trusted network, start the app with:
 ```bash
