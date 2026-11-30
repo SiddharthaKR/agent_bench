@@ -172,17 +172,28 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
    - Windows PowerShell: `npx.cmd vitest run`
 2. Run TypeScript typechecking: `npm run typecheck`.
 
-### Build the desktop app (Linux AppImage on the server)
+### Install on Linux (office servers, Linux desktop)
 
-1. On the Linux office server (AppImage cannot be built on Windows), ensure `python3`, `make`, and `g++` are installed for `node-pty`.
-2. Pull the latest code and install dependencies:
+The AppImage cannot be built on Windows; build it on the Linux machine. The scripts are in `scripts/linux/`.
+
+1. Get the code on the machine (`git pull`, or copy the repository without `node_modules`).
+2. Check the machine and prepare it. This installs the npm packages and builds the web UI; it stops and prints the exact `apt`/`dnf` command if something is missing:
    ```bash
-   git pull
-   npm install
-   npm run web:install
+   bash scripts/linux/setup.sh --check   # only report
+   bash scripts/linux/setup.sh           # check, then npm ci and web build
    ```
-3. Build the web UI, server bundle, and Linux AppImage + `.deb`:
+3. **Machine with a screen:** build and install the desktop app.
    ```bash
-   npm run desktop:dist
+   bash scripts/linux/build-desktop.sh                      # AppImage and .deb into dist-desktop/
+   bash scripts/linux/install-desktop-entry.sh              # AppImage into the app menu (undo: --remove)
+   sudo apt install ./dist-desktop/Agent Bench-*.deb       # or the .deb instead (Debian/Ubuntu)
    ```
-4. Find the installer in `dist-desktop/`, mark it executable (`chmod +x "dist-desktop/Agent Bench-<version>.AppImage"`), and run it. Never commit `dist-desktop/`.
+4. **Headless server (no screen):** use the browser version. On the server run `npm run app -- --folder <project>`; on your PC keep `ssh -L 4600:127.0.0.1:4600 <user>@<server>` open and browse to http://localhost:4600. Details: [server.md](server.md). `ssh -X` also works for the desktop app but is slow.
+
+Notes for the desktop app on Linux:
+- **Sandbox:** an AppImage cannot carry Electron's setuid `chrome-sandbox` helper, and Ubuntu 24.04 blocks the fallback, so the AppImage stops with a sandbox error. The menu entry made by `install-desktop-entry.sh` starts it with `--no-sandbox`; when you start it by hand, add `--no-sandbox`. The `.deb` installs the helper with the right permissions and needs no flag.
+- **FUSE:** if the AppImage will not start, install `libfuse2` or run it with `--appimage-extract-and-run`.
+- **Your data:** settings, window state, agents and runs live in `~/.config/Agent Bench`.
+- **Tools:** an app started from the menu does not read your shell profile. It adds Icarus from `/usr/local/bin`, `/opt/iverilog/bin` and `/snap/bin`, and the newest Vivado under `/tools/Xilinx` or `/opt/Xilinx` (sets `XILINX_VIVADO`), when they are not already on `PATH`. Anything else must be on the `PATH` your desktop session has.
+- **Terminal panel:** opens `$SHELL` (bash if unset) as a login shell.
+- Never commit `dist-desktop/`.
