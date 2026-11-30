@@ -190,6 +190,9 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const [sessionChips, setSessionChips] = useState<ChatSessionRef[]>([]);
 	const sessionChipsRef = useRef(sessionChips);
 	sessionChipsRef.current = sessionChips;
+	useEffect(() => {
+		if (!props.settings.chatExtras) setSessionChips([]);
+	}, [props.settings.chatExtras]);
 	const chatContext = useRef<ChatContext>({});
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
@@ -994,7 +997,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 								onOpenFile={(p) => openAtLine(p)}
 								onProposeSkill={session.current ? (walkthroughId, t) => proposeSessionSkill(session.current!, walkthroughId, t) : undefined}
 								onSaveLearnedSkill={async (draft) => { await saveSessionLearnedSkill(active?.agent ?? props.agent, draft); }}
-								onAddToNotes={(text) => setNotesSource(text)}
+								onAddToNotes={props.settings.chatExtras ? (text) => setNotesSource(text) : undefined}
 								answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }}
 							/>;
 						});
@@ -1004,11 +1007,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				<div className="work-compose" data-contextual-target="network-chat"><ContextChips
 					file={chatContext.current.file}
 					selection={chatContext.current.selection}
-					sessions={sessionChips}
-					availableSessions={choices}
-					onOpenSessions={() => { void list().catch(report); }}
-					onAddSession={(row) => setSessionChips((prev) => prev.some((s) => s.id === row.id) ? prev : [...prev, row])}
-					onRemoveSession={(id) => setSessionChips((prev) => prev.filter((s) => s.id !== id))}
+					sessions={props.settings.chatExtras ? sessionChips : []}
+					availableSessions={props.settings.chatExtras ? choices : []}
+					onOpenSessions={props.settings.chatExtras ? () => { void list().catch(report); } : undefined}
+					onAddSession={props.settings.chatExtras ? (row) => setSessionChips((prev) => prev.some((s) => s.id === row.id) ? prev : [...prev, row]) : undefined}
+					onRemoveSession={props.settings.chatExtras ? (id) => setSessionChips((prev) => prev.filter((s) => s.id !== id)) : undefined}
 					onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")}
 					onRemoveSelection={() => setRemovedSelection(selectionKey(selection))}
 				/>					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {

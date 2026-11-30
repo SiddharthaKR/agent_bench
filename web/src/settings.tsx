@@ -9,6 +9,8 @@ export interface Settings {
 	renderMarkdown: boolean;
 	/** Chips above the chat box that send the open file and the selection with each message. */
 	contextChips: boolean;
+	/** Show optional chat extras: + Session context and per-answer Add to notes. */
+	chatExtras: boolean;
 	/** Folder names stay pinned at the top of the file tree while you scroll inside them. */
 	stickyFolders: boolean;
 	/** Include IP pinouts in the first prompt for the fpga agent when Vivado is configured. */
@@ -40,7 +42,7 @@ export interface Settings {
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -49,7 +51,7 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "renderMarkdown", "contextChips", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "errorLibraryHints", "collectErrorCandidates", "gtkwaveButton", "wiresharkButton", "askRemote", "speculativeDecoding", "escalate", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "renderMarkdown", "contextChips", "chatExtras", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "errorLibraryHints", "collectErrorCandidates", "gtkwaveButton", "wiresharkButton", "askRemote", "speculativeDecoding", "escalate", "guides", "loadNotes"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
 	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
@@ -89,7 +91,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "chatExtras" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -107,6 +109,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 			{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
 			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
 			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
+			{toggle("chatExtras", "Chat context and per-answer notes", "Show + Session in the chat composer and Add to notes under each AI answer. + Session sends a selected earlier chat's summary once with your next message. Off by default.")}
 			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
 			{guidesAllowed && toggle("guides", "Beginner guides", "Show the Guide and the workflow, network and RTL tutorials.")}
 			{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}

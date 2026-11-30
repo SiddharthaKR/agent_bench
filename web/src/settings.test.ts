@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
-it("starts with everything on except compileAfterEdit and askRemote, and keeps only known, well-typed values", () => {
-	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
+it("starts with optional chat extras off, and keeps only known, well-typed values", () => {
+	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
 	expect(parseSettings('{"speculativeDecoding":true}', null).speculativeDecoding).toBe(true);
 	expect(parseSettings('{"speculativeDecoding":"yes"}', null).speculativeDecoding).toBe(false);
 	expect(parseSettings('{"gtkwaveButton":false}', null).gtkwaveButton).toBe(false);
@@ -13,6 +13,8 @@ it("starts with everything on except compileAfterEdit and askRemote, and keeps o
 	expect(parseSettings('{"ipPins":"no","compileAfterEdit":0}', null)).toMatchObject({ ipPins: true, compileAfterEdit: false });
 	expect(parseSettings('{"renderMarkdown":false}', null).renderMarkdown).toBe(false);
 	expect(parseSettings('{"renderMarkdown":"off"}', null).renderMarkdown).toBe(true);
+	expect(parseSettings('{"chatExtras":true}', null).chatExtras).toBe(true);
+	expect(parseSettings('{"chatExtras":"yes"}', null).chatExtras).toBe(false);
 	expect(parseSettings(null, null)).toEqual(DEFAULT_SETTINGS);
 	expect(parseSettings('{"showThinking":false,"theme":"light","junk":1,"guides":"no"}', null)).toEqual({ ...DEFAULT_SETTINGS, showThinking: false, theme: "light" });
 	expect(parseSettings('{"loadNotes":false,"notesLimit":8000}', null)).toEqual({ ...DEFAULT_SETTINGS, loadNotes: false, notesLimit: 8000 });
@@ -30,7 +32,7 @@ it("renders a gear that opens a VS Code style menu of switches", () => {
 	expect(closed).toContain('aria-label="Settings"');
 	expect(closed).toContain('aria-expanded="false"');
 	const open = renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: true, initiallyOpen: true }));
-	for (const text of ["Show model thinking", "Send open file and selection", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
+	for (const text of ["Show model thinking", "Send open file and selection", "Chat context and per-answer notes", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
 	expect(open).toContain("Render Markdown");
 	expect(open).toContain('<div class="settings-head">Harness</div>');
 	for (const text of ["IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
