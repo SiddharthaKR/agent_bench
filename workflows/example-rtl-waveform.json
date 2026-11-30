@@ -6,10 +6,9 @@
 	"vars": {
 		"design": "wave_demo.sv",
 		"testbench": "wave_demo_tb.sv",
-		"vcd": "wave_demo.vcd",
+		"vcd": "dump.vcd",
 		"output": "wave_demo.out"
 	},
-	"protect": ["{testbench}"],
 	"steps": [
 		{
 			"id": "write_design",
@@ -25,8 +24,8 @@
 			"type": "agent",
 			"agent": "testbench",
 			"name": "Write a VCD-producing self-checking testbench",
-			"task": "Create {testbench} for {design}. It must drive clock, reset, enable, check reset/count/hold behavior, print PASS or FAIL, and call $dumpfile(\"{vcd}\") plus $dumpvars(0, testbench_scope). Keep it deterministic and finish with $finish.",
-			"tools": ["read_file", "write_file", "replace_lines", "tb_skeleton", "tb_checks"],
+			"task": "Create {testbench} for {design} with tb_skeleton (design: {design}, path: {testbench}); it writes {vcd} by default. Then use tb_checks to add deterministic reset, count, and hold checks that print PASS or FAIL. Do not try to use write_file or replace_lines: this agent intentionally edits its generated testbench through tb_skeleton and tb_checks only.",
+			"tools": ["read_file", "tb_skeleton", "tb_checks", "run_sim"],
 			"maxSeconds": 120
 		},
 		{
