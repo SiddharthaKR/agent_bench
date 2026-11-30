@@ -22,8 +22,8 @@ flowchart LR
 
 ### Entry points and HTTP server
 
-- **What it does:** Serves the built web app (`web/dist/`), handles REST and SSE endpoints under `/api/`, validates `Host` and `Origin` headers so only local callers can connect, and streams live session, workflow, and PTY events.
-- **Main files:** [`src/server/main.ts`](../src/server/main.ts), [`src/server/http.ts`](../src/server/http.ts), [`src/server/sse.ts`](../src/server/sse.ts), [`src/server/files.ts`](../src/server/files.ts), [`src/server/responses.ts`](../src/server/responses.ts).
+- **What it does:** Serves the built web app (`web/dist/`), handles REST and SSE endpoints under `/api/` (sessions, files, workflows, traces, agents, MCP servers, cloud settings, notes, git, Try on both, wave, plots, GTKWave and Wireshark launchers, register maps, terminal and PTY), validates `Host` and `Origin` headers so only local callers can connect, and streams live session, workflow, and PTY events.
+- **Main files:** [`src/server/main.ts`](../src/server/main.ts), [`src/server/http.ts`](../src/server/http.ts), [`src/server/sse.ts`](../src/server/sse.ts), [`src/server/files.ts`](../src/server/files.ts), [`src/server/responses.ts`](../src/server/responses.ts), [`src/server/plot-export.ts`](../src/server/plot-export.ts), [`src/server/gtkwave.ts`](../src/server/gtkwave.ts), [`src/server/wireshark.ts`](../src/server/wireshark.ts).
 - **Read first:** `startServer` in `src/server/main.ts`, then `createAppServer` in `src/server/http.ts`.
 
 ### Engine
@@ -41,29 +41,49 @@ flowchart LR
 
 ### Tools
 
-- **What it does:** Provides built-in tools (`ToolSpec`) for files, compile/simulate, testbench checks, calculators, VCD waveforms, register-map generation, and user questions. Every file path is checked to stay inside the workspace.
-- **Main files:** [`src/tools/index.ts`](../src/tools/index.ts), [`src/types.ts`](../src/types.ts), [`src/tools/`](../src/tools/), [`src/calc/`](../src/calc/), [`src/wave/`](../src/wave/), [`src/regmap/`](../src/regmap/).
+- **What it does:** Provides built-in tools (`ToolSpec`) for files, `run_shell`, compile/simulate, testbench checks, calculators, CSV summary and plots (`src/tools/csv.ts`), VCD waveforms, register-map generation, Vivado IP lookup (`src/tools/ip/`), and user questions. Every file path is checked to stay inside the workspace. Groups added later:
+  - **Host and network tools:** `host_run`, `host_start`, `host_logs`, `host_send`, `host_wait`, `host_stop`, `host_fetch` (`src/tools/hosts/`) run on hosts named under `hosts` in config (an ssh alias, or the local machine). `safety.ts` classifies each command: measurement commands run at once, others ask, and reboot, shutdown and PCI reset writes are always refused. `net_iperf`, `net_counters`, `net_capture`, `net_latency` and `net_expect` (`src/tools/net/`) return short digests and a results card (`src/shared/net.ts`).
+  - **Research tools:** `web_search`, `web_fetch` and `knowledge_search` (`src/tools/research/`), used by the web and office research agents, off by default and configured under `connectors`.
+  - **Command output:** `src/tools/xilinx_digest.ts` summarizes long Vivado output and saves the full log under `.agentbench/logs/`; `src/tools/edit_compile.ts` compiles after every Verilog edit (off by default).
+  - **Cloud helper:** `ask_cloud` (`src/cloud/`). See below.
+- **Main files:** [`src/tools/index.ts`](../src/tools/index.ts), [`src/types.ts`](../src/types.ts), [`src/tools/`](../src/tools/), [`src/calc/`](../src/calc/), [`src/wave/`](../src/wave/), [`src/regmap/`](../src/regmap/), [`src/fpga/`](../src/fpga/) (timing paths, block-design address map, HLS II checks).
 - **Read first:** `ToolSpec` in `src/types.ts` and `ALL_TOOLS` in `src/tools/index.ts`.
 
 ### Sessions, checkpoints, and plan mode
 
-- **What it does:** Manages one interactive chat on the Work screen (`src/session.ts`). Each user turn creates a checkpoint (`src/checkpoints.ts`) that saves the previous contents of any edited file so you can restore files, chat, or both. In **plan mode** (`mode: "plan"`), write tools are held back so the agent only reads and writes a plan until you switch to act mode. At the end of a turn, `buildWalkthrough` (`src/walkthrough.ts`) builds a summary of changed files and check results from the turn's events without calling a model.
+- **What it does:** Manages one interactive chat on the Work screen (`src/session.ts`). Commands, edits and tool permission requests wait in the chat on their step (Run, Skip, Accept) unless the session has YOLO on; YOLO is per session, off by default, and saved with the session. Each user turn creates a checkpoint (`src/checkpoints.ts`) that saves the previous contents of any edited file so you can restore files, chat, or both. In **plan mode** (`mode: "plan"`), write tools are held back so the agent only reads and writes a plan until you switch to act mode. At the end of a turn, `buildWalkthrough` (`src/walkthrough.ts`) builds a summary of changed files and check results from the turn's events without calling a model.
 - **Main files:** [`src/session.ts`](../src/session.ts), [`src/checkpoints.ts`](../src/checkpoints.ts), [`src/walkthrough.ts`](../src/walkthrough.ts), [`src/diff.ts`](../src/diff.ts).
 - **Read first:** `createSession` in `src/session.ts` and `recordFileBeforeWrite` in `src/checkpoints.ts`.
 
+### Optional run behaviours
+
+- **Escalate to a bigger model (off by default):** `src/escalate.ts`. After 2 failed check results in one run, the run moves to the first reachable server in the agent's or workflow step's `escalate` list and stays there.
+- **Speculative decoding (off by default):** `src/speculative.ts`. When a server names a `draftModel`, it is sent to LM Studio as `draft_model` only after a one-time compatibility probe.
+- **Error library (hints and candidate collection on by default):** `src/error-library/` and `library/errors/*.json` (one entry per known error, cause and fix). Confirmed entries add at most 2 short hints under a failed check; candidates are collected from runs and confirmed when the fix passes again. The built-in compile and simulation hints are entries too.
+- **Draft a workflow with AI:** `src/workflow-draft.ts` and the `propose_workflow` tool (off by default on agents). The draft is validated and never saved or run by itself; `draftServer` picks the model.
+
+The gear Settings menu has a switch for each of these (Harness group).
+
+### Cloud helper
+
+- **What it does:** The `ask_cloud` tool sends a question to GitHub Copilot (Copilot CLI, run in an empty temporary folder), the Gemini API or GitHub Models. Off by default. Before anything leaves, `src/cloud/redact.ts` replaces module and signal names, addresses, hosts, paths and part numbers with placeholders; the user sees a preview (Send, Edit, Cancel) unless the project's `cloudPolicy` is `auto`, and `never` refuses; every message is logged in `.agentbench/cloud-log.jsonl`; placeholders in the reply are mapped back. The MCP server for Copilot (plan item 10b) is not built.
+- **Main files:** [`src/cloud/providers.ts`](../src/cloud/providers.ts), [`src/cloud/redact.ts`](../src/cloud/redact.ts), [`src/cloud/tool.ts`](../src/cloud/tool.ts), [`src/shared/cloud.ts`](../src/shared/cloud.ts), [`web/src/cloud-settings.tsx`](../web/src/cloud-settings.tsx).
+- **Read first:** `src/cloud/tool.ts`.
+
 ### Context and compaction
 
-- **What it does:** Estimates prompt size using `CHARS_PER_TOKEN` (3 characters per token) against the server's `contextTokens` (`DEFAULT_CONTEXT_TOKENS` is 32768). Before each model call, `trimContext` shortens old tool results and `fitContext` drops or compacts older turns. When usage nears the budget, `compactContext` asks the model for a short summary (`COMPACT_PROMPT`) while the full history remains in the trace. Projects can also keep persistent notes in `.agentbench/NOTES.md` via `update_notes`, and `AGENTS.md` in the project root is read at session start.
-- **Main files:** [`src/context.ts`](../src/context.ts), [`src/tools/update_notes.ts`](../src/tools/update_notes.ts).
+- **What it does:** Estimates prompt size using `CHARS_PER_TOKEN` (3 characters per token) against the server's `contextTokens` (`DEFAULT_CONTEXT_TOKENS` is 32768). Before each model call, `trimContext` shortens old tool results and `fitContext` drops or compacts older turns. When usage nears the budget, `compactContext` asks the model for a short summary (`COMPACT_PROMPT`) while the full history remains in the trace. Projects can also keep persistent notes in `.agentbench/NOTES.md` via `update_notes` and the **+ Notes** dialog (`src/notes.ts`; new sessions load them unless the setting is off), and `AGENTS.md` in the project root is read at session start. A new session can **Continue from** an old one: it gets a short summary of that session.
+- **Main files:** [`src/context.ts`](../src/context.ts), [`src/notes.ts`](../src/notes.ts), [`src/tools/update_notes.ts`](../src/tools/update_notes.ts).
 - **Read first:** `fitContext` and `compactContext` in `src/context.ts`.
 
 ### Skills, MCP, and agents
 
 - **What it does:**
   - **Agents:** Folders under `agents/<id>/` with `agent.json` (name, tools, skills, limits, subagents, MCP servers) and `prompt.md`. Editable in the Agents screen via `src/agent-store.ts`.
-  - **Skills:** Markdown files under `agents/<id>/skills/*.md` loaded on demand with `use_skill` (`src/skills.ts`). `src/skill-import.ts` imports `SKILL.md` files from a folder or git URL; `src/skill-learn.ts` proposes new skills from passing turns.
+  - **Skills:** Markdown files under `agents/<id>/skills/*.md` loaded on demand with `use_skill` (`src/skills.ts`). Global skills in the repository and app-data `skills/` folders, `~/.agents/skills` and `~/.codex/skills` can be enabled by reference without copying; a local skill with the same name wins. `src/skill-import.ts` imports `SKILL.md` files from a folder or git URL; `src/skill-learn.ts` proposes new skills from passing turns.
   - **Subagents:** An agent can delegate to child agents listed in `subagents` using `ask_agent` (`src/subagent.ts`), which run with a fresh context and return a short summary.
-  - **MCP:** Connects to stdio Model Context Protocol servers (`@modelcontextprotocol/sdk`) configured per agent (`src/mcp.ts`), with environment secrets resolved from `config.local.json` (`src/config.ts`).
+  - **MCP:** Connects to stdio Model Context Protocol servers (`@modelcontextprotocol/sdk`) configured per agent (`src/mcp.ts`), with environment secrets resolved from `config.local.json` (`src/config.ts`). Servers can also be defined once in the shared `mcpServers` library and attached to an agent with `{ "use": "<name>" }`.
+  - **Shipped agents:** `general` (default), `fpga`, `dpu`, `gpu`, `network`, `testbench`, `verifier`, `web-research`, `office-research`.
 - **Main files:** [`src/agent-store.ts`](../src/agent-store.ts), [`src/skills.ts`](../src/skills.ts), [`src/skill-import.ts`](../src/skill-import.ts), [`src/skill-learn.ts`](../src/skill-learn.ts), [`src/mcp.ts`](../src/mcp.ts), [`src/subagent.ts`](../src/subagent.ts), [`agents/`](../agents/).
 - **Read first:** `loadSkills` in `src/skills.ts` and `parseMcpJson` in `src/mcp.ts`.
 
@@ -97,15 +117,20 @@ flowchart LR
 
 ### Traces
 
-- **What it does:** Every agent run writes a `trace.jsonl` event stream and a `summary.json` file under a timestamped folder (`<YYYYMMDD-HHMMSS>-<label>`). The Trace screen reads these files to show model calls, token counts, timing, and tool results.
+- **What it does:** Every agent run writes a `trace.jsonl` event stream and a `summary.json` file under a timestamped folder (`<YYYYMMDD-HHMMSS>-<label>`). The Trace screen reads these files to show model calls, token counts, timing, and tool results. Chat sessions are traced too, including their approvals, session id, context tokens and speed; VerilogEval agent traces under `runs/verilog-eval*` are listed. Opening Trace refreshes the list and selects the current chat, and the list filters by model, agent, status, session and text.
 - **Main files:** [`src/trace.ts`](../src/trace.ts), [`src/traces.ts`](../src/traces.ts), [`src/shared/trace.ts`](../src/shared/trace.ts), [`web/src/trace/TraceScreen.tsx`](../web/src/trace/TraceScreen.tsx).
 - **Read first:** `createTrace` in `src/trace.ts` and `readTrace` in `src/traces.ts`.
 
 ### Desktop app (Electron)
 
-- **What it does:** Wraps the same Node server and built `web/dist/` UI in an Electron window (`desktop/main.mjs`), with native menus, folder picker dialog, and saved window bounds (`desktop/window-state.mjs`). `src/app-paths.ts` (`appPaths`) separates read-only bundled resources (`resourcesDir`) from writable user data (`userDataDir`) when packaged.
+- **What it does:** Wraps the same Node server and built `web/dist/` UI in an Electron window (`desktop/main.mjs`), with native menus, folder picker dialog, and saved window bounds (`desktop/window-state.mjs`). `src/app-paths.ts` (`appPaths`) separates read-only bundled resources (`resourcesDir`) from writable user data (`userDataDir`) when packaged. `desktop/icarus-path.mjs` adds Icarus (and on Linux the newest Vivado) to `PATH` for an app started from a menu. On Linux the build and install steps are the scripts in `scripts/linux/` (`setup.sh`, `build-desktop.sh`, `install-desktop-entry.sh`).
 - **Main files:** [`desktop/main.mjs`](../desktop/main.mjs), [`desktop/preload.cjs`](../desktop/preload.cjs), [`desktop/build-server.mjs`](../desktop/build-server.mjs), [`desktop/launch.mjs`](../desktop/launch.mjs), [`src/app-paths.ts`](../src/app-paths.ts).
 - **Read first:** `appPaths` in `src/app-paths.ts` and `desktop/main.mjs`.
+
+### Terminal chat `bench`
+
+- **What it does:** A chat with an agent in a terminal (`bin/bench.mjs`, `src/bench.ts`, `src/bench/`). Inside the app's Terminal it uses the running app server; elsewhere it starts its own on a free local port. Sessions show in the app's session list. It is not in the packaged app.
+- **Read first:** `src/bench.ts`.
 
 ### Plug-in seams used by `examples/`
 
@@ -115,14 +140,19 @@ Deleting `examples/eval/` never breaks the core app because it connects only thr
 2. **Server routes and workflow folders:** `src/server/main.ts` checks if `examples/eval/plugin.ts` exists and calls `registerEval(...)`, which appends to `extraWorkflowDirs` and `extraRoutes` (`RouteHandler[]` passed to `createAppServer` in `src/server/http.ts`).
 3. **Web UI plug-in:** `web/src/eval-plugin.ts` uses `import.meta.glob("../../examples/eval/web/plugin.tsx", { eager: true })` at build time. When `examples/eval/` is present, `examples/eval/web/plugin.tsx` calls `registerEval({ ResultsScreen, EvalPanel })`; when absent, `getEvalPlugin()` returns `null` and the build still succeeds.
 
+The eval plug-in provides the **Evals** screen (shown with Lab tools on): **Model and hardware** (warm-up, latency, decode, prefill and concurrency for one selected server, with saved CSV, JSON, Markdown and HTML reports) and **Model quality**, RTLLM, CVDP and project tasks (`examples/eval/src/dashboard-*.ts`, `examples/eval/web/`). See `examples/eval/README.md`.
+
 ### Web app conveniences (2026-11-28 and 29)
 
-- **Settings menu:** the gear at the bottom of the left bar. `web/src/settings.tsx` (`useSettings`, `SettingsMenu`) holds show thinking, send file/selection, sticky folders, beginner guides and theme, saved in browser storage `ab.settings`. Every screen gets them as `props.settings` (`ScreenProps` in `web/src/App.tsx`).
-- **Beginner guides:** the first-use tour (`web/src/guide/`) and the Workflow tutorial (`web/src/workflows/tutorial.ts`, `TutorialTour.tsx`). `AGENT_BENCH_GUIDES=off` hides both for a whole setup (`guidesEnabled` in `src/config.ts`, sent as `guides` in `/api/config`).
+- **Settings menu:** the gear at the bottom of the left bar. `web/src/settings.tsx` (`useSettings`, `SettingsMenu`) holds show thinking, Markdown rendering, send file/selection, chat context and per-answer notes (off by default), sticky folders, beginner guides, project notes loading and limit, theme, and the **Harness** group (IP pins up front, compile after every edit, Vivado log digest, GTKWave and Wireshark buttons, ask before every remote command, error library hints, speculative decoding, escalate, cloud helper), saved in browser storage `ab.settings`. Every screen gets them as `props.settings` (`ScreenProps` in `web/src/App.tsx`).
+- **Help screen:** `web/src/guide/HelpScreen.tsx` is the in-app reference (**Help** in the left bar); `docs/GUIDE.md` repeats and expands it.
+- **Beginner guides:** the first-use tour (`web/src/guide/`), the contextual tutorials (network and Wireshark, RTL waveforms) and the Workflow tutorial (`web/src/workflows/tutorial.ts`, `TutorialTour.tsx`). `AGENT_BENCH_GUIDES=off` hides both for a whole setup (`guidesEnabled` in `src/config.ts`, sent as `guides` in `/api/config`).
 - **Chat context chips:** `web/src/work/context-chips.tsx`: the open file goes as its path, a selection as text (`withContext`).
 - **Work screen panels:** `web/src/work/panel-visibility.tsx` (folding headers, close, "Show closed panel"), `web/src/work/panels.ts` (sizes, no small maximum), `SessionPicker.tsx` (rename/delete per session), `RepoMapTree.tsx` (repo map as folders).
 - **General agent and `run_shell`:** `agents/general/`, `src/tools/run_shell.ts`; with "Ask me before edits" on, each command waits as a `run_shell: <command>` card (`src/session.ts`). The default agent is chosen by `web/src/agent-choice.ts`.
-- **Markdown:** `web/src/markdown.tsx`, our own renderer that builds React elements only (no raw HTML); being wired into chat answers and a `.md` preview.
+- **Markdown:** `web/src/markdown.tsx`, our own renderer that builds React elements only (no raw HTML); used for chat answers and the `.md` Preview.
+- **Plots, wave and network cards:** `web/src/work/PlotChart.tsx` (CSV plots, Save as PNG through `/api/plots`), `WaveView.tsx`, `NetResultCard.tsx` and `SavedRunView.tsx` (Save run and compare).
+- **Web and desktop stay in step:** `desktop/web-build.mjs` rebuilds `web/dist` when it is older than `web/src`; `npm run desktop` and `npm run app` both call it.
 
 ## Where data lives
 
@@ -138,6 +168,9 @@ Deleting `examples/eval/` never breaks the core app because it connects only thr
 | Agent traces (`trace.jsonl`, `summary.json`) | `runs/<YYYYMMDD-HHMMSS>-<label>/` | `<userData>/runs/<YYYYMMDD-HHMMSS>-<label>/` |
 | Eval runs & scored results (`examples/eval/`) | `runs/eval-runs/`, `runs/verilog-eval-app/`, `runs/results.jsonl` | `<userData>/runs/...` |
 | Desktop user data folder (`<userData>`) | — | `~/.config/Agent Bench` (Linux), `%APPDATA%\Agent Bench` (Windows) |
+| Network results saved with **Save run** | `<project>/net-results/*.json` | Same |
+| Cloud helper log, Vivado log digests, fetched pcaps | `<project>/.agentbench/cloud-log.jsonl`, `.agentbench/logs/`, `.agentbench/fetched/` | Same |
+| Error library entries | `library/errors/*.json` in the repo | Not bundled |
 | Per-project settings & notes | `<project>/project.json`, `<project>/AGENTS.md`, `<project>/.agentbench/NOTES.md` | Same (inside the open project folder) |
 | Your UI settings (gear menu), panel sizes, open/closed panels | Browser storage: `ab.settings`, `ab.panel.*`, `ab.open.*`, `ab.fold.*` | The desktop app's browser profile in `<userData>` |
 | Beginner guides on/off for a whole setup | Environment variable `AGENT_BENCH_GUIDES=off` | Same |

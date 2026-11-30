@@ -11,6 +11,9 @@ Short definitions of the terms used in Agent Bench.
 **checkpoint**
 : A per-turn snapshot under `runs/sessions/<id>/checkpoints/<turn>/` that saves the previous contents of files edited in that turn so you can restore files, chat, or both.
 
+**cloud helper**
+: An optional tool (`ask_cloud`, `src/cloud/`) that asks GitHub Copilot (Copilot CLI) or the Gemini API a question. Names, addresses, hosts, paths and part numbers are replaced by placeholders first, you approve the text, and every message is logged in `.agentbench/cloud-log.jsonl`. Off by default.
+
 **compaction**
 : Summarizing older conversation turns with one model call (`compactContext` in `src/context.ts`) when the prompt approaches the context budget. The summary replaces older turns in the prompt while the full history stays in the trace.
 
@@ -20,17 +23,32 @@ Short definitions of the terms used in Agent Bench.
 **dev vs held-out**
 : Benchmark split policy. **Dev** (for example the 39-problem VerilogEval dev set) is used to tune skills, prompts, and workflows. **Held-out** (for example the 117-problem VerilogEval held-out set) is never tuned on and is only measured for an honest score.
 
+**error library**
+: Known errors with probable cause and fix, one JSON file per entry in `library/errors/`. Confirmed entries add up to two short hints under a failed check. Candidates are collected from runs and confirmed when the fix passes again.
+
+**escalation**
+: An optional run behaviour (off by default). After 2 failed checks in one run, the run moves to the next reachable server in the agent's or step's `escalate` list and stays there.
+
 **example**
 : A self-contained folder under `examples/` (such as `examples/eval/`, `examples/pyrpl/`, `examples/zcu208/`). Examples are optional add-ons; deleting any folder under `examples/` never breaks the core app.
 
+**host**
+: A machine named under `hosts` in `config.local.json`, reached with an ssh alias from `~/.ssh/config` (or the local machine when `ssh` is omitted). The `host_*` and `net_*` tools run commands on it. Measurement commands run at once, others ask first, and reboot, shutdown and PCI reset writes are always refused.
+
 **harness**
 : The software loop around the language model: system prompt, text tool protocol, tools, loop guard, context trimming, checks, and retry workflows.
+
+**Lab tools**
+: A checkbox in the top bar that shows the **Evals** screen from the optional `examples/eval/` plug-in.
 
 **MCP server**
 : A Model Context Protocol stdio server (`src/mcp.ts`) configured per agent (`agent.json` `mcp` array) to provide external tools, with secrets stored in `config.local.json`.
 
 **model server**
 : An OpenAI-compatible HTTP endpoint (such as LM Studio or Ollama) defined under `servers` in `config.json` or `config.local.json` with `baseUrl`, `model`, and optional limits (`seconds`, `maxTokens`, `contextTokens`, `extra`).
+
+**results card**
+: A collapsed card in the chat and on a workflow step for the network measurement tools (`net_*`) and CSV plots. It shows charts, counters and verdicts; **Save run** writes it to `net-results/` in the project, and two saved runs can be compared.
 
 **onFail**
 : A workflow step rule (`{ "goTo": "<step-id>", "maxRounds": N }`) that jumps back to an earlier step (or to the next repair agent step for `problem-check`) when a step fails.
@@ -43,6 +61,9 @@ Short definitions of the terms used in Agent Bench.
 
 **raw vs harness vs cheap-first**
 : Evaluation modes. **Raw** sends the prompt to the model once with no tools or retries. **Harness** runs the full agent loop with tools and checks. **Cheap-first** (`examples/eval/workflows/cheap-first.json`) gets one raw answer, checks it, and runs the repair agent only if the check fails.
+
+**speculative decoding**
+: A small draft model that speeds up a big model on LM Studio. It is used only when the server names a `draftModel` and a one-time check shows it is compatible. Off by default.
 
 **session**
 : One persistent chat conversation on the Work screen (`src/session.ts`), stored under `runs/sessions/<id>/` with its message history, checkpoints, and optional git branch.
@@ -61,6 +82,9 @@ Short definitions of the terms used in Agent Bench.
 
 **trace**
 : A timestamped folder (`runs/<YYYYMMDD-HHMMSS>-<label>/`) containing `trace.jsonl` (every model call, tool call, and event) and `summary.json`, viewable on the Trace screen.
+
+**YOLO**
+: A per-session switch that approves edits, commands and tool permission requests without asking. Agent questions still wait for you. Off for new sessions.
 
 **Try on both**
 : Running the same task on two model servers in parallel (`src/try-both.ts`), each in its own git worktree or filtered source copy, then comparing both diffs and keeping one or discarding both.
