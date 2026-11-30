@@ -22,7 +22,7 @@ ok()    { printf '  [ok]      %s\n' "$*"; }
 warn()  { printf '  [missing] %s\n' "$*"; }
 info()  { printf '            %s\n' "$*"; }
 head1() { printf '\n%s\n' "$*"; }
-have()  { command -v "$1" >/dev/null 2>&1; }
+have()  { local p; p=$(command -v "$1" 2>/dev/null) || return 1; case "$p" in /mnt/[a-z]/*) return 1 ;; esac; }  # under WSL, Windows programs on /mnt/c do not count
 
 # required <label> <command> <apt-package> <dnf-package>
 required() {
