@@ -120,6 +120,9 @@ if (primaryInstance) app.whenReady().then(async () => {
 		userDataDir,
 		repoDir,
 	});
+	// The server bundle lives inside app.asar, while the shipped error library is
+	// an extra resource beside it. Point the shared library loader at that copy.
+	if (app.isPackaged) process.env.AGENT_BENCH_LIBRARY_DIR = path.join(process.resourcesPath, "library", "errors");
 	const defaultFolder = app.isPackaged ? app.getPath("home") : repoDir;
 	serverHandle = await startServer({
 		root: paths.root,

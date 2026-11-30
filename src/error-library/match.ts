@@ -1,4 +1,4 @@
-import { DEFAULT_LIBRARY_DIR, loadEntries } from "./store.ts";
+import { loadEntries } from "./store.ts";
 import type { EntryStatus, LibraryEntry, Observation } from "./types.ts";
 
 /** Hard limit from the plan: at most this many library hints under one error. */
@@ -95,7 +95,7 @@ let builtins: LibraryEntry[] | undefined;
 
 function builtinEntries(): LibraryEntry[] {
 	if (builtins) return builtins;
-	const loaded = loadEntries(DEFAULT_LIBRARY_DIR)
+	const loaded = loadEntries()
 		.filter((entry) => entry.builtin)
 		.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
 	// A failed read (for example a busy disk) must not leave the built-in hints off for the whole process.

@@ -70,6 +70,10 @@
 				"to": "workflows"
 			},
 			{
+				"from": "library",
+				"to": "library"
+			},
+			{
 				"from": "config.json",
 				"to": "config.json"
 			},

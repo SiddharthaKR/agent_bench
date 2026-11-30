@@ -59,6 +59,18 @@ describe("schema and store", () => {
 		expect(deleteEntry("one", dir)).toBe(false);
 		expect((await readdir(dir)).sort()).toEqual(["broken.json", "two.json", "wrong-name.json"]);
 	});
+
+	it("uses the configured library directory when no directory is supplied", () => {
+		const prior = process.env.AGENT_BENCH_LIBRARY_DIR;
+		try {
+			writeEntry(entry("configured"), dir);
+			process.env.AGENT_BENCH_LIBRARY_DIR = dir;
+			expect(loadEntries().map((item) => item.id)).toEqual(["configured"]);
+		} finally {
+			if (prior === undefined) delete process.env.AGENT_BENCH_LIBRARY_DIR;
+			else process.env.AGENT_BENCH_LIBRARY_DIR = prior;
+		}
+	});
 });
 
 describe("matching and hints", () => {
@@ -127,7 +139,9 @@ describe("shipped library", () => {
 		const builtin = shipped.filter((item) => item.builtin);
 		expect(builtin).toHaveLength(12);
 		expect(builtin.every((item) => item.status === "confirmed")).toBe(true);
-		const others = shipped.filter((item) => !item.builtin);
+		// Runtime candidates may exist in a developer's working tree; this check is
+		// about the shipped manual seed entries, not those untracked observations.
+		const others = shipped.filter((item) => !item.builtin && item.source.kind === "manual");
 		expect(others.every((item) => item.status === "candidate" && item.source.kind === "manual")).toBe(true);
 		// No hint comes from them yet, whatever the failing text.
 		const text = others.flatMap((item) => item.pattern.text ?? []);

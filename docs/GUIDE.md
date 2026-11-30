@@ -1,6 +1,6 @@
 # Agent Bench: first-use guide
 
-This guide repeats the first-use tour and expands the in-app **Help** page. Press **Help** at the top of the app for a section-by-section, plain-language reference. The first-use tour text lives in `web/src/guide/steps.ts`; a test checks that every step title below matches, so edit both together. To hide guides and Help for a whole setup, start the app with `AGENT_BENCH_GUIDES=off`, or switch **Beginner guides** off in Settings.
+This guide repeats the first-use tour and expands the in-app **Help** page. When **Beginner guides** is enabled, press **Help** at the top of the app for a section-by-section, plain-language reference. The first-use tour text lives in `web/src/guide/steps.ts`; a test checks that every step title below matches, so edit both together. To hide guides and Help for a whole setup, start the app with `AGENT_BENCH_GUIDES=off`, or switch **Beginner guides** off in Settings.
 
 To start the app: `npm run app` (browser, http://localhost:4600) or the desktop app.
 
@@ -54,7 +54,7 @@ Choose **RTL waveforms** in the same menu to create a safe counter practice fold
 Off by default. Turn on **Cloud helper** in the gear menu (Harness group) and pick a provider (Copilot CLI, Gemini or GitHub Models). Agents that list `ask_cloud` (FPGA, General, DPU) can then ask it a question. Before anything leaves your PC, names, addresses, hosts, paths and part numbers are replaced by placeholders, and you see the exact text with **Send**, **Edit** or **Cancel**. Edit the list under **Edit redaction list…**. Each project can set `cloudPolicy` to `never`, `ask` (default) or `auto`. Every message is logged in `.agentbench/cloud-log.jsonl`.
 
 ## 12. Open Help again
-Press **Help** at the top any time. It opens the in-app reference; this fuller guide is `docs/GUIDE.md`. The first-use tour still calls this final step **Open this guide again**.
+When **Beginner guides** is enabled, press **Help** at the top any time. It opens the in-app reference; this fuller guide is `docs/GUIDE.md`. The first-use tour still calls this final step **Open this guide again**.
 
 ## More
 - `docs/ARCHITECTURE.md`: how the parts fit together.

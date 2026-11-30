@@ -145,7 +145,7 @@ The eval plug-in provides the **Evals** screen (shown with Lab tools on): **Mode
 ### Web app conveniences (2026-11-28 and 29)
 
 - **Settings menu:** the gear at the bottom of the left bar. `web/src/settings.tsx` (`useSettings`, `SettingsMenu`) holds show thinking, Markdown rendering, send file/selection, chat context and per-answer notes (off by default), sticky folders, beginner guides, project notes loading and limit, theme, and the **Harness** group (IP pins up front, compile after every edit, Vivado log digest, GTKWave and Wireshark buttons, ask before every remote command, error library hints, speculative decoding, escalate, cloud helper), saved in browser storage `ab.settings`. Every screen gets them as `props.settings` (`ScreenProps` in `web/src/App.tsx`).
-- **Help screen:** `web/src/guide/HelpScreen.tsx` is the in-app reference (**Help** in the left bar); `docs/GUIDE.md` repeats and expands it.
+- **Help screen:** `web/src/guide/HelpScreen.tsx` is the in-app reference (**Help** in the top bar when Beginner guides is enabled); `docs/GUIDE.md` repeats and expands it.
 - **Beginner guides:** the first-use tour (`web/src/guide/`), the contextual tutorials (network and Wireshark, RTL waveforms) and the Workflow tutorial (`web/src/workflows/tutorial.ts`, `TutorialTour.tsx`). `AGENT_BENCH_GUIDES=off` hides both for a whole setup (`guidesEnabled` in `src/config.ts`, sent as `guides` in `/api/config`).
 - **Chat context chips:** `web/src/work/context-chips.tsx`: the open file goes as its path, a selection as text (`withContext`).
 - **Work screen panels:** `web/src/work/panel-visibility.tsx` (folding headers, close, "Show closed panel"), `web/src/work/panels.ts` (sizes, no small maximum), `SessionPicker.tsx` (rename/delete per session), `RepoMapTree.tsx` (repo map as folders).
@@ -170,7 +170,7 @@ The eval plug-in provides the **Evals** screen (shown with Lab tools on): **Mode
 | Desktop user data folder (`<userData>`) | — | `~/.config/Agent Bench` (Linux), `%APPDATA%\Agent Bench` (Windows) |
 | Network results saved with **Save run** | `<project>/net-results/*.json` | Same |
 | Cloud helper log, Vivado log digests, fetched pcaps | `<project>/.agentbench/cloud-log.jsonl`, `.agentbench/logs/`, `.agentbench/fetched/` | Same |
-| Error library entries | `library/errors/*.json` in the repo | Not bundled |
+| Error library entries | `library/errors/*.json` in the repo | `resourcesDir/library/errors/*.json` (read-only) |
 | Per-project settings & notes | `<project>/project.json`, `<project>/AGENTS.md`, `<project>/.agentbench/NOTES.md` | Same (inside the open project folder) |
 | Your UI settings (gear menu), panel sizes, open/closed panels | Browser storage: `ab.settings`, `ab.panel.*`, `ab.open.*`, `ab.fold.*` | The desktop app's browser profile in `<userData>` |
 | Beginner guides on/off for a whole setup | Environment variable `AGENT_BENCH_GUIDES=off` | Same |
