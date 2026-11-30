@@ -2,7 +2,7 @@
 	"id": "example-rtl-waveform",
 	"name": "Example: RTL simulation and waveform viewing",
 	"description": "Creates a small synthesizable RTL example, writes a self-checking VCD testbench, simulates it, then points you to the built-in waveform view or GTKWave.",
-	"task": "Use this as the path for waveform work: write RTL, write a testbench that calls $dumpfile and $dumpvars, compile, simulate, then open the generated VCD from Files. The bottom Terminal panel is optional for observing or rerunning the same commands; the workflow runs the reproducible commands itself.",
+	"task": "Use this as the path for waveform work: write RTL, write a testbench that calls $dumpfile and $dumpvars, compile, simulate, then open the generated VCD from Files. This workflow's files are wave_demo.sv, wave_demo_tb.sv, and dump.vcd; do not use an unrelated project command such as Simulate counter. The bottom Terminal panel is optional for observing or rerunning the same commands; the workflow runs the reproducible commands itself.",
 	"vars": {
 		"design": "wave_demo.sv",
 		"testbench": "wave_demo_tb.sv",
@@ -47,7 +47,7 @@
 			"type": "agent",
 			"agent": "fpga",
 			"name": "Explain how to view the waveform",
-			"task": "The preceding simulation command has already passed, and {vcd} now exists. Do not ask the user to paste simulation output and do not rerun the simulation. Use wave_signals on {vcd} to confirm the waveform is readable, then give the exact final UI path: open {vcd} in the Files list to use the built-in waveform viewer; use Open in GTKWave only when its button is visible. Mention that the Terminal panel can rerun 'iverilog -g2012 -o {output} {design} {testbench}' followed by 'vvp {output}', but do not claim to open either viewer yourself.",
+			"task": "The preceding simulation command has already passed, and {vcd} now exists. Do not ask the user to paste simulation output and do not rerun the simulation. Use wave_signals on {vcd} to confirm the waveform is readable, then give the exact final UI path: select Work in the far-left navigation, find {vcd} under Files in this workflow's folder, and click it to use the built-in waveform viewer. Do not tell the user to run a project command named Simulate counter: that command belongs to a different tutorial and expects counter.v. Use Open in GTKWave only when its button is visible. Mention that the Terminal panel can rerun 'iverilog -g2012 -o {output} {design} {testbench}' followed by 'vvp {output}', but do not claim to open either viewer yourself.",
 			"tools": ["read_file", "wave_signals"],
 			"maxSeconds": 60
 		}

@@ -326,6 +326,9 @@ export function WorkflowsScreen(props: ScreenProps) {
 		setRuns((previous) => ({ ...previous, [initial.workflow.id]: initial }));
 		closeStream.current = listen<WorkflowEvent>(runEventsUrl(initial.id), (event) => {
 			if (!mounted.current) return;
+			// Work stays mounted behind this screen. Tell its file tree when a workflow may
+			// have created an artifact such as a VCD, instead of leaving it stale.
+			if (event.type === "state") window.dispatchEvent(new CustomEvent("agent-bench:workflow-files-changed", { detail: initial.folder }));
 			setRuns((previous) => {
 				const prior = previous[initial.workflow.id];
 				if (!prior || prior.id !== initial.id) return previous;

@@ -282,6 +282,16 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		}
 	}, [props.folder, report]);
 
+	useEffect(() => {
+		const onWorkflowFilesChanged = (event: Event) => {
+			if ((event as CustomEvent<string>).detail !== props.folder) return;
+			void loadTree();
+			void loadGitStatus();
+		};
+		window.addEventListener("agent-bench:workflow-files-changed", onWorkflowFilesChanged);
+		return () => window.removeEventListener("agent-bench:workflow-files-changed", onWorkflowFilesChanged);
+	}, [props.folder, loadTree, loadGitStatus]);
+
 	const handleCommandEvent = useCallback((name: string, event: TerminalEvent) => {
 		if (event.type === "data") {
 			setCommandResults((prev) => commandResultOnData(prev, name, event.text));
