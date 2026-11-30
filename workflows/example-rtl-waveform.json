@@ -47,8 +47,8 @@
 			"type": "agent",
 			"agent": "fpga",
 			"name": "Explain how to view the waveform",
-			"task": "Confirm whether the simulation passed from its output. Then give the exact final UI path: open {vcd} in the Files list to use the built-in waveform viewer; use Open in GTKWave only when its button is visible. Mention that the Terminal panel can rerun 'iverilog -g2012 -o {output} {design} {testbench}' followed by 'vvp {output}', but do not claim to open either viewer yourself.",
-			"tools": ["read_file"],
+			"task": "The preceding simulation command has already passed, and {vcd} now exists. Do not ask the user to paste simulation output and do not rerun the simulation. Use wave_signals on {vcd} to confirm the waveform is readable, then give the exact final UI path: open {vcd} in the Files list to use the built-in waveform viewer; use Open in GTKWave only when its button is visible. Mention that the Terminal panel can rerun 'iverilog -g2012 -o {output} {design} {testbench}' followed by 'vvp {output}', but do not claim to open either viewer yourself.",
+			"tools": ["read_file", "wave_signals"],
 			"maxSeconds": 60
 		}
 	]
