@@ -103,7 +103,8 @@
 			"onFail": {
 				"goTo": "design",
 				"maxRounds": 3
-			}
+			},
+			"timeoutSec": 120
 		}
 	]
 }
