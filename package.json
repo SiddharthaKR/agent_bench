@@ -15,6 +15,7 @@
 		"agent": "tsx src/cli.ts",
 		"bench": "node bin/bench.mjs",
 		"workflow": "tsx src/cli-workflow.ts",
+		"preapp": "node desktop/web-build.mjs",
 		"app": "tsx src/server/main.ts",
 		"desktop": "node desktop/launch.mjs",
 		"desktop:dist": "npm run web:build && node desktop/build-server.mjs && electron-builder",

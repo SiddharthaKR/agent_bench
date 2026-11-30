@@ -13,6 +13,7 @@ describe("desktop/launch.mjs", () => {
 			await mkdir(path.join(root, "web", "dist"), { recursive: true });
 			await mkdir(path.join(root, "node_modules", "electron"), { recursive: true });
 			await writeFile(path.join(root, "desktop", "launch.mjs"), await readFile("desktop/launch.mjs", "utf8"));
+			await writeFile(path.join(root, "desktop", "web-build.mjs"), await readFile("desktop/web-build.mjs", "utf8"));
 			await writeFile(path.join(root, "web", "dist", "index.html"), "<html></html>");
 			await writeFile(path.join(root, "package.json"), JSON.stringify({ name: "stub-app", main: "stub-main.cjs" }));
 			await writeFile(
