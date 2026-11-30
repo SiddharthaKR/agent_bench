@@ -211,7 +211,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 - **Full-quality server settings** (213b7eb): 3600 s, 32K tokens, high reasoning on the Mac; 1800 s on the A100.
 - **Newcomer docs** (ac0b393): `docs/ARCHITECTURE.md`, `docs/GLOSSARY.md`, `docs/HOWTO.md`.
 
-### Added on 2026-11-28 and 29 (done, on `big-models`, not pushed)
+### Added on 2026-11-28 and 29 (done, merged to `master` and pushed on 2026-11-29)
 
 - **Independent code check** (Codex, `docs/rounds/2026-11-28-codex-check.md`): all 22 findings fixed and merged (fix/a, fix/b, fix/c). Among them: the quality gate passing failed compiles, eval start returning 500, the project boundary escaping through junctions, lost MCP saves, Windows process stop, and `Error count: 0` failing a step.
 - **Top 10 improvement ideas** (`docs/rounds/2026-11-28-codex-ideas.md`), all merged: paired wins/losses per model, stale-check marks, the exact tool call on errors, repo-map query, ask about selection, checkpoint restore preview, named project commands in workflows, timing-path comparison, block-design address review, HLS II check.
@@ -221,18 +221,27 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 - **Settings** (gear at the bottom of the left bar): show thinking, send file/selection, sticky folders, beginner guides, theme.
 - **Guides**: the first-use tour, `docs/GUIDE.md`, `docs/WORKFLOW-GUIDE.md`, and the in-app **Workflow tutorial**, which builds a counter → simulate → fix workflow (checked with a real Gemma run). `AGENT_BENCH_GUIDES=off` hides them for a setup.
 - **Fixes found while testing**: a blank page from an eval plug-in import cycle, agent saves dropping `repo_map`/`run_workflow`, a skill save dropping unsaved edits, the Windows lock on `run.json`, and the VerilogEval panel shown under every workflow.
-- **Markdown renderer** (0a4f406): our own and safe (no raw HTML); not wired in yet.
+- **Markdown renderer** (0a4f406): our own and safe (no raw HTML); wired into chat answers and the `.md` Preview in 6ebd41a.
+
+### Added on 2026-11-30 (done, on `master`)
+
+- **Chat approvals, skills, traces and evaluations** (b3ddfec, round note `docs/rounds/2026-11-30-chat-agents-traces-evals.md`): per-session YOLO switch; Output shows completed command results; searchable Enabled and Available lists on the Agents screen with global skills used by reference (`~/.agents/skills`, `~/.codex/skills`, repository and app-data `skills/`); traces refresh, follow the current chat and filter; **Evals** starts at **Model and hardware** (latency, decode, prefill and concurrency reports) and **Model quality** has Quick check, All tasks and Choose tasks. Scorecards are single-model (63fe4b3).
+- **Workspace panels** can be closed, restored and resized (1eea923); chat context extras (`+ Session`, `+ Notes`) are opt-in (c71af70).
+- **Example workflows**: terminal and packet capture with Wireshark, and RTL simulation with waveform viewing (31d0250, with the `network` agent; fixes in 5f5021b, 1009c24, 5c0f383, b04301c). Past workflow runs are collapsed (ceb0a7d).
+- **Linux setup** (3e6ad88, e158755, 5d523c1, e8cb561; `docs/rounds/2026-11-30-linux-setup.md`): `scripts/linux/setup.sh`, `build-desktop.sh`, `install-desktop-entry.sh`; the menu-started app finds Icarus and Vivado on Linux; `docs/HOWTO.md` has the steps. Not yet run on the office servers.
+- **Web and desktop in step** (804b3a9): `web/dist` is rebuilt when older than `web/src`, for `npm run desktop` and `npm run app`.
+- **In-app Help** (271fae0): a section-by-section reference behind the **Help** button; `docs/GUIDE.md` repeats it.
 
 ## Next (planned, in order)
 
-1. **Being built now (agy):**
+1. **Project notes, sessions and research (done: memory 4f4784b, research 06e9828):**
    - Project notes: "+ Notes" on an answer and "Save chat to notes" (the model drafts, you edit); a limit of 4000/8000/16000; trim, start new notes (archive) or raise the limit; gear settings "Load project notes in new sessions" (on) and "Notes limit".
    - "Continue from" a session (the new session gets a short summary of the old one) and session chips (a summary sent once with the next message).
    - Research, all off by default: a **Web research** agent (SearXNG `web_search`, as in the learning harness, and `web_fetch`) and an **Office knowledge research** agent (`knowledge_search` over an n8n graph-RAG webhook, the enterprise RAG once its API contract is known, and the learning harness knowledge). Both run as sub-agents in their own context and return a short answer with sources.
-2. **Markdown**: render chat answers (gear switch "Render Markdown", on by default) and a VS Code style **Preview** for `.md` files.
-3. **Tool and MCP library**: MCP servers and connectors defined once (`config.local.json`); the Agents screen picks tools and MCP servers from that list ("+ Add tool", "+ Add MCP", "New MCP server…"); per-agent MCP definitions keep working.
-4. **Enterprise RAG**: fill in the connector fields from the API contract; test against the real service.
-5. **Server checks** (below), then push `big-models` when the owner says so.
+2. **Markdown (done, 6ebd41a)**: render chat answers (gear switch "Render Markdown", on by default) and a VS Code style **Preview** for `.md` files.
+3. **Tool and MCP library (done, 9f1252a)**: MCP servers and connectors defined once (`config.local.json`); the Agents screen picks tools and MCP servers from that list ("+ Add tool", "+ Add MCP", "New MCP server…"); per-agent MCP definitions keep working.
+4. **Enterprise RAG (not started, waiting for the owner)**: fill in the connector fields from the API contract; test against the real service.
+5. **Server checks** (below; only the owner can run them). `big-models` was merged to `master` and pushed on 2026-11-29; later work is on `master`.
 
 6. **Escalate to a bigger model** (asked for on 2026-11-29; build after network phase N1). A small model does the task; after N failed checks in one agent run, the same run moves to a bigger model with the trace so far and continues. Idea from PLAN_V5 S8 in the earlier ZCU208 harness (never measured there).
    - **Status 2026-11-29 evening:** — **done** (merged 56f19d2; works alongside item 8: the draft-model probe follows the escalated server)
@@ -269,7 +278,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Also decided (2026-11-29): the saved PNG is high resolution (at least 2x the screen size, thicker lines, larger axis labels and legend) so it stays clear in reports and when zoomed. **Same Y axis for all plots**: a "Lock Y axis" option sets one Y range (auto from all selected columns, or typed min/max) shared by every plot in a card, by A-vs-B comparisons and by several plots from one workflow, so they compare at a glance; off means each plot scales itself. The locked range is saved with the PNG and shown on it. **Grid lines**: a light grid on X and Y (on by default, a toggle to hide it), drawn on screen and in the saved PNG.
 
 10. **Cloud and local working together, both directions** (asked for on 2026-11-29). Cloud providers at the office: **GitHub Copilot** and the **Gemini API** (no Claude or Codex); both directions work with both.
-   - **Status 2026-11-29 evening:** — **10a done** (merged fe9fff8; tested with a fake runner only, the Copilot CLI is not installed on the laptop); **10b on hold** (owner, 2026-11-29)
+   - **Status 2026-11-29 evening:** — **10a done** (merged fe9fff8; tested with a fake runner only, the Copilot CLI is not installed on the laptop); **10b on hold** (owner, 2026-11-29; the MCP server for Copilot is not in the code)
    - **Mode A, local main, cloud helper (private).** Agent Bench with the local model holds the project and does all file work. A tool `ask_cloud(question)` asks the chosen cloud model when the local model is stuck. Before anything leaves: redaction (module and signal names, register and IP addresses, paths, part numbers, and your own confidential word list in `config.local.json` become placeholders), a preview you approve or edit, and a log of every outbound message in the project; placeholders in the reply are mapped back. Policy per project: never / ask each time (default) / automatic with redaction.
    - **Mode B, cloud main, local builder.** The cloud model plans and decides; the local model does the work on your machines: writing and editing files, running Vivado, simulations and tools, reading logs, boilerplate. Two ways in:
      - From GitHub Copilot (agent mode): Copilot calls Agent Bench, either as a terminal command (`npm run agent ... --answer-only`) or as an MCP server Agent Bench offers (Copilot agent mode supports MCP). Note: Copilot reads your open files itself, so Mode B with Copilot is not private.
@@ -291,7 +300,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
    - Decided (2026-11-29): the command is `bench`; a terminal session is saved and shows in the app's session list afterwards, not live in the chat panel.
 
 12. **Debugging flows for existing RTL** (asked for on 2026-11-29; research in `docs/research/2026-11-29-rtl-debugging.md`). Two daily starters for any Verilog project, plus a debug skill and two small tools. The model reasons at each step; the workflow and tools give the structure (open models need it, per the research).
-   - **Status 2026-11-29 evening:** — **on hold** (owner, 2026-11-29); item 13 exposes `queryLibrary` and `libraryHints` for it
+   - **Status 2026-11-30:** — **on hold** (owner, 2026-11-29); not started (no `trace_drivers` tool and no debug starters in the code); item 13 exposes `queryLibrary` and `libraryHints` for it
    - **Workflow A, "Debug: reproduce, then fix"** (a known symptom, e.g. "WINDOW_START off by 8 after a second ARM"):
      1. Scan: read the RTL around the symptom (repo map, the failing signal and its drivers).
      2. Reproduce: write a small directed testbench (`tb_skeleton` + `tb_checks`) for exactly that scenario.
@@ -337,7 +346,7 @@ Codex or agy builds each step from a short brief in its own worktree. Claude rev
    - Each prints the real tokens against the estimate, whether the summary request fits, its time, and the summary.
    - Why: on Gemma 4 E4B (laptop, 2026-11-28) characters ÷ 4 was only 82 % of the real count for code, and the summary request failed at 85 %.
 2. **Desktop app checks** (from the 2f review):
-   - Build and run the Linux AppImage on the office server (`npm install`, then `npm run desktop:dist`; steps in `docs/usage.md`).
+   - Build and run the Linux AppImage on the office server with `scripts/linux/setup.sh`, `build-desktop.sh` and `install-desktop-entry.sh` (steps in `docs/HOWTO.md` and `docs/usage.md`), and check that `.deb` and AppImage start.
    - Click **Browse…** and **File → Open Folder…** with the mouse.
    - Check the installed app's data folder (`~/.config/Agent Bench`: sessions, runs, `config.local.json`, edited agents).
 3. **Phase 1 numbers:** `bash examples/eval/scripts/server_run.sh all raw` then `all harness` per model, then `node examples/eval/scripts/deck_numbers.mjs`.
