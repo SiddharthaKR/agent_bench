@@ -1,6 +1,30 @@
 # Handoff: where the work stands and what comes next
 
-## Branch `big-models`, 2026-11-29 (evening): read this first
+## Branch `master`, 2026-12-01: read this first
+
+- **State:** the work is on `master` and pushed to GitHub (`SiddharthaKR/agent_bench`); `origin/master` was at 271fae0 (in-app Help) when this section was written. `big-models` was merged into `master` on 2026-11-29 (30773f0). The last full check, on 2026-11-30 after the Linux setup round, was root and web tsc clean, `web:build` ok, and 1,406 tests passing (204 files, run serially with Icarus on PATH and `.claude/**` excluded).
+- **Merged, not pending:** item 6 escalation (7c1ba63, merged 56f19d2) and item 10a cloud helper (56385c0, merged fe9fff8) are in `master`. The earlier note that item 6 is unmerged and that 10a has two type errors and two failing tests is out of date: `feat/escalate` and `feat/cloud` have nothing that `master` lacks, and `../Harness-cloud` is clean. Their worktrees (`../Harness-esc`, `../Harness-cloud`) and the `worktree-agent-*` branches under `.claude/worktrees/` can be removed once the owner agrees. `Harness-exp/*` (branches `exp/*`) is kept on purpose.
+- **Plan items (docs/plan-big-models.md):** 6 escalation, 7 AI workflow drafts, 8 speculative decoding, 9 CSV summary and plots, 10a cloud helper, 11 `bench` terminal chat and 13 error library are built and merged. **10b (MCP server for Copilot) and 12 (debugging flows) are on hold** by the owner and not in the code. Item 4 (enterprise RAG) waits for the API contract.
+- **Built since the evening of 2026-11-29** (read from `git log`, checked against the code):
+  - Chat: approvals in the chat with a per-session YOLO switch, Output shows completed command results, chat context extras (`+ Session`, `+ Notes`) are opt-in, panels can be closed, restored and resized (b3ddfec, c71af70, 1eea923).
+  - Agents: searchable Enabled and Available lists and global skills by reference (`~/.agents/skills`, `~/.codex/skills`, repository and app-data `skills/`).
+  - Traces: the Trace screen refreshes, follows the current chat and filters by model, agent, status, session and text; chat approvals, session id and speed are traced (ce57126, 79208fe).
+  - Evals: one dashboard in `examples/eval`, starting at **Model and hardware** (latency, decode, prefill, concurrency; CSV, JSON, Markdown and HTML reports) and **Model quality** (Quick check, All tasks, Choose tasks); scorecards are single-model (4e63e53, b3ddfec, 63fe4b3).
+  - Examples: terminal, packet capture and Wireshark workflow with a `network` agent; RTL simulation and waveform workflow (31d0250 and fixes).
+  - Linux: `scripts/linux/setup.sh`, `build-desktop.sh`, `install-desktop-entry.sh`; the menu-started app finds Icarus and Vivado; HOWTO has the steps (3e6ad88, e158755, 5d523c1, e8cb561).
+  - Web and desktop in step: `web/dist` rebuilds when older than `web/src` for both `npm run desktop` and `npm run app` (804b3a9).
+  - In-app Help reference (271fae0), try-both saving both sides as sessions (c4e1ea8).
+- **Docs brought up to date on 2026-12-01:** README, HANDOFF, ARCHITECTURE, GLOSSARY, usage, server and plan-big-models. GUIDE and HOWTO were already current.
+- **Untracked in this checkout (left alone):** `autoresearch/` (a clean clone), two error-library candidates `library/errors/cand-*.json` made by runs, and `workflows/tutorial-counter-5.json` and `-6.json` made by the Workflow tutorial.
+- **Only the owner can do:**
+  - Run `scripts/linux/setup.sh` and `build-desktop.sh` on .126 and .187 (the Linux build has never been run there; `.deb` may need `author` in `package.json`; the `--no-sandbox` decision is open, see `docs/rounds/2026-11-30-linux-setup.md`).
+  - Big-model runs on the Mac Studio (VerilogEval dev with escalation and speculative decoding; compaction check per model; Phase 1 numbers). Gemma 4 26B on the office server has still not been run with this harness.
+  - ZCU208 250 MHz timing (needs an xczu48dr synthesis licence).
+  - The enterprise RAG API contract, SearXNG and n8n addresses, the real Copilot CLI check of the cloud helper (not installed on the laptop; only a fake runner was used), a live `bench` model turn, network tools on real servers, CVDP with Docker.
+- **Office cloud models:** GitHub Copilot (Copilot CLI) and the Gemini API; no Claude or Codex.
+- **Way of working:** unchanged from the sections below (stage named files only while a builder edits the same checkout; Sonnet or Codex/agy builders work test-first in worktrees; the main session briefs and verifies).
+
+## Branch `big-models`, 2026-11-29 (evening)
 
 - **State:** items 6, 9, 10a, 11 and 13 are built and merged on `big-models` (local, not pushed). Plan items 6–13 are now done except **10b and 12, on hold by the owner**. At e177b53, root and web tsc are clean, `web:build` passes, and the full suite passes (1,338 tests, 192 files) when run serially with Icarus on PATH.
 - **Also merged:** approvals moved out of the editor (82b6a64). Commands (run_shell, ask_agent, host and remote net tools) wait in the chat on their step with Run/Skip. A new file opens in its own "New" tab, and an edit to an existing file shows only on that file's tab. Also a new app icon and web favicon (641ea8b).
@@ -20,7 +44,7 @@
 
   `../Harness-md` is still on disk.
 
-## Branch `big-models`, 2026-11-29 (14:30): read this first
+## Branch `big-models`, 2026-11-29 (14:30)
 
 - **State:** `big-models` at ab84e9e passes both type checks and the full suite (1,205 tests) in a clean copy. Local, not pushed.
 - **Since the afternoon section below:** everyday fixes from real app use (f4d1c12: file tree, tabs, Icarus PATH on Windows, desktop settings across ports, icons, tutorials incl. network/Wireshark and RTL waveform); item 7 AI workflow drafts (0ad1a80); item 8 speculative decoding when compatible, off by default (ab84e9e); the small-file "rewrite the whole file" rule is off by default (eb554c7) and live thinking is folded (a4a51b8).
@@ -53,14 +77,14 @@
 - **Keep:** `exp/Z2` and `exp/F2` worktrees (built, not yet scored; see the autoresearch section below). Merged builder worktrees (`Harness-fix/*`, `Harness-idea/*`) can be removed once the owner agrees.
 - **Lessons:** browser checks that delete or rename must act only on throwaway items picked by id (an untracked workflow was deleted by a text match and restored from a copy).
 
-## Autoresearch series nov22 with Gemma 4 12B (2026-11-22 to 11-23): read this first
+## Autoresearch series nov22 with Gemma 4 12B (2026-11-22 to 11-23)
 
 - Report: `docs/rounds/2026-11-23-autoresearch.md` (results, lessons, plan). Ideas and status: `docs/rounds/ideas.md`. Method: `briefs/autoresearch.md`.
 - Owner's goal for this series: one harness that scores fully on VerilogEval, with industry-standard RTL (accuracy and the lint/synthesis gate first), without taking long. RTL is the deliverable; tests only from a helper (cold testbench by Codex, never scored).
 - Best so far is still the unchanged harness: dev 28 and 29 of 39 with Gemma 4 12B (raw 12B: 21). Six ideas tried, none kept (V, W, X, Y, cold testbench, X + cold testbench).
 - Noise: 5 of 39 problems flip between identical runs; keep bar is mean baseline + 3 (31).
 - Built, checked, not scored: Z waveform table (`exp/Z2`), F fast start (`exp/F2`). The next session starts with these two runs; commands are in the report.
-- Start Claude Code with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`; score with `scripts/ar_run.sh` (unloads the model after every problem to keep memory low).
+- Start Claude Code with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`; score with `examples/eval/scripts/ar_run.sh` (unloads the model after every problem to keep memory low).
 - Branch `autoresearch/nov22` is local, not pushed.
 
 ## Task Z result (2026-11-16, run by Codex, checked by Claude)
@@ -88,7 +112,7 @@ Priorities he set, in order: correct RTL first; speed; the testbench matters lit
 ## Where everything is
 
 - Repository: this folder, GitHub `SiddharthaKR/agent_bench`.
-- Branch `master`: milestone 0 only (pushed). Branch `ui-work-workflows`: everything else, committed locally, **not pushed**. A push needs the owner's approval.
+- Branch `master` holds everything and is pushed (since 2026-11-29). `ui-work-workflows` and `autoresearch/nov22` also exist on GitHub. A push needs the owner's approval.
 - Old harness with hidden judges: `<ai_demo>`. Never open `harness/judge`.
 - VerilogEval: cloned into `external/verilog-eval` (not committed), commit c498220; 39 dev and 117 held-out problems.
 - Run folders and recorded results: `runs/` (not committed). Saved comparison tables: `docs/rounds/`.
@@ -124,7 +148,7 @@ Old harness easy task with the hidden judge: **0 of 30** with E4B. The data path
 ## How the work is done
 
 - Codex runs whole improvement rounds from `briefs/round.md` and writes `docs/rounds/<date>-<n>.md`. Start it with `< /dev/null` or it waits on input. It has its own usage limit.
-- Owner's rule: "Always guide and verify codex work." Nothing from Codex is committed before the type check, the tests and `scripts/check_evals.sh` are rerun, the change is tried on a real case, and its numbers are re-measured.
+- Owner's rule: "Always guide and verify codex work." Nothing from Codex is committed before the type check, the tests and `examples/eval/scripts/check_evals.sh` are rerun, the change is tried on a real case, and its numbers are re-measured.
 - Scoring runs use a frozen copy of a commit (a git worktree), so edits cannot disturb a run. The local model is shared: one scoring run at a time.
 - Tune only on: VerilogEval dev, our three tuning tasks, the old harness's easy task. Held-out sets are measured, never read for tuning.
 - Tests need Icarus on PATH (`C:\iverilog\bin`); 546 pass.
@@ -159,21 +183,21 @@ npm run app -- --folder <project folder>
 ```
 
 ```bash
-bash scripts/verilog_eval_raw.sh dev -s local-fast
+bash examples/eval/scripts/verilog_eval_raw.sh dev -s local-fast
 ```
 
 ```bash
-bash scripts/verilog_eval.sh dev -s local-fast -t 120
+bash examples/eval/scripts/verilog_eval.sh dev -s local-fast -t 120
 ```
 
 ```bash
-node scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>
+node examples/eval/scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>
 ```
 
 ```bash
-bash scripts/eval_set.sh tuning -n 2 -s local -w workflows/fpga-fast.json -t 150
+bash examples/eval/scripts/eval_set.sh tuning -n 2 -s local -w workflows/fpga-fast.json -t 150
 ```
 
 ```bash
-bash scripts/h_task.sh /path/to/ai_demo easy office "<model id>" -n 3 -t 300
+bash examples/eval/scripts/h_task.sh /path/to/ai_demo easy office "<model id>" -n 3 -t 300
 ```
