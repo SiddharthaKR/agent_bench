@@ -85,10 +85,12 @@ The app saves it as `workflows/<id>.json`. You can also write this file by hand:
 
 ## Useful options
 
+- **Step enabled:** untick it to skip a single step in a run without deleting it.
 - **Pause for me after this step:** the run stops after the step so you can look before it goes on.
 - **Run only once, keep the result in later rounds:** for a step that should not repeat on every loop, such as writing the testbench.
 - **Start from / Stop after:** run only part of a workflow, for example just the simulation.
 - **Server, Model, Temperature, Most tool calls, Time limit** on an agent step override the defaults for that step only (for example a big model for the hard step).
+- **Escalate:** an agent step can list fallback servers (`"escalate": ["<server>", ...]` in the JSON). With **Escalate to a bigger model** on in Settings, the step moves to the first reachable one after 2 failed checks.
 - **Custom command** instead of a project command: type the command line in **Command**, for example `make sim`.
 - The agent can start a workflow itself with its `run_workflow` tool, and every run is saved, so you can come back to it.
 
@@ -108,5 +110,7 @@ npm run workflow -- counter-loop <project folder> "Write an 8-bit up counter wit
 
 ## More
 
+- The workflow list is a dropdown with search; workflows are grouped as yours, starters, examples or evaluation, by the folder they are loaded from.
+- Two ready-to-run examples: `workflows/example-network-packet-monitor.json` (terminal, bounded packet capture, Wireshark) and `workflows/example-rtl-waveform.json` (write, simulate, view the VCD). Set the network one's host and interface variables first.
 - Ready-made workflows to copy: `workflows/vivado-feature.json` (RTL → testbench → sim → synth → timing), `workflows/hls-kernel.json`, `workflows/vitis-app.json`, `workflows/bd-update.json`.
 - Adding a new kind of step for developers: see "Add a new workflow step type" in [HOWTO.md](HOWTO.md).

@@ -2,6 +2,16 @@
 
 Examples are task-specific add-ons; deleting a folder here never breaks the app.
 
+## What is here
+
+- `eval/`: benchmarks (VerilogEval, RTLLM, CVDP, project tasks), reports, the **Evals** screen and the model and hardware performance workflow. See `eval/README.md`.
+- `network/`: DOCA Flow and one-server namespace test workflows and a DPU skill. See `network/README.md`.
+- `zcu208/` and `pyrpl/`: ZCU208 base design and ASG/scope, and PyRPL change workflows with their skills.
+- `workflows/`: a read-only code review workflow.
+- `run-workflow.ts`, `custom-workflow.ts`: run a workflow from code (below).
+
+The two example workflows that ship ready to run, **Example: terminal, packet capture, and Wireshark** and **Example: RTL simulation and waveform viewing**, live in `workflows/` of the repository, not here.
+
 ## Run workflows from code
 Run these examples from the repository root with dependencies already installed.
 Configure the `local` model server in `config.json` or `config.local.json`.
