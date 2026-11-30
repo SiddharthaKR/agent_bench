@@ -9,6 +9,7 @@ import { getEvalPlugin } from "./eval-plugin.ts";
 import { pickAgent } from "./agent-choice.ts";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
+import { HelpScreen } from "./guide/HelpScreen.tsx";
 import { SettingsMenu, useSettings, type Settings } from "./settings.tsx";
 import { TOUR_KEY, shouldShowTour } from "./guide/steps.ts";
 import { initialView, type View } from "./navigation.ts";
@@ -151,7 +152,7 @@ export function App() {
 					</select>
 				</label>
 				<span role="status" className={connected ? "connection connected" : "connection"}>{error || (connected ? "Connected" : "Connecting…")}</span>
-				{guidesOn && <button type="button" className="btn" onClick={() => setTour(true)}>Guide</button>}
+				{guidesOn && <button type="button" className="btn" onClick={() => go("help")}>Help</button>}
 				{evalPlugin && <label className="check">
 					<input type="checkbox" checked={lab} onChange={(event) => {
 						const enabled = event.target.checked;
@@ -188,6 +189,9 @@ export function App() {
 				{evalPlugin && lab && <div hidden={view !== "evals"} style={{ height: "100%" }}><evalPlugin.EvalsScreen server={serverId} /></div>}
 				<div hidden={view !== "calc"} style={{ height: "100%" }}>
 					<CalculatorsScreen folder={projectFolder} />
+				</div>
+				<div hidden={view !== "help"} style={{ height: "100%" }}>
+					<HelpScreen onView={go} />
 				</div>
 				</>}
 			</main>
