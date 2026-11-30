@@ -1,14 +1,23 @@
 # Agent Bench
 
-Agent Bench is a light harness that lets local language models do hardware coding for FPGA, DPU and GPU projects. It runs agents and workflows through an OpenAI-compatible model server and records their tool calls. A browser app provides Work, Workflows, Trace, Agents and an optional Results screen for the owner's Lab tests.
+Agent Bench is a light harness that lets local language models do hardware coding for FPGA, DPU and GPU projects. It runs agents and workflows through an OpenAI-compatible model server and records their tool calls. A browser app (also packaged as a desktop app) provides Work, Workflows, Trace, Agents, Calculators, Help and an optional Evals screen for the owner's Lab tests.
 
 Newcomers: [First-use guide](docs/GUIDE.md) · [Create a workflow](docs/WORKFLOW-GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [How-tos](docs/HOWTO.md) · [Examples](examples/)
 
 ## Status
 
-Work in progress, developed on one Windows PC and meant to run on Linux. Current state, measured results and next steps are in [HANDOFF.md](HANDOFF.md); what was built and the plan ahead are in [docs/plan-big-models.md](docs/plan-big-models.md); the older history is in [PLAN.md](PLAN.md).
+Work in progress, developed on one Windows PC and meant to run on Linux. The code is on GitHub (`master`). Current state, measured results and next steps are in [HANDOFF.md](HANDOFF.md); what was built and the plan ahead are in [docs/plan-big-models.md](docs/plan-big-models.md); the older history is in [PLAN.md](PLAN.md).
 
-What it offers today: a VS Code style Work screen (files, editor, real terminal, agent chat with the open file and selection as context), agents (a plain **General** assistant by default, and FPGA, testbench and verifier agents), workflows with a beginner **Workflow tutorial**, traces, calculators, a Settings menu, and a desktop app. Coming next: project notes and "Continue from" a session, web and office-knowledge research agents (off by default), Markdown answers and previews, and a shared tool and MCP library.
+What it offers today:
+
+- **Work screen** in VS Code style: files, editor with tabs, a real terminal with splits, Problems and Output, a waveform view, and an agent chat that can send the open file and selection as context. Edits and commands wait for your approval in the chat (or run at once with the per-session YOLO switch). Checkpoints, Plan and Act modes, saved sessions, project notes and "Continue from" a session.
+- **Agents**: a plain **General** assistant by default, plus FPGA, DPU, GPU, testbench, verifier, network measurement and two research agents (web and office knowledge, off by default). Skills, MCP servers and a shared tool and MCP library are edited on the Agents screen; global skills can be used by reference.
+- **Workflows** with retries, per-step server and time limit, parallel groups, a dropdown with search, **Draft with AI**, a beginner **Workflow tutorial**, and example workflows (network packet capture, RTL waveform, ZCU208, PyRPL).
+- **Tools**: FPGA calculators, CSV summary and plots with Save as PNG, Vivado IP lookup, Vivado log digest, register map generator, hosts and network measurement tools (`host_*`, `net_*`) with a safety check and a results card, and an error library of known errors and fixes.
+- **Optional, off by default**: escalate to a bigger model after failed checks, speculative decoding on LM Studio, git option and Try on both, and a private **cloud helper** (`ask_cloud`) with redaction.
+- **Also**: traces for chats and workflows, an **Evals** screen (model and hardware performance, model quality) in the example plug-in, `bench` terminal chat, a Settings menu, an in-app **Help** reference, and the desktop app.
+
+At the office the cloud models are **GitHub Copilot** (through the Copilot CLI) and the **Gemini API**; there is no Claude or Codex. See [Cloud helper](docs/GUIDE.md#11-cloud-helper) and [HOWTO](docs/HOWTO.md#set-up-the-private-cloud-helper). Still to come: the MCP server for Copilot (item 10b) and debugging flows for existing RTL (item 12), both on hold, and the enterprise RAG connector.
 
 Measured on 2026-11-15 with a small local model (Gemma 4 E4B on Ollama, thinking off), VerilogEval specification-to-RTL, one run each:
 
@@ -21,10 +30,12 @@ The harness takes about 18 s per problem against about 4 s raw. Larger models ha
 
 Folder layout:
 
-- `src/`: engine, command-line tools, local HTTP server and shared types.
+- `src/`: engine, agent loop, tools, command-line tools, local HTTP server and shared types.
+- `desktop/`: Electron app. `scripts/linux/`: Linux setup and build scripts.
 - `web/`: React browser app.
 - `agents/`, `workflows/`: agent definitions, agent skills and workflow files.
-- `examples/eval/`: task prompts, evals and scoring scripts.
+- `examples/`: optional add-ons: `eval/` (benchmarks and the Evals screen), `network/`, `zcu208/`, `pyrpl/`, `workflows/`.
+- `library/errors/`: the error library entries.
 - `runs/`: traces and scored results in `results.jsonl`.
 - `test/`, `docs/`: tests and documentation.
 
@@ -42,15 +53,30 @@ npm run web:build
 
 Set the server URL, exact model ID and compile/simulate command paths in `config.local.json`; it overrides `config.json`. See the small example in [server instructions](docs/server.md).
 
+**Browser** (any OS):
 ```bash
 npm run app -- --folder <absolute-project-path>
 ```
 
-Open http://localhost:4600. This is development mode, started by hand, with no service installed.
+Open http://localhost:4600. This is development mode, started by hand, with no service installed. `npm run app` rebuilds `web/dist` first when it is older than `web/src`.
+
+**Windows desktop app** (own window; the server runs inside it; it also rebuilds `web/dist` when out of date):
+```bash
+npm run desktop
+```
+Its data lives in `%APPDATA%Agent Bench`.
+
+**Linux** (office servers and desktops): the AppImage and `.deb` cannot be built on Windows. Run the scripts in `scripts/linux/` on the Linux machine:
+```bash
+bash scripts/linux/setup.sh
+bash scripts/linux/build-desktop.sh
+bash scripts/linux/install-desktop-entry.sh
+```
+`setup.sh --check` only reports what is missing. On a machine without a screen, use the browser version over an ssh tunnel. Steps: [docs/HOWTO.md](docs/HOWTO.md#install-on-linux-office-servers-linux-desktop) and [docs/server.md](docs/server.md). The Linux build has not been run on the office servers yet.
 
 The beginner guides (the first-use tour with its **Guide** button, and the **Workflow tutorial** on the Workflows screen) are on by default. To turn them off for a setup, set `AGENT_BENCH_GUIDES=off` before starting the app (also in the desktop app), for example `AGENT_BENCH_GUIDES=off npm run app` (PowerShell: `$env:AGENT_BENCH_GUIDES="off"; npm run app`).
 
-Agents live in `agents/<name>/agent.json` and `prompt.md`. Skills are Markdown files in `agents/<name>/skills/`. Workflows are JSON files in `workflows/`; they can also be edited in the browser. Turn off Lab tools to hide the owner's Results tab.
+Agents live in `agents/<name>/agent.json` and `prompt.md`. Skills are Markdown files in `agents/<name>/skills/`. Workflows are JSON files in `workflows/`; they can also be edited in the browser. Turn off Lab tools to hide the owner's Evals tab.
 
 Read [PLAN.md](PLAN.md) for the design and progress, [docs/server.md](docs/server.md) for the office server and scoring commands, and [examples/](examples/) for code usage.
 
