@@ -50,6 +50,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [stopAfter, setStopAfter] = useState<Record<string, string>>({});
 	const [pastRuns, setPastRuns] = useState<SavedRunSummary[]>([]);
 	const [openedPastRun, setOpenedPastRun] = useState<SavedRunDetail | undefined>();
+	const [pastRunsOpen, setPastRunsOpen] = useState(false);
 	const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saves = useRef(new Map<string, Promise<void>>());
 	const deleting = useRef(new Set<string>());
@@ -382,7 +383,10 @@ export function WorkflowsScreen(props: ScreenProps) {
 	async function openPastRun(id: string) {
 		await action("", async () => {
 			const detail = await runsApi.get(id);
-			if (mounted.current) setOpenedPastRun(detail);
+			if (mounted.current) {
+				setOpenedPastRun(detail);
+				setPastRunsOpen(false);
+			}
 		});
 	}
 
@@ -482,9 +486,12 @@ export function WorkflowsScreen(props: ScreenProps) {
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
 		</section>
-		<section className="card wf-workflow">
-			<div className="wf-row wf-between"><span className="label">Past runs</span><button type="button" className="btn btn-ghost" disabled={busy} onClick={refreshPastRuns}>Refresh</button></div>
-			{pastRuns.length === 0 ? <p className="muted">No saved runs yet.</p> : (
+		<section className="card wf-workflow wf-past-runs">
+			<div className="wf-row wf-between">
+				<button type="button" className="wf-section-toggle" aria-expanded={pastRunsOpen} onClick={() => setPastRunsOpen((value) => !value)}><span aria-hidden="true">{pastRunsOpen ? "▾" : "▸"}</span><span className="label">Past runs ({pastRuns.length})</span></button>
+				{pastRunsOpen && <button type="button" className="btn btn-ghost" disabled={busy} onClick={refreshPastRuns}>Refresh</button>}
+			</div>
+			{pastRunsOpen && (pastRuns.length === 0 ? <p className="muted">No saved runs yet.</p> : (
 				<div className="wf-eval-table" role="table" aria-label="Past runs">
 					<div className="wf-eval-row wf-eval-head" role="row"><span role="columnheader">Workflow</span><span role="columnheader">Task</span><span role="columnheader">Status</span><span role="columnheader">Started</span><span role="columnheader">Seconds</span><span role="columnheader">Actions</span></div>
 					{pastRuns.map((item) => (
@@ -501,55 +508,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 						</div>
 					))}
 				</div>
-			)}
+			))}
 		</section>
-		{openedPastRun && (
-			<section className="card wf-workflow" aria-label="Past run details">
-				<div className="wf-row wf-between">
-					<div className="wf-row">
-						<span className="label">Past run (read-only): {openedPastRun.workflow.name}</span>
-						<span className={`pill ${runStatus(openedPastRun.state as unknown as typeof state, openedPastRun.workflow.steps).tone}`}>{runStatus(openedPastRun.state as unknown as typeof state, openedPastRun.workflow.steps).text}</span>
-					</div>
-					<div className="wf-row">
-						{canResumePastRun(openedPastRun.state.status) && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => resumePastRun(openedPastRun)}>Resume</button>}
-						<button type="button" className="btn btn-ghost" onClick={() => setOpenedPastRun(undefined)}>Close</button>
-					</div>
-				</div>
-				<div className="small muted">Task: {openedPastRun.task || "—"} · Folder: {openedPastRun.folder}</div>
-				<WorkflowGraph steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={() => {}} />
-				<div className="wf-columns">
-					<div className="wf-steps">
-						{openedPastRun.workflow.steps.map((step, index) => (
-							<StepCard
-								key={`past/${openedPastRun.id}/${step.id}`}
-								step={step}
-								index={index}
-								steps={openedPastRun.workflow.steps}
-								agents={props.config.agents}
-								servers={props.config.servers}
-								result={openedPastRun.state.steps.find((r) => r.stepId === step.id)}
-								folder={openedPastRun.folder}
-								taskText={openedPastRun.task}
-								wiresharkButton={props.settings.wiresharkButton}
-								open={true}
-								canResume={false}
-								busy={true}
-								register={() => {}}
-								toggle={() => {}}
-								change={() => {}}
-								move={() => {}}
-								remove={() => {}}
-								resume={() => {}}
-							/>
-						))}
-					</div>
-					<aside className="wf-panel">
-						<div className="wf-counts">{[["Round", openedPastRun.state.round], ["Agent steps run", countRuns(openedPastRun.workflow.steps, openedPastRun.state.steps).agent], ["Command steps run", countRuns(openedPastRun.workflow.steps, openedPastRun.state.steps).command]].map(([label, value]) => <div className="card wf-stat" key={label}><span className="small muted">{label}</span><strong>{value}</strong></div>)}</div>
-						<section className="card wf-panel-card"><span className="label">Rounds</span>{openedPastRun.state.log.length ? <div className="wf-log">{openedPastRun.state.log.map((line, index) => <div key={index}>{line}</div>)}</div> : <p className="muted">No log entries.</p>}</section>
-					</aside>
-				</div>
-			</section>
-		)}
 		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
@@ -591,5 +551,32 @@ export function WorkflowsScreen(props: ScreenProps) {
 				</aside>
 			</div>
 		</>}
+		{openedPastRun && (
+			<section className="card wf-workflow wf-past-run-details" aria-label="Past run details">
+				<div className="wf-row wf-between">
+					<div className="wf-row">
+						<span className="label">Past run (read-only): {openedPastRun.workflow.name}</span>
+						<span className={`pill ${runStatus(openedPastRun.state as unknown as typeof state, openedPastRun.workflow.steps).tone}`}>{runStatus(openedPastRun.state as unknown as typeof state, openedPastRun.workflow.steps).text}</span>
+					</div>
+					<div className="wf-row">
+						{canResumePastRun(openedPastRun.state.status) && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => resumePastRun(openedPastRun)}>Resume</button>}
+						<button type="button" className="btn btn-ghost" onClick={() => setOpenedPastRun(undefined)}>Close</button>
+					</div>
+				</div>
+				<div className="small muted">Task: {openedPastRun.task || "—"} · Folder: {openedPastRun.folder}</div>
+				<WorkflowGraph steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={() => {}} />
+				<div className="wf-columns">
+					<div className="wf-steps">
+						{openedPastRun.workflow.steps.map((step, index) => (
+							<StepCard key={`past/${openedPastRun.id}/${step.id}`} step={step} index={index} steps={openedPastRun.workflow.steps} agents={props.config.agents} servers={props.config.servers} result={openedPastRun.state.steps.find((r) => r.stepId === step.id)} folder={openedPastRun.folder} taskText={openedPastRun.task} wiresharkButton={props.settings.wiresharkButton} open={true} canResume={false} busy={true} register={() => {}} toggle={() => {}} change={() => {}} move={() => {}} remove={() => {}} resume={() => {}} />
+						))}
+					</div>
+					<aside className="wf-panel">
+						<div className="wf-counts">{[["Round", openedPastRun.state.round], ["Agent steps run", countRuns(openedPastRun.workflow.steps, openedPastRun.state.steps).agent], ["Command steps run", countRuns(openedPastRun.workflow.steps, openedPastRun.state.steps).command]].map(([label, value]) => <div className="card wf-stat" key={label}><span className="small muted">{label}</span><strong>{value}</strong></div>)}</div>
+						<section className="card wf-panel-card"><span className="label">Rounds</span>{openedPastRun.state.log.length ? <div className="wf-log">{openedPastRun.state.log.map((line, index) => <div key={index}>{line}</div>)}</div> : <p className="muted">No log entries.</p>}</section>
+					</aside>
+				</div>
+			</section>
+		)}
 	</div>;
 }

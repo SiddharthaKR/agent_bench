@@ -141,6 +141,19 @@
 	padding: 16px;
 	min-width: 0;
 }
+.wf-section-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+.wf-section-toggle:hover .label {
+	color: var(--acc);
+}
 .wf-fields {
 	display: flex;
 	flex-wrap: wrap;
