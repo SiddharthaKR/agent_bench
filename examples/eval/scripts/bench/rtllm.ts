@@ -78,8 +78,11 @@ async function main(): Promise<number> {
 
 	if (!opts.server) throw new Error("Give --server <name>.");
 	const config = await loadConfig(REPO_ROOT, process.env.AGENT_BENCH_CONFIG_LOCAL);
-	const server = config.servers[opts.server];
-	if (!server) throw new Error(`Unknown server: ${opts.server}`);
+	const configuredServer = config.servers[opts.server];
+	if (!configuredServer) throw new Error(`Unknown server: ${opts.server}`);
+	const overrides = JSON.parse(process.env.AGENT_BENCH_MODEL_OVERRIDES ?? "{}") as Record<string, unknown>;
+	const override = typeof overrides[opts.server] === "string" ? overrides[opts.server] as string : "";
+	const server = override ? { ...configuredServer, model: override } : configuredServer;
 
 	if (opts.task) {
 		tasks = tasks.filter((t) => t.name === opts.task || `${t.category}/${t.name}` === opts.task);

@@ -19,6 +19,7 @@ export interface EvalProblems { dev: string[]; heldout: string[] }
 export interface StartEvalRequest {
 	workflowId: string;
 	server: string;
+	model?: string;
 	problems: string[];
 	repeats?: number;
 }

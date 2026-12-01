@@ -408,11 +408,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		} catch (error) { if (version === generation.current) report(error); }
 		finally { if (version === generation.current) setOpening(false); }
 	}, [props.folder, receive, reset, report, onTraceSession]);
-	const previous = useRef({ folder: "", agent: "", server: "" });
+	const previous = useRef({ folder: "", agent: "", server: "", model: "" });
 	useEffect(() => {
 		const changedSettings = previous.current.folder === props.folder &&
-			(previous.current.agent !== props.agent || previous.current.server !== props.server);
-		previous.current = { folder: props.folder, agent: props.agent, server: props.server };
+			(previous.current.agent !== props.agent || previous.current.server !== props.server || previous.current.model !== props.model);
+		previous.current = { folder: props.folder, agent: props.agent, server: props.server, model: props.model };
 		reset();
 		setChoices([]);
 		const version = generation.current;
@@ -425,7 +425,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			else setOpening(false);
 		}).catch((error) => { if (version === generation.current) { setOpening(false); report(error); } });
 		return () => { ++generation.current; close.current?.(); };
-	}, [props.agent, props.server, props.folder, list, reset, select, report]);
+	}, [props.agent, props.server, props.model, props.folder, list, reset, select, report]);
 	/** Rename or delete any saved session from its row in the session picker. */
 	const manageRow = async (action: "rename" | "delete", row: { id: string; title: string }) => {
 		const version = generation.current;
@@ -453,6 +453,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				agent: props.agent,
 				folder: props.folder,
 				server: props.server,
+				model: props.model,
 				askFirst: askRef.current,
 				mode: modeRef.current,
 				loadNotes: props.settings.loadNotes,
@@ -478,7 +479,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		}
 	};
 	const send = async (text: string) => {
-		if (!text.trim() || opening || changingYolo) return;
+		if (!text.trim() || !props.model || opening || changingYolo) return;
 		const version = generation.current;
 		setSending(true);
 		try {
@@ -492,6 +493,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 						agent: props.agent,
 						folder: props.folder,
 						server: props.server,
+						model: props.model,
 						askFirst: initialAsk,
 						...(yolo ? { yolo: true } : {}),
 						mode: initialMode,
@@ -1018,7 +1020,9 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					})()}
 					{state.status === "working" && <div role="status" className="work-live">Agent is working…{props.settings.showThinking && state.stream.trim() && <details className="work-thinking"><summary>Thinking</summary><div className="work-live-text">{state.stream.slice(-600)}</div></details>}</div>}
 				</div>
-				<div className="work-compose" data-contextual-target="network-chat"><ContextChips
+				<div className="work-compose" data-contextual-target="network-chat">
+					{!props.model && <p className="tone-bad small" role="status">Load a model in LM Studio, then use Settings → Scan LM Studio models.</p>}
+					<ContextChips
 					file={chatContext.current.file}
 					selection={chatContext.current.selection}
 					sessions={props.settings.chatExtras ? sessionChips : []}

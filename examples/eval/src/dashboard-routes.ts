@@ -43,7 +43,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 	function within(p: string, base: string) { const rel = path.relative(base, p); return rel === "" || (!rel.startsWith(`..${path.sep}`) && rel !== ".." && !path.isAbsolute(rel)); }
 	function executable(suite: EvalJobRequest["suite"], request: EvalJobRequest, id: string): { command: string; args: string[]; cwd: string; env?: NodeJS.ProcessEnv } {
 		const args = ["--import", "tsx"];
-		const env = { ...process.env, AGENT_BENCH_CONFIG_LOCAL: path.join(options.dataDir, "config.local.json") };
+		const env = { ...process.env, AGENT_BENCH_CONFIG_LOCAL: path.join(options.dataDir, "config.local.json"), ...(request.model ? { AGENT_BENCH_MODEL_OVERRIDES: JSON.stringify({ [request.server]: request.model }) } : {}) };
 		if (suite === "performance") {
 			args.push(path.join(EVAL, "scripts/perf/dashboard.ts"), ...performanceArgs(request.servers ?? [request.server], request.seconds ?? 60, path.join(store, id, "artifact")));
 			return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } };
@@ -67,6 +67,10 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (typeof body.server !== "string" || !body.server || !["raw", "harness", "cheap"].includes(String(body.mode))) throw new HttpError(400, "Choose a configured server and supported mode.");
 			const config = await options.getEngine().config(); if (!config.servers.some((s) => s.id === body.server)) throw new HttpError(400, "Unknown model server.");
 			const requestData: EvalJobRequest = { suite, server: body.server, mode: body.mode as EvalJobRequest["mode"] };
+			if (body.model !== undefined) {
+				if (typeof body.model !== "string" || !body.model.trim() || body.model.length > 500) throw new HttpError(400, "Choose a valid model.");
+				requestData.model = body.model.trim();
+			}
 			if (suite === "performance") {
 				if (body.mode !== "raw") throw new HttpError(400, "Performance measurements use raw model requests.");
 				const servers = body.servers ?? [body.server];

@@ -33,6 +33,7 @@ export const api = {
 	traces: () => call<TraceInfo[]>("GET", "/api/traces"),
 	trace: (id: string) => call<TraceDetail>("GET", `/api/traces/${encodeURIComponent(id)}`),
 	config: () => call<AppConfig>("GET", "/api/config"),
+	serverModels: (serverId: string) => call<{ models: string[]; reachable: boolean }>("GET", `/api/servers/${encodeURIComponent(serverId)}/models`),
 	tree: (folder: string) => call<TreeNode[]>("GET", `/api/tree?${q({ folder })}`),
 	readFile: (folder: string, path: string) => call<{ text: string }>("GET", `/api/file?${q({ folder, path })}`),
 	writeFile: (folder: string, path: string, text: string) => call<{ ok: true }>("PUT", "/api/file", { folder, path, text }),

@@ -4,6 +4,8 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 
 ## Add a model server
 
+For LM Studio endpoints (normally port 1234), one configured server can expose many loaded models. Select the server in the top bar, then choose any model returned by its live `/v1/models` list. After loading or unloading models, open **Settings** and select **Scan LM Studio models**. Scanning is manual; the app does not poll the endpoint in the background. A reachable empty list shows **No model loaded** and prevents new model work. If the endpoint is unreachable, the configured model remains as the offline fallback.
+
 1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the packaged desktop app; `config.json` holds the shared defaults).
 2. Add an entry under `"servers"` with `baseUrl`, `model`, and optional `draftModel`, `temperature`, `seconds`, `maxTokens`, `contextTokens`, and `extra`.
 3. **Speculative decoding (LM Studio only):** turn on **Speculative decoding when compatible** in Settings (off by default). When `draftModel` is set on an LM Studio server, Agent Bench checks once per server/model/draft pair that the draft model is listed and accepted by a tiny request, then sends `draft_model` and shows `draft on` beside Speed. If incompatible or unreachable, it falls back without `draft_model` and logs `Draft model off: not compatible with <model>` once. When `draftModel` is unset on an LM Studio server, a smaller same-family model may be shown as `Suggested draft: <model>` for you to accept explicitly.

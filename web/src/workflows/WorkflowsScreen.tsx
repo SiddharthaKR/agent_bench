@@ -149,7 +149,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 		setDraftFail(undefined);
 		clearError("");
 		try {
-			const res = await draftWorkflowApi({ goal, folder: props.folder, server: props.server }, controller.signal);
+			const res = await draftWorkflowApi({ goal, folder: props.folder, server: props.server, model: props.model }, controller.signal);
 			if (!mounted.current || controller.signal.aborted || draftAbort.current !== controller) return;
 			if (res.notice && !noticeShown.current) {
 				noticeShown.current = true;
@@ -352,7 +352,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 	}
 
 	function start() {
-		if (!workflow) return;
+		if (!workflow || (!props.model && workflow.steps.some((step) => step.type === "agent" || step.type === "raw" || step.type === "judge"))) return;
 		const currentWorkflow = workflow;
 		const chosenFrom = startFrom[currentWorkflow.id];
 		const chosenTo = stopAfter[currentWorkflow.id];
@@ -365,6 +365,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				workflow: currentWorkflow,
 				folder: props.folder,
 				server: props.server,
+				model: props.model,
 				task: currentWorkflow.task,
 				ipPins: props.settings.ipPins,
 				compileAfterEdit: props.settings.compileAfterEdit,
@@ -443,6 +444,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const running = !!run && (!state || state.status === "running" || state.status === "waiting");
 	const paused = state?.status === "paused";
 	const mainText = running ? "Stop" : paused ? "Continue" : state && state.status !== "idle" ? "Run again" : "Run workflow";
+	const workflowNeedsModel = Boolean(workflow?.steps.some((step) => step.type === "agent" || step.type === "raw" || step.type === "judge"));
 	const rows = variableRows[activeId] ?? [];
 	const selectedFrom = workflow && startFrom[workflow.id] && workflow.steps.some((s) => s.id === startFrom[workflow.id]) ? startFrom[workflow.id]! : (workflow?.steps[0]?.id ?? "");
 	const selectedTo = workflow && stopAfter[workflow.id] && workflow.steps.some((s) => s.id === stopAfter[workflow.id]) ? stopAfter[workflow.id]! : (workflow?.steps.at(-1)?.id ?? "");
@@ -481,6 +483,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			)}
 			{!workflow && <p className="muted">{loading ? "Loading workflows…" : "No workflows yet."}</p>}
 			{workflow && <>
+				{workflowNeedsModel && !props.model && <p className="tone-bad small" role="status">Load a model in LM Studio, then use Settings → Scan LM Studio models.</p>}
 				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task" data-tutorial-target="task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label>{workflow.steps.length > 0 && <><label>Start from<select className="input" disabled={busy || running} value={selectedFrom} onChange={(event) => setStartFrom((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label><label>Stop after<select className="input" disabled={busy || running} value={selectedTo} onChange={(event) => setStopAfter((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label></>}<div className="wf-actions" data-tutorial-target="run-button"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
 				{[errors[selected], saveErrors[selected], errors[""]].filter(Boolean).map((error, index) => <div key={index} role="alert" className="tone-bad">{error}</div>)}
 				<div className="wf-variables" data-tutorial-target="variables"><span className="label">Variables</span>{rows.map(([name, value], index) => <div className="wf-variable" key={index}><label>Name<input className="input" disabled={busy} value={name} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [event.target.value, value] : row))} /></label><label>Value<input className="input" disabled={busy} value={value} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [name, event.target.value] : row))} /></label><button type="button" className="btn btn-ghost" disabled={busy} aria-label={`Remove variable ${name || index + 1}`} onClick={() => updateVariables(rows.filter((_, n) => n !== index))}>Remove</button></div>)}<div><button type="button" className="btn" disabled={busy} onClick={() => updateVariables([...rows, ["", ""]])}>Add variable</button></div><div className="small muted">Use {"{name}"} in tasks and commands. {"{task}"} is the task for this run.</div></div>
@@ -513,7 +516,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				</div>
 			))}
 		</section>
-		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} busy={busy} show={(view) => {
+		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} model={props.model} busy={busy} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
 				const next = { ...previous };

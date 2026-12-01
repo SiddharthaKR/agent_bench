@@ -34,7 +34,16 @@ export async function fetchLmStudioModels(
 	fetchFn: typeof fetch = fetch,
 	timeoutMs = 5000,
 ): Promise<string[]> {
-	if (!isLmStudioServer(server)) return [];
+	return (await fetchLmStudioModelCatalog(server, fetchFn, timeoutMs)).models;
+}
+
+/** Distinguishes an empty, reachable LM Studio server from a failed probe. */
+export async function fetchLmStudioModelCatalog(
+	server: ServerConfig,
+	fetchFn: typeof fetch = fetch,
+	timeoutMs = 5000,
+): Promise<{ reachable: boolean; models: string[] }> {
+	if (!isLmStudioServer(server)) return { reachable: false, models: [] };
 	const base = server.baseUrl.replace(/\/+$/, "");
 	try {
 		const res = await fetchFn(`${base}/models`, {
@@ -42,12 +51,12 @@ export async function fetchLmStudioModels(
 			headers: authHeaders(server),
 			signal: AbortSignal.timeout(timeoutMs),
 		});
-		if (!res.ok) return [];
+		if (!res.ok) return { reachable: false, models: [] };
 		const data = (await res.json()) as { data?: Array<{ id?: unknown }> };
-		if (!Array.isArray(data?.data)) return [];
-		return data.data.map((m) => (typeof m?.id === "string" ? m.id : "")).filter(Boolean);
+		if (!Array.isArray(data?.data)) return { reachable: false, models: [] };
+		return { reachable: true, models: data.data.map((m) => (typeof m?.id === "string" ? m.id : "")).filter(Boolean) };
 	} catch {
-		return [];
+		return { reachable: false, models: [] };
 	}
 }
 

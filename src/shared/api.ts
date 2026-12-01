@@ -350,6 +350,7 @@ export interface DraftWorkflowRequest {
 	goal: string;
 	folder: string;
 	server?: string;
+	model?: string;
 }
 
 export interface DraftWorkflowSuccess {

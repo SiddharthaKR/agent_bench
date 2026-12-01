@@ -8,7 +8,7 @@ import path from "node:path";
 import { runAgent } from "./agent.ts";
 import { globalSkillDirsForAgents } from "./skills.ts";
 import { guidesEnabled, loadConfig, setServerDraftModel as saveServerDraftModel, type HostConfig } from "./config.ts";
-import { isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
+import { fetchLmStudioModelCatalog, isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
 import { HostManager } from "./tools/hosts/index.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
@@ -132,6 +132,16 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				defaultFolder: options.defaultFolder,
 				guides: guidesEnabled(),
 			};
+		},
+
+		async listServerModels(serverId) {
+			const config = await readConfig();
+			const server = config.servers[serverId];
+			if (!server) throw new Error(`No model server named "${serverId}" in config.json.`);
+			const catalog = await fetchLmStudioModelCatalog(server, options.fetchFn);
+			// A reachable LM Studio response is authoritative, including an empty list.
+			// Keep the configured model only when the endpoint itself could not be read.
+			return { models: catalog.reachable ? [...new Set(catalog.models)] : [server.model].filter(Boolean), reachable: catalog.reachable };
 		},
 
 		async createSession(request) {
@@ -312,6 +322,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 
 		async draftWorkflow(request, signal) {
 			const config = await readConfig();
+			let servers = config.servers;
+			if (request.server && request.model) {
+				const selected = config.servers[request.server];
+				if (selected) servers = { ...config.servers, [request.server]: { ...selected, model: request.model } };
+			}
 			const workspace = await checkFolder(request.folder);
 			const byId = new Map<string, DraftAgentSummary>();
 			for (const agentsDir of agentsDirs) {
@@ -330,7 +345,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			return draftWorkflow({
 				goal: request.goal,
 				folder: workspace,
-				servers: config.servers,
+				servers,
 				draftServer: config.draftServer,
 				sessionServer: request.server,
 				agents,

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { EvalJob, EvalJobRequest } from "../src/dashboard-types.ts";
 
-export function PerformancePanel({ server, disabled, start }: { server: string; disabled: boolean; start: (request: EvalJobRequest) => Promise<void> }) {
+export function PerformancePanel({ server, model, disabled, start }: { server: string; model: string; disabled: boolean; start: (request: EvalJobRequest) => Promise<void> }) {
 	const [servers, setServers] = useState<{ id: string; model: string }[]>([]);
 	const [selected, setSelected] = useState(server);
 	const [seconds, setSeconds] = useState(60);
@@ -16,7 +16,7 @@ export function PerformancePanel({ server, disabled, start }: { server: string; 
 		<label>Request timeout, seconds<input className="input" type="number" min={1} max={3600} value={seconds} disabled={disabled} onChange={event => setSeconds(Math.max(1, Math.min(3600, Number(event.target.value) || 1)))} /></label>
 		<p className="small muted">Default workflow: warm up → first-token latency → decode throughput → 1k-token prefill → concurrency 1 and 2. One repeat per measurement. It writes a CSV, JSON, Markdown and HTML scorecard.</p>
 		{error && <p role="alert" className="tone-bad">{error}</p>}
-		<button className="btn btn-primary" type="button" disabled={disabled || !selected} onClick={() => void start({ suite: "performance", server: selected, servers: [selected], mode: "raw", seconds }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))}>Run model scorecard</button>
+		<button className="btn btn-primary" type="button" disabled={disabled || !selected || (selected === server && !model)} onClick={() => void start({ suite: "performance", server: selected, ...(selected === server && model ? { model } : {}), servers: [selected], mode: "raw", seconds }).catch(reason => setError(reason instanceof Error ? reason.message : String(reason)))}>Run model scorecard</button>
 	</section>;
 }
 

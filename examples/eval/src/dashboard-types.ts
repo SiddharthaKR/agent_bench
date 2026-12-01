@@ -11,6 +11,8 @@ export interface EvalCatalog { suites: EvalSuiteInfo[] }
 export interface EvalJobRequest {
 	suite: Exclude<EvalSuiteId, "verilog-eval">;
 	server: string;
+	/** Exact live model chosen from this server endpoint. */
+	model?: string;
 	servers?: string[];
 	mode: "raw" | "harness" | "cheap";
 	repeats?: number;

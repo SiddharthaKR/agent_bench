@@ -76,11 +76,14 @@ export function useSettings() {
 	return { settings, change };
 }
 
-export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = false }: {
+export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, modelsLoading = false, initiallyOpen = false }: {
 	settings: Settings;
 	change: (patch: Partial<Settings>) => void;
 	/** False when AGENT_BENCH_GUIDES=off: the guides switch is not offered. */
 	guidesAllowed: boolean;
+	/** Re-read the selected LM Studio server's live model list. */
+	onScanModels?: () => void;
+	modelsLoading?: boolean;
 	initiallyOpen?: boolean;
 }) {
 	const [open, setOpen] = useState(initiallyOpen);
@@ -110,6 +113,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, initiallyOpen = 
 		</button>
 		{open && <div className="settings-menu" role="menu" aria-label="Settings" style={{ ...place, maxHeight: "calc(100dvh - 24px)", overflowY: "auto" }}>
 			<div className="settings-head">Settings</div>
+			{onScanModels && <button type="button" className="btn settings-item" disabled={modelsLoading} onClick={onScanModels}>{modelsLoading ? "Scanning LM Studio models…" : "Scan LM Studio models"}</button>}
 			{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
 			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
 			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}

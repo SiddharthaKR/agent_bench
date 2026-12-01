@@ -60,13 +60,15 @@ export function createEvalRouteHandler(options: {
 			const evalRequest: StartEvalRequest = {
 				workflowId: stringField(body.workflowId, "Workflow id"),
 				server: stringField(body.server, "Server"),
+				...(typeof body.model === "string" && body.model.trim() ? { model: body.model.trim() } : {}),
 				problems,
 				repeats: body.repeats as number | undefined,
 			};
 
 			const engine = options.getEngine();
 			const config = await loadConfig(options.root, path.join(options.dataDir, "config.local.json"));
-			const server = config.servers[evalRequest.server];
+			const configuredServer = config.servers[evalRequest.server];
+			const server = configuredServer && evalRequest.model ? { ...configuredServer, model: evalRequest.model } : configuredServer;
 			if (!server) throw new HttpError(400, `No model server named "${evalRequest.server}" in config.json.`);
 			const workflows = await engine.listWorkflows();
 			const workflow = workflows.find((item) => item.id === evalRequest.workflowId);
@@ -84,7 +86,7 @@ export function createEvalRouteHandler(options: {
 					serverId: evalRequest.server,
 					commands: config.commands,
 					makeRun: async (workspace, wired, task, runSpecial) =>
-						engine.createSpecialWorkflowRun({ workflow: wired, folder: workspace, server: evalRequest.server, task }, runSpecial),
+						engine.createSpecialWorkflowRun({ workflow: wired, folder: workspace, server: evalRequest.server, model: evalRequest.model, task }, runSpecial),
 				});
 			} catch (error) {
 				throw new HttpError(400, error instanceof Error ? error.message : String(error));

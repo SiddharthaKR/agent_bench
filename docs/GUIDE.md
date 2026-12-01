@@ -5,6 +5,8 @@ This guide repeats the first-use tour and expands the in-app **Help** page. When
 To start the app: `npm run app` (browser, http://localhost:4600) or the desktop app.
 
 ## 1. Pick a model server and agent
+
+LM Studio servers have a second top-bar selector populated from the endpoint's live `/v1/models` response. Use **Settings → Scan LM Studio models** after a load or unload; there is no periodic background scan. The exact selection is carried into chats, workflows, evaluations, traces, and saved result rows.
 At the top, **Model server** chooses which model answers. Servers are set in `config.json` (your own overrides go in `config.local.json`). **Agent** chooses the instructions and tools: **General** is a plain assistant (read, edit, run a shell command), **FPGA agent** knows HDL work. The status shows **Connected** when the app server is up.
 
 ## 2. Open your project

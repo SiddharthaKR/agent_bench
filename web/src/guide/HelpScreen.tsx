@@ -6,7 +6,7 @@ type HelpSection = { id: string; title: string; summary: string; items: Array<{ 
 const sections: HelpSection[] = [
 	{ id: "start", title: "Start here", summary: "The shortest path from opening a project to getting a useful result.", items: [
 		{ label: "1. Choose a project folder", text: "In Work, select Choose folder. Everything the app reads, edits, and runs stays inside that project folder." },
-		{ label: "2. Pick an agent and model", text: "The top bar chooses the model server and the agent instructions. General is for everyday coding; specialized agents add domain tools." },
+		{ label: "2. Pick an agent and model", text: "The top bar chooses the model server, a currently loaded LM Studio model, and the agent instructions. General is for everyday coding; specialized agents add domain tools. After loading or unloading a model, use Settings → Scan LM Studio models." },
 		{ label: "3. Ask, review, then run", text: "Describe the change in the chat. Keep Ask before edits and shell commands on while you learn. Approve only the changes and commands you understand." },
 	] },
 	{ id: "work", title: "Work: files, chat, and terminal", summary: "Your everyday project workspace.", items: [
@@ -43,7 +43,7 @@ const sections: HelpSection[] = [
 	] },
 	{ id: "settings", title: "Agents, skills, and settings", summary: "Change capabilities deliberately and keep sensitive actions visible.", items: [
 		{ label: "Agents and skills", text: "Agents chooses instructions, enabled tools, skills, and MCP servers. Global skills can be enabled from the shared library without copying them into your project." },
-		{ label: "Settings", text: "The gear controls themes, Markdown, context chips, notes, tutorials, automatic project understanding, source-edit verification, waveform/Wireshark buttons, remote-command approval, and model escalation." },
+		{ label: "Settings", text: "The gear scans the selected LM Studio server's loaded models and controls themes, Markdown, context chips, notes, tutorials, automatic project understanding, source-edit verification, waveform/Wireshark buttons, remote-command approval, and model escalation." },
 		{ label: "Chat notes", text: "Chat context and per-answer notes is off by default. Turn it on in Settings to add a prior session or an individual AI answer to project notes." },
 	] },
 ];

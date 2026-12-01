@@ -9,6 +9,7 @@ import { evalTotals, evaluationSample } from "./eval-logic.ts";
 interface Props {
 	workflow: Workflow;
 	server: string;
+	model: string;
 	busy: boolean;
 	/** Shows one problem's live run in the step cards and graph; undefined gives them back. */
 	show: (view: RunView | undefined) => void;
@@ -16,7 +17,7 @@ interface Props {
 
 type Choice = "sample" | "all" | "pick";
 
-export function EvalPanel({ workflow, server, busy, show }: Props) {
+export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 	const [problems, setProblems] = useState<EvalProblems | undefined>();
 	const [error, setError] = useState("");
 	const [choice, setChoice] = useState<Choice>("sample");
@@ -58,7 +59,7 @@ export function EvalPanel({ workflow, server, busy, show }: Props) {
 			events.current = new Map();
 			setSelected("");
 			setState(undefined);
-			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, problems: chosen, repeats });
+			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, model, problems: chosen, repeats });
 			setRunId(id);
 			close.current = listen<EvalEvent>(evalEventsUrl(id), (event) => {
 				if (event.type === "eval") setState(event.state);

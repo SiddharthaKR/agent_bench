@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "../src/model.ts";
 import {
 	clearSpeculativeCache,
+	fetchLmStudioModelCatalog,
+	fetchLmStudioModels,
 	isLmStudioServer,
 	pickSuggestedDraftModel,
 	probeSpeculativeDecoding,
@@ -9,6 +11,15 @@ import {
 } from "../src/speculative.ts";
 
 describe("speculative decoding helper", () => {
+	it("discovers exactly the models LM Studio currently advertises", async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({
+			data: [{ id: "loaded-a" }, { id: "loaded-b" }, { id: 7 }, {}],
+		}), { status: 200 })) as unknown as typeof fetch;
+		await expect(fetchLmStudioModels({ baseUrl: "http://172.20.1.187:1234/v1", model: "unloaded-old" }, fetchFn)).resolves.toEqual(["loaded-a", "loaded-b"]);
+		expect(fetchFn).toHaveBeenCalledWith("http://172.20.1.187:1234/v1/models", expect.objectContaining({ method: "GET" }));
+		const emptyFetch = vi.fn(async () => new Response(JSON.stringify({ data: [] }), { status: 200 })) as unknown as typeof fetch;
+		await expect(fetchLmStudioModelCatalog({ baseUrl: "http://172.20.1.187:1234/v1", model: "unloaded-old" }, emptyFetch)).resolves.toEqual({ reachable: true, models: [] });
+	});
 	it("detects LM Studio servers conservatively and excludes Ollama", () => {
 		expect(isLmStudioServer({ baseUrl: "http://172.20.1.187:1234/v1" })).toBe(true);
 		expect(isLmStudioServer({ baseUrl: "http://localhost:1234/v1" })).toBe(true);

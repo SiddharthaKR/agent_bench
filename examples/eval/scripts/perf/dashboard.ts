@@ -12,7 +12,8 @@ const names = [...new Set([...(values.server ?? []), ...(values.servers ?? "").s
 const seconds = Number(values.seconds);
 if (!names.length || names.length > 8 || !Number.isInteger(seconds) || seconds < 1 || seconds > 3600) throw Error("Choose 1–8 servers and a request timeout from 1 to 3600 seconds.");
 const config = await loadConfig(root, values["config-local"] ?? process.env.AGENT_BENCH_CONFIG_LOCAL);
-const servers = names.map(name => { const server = config.servers[name]; if (!server) throw Error(`Unknown model server: ${name}`); return { ...server, name }; });
+const modelOverrides = JSON.parse(process.env.AGENT_BENCH_MODEL_OVERRIDES ?? "{}") as Record<string, unknown>;
+const servers = names.map(name => { const server = config.servers[name]; if (!server) throw Error(`Unknown model server: ${name}`); const model = typeof modelOverrides[name] === "string" ? modelOverrides[name] as string : server.model; return { ...server, model, name }; });
 const base = path.resolve(values.out ?? path.join(root, "runs/perf"));
 const outDir = values.unique ? path.join(base, new Date().toISOString().replace(/[:.]/g, "-")) : base;
 console.log(`Model and hardware performance: ${names.join(", ")}. One repeat; 1k-token prefill; concurrency 1 and 2; timeout ${seconds}s per request.`);

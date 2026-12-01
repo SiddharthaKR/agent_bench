@@ -6,13 +6,14 @@ import type { RunView } from "./workflows/logic.ts";
 export interface EvalPanelProps {
 	workflow: Workflow;
 	server: string;
+	model: string;
 	busy: boolean;
 	/** Shows one problem's live run in the step cards and graph; undefined gives them back. */
 	show: (view: RunView | undefined) => void;
 }
 
 export interface EvalWebPlugin {
-	EvalsScreen: ComponentType<{ server: string }>;
+	EvalsScreen: ComponentType<{ server: string; model: string }>;
 	ResultsScreen: ComponentType;
 	EvalPanel: ComponentType<EvalPanelProps>;
 }

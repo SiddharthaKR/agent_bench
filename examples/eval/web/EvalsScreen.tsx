@@ -23,7 +23,7 @@ Do not invent interfaces, files, dependencies, or test results. If the specifica
 const suites: EvalSuiteId[] = ["performance", "verilog-eval", "rtllm", "cvdp", "project"];
 const emptyPaths: CatalogPaths = { rtllmRoot: "", cvdpRoot: "", pyrplSource: "", zcu208Source: "" };
 
-export function EvalsScreen({ server }: { server: string }) {
+export function EvalsScreen({ server, model }: { server: string; model: string }) {
 	const [tab, setTab] = useState<EvalSuiteId | "results">("performance");
 	const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof dashboardApi.catalog>>>();
 	const [paths, setPaths] = useState<CatalogPaths>(emptyPaths);
@@ -82,7 +82,7 @@ export function EvalsScreen({ server }: { server: string }) {
 	const suite = catalog?.suites.find((item) => item.id === tab);
 	const mode = tab === "verilog-eval" || tab === "results" ? "raw" : modes[tab];
 	const hasActiveRun = activeJobs.length > 0 || verilogRunning;
-	const canStart = canStartEvalRun(server, Boolean(suite?.ready), catalogLoading, busy, hasActiveRun);
+	const canStart = canStartEvalRun(server && model, Boolean(suite?.ready), catalogLoading, busy, hasActiveRun);
 	const workflow = workflows.find((item) => item.id === workflowId);
 	const updatePath = (key: keyof CatalogPaths, value: string) => {
 		const next = { ...paths, [key]: value };
@@ -109,7 +109,7 @@ export function EvalsScreen({ server }: { server: string }) {
 		if (tab === "verilog-eval" || tab === "results" || !canStart || !modesForSuite(tab).includes(mode)) return;
 		setBusy(true); setError("");
 		try {
-			const request: EvalJobRequest = { suite: tab, server, mode, repeats: Math.max(1, repeats), limit: Math.max(1, limit), seconds: Math.max(1, seconds) };
+			const request: EvalJobRequest = { suite: tab, server, model, mode, repeats: Math.max(1, repeats), limit: Math.max(1, limit), seconds: Math.max(1, seconds) };
 			if (tab === "cvdp") { delete request.repeats; delete request.seconds; }
 			if (task) request.task = task;
 			if (tab === "rtllm" && paths.rtllmRoot) request.root = paths.rtllmRoot;
@@ -130,14 +130,14 @@ export function EvalsScreen({ server }: { server: string }) {
 			{[...suites.map((id) => [id, suiteLabels[id]] as const), ["results", "Results"] as const].map(([id, label]) => <button type="button" key={id} className={`btn ${tab === id ? "btn-primary" : "btn-ghost"}`} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>)}
 		</nav>
 		{error && <p role="alert" className="tone-bad">{error}</p>}
-		{tab === "performance" && <><PerformancePanel server={server} disabled={busy || activeJobs.length > 0 || verilogRunning} start={startPerformance} /><section className="card evals-prompt-template"><div><h2>Prompt template for a fair model run</h2><p className="small muted">Use the same instruction for every task and model run. Replace the benchmark specification after this template; do not add the expected answer.</p></div><button className="btn btn-ghost" type="button" onClick={() => void copyPromptTemplate()}>{templateCopied ? "Copied" : "Copy template"}</button><pre aria-label="RTL benchmark prompt template">{rtlPromptTemplate}</pre></section></>}
-		{!server.trim() && <p className="evals-issue" role="status">Select a model server before starting an evaluation.</p>}
+		{tab === "performance" && <><PerformancePanel server={server} model={model} disabled={busy || activeJobs.length > 0 || verilogRunning} start={startPerformance} /><section className="card evals-prompt-template"><div><h2>Prompt template for a fair model run</h2><p className="small muted">Use the same instruction for every task and model run. Replace the benchmark specification after this template; do not add the expected answer.</p></div><button className="btn btn-ghost" type="button" onClick={() => void copyPromptTemplate()}>{templateCopied ? "Copied" : "Copy template"}</button><pre aria-label="RTL benchmark prompt template">{rtlPromptTemplate}</pre></section></>}
+		{(!server.trim() || !model.trim()) && <p className="evals-issue" role="status">Select a server with a loaded model before starting an evaluation.</p>}
 		<div hidden={tab !== "results"}><ResultsScreen /></div>
 		<div hidden={tab !== "verilog-eval"}>
 			<section className="card evals-config"><h2>VerilogEval</h2>{catalogLoading && <p className="muted" role="status">Checking setup…</p>}{catalog?.suites.find((item) => item.id === "verilog-eval")?.issues.map((issue) => <p className="evals-issue" key={issue}>{issue}</p>)}<button className="btn btn-ghost" type="button" disabled={catalogLoading} onClick={refreshPrerequisites}>Refresh prerequisites</button><label>Workflow<WorkflowSelector workflows={workflows} selectedId={workflowId} evalLoaded={true} disabled={busy || activeJobs.length > 0 || verilogRunning || catalogLoading || catalog?.suites.find((item) => item.id === "verilog-eval")?.ready === false} onSelect={setWorkflowId} /></label></section>
 			{workflow && <>
 				{problemView?.state && <section className="card evals-problem"><h2>Selected problem steps</h2>{problemView.state.steps.map((step) => <article key={`${step.stepId}-${step.round}`}><strong>{workflow.steps.find((item) => item.id === step.stepId)?.name ?? step.stepId}</strong><span>{step.status}</span><pre>{problemView.lines[step.stepId] || step.text}</pre></article>)}</section>}
-				<EvalPanel workflow={workflow} server={server} busy={busy || !server.trim() || activeJobs.length > 0 || catalogLoading || catalog?.suites.find((item) => item.id === "verilog-eval")?.ready === false} show={setProblemView} />
+				<EvalPanel workflow={workflow} server={server} model={model} busy={busy || !server.trim() || !model.trim() || activeJobs.length > 0 || catalogLoading || catalog?.suites.find((item) => item.id === "verilog-eval")?.ready === false} show={setProblemView} />
 			</>}
 		</div>
 		{tab !== "results" && tab !== "verilog-eval" && tab !== "performance" && <>

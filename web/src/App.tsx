@@ -21,6 +21,8 @@ export interface ScreenProps {
 	agent: string;
 	/** Key of the model server in config.json. */
 	server: string;
+	/** Exact model selected from the server's live /v1/models response. */
+	model: string;
 	/** Absolute path of the project folder. */
 	folder: string;
 	setFolder: (folder: string) => void;
@@ -64,6 +66,11 @@ export function App() {
 	const dark = settings.theme === "dark";
 	const [agent, setAgent] = useState(() => stored("ab.agent", ""));
 	const [server, setServer] = useState(() => stored("ab.server", ""));
+	const [modelByServer, setModelByServer] = useState<Record<string, string>>({});
+	const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
+	const [discoveredServer, setDiscoveredServer] = useState("");
+	const [modelsLoading, setModelsLoading] = useState(false);
+	const [modelScan, setModelScan] = useState(0);
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
 
 	const [traceSessionId, setTraceSessionId] = useState("");
@@ -95,10 +102,31 @@ export function App() {
 	}, [projectName]);
 
 	const current = available.servers.find((s) => s.id === serverId);
+	const liveModels = discoveredServer === serverId ? discoveredModels : [];
+	const selectedModel = modelByServer[serverId] && liveModels.includes(modelByServer[serverId]!)
+		? modelByServer[serverId]!
+		: liveModels[0] ?? (current?.isLmStudio && discoveredServer === serverId ? "" : current?.model ?? "");
+	useEffect(() => {
+		if (!serverId || !current?.isLmStudio) { setDiscoveredServer(serverId); setDiscoveredModels(current?.model ? [current.model] : []); setModelsLoading(false); return; }
+		let active = true;
+		setModelsLoading(true);
+		api.serverModels(serverId).then(({ models, reachable }) => {
+			if (active) {
+				const next = reachable ? models : (current.model ? [current.model] : []);
+				setDiscoveredServer(serverId);
+				setDiscoveredModels(next);
+				const remembered = stored(`ab.model.${serverId}`, "");
+				if (remembered && next.includes(remembered)) setModelByServer((old) => ({ ...old, [serverId]: remembered }));
+			}
+		}, () => { if (active) { setDiscoveredServer(serverId); setDiscoveredModels(current.model ? [current.model] : []); } })
+			.finally(() => { if (active) setModelsLoading(false); });
+		return () => { active = false; };
+	}, [serverId, current?.model, current?.isLmStudio, modelScan]);
 	const props: ScreenProps = {
 		config: available,
 		agent: agentId,
 		server: serverId,
+		model: selectedModel,
 		folder: projectFolder,
 		settings,
 		setFolder: (next) => {
@@ -151,7 +179,18 @@ export function App() {
 						))}
 					</select>
 				</label>
-				<span role="status" className={connected ? "connection connected" : "connection"}>{error || (connected ? "Connected" : "Connecting…")}</span>
+				{current?.isLmStudio && <label className="check">
+					Model
+					<select className="input" aria-label="Model" value={selectedModel} disabled={modelsLoading || liveModels.length === 0} onChange={(event) => {
+						const next = event.target.value;
+						setModelByServer((old) => ({ ...old, [serverId]: next }));
+						store(`ab.model.${serverId}`, next);
+					}}>
+						{liveModels.length === 0 && <option value="">No models loaded</option>}
+						{liveModels.map((model) => <option key={model} value={model}>{model}</option>)}
+					</select>
+				</label>}
+				<span role="status" className={connected && (!current?.isLmStudio || Boolean(selectedModel)) ? "connection connected" : "connection"}>{error || (connected ? current?.isLmStudio && !selectedModel ? "No model loaded" : "Connected" : "Connecting…")}</span>
 				{guidesOn && <button type="button" className="btn" onClick={() => go("help")}>Help</button>}
 				{evalPlugin && <label className="check">
 					<input type="checkbox" checked={lab} onChange={(event) => {
@@ -169,7 +208,7 @@ export function App() {
 						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d={icon} /></svg>
 					</button>)}
 				<div className="activity-spacer" />
-				<SettingsMenu settings={settings} change={changeSettings} guidesAllowed={config?.guides !== false} />
+				<SettingsMenu settings={settings} change={changeSettings} guidesAllowed={config?.guides !== false} onScanModels={current?.isLmStudio ? () => setModelScan((value) => value + 1) : undefined} modelsLoading={modelsLoading} />
 			</nav>
 			<main className={view === "work" ? "screen work-main" : "screen"}>
 				{config && <>
@@ -186,7 +225,7 @@ export function App() {
 				<div hidden={view !== "agents"} style={{ height: "100%" }}>
 					<AgentsScreen {...props} onChanged={reloadConfig} />
 				</div>
-				{evalPlugin && lab && <div hidden={view !== "evals"} style={{ height: "100%" }}><evalPlugin.EvalsScreen server={serverId} /></div>}
+				{evalPlugin && lab && <div hidden={view !== "evals"} style={{ height: "100%" }}><evalPlugin.EvalsScreen server={serverId} model={selectedModel} /></div>}
 				<div hidden={view !== "calc"} style={{ height: "100%" }}>
 					<CalculatorsScreen folder={projectFolder} />
 				</div>
@@ -196,7 +235,7 @@ export function App() {
 				</>}
 			</main>
 			{tour && config && guidesOn && <GuideTour onClose={closeTour} onView={go} />}
-			<footer className="status-bar"><span>{current && `${current.id} · ${current.model}`}</span></footer>
+			<footer className="status-bar"><span>{current && `${current.id} · ${selectedModel || current.model}`}</span></footer>
 		</div>
 	);
 }

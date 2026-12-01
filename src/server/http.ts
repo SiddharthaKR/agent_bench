@@ -533,6 +533,12 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const parts = pathname.slice("/api/servers/".length).split("/");
 			const serverId = decodeURIComponent(parts[0] ?? "");
 			if (!serverId) throw new HttpError(400, "Server id is required.");
+			if (parts[1] === "models" && parts.length === 2) {
+				method(request, "GET");
+				if (!engine.listServerModels) return sendJson(response, { models: [], reachable: false });
+				try { return sendJson(response, await engine.listServerModels(serverId)); }
+				catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
+			}
 			if (parts[1] === "draft-suggestion" && parts.length === 2) {
 				method(request, "GET");
 				if (!engine.suggestDraftModel) return sendJson(response, {});
@@ -1081,12 +1087,13 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const goal = stringField(body.goal, "Goal");
 			const folder = await projectFolder(body.folder);
 			const server = typeof body.server === "string" && body.server.trim() ? body.server.trim() : undefined;
+			const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
 			if (!engine.draftWorkflow) throw new HttpError(501, "Workflow drafting is not available.");
 			const controller = new AbortController();
 			const onClose = () => { if (!response.writableEnded) controller.abort(); };
 			response.on("close", onClose);
 			try {
-				return sendJson(response, await engine.draftWorkflow({ goal, folder, ...(server ? { server } : {}) }, controller.signal));
+				return sendJson(response, await engine.draftWorkflow({ goal, folder, ...(server ? { server } : {}), ...(model ? { model } : {}) }, controller.signal));
 			} catch (error) {
 				if (error instanceof HttpError) throw error;
 				const msg = error instanceof Error ? error.message : String(error);

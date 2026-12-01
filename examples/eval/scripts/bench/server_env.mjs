@@ -12,6 +12,8 @@ export function serverEnvFromConfig(repoRoot, serverName, localConfigPath = proc
 	const shared = readJson(path.join(repoRoot, "config.json"));
 	const local = readJson(localConfigPath || path.join(repoRoot, "config.local.json"));
 	const server = { ...(shared.servers?.[serverName] ?? {}), ...(local.servers?.[serverName] ?? {}) };
+	const overrides = JSON.parse(process.env.AGENT_BENCH_MODEL_OVERRIDES || "{}");
+	if (typeof overrides[serverName] === "string" && overrides[serverName]) server.model = overrides[serverName];
 	if (!server.baseUrl || !server.model) {
 		throw new Error(`Unknown or incomplete server "${serverName}" in config.json.`);
 	}
