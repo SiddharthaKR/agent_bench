@@ -12,6 +12,8 @@ The same default workflow, **Evaluate model and hardware performance**, appears 
 
 For correctness, choose **Model quality**, **RTLLM**, **CVDP**, or **Project tasks**. The page checks prerequisites and shows setup issues before allowing a run. Choose the quality run's model in the app header.
 
+LM Studio profiles discover their currently loaded models from `/v1/models`. One endpoint such as `172.20.1.187:1234` may therefore serve many selectable models without a separate saved profile for each one. After loading or unloading a model, use **Settings → Scan LM Studio models**; scanning is manual and does not poll the server in the background. The exact selected model is pinned for the complete evaluation and written to its results.
+
 Model quality uses VerilogEval with a stable five-task Quick check, All tasks, or manually chosen tasks. Its workflow selector includes scoring workflows and defaults to harness against raw. The app does not show research split controls. RTLLM uses a benchmark checkout with Icarus Verilog on PATH. CVDP needs its checkout, Python dependencies, a working Docker engine, and Bash (Git Bash on Windows); use a no-commercial-tool dataset. Project tasks need a PyRPL or ZCU208 source checkout and the task's simulator or Vivado. Sources are copied into a fresh evaluation workspace.
 
 RTLLM, CVDP, and project tasks default to a one-task limit. RTLLM supports raw and harness modes; project tasks also support cheap mode. CVDP runs one limited batch using its runner timeout, without custom repeats or seconds controls. Nothing downloads or starts automatically. The research split CLI commands below remain compatible with historical evaluation scripts.
@@ -32,11 +34,11 @@ VerilogEval has 156 problems, split into two parts with no overlap:
 
 ## Choosing the model server
 
-| Server | Model | Default seconds per problem |
+| Server | Intended endpoint/model | Configured maximum seconds per problem |
 |---|---|---:|
-| `office` | Gemma 4 26B on 172.20.1.126 | 300 |
-| `mac-gptoss` | gpt-oss-120b on the Mac Studio | 300 |
-| `mac-qwen` | Qwen 27B on the Mac Studio | 300 |
+| `office` | Loaded LM Studio model on 172.20.1.126 | 1800 |
+| `mac-gptoss` | Selected LM Studio model on 172.20.1.187 | 3600 |
+| `mac-qwen` | Selected LM Studio model on 172.20.1.187 | 3600 |
 
 Set the profile in the scoring shell, for example with `export SERVER=mac-gptoss`. For setup, supply the LM Studio OpenAI-compatible URL and the exact loaded model ID. Replace both placeholders below.
 
