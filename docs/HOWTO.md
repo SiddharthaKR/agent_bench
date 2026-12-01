@@ -1,6 +1,6 @@
 # How-tos
 
-Each task below gives the exact files to edit and the test to add. Keep changes small and run `npx vitest run` (`npx.cmd vitest run` on Windows) after each edit.
+Each task below gives the exact files to edit and the test to add. Keep changes small and run `npx vitest run` after each edit. On Windows, `npm run test:windows -- <test-file>` also discovers native Git Bash and Icarus and uses the suite's integration-test timeouts; omit the file for the complete suite.
 
 ## Add a model server
 

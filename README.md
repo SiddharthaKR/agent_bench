@@ -66,6 +66,8 @@ npm run desktop
 ```
 Its data lives in `%APPDATA%Agent Bench`.
 
+Run the complete Windows verification suite with `npm run test:windows`. It prefers an installed native Git Bash over the WSL app alias, discovers a standard Icarus installation for the child processes, and reports missing optional tools before running Vitest. Extra Vitest arguments can follow `--`, for example `npm run test:windows -- test/session.test.ts`.
+
 **Linux** (office servers and desktops): the AppImage and `.deb` cannot be built on Windows. Run the scripts in `scripts/linux/` on the Linux machine:
 ```bash
 bash scripts/linux/setup.sh
