@@ -43,6 +43,7 @@ import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
+import { buildProjectContext, CODING_WORKFLOW_GUIDANCE } from "./project-context.ts";
 
 export type SessionMode = "act" | "plan";
 
@@ -303,6 +304,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		}
 		const projectInstructions = await readMemoryFile(path.join(options.workspace, "AGENTS.md"));
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
+		const projectContext = await buildProjectContext(options.workspace);
+		systemPrompt += `\n\n${projectContext.text}\n\n${CODING_WORKFLOW_GUIDANCE}`;
 		const projectNotes = options.loadNotes === false
 			? null
 			: await readMemoryFile(path.join(options.workspace, NOTES_PATH), notesLimit);
