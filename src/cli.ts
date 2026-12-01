@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { runAgent } from "./agent.ts";
 import { loadConfig } from "./config.ts";
 import type { ServerConfig } from "./model.ts";
+import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -30,6 +31,7 @@ export function parseArgs(argv: string[]): Record<string, string> {
 }
 
 async function main(): Promise<number> {
+	Object.assign(process.env, withIcarusOnPath(process.env));
 	const args = parseArgs(process.argv.slice(2));
 	const maxSeconds = args["max-seconds"] === undefined ? undefined : Number(args["max-seconds"]);
 	if (maxSeconds !== undefined && (!Number.isFinite(maxSeconds) || maxSeconds <= 0)) throw new Error("--max-seconds must be a positive number.");

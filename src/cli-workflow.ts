@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import type { Workflow } from "./shared/api.ts";
 import { loadConfig } from "./config.ts";
 import { prepareWorkflowRun } from "./index.ts";
+import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 
 export interface WorkflowArgs {
 	ask?: boolean;
@@ -48,6 +49,7 @@ export function parseWorkflowArgs(argv: string[]): WorkflowArgs {
 }
 
 export async function workflowMain(argv: string[], reader?: (prompt: string) => Promise<string | undefined>): Promise<number> {
+	Object.assign(process.env, withIcarusOnPath(process.env));
 	if (argv.includes("--help")) {
 		console.log("Usage: workflow --workflow file.json --folder path (--task text | --task-file path) [--server name] [--model name] [--var name=value] [--no-pause] [--ask] [--max-seconds seconds] [--skills a,b] [--protect a,b]\n--max-seconds limits each agent step, not the whole workflow.");
 		return 0;

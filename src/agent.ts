@@ -42,6 +42,7 @@ import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
+import { createRepoMapTool } from "./repo-map.ts";
 
 export interface AgentFile {
 	ipPins?: boolean;
@@ -303,6 +304,12 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		connectors: options.connectors,
 		fetchFn: options.fetchFn,
 	});
+	const requestedTools = options.overrides?.tools ?? agentFile.tools;
+	if (requestedTools.includes("repo_map") && !specs.some((spec) => spec.name === "repo_map")) {
+		const repoMapSpec = createRepoMapTool(() => []);
+		systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, repoMapSpec]));
+		specs.push(repoMapSpec);
+	}
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
 	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
 	const resolvedMcp = mcpResolved.servers.some((server) => server.enabled)
@@ -419,6 +426,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				const verdict = guard.check({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> });
 				if (verdict.allow) {
 					if (mcpNames.has(toolCall.name)) return undefined;
+					if (ctx.noTestbench && (toolCall.name === "tb_skeleton" || toolCall.name === "tb_checks")) return { block: true, reason: NO_TESTBENCH };
 					if (ctx.noTestbench && toolCall.name === "ask_agent" && /tests?bench|^tb/i.test(String((args as Record<string, unknown> | undefined)?.agent ?? ""))) return { block: true, reason: NO_TESTBENCH };
 					const refusal = protectedRefusal(toolCall.name, (args ?? {}) as Record<string, unknown>, ctx) ?? await smallFileRefusal(toolCall.name, (args ?? {}) as Record<string, unknown>, ctx.workspace, agentFile.smallFileLines);
 					return refusal ? { block: true, reason: refusal } : undefined;

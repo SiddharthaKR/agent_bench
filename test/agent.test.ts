@@ -1,4 +1,5 @@
 import { FINAL_CHECK_FAILED, SAVE_REMINDER } from "../src/agent.ts";
+import { NO_TESTBENCH } from "../src/tools/edit_policy.ts";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -80,6 +81,33 @@ async function traceEvents(dir: string) {
 }
 
 describe("runAgent with a scripted model", () => {
+	it("exposes repo_map in direct and terminal agent runs", async () => {
+		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "Coder", tools: ["read_file", "repo_map"], maxTurns: 5 }));
+		await writeFile(path.join(workspace, "feature.ts"), "export const feature = true;\n");
+		const model = fakeModel(["@tool repo_map\nquery: feature\n@end", "Done."]);
+		const result = await run(model);
+		expect(result.toolCalls).toBe(1);
+		expect(model.requests[0]!.messages[0]!.content).toContain("repo_map");
+		expect(model.requests[1]!.messages.at(-1)!.content).toContain("feature.ts");
+	});
+
+	it("blocks generated HDL testbench tools when the task forbids a testbench", async () => {
+		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "Coder", tools: ["tb_skeleton", "tb_checks"], maxTurns: 5 }));
+		const model = fakeModel(["@tool tb_skeleton\npath: tb_new.v\nmodule: dut\n@end", "Done."]);
+		await runAgent({
+			agentDir,
+			workspace,
+			task: "Write the design. Do not create or change any testbench.",
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+		});
+		expect(model.requests[1]!.messages.at(-1)!.content).toContain(NO_TESTBENCH);
+		await expect(readFile(path.join(workspace, "tb_new.v"), "utf8")).rejects.toThrow();
+	});
+
 	it("keeps Qwen reasoning in the trace and replays only the tool call", async () => {
 		const model = fakeModel(["<think>Check the input file.</think>\n@tool read_file\npath: spec.md\n@end", "Done."]);
 		const result = await run(model);

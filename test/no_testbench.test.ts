@@ -7,7 +7,7 @@ const ctx = (extra: object) => ({ workspace: process.cwd(), ...extra }) as unkno
 describe("no testbench unless the task asks for one", () => {
 	it("recognises testbench paths", () => {
 		for (const p of ["tb/tb_gain.v", "tb_top.v", "rtl/tb_TopModule.sv", "testbench.sv", "gain_tb.v", "sim/x.v", "test/a.v", "top_test.sv"]) expect(looksLikeTestbench(p)).toBe(true);
-		for (const p of ["rtl/gain.v", "rtl/TopModule.sv", "src/stb_filter.v", "rtl/attribute.v", "latest.v"]) expect(looksLikeTestbench(p)).toBe(false);
+		for (const p of ["rtl/gain.v", "rtl/TopModule.sv", "src/stb_filter.v", "rtl/attribute.v", "latest.v", "test/math.test.js", "tests/parser_test.py", "testbench.md", "sim/run.sh"]) expect(looksLikeTestbench(p)).toBe(false);
 	});
 
 	it("reads whether a task asks for a testbench", () => {
@@ -16,12 +16,15 @@ describe("no testbench unless the task asks for one", () => {
 		expect(taskWantsTestbench("Then run run_sim with files: rtl/gain.v tb/tb_gain.v")).toBe(true);
 		expect(taskWantsTestbench("Simulate it and report.")).toBe(true);
 		expect(taskWantsTestbench("Fix the stub in rtl/stb.v")).toBe(false);
+		expect(taskWantsTestbench("Create the design. Do not create or change any testbench.")).toBe(false);
+		expect(taskWantsTestbench("Do not change tb/tb_gain.v. Simulate the design.")).toBe(true);
 	});
 
 	it("refuses to write a testbench when the task does not ask for one", () => {
 		expect(protectedRefusal("write_file", { path: "testbench.sv" }, ctx({ noTestbench: true }))).toBe(NO_TESTBENCH);
 		expect(protectedRefusal("replace_lines", { path: "tb/tb_x.v" }, ctx({ noTestbench: true }))).toBe(NO_TESTBENCH);
 		expect(protectedRefusal("write_file", { path: "rtl/top.v" }, ctx({ noTestbench: true }))).toBeUndefined();
+		expect(protectedRefusal("write_file", { path: "test/math.test.js" }, ctx({ noTestbench: true }))).toBeUndefined();
 		expect(protectedRefusal("write_file", { path: "testbench.sv" }, ctx({ noTestbench: false }))).toBeUndefined();
 		expect(protectedRefusal("write_file", { path: "testbench.sv" }, ctx({}))).toBeUndefined();
 	});

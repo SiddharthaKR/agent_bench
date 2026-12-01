@@ -10,12 +10,18 @@ export const NO_TESTBENCH = "The task does not ask for a testbench, so do not wr
 
 export function looksLikeTestbench(rel: string): boolean {
 	const name = (rel.split("/").at(-1) ?? "").toLowerCase();
+	// This guard is for HDL evaluation testbenches. Ordinary software tests
+	// under test/ (for example *.test.js) must stay writable.
+	if (!/\.(?:v|sv|vh|svh|vhd|vhdl)$/i.test(name)) return false;
 	return /(?:^|\/)(?:tb|test|tests|testbench|sim)\//i.test(rel) || /^(?:tb_.*|tb\..*|.*_tb\.[^.]*|testbench.*|.*_testbench\.[^.]*|.*_test\.[^.]*|test_.*)$/.test(name);
 }
 
 /** True when the task text asks for a testbench or names one to simulate. */
 export function taskWantsTestbench(task: string): boolean {
-	return /test\s?-?bench|\btb\b|\btb[_\/]|_tb\b|run_sim|simulat/i.test(task);
+	// A prohibition mentions the same words as a request. Remove a short
+	// negative clause first, while leaving a later "run simulation" request.
+	const positive = task.replace(/\b(?:do not|don't|never|must not)\b[^.!?\n]{0,80}(?:test\s?-?bench|\btb\b|\btb[_\/]|_tb\b)/gi, "");
+	return /test\s?-?bench|\btb\b|\btb[_\/]|_tb\b|run_sim|simulat/i.test(positive);
 }
 
 export function protectedRefusal(tool: string, args: Record<string, unknown>, ctx: ProtectedContext): string | undefined {
