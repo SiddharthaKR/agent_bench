@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { setTimeout as wait } from "node:timers/promises";
 import path from "node:path";
 import type { McpServer } from "./mcp.ts";
 import type { McpLibraryInfo } from "./shared/agents.ts";
@@ -346,7 +347,16 @@ async function writeTextAtomic(filePath: string, content: string): Promise<void>
 	const tmp = path.join(dir, `.${path.basename(filePath)}.${randomUUID()}.tmp`);
 	try {
 		await writeFile(tmp, content, "utf8");
-		await rename(tmp, filePath);
+		for (let attempt = 0; ; attempt++) {
+			try {
+				await rename(tmp, filePath);
+				break;
+			} catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (attempt >= 6 || (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES")) throw error;
+				await wait(10 * 2 ** attempt);
+			}
+		}
 	} catch (error) {
 		await rm(tmp, { force: true }).catch(() => {});
 		throw error;
