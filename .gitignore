@@ -8,6 +8,12 @@ external/verilog-eval/
 external/rtllm/
 external/cvdp/
 
+# Local experiments and runtime-generated drafts/candidates are reviewed locally before promotion.
+autoresearch/
+library/errors/cand-*.json
+workflows/tutorial-counter-[0-9]*.json
+workflows/workflow-[0-9]*.json
+
 # Desktop app build output: never committed (installers are built locally; Linux on the office server)
 dist-desktop/
 desktop/server-bundle.mjs
