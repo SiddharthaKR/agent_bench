@@ -78,6 +78,7 @@ function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec
 		commands: { compile: ["iverilog"], simulate: ["vvp"] },
 		runsDir: path.join(root, "runs"),
 		askFirst,
+		verifyAfterEdit: false,
 		compileAfterEdit,
 		exec,
 		fetchFn: model.fetchFn,
@@ -87,6 +88,74 @@ function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec
 const WRITE = "I will create the file.\n@tool write_file\npath: a.v\n---\nmodule a;\nendmodule\n@end";
 
 describe("session", () => {
+	it("adds detected project context only when the setting is enabled", async () => {
+		await writeFile(path.join(workspace, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
+		await writeFile(path.join(workspace, "feature.ts"), "export const feature = true;\n");
+		const enabledModel = fakeModel(["Done."]);
+		const enabled = await createSession({
+			id: "context-on",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			projectContext: true,
+			exec: okExec,
+			fetchFn: enabledModel.fetchFn,
+		});
+		const enabledDone = idleAfterWork(enabled);
+		enabled.send("Inspect the project.");
+		await enabledDone;
+		expect(enabledModel.requests[0]!.messages[0]!.content).toContain("## Project profile (detected automatically)");
+
+		const disabledModel = fakeModel(["Done."]);
+		const disabled = await createSession({
+			id: "context-off",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			projectContext: false,
+			exec: okExec,
+			fetchFn: disabledModel.fetchFn,
+		});
+		const disabledDone = idleAfterWork(disabled);
+		disabled.send("Inspect the project.");
+		await disabledDone;
+		expect(disabledModel.requests[0]!.messages[0]!.content).not.toContain("## Project profile (detected automatically)");
+	});
+
+	it("reminds once to verify a source edit and accepts a successful test command", async () => {
+		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Coder", tools: ["write_file", "compile"] }));
+		const model = fakeModel([
+			WRITE,
+			"Done.",
+			"@tool compile\nfiles: a.v\n@end",
+			"Verified.",
+		]);
+		const session = await createSession({
+			id: "verify",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: ["iverilog"], simulate: [] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			verifyAfterEdit: true,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+		});
+		const done = idleAfterWork(session);
+		session.send("Create and verify it.");
+		await done;
+		expect(model.requests).toHaveLength(4);
+		expect(model.requests[2]!.messages.at(-1)!.content).toContain("no successful check ran");
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "walkthrough", verification: "passed" }));
+	});
+
 	it("does not remind an agent without write tools", async () => {
 		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Read only", tools: ["read_file"] }));
 		const model = fakeModel(["module a; endmodule"]);

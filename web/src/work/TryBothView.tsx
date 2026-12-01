@@ -3,6 +3,7 @@ import { parseUnifiedDiff } from "./git.ts";
 import { discardTryBothRun, fetchTryBoth, keepTryBothChoice, type TryBothChange, type TryBothStateResponse } from "./try-both.ts";
 import type { WalkthroughItem } from "./safety.ts";
 import type { SessionEvent } from "../../../src/shared/api.ts";
+import { walkthroughVerification } from "./safety.ts";
 
 interface TryBothViewProps {
 	id: string;
@@ -17,6 +18,7 @@ function AttemptColumn({ label, server, events, changes }: {
 	changes: TryBothChange[];
 }) {
 	const wt = [...events].reverse().find((e) => (e as { type: string }).type === "walkthrough") as WalkthroughItem | undefined;
+	const verification = wt ? walkthroughVerification(wt) : undefined;
 	const status = [...events].reverse().find((e): e is Extract<SessionEvent, { type: "status" }> => e.type === "status")?.state ?? "idle";
 
 	return (
@@ -30,6 +32,9 @@ function AttemptColumn({ label, server, events, changes }: {
 				<div className="work-walkthrough">
 					<div className="small muted">
 						{wt.seconds} s{wt.tokensPerSec !== undefined ? ` · ${wt.tokensPerSec.toFixed(1)} ~tok/s` : ""} · {wt.toolCalls} tools
+					</div>
+					<div className={`small ${verification === "passed" || verification === "not-applicable" ? "tone-ok" : "tone-warn"}`}>
+						{verification === "passed" ? "Verified" : verification === "failed" ? "Check failed" : verification === "stale" ? "Check is stale" : verification === "not-run" ? "Not verified" : "No code verification needed"}
 					</div>
 					{wt.checks.length > 0 && (
 						<div className="work-walkthrough-checks">

@@ -90,14 +90,22 @@ describe("harness switches HTTP validation and forwarding", () => {
 			});
 			expect(badRun.status).toBe(400);
 		}
+		for (const field of ["projectContext", "verifyAfterEdit"] as const) {
+			const response = await fetch(`${base}/api/sessions`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ agent: "fpga", folder: process.cwd(), server: "local", askFirst: false, [field]: "no" }),
+			});
+			expect(response.status).toBe(400);
+		}
 
 		const okSession = await fetch(`${base}/api/sessions`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ agent: "fpga", folder: process.cwd(), server: "local", askFirst: false, ipPins: false, compileAfterEdit: false, vivadoLogDigest: false }),
+			body: JSON.stringify({ agent: "fpga", folder: process.cwd(), server: "local", askFirst: false, ipPins: false, compileAfterEdit: false, vivadoLogDigest: false, projectContext: false, verifyAfterEdit: false }),
 		});
 		expect(okSession.status).toBe(200);
-		expect(seenSession[0]).toMatchObject({ ipPins: false, compileAfterEdit: false, vivadoLogDigest: false });
+		expect(seenSession[0]).toMatchObject({ ipPins: false, compileAfterEdit: false, vivadoLogDigest: false, projectContext: false, verifyAfterEdit: false });
 
 		const okRun = await fetch(`${base}/api/runs`, {
 			method: "POST",

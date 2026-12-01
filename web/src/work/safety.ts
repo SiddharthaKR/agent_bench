@@ -42,11 +42,21 @@ export interface WalkthroughItem {
 	branch?: string;
 	files: { path: string; added: number; removed: number }[];
 	checks: { tool: string; target: string; passed: boolean; error?: string; ranBeforeLastEdit?: boolean; editedAfter?: string }[];
+	verification?: "passed" | "failed" | "stale" | "not-run" | "not-applicable";
 	modelCalls: number;
 	toolCalls: number;
 	seconds: number;
 	tokensPerSec?: number;
 	model?: string;
+}
+
+/** Reads new walkthrough evidence while keeping older saved sessions truthful. */
+export function walkthroughVerification(item: WalkthroughItem): NonNullable<WalkthroughItem["verification"]> {
+	if (item.verification) return item.verification;
+	if (item.files.length === 0) return "not-applicable";
+	const fresh = item.checks.filter((check) => !check.ranBeforeLastEdit);
+	if (fresh.length === 0) return item.checks.length > 0 ? "stale" : "not-run";
+	return fresh.every((check) => check.passed) ? "passed" : "failed";
 }
 
 export function filesAffectedFromTurn(

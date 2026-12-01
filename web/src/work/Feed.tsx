@@ -2,7 +2,7 @@ import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
 import type { FeedItem, ProposalEvent } from "./reduce.ts";
-import { filesAffectedFromTurn, summarizeRestorePreview, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
+import { filesAffectedFromTurn, summarizeRestorePreview, walkthroughVerification, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 import { NetResultCard } from "./NetResultCard.tsx";
 import { PlotChart } from "./PlotChart.tsx";
@@ -188,11 +188,18 @@ export function Feed({
 		</div>;
 	}
 	if (item.type === "walkthrough") {
+		const verification = walkthroughVerification(item);
+		const verificationLabel = verification === "passed" ? "Verified"
+			: verification === "failed" ? "Check failed"
+				: verification === "stale" ? "Check is stale"
+					: verification === "not-run" ? "Not verified" : "No code verification needed";
+		const verificationTone = verification === "passed" || verification === "not-applicable" ? "tone-ok" : "tone-warn";
 		return <div className="work-walkthrough" aria-label="Turn walkthrough">
 			<div className="small muted">
 				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}{item.model ? ` · ${item.model}` : ""}
 				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
+			<div className={`small ${verificationTone}`}><strong>{verificationLabel}</strong></div>
 			{item.files.length > 0 && <div className="work-walkthrough-files">
 				{item.files.map((f) => <div key={f.path} className="work-walkthrough-row">
 					<button type="button" className="btn btn-ghost mono small" onClick={() => onOpenFile?.(f.path)}>{f.path}</button>

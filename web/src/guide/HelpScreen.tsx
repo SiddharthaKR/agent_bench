@@ -12,6 +12,8 @@ const sections: HelpSection[] = [
 	{ id: "work", title: "Work: files, chat, and terminal", summary: "Your everyday project workspace.", items: [
 		{ label: "Files", text: "Open a source file from the left list. New AI-created files replace the active editor tab after acceptance, so the editor does not fill with surprise tabs." },
 		{ label: "Agent chat", text: "Tell the agent what outcome you want. The open file and selected lines can be sent as context. Act lets it work; Plan asks it to propose steps first." },
+		{ label: "Project understanding", text: "New sessions can detect the project's languages, build systems, important files, commands, and a compact source map before the model starts. Turn Automatic project understanding off in Settings when you want a minimal prompt." },
+		{ label: "Verification evidence", text: "After a source edit, the agent can be reminded once to run a relevant check. The turn summary says Verified, Check failed, Check is stale, or Not verified. Turn Verify source edits off for edit-only work." },
 		{ label: "Approvals and YOLO", text: "Ask before edits and shell commands requests approval for each action. YOLO auto-approves this session's edit and command requests; normal questions still wait for you." },
 		{ label: "Terminal, Problems, Output", text: "Terminal is your own shell. Problems collects recognized errors with file locations. Output keeps completed command output even when no problem was found." },
 		{ label: "Commands", text: "Commands come from project.json and run in the opened project folder. Use them for an existing project's build, simulation, tests, or top-level target." },
@@ -41,7 +43,7 @@ const sections: HelpSection[] = [
 	] },
 	{ id: "settings", title: "Agents, skills, and settings", summary: "Change capabilities deliberately and keep sensitive actions visible.", items: [
 		{ label: "Agents and skills", text: "Agents chooses instructions, enabled tools, skills, and MCP servers. Global skills can be enabled from the shared library without copying them into your project." },
-		{ label: "Settings", text: "The gear controls themes, Markdown, context chips, notes, tutorials, waveform/Wireshark buttons, remote-command approval, and model escalation." },
+		{ label: "Settings", text: "The gear controls themes, Markdown, context chips, notes, tutorials, automatic project understanding, source-edit verification, waveform/Wireshark buttons, remote-command approval, and model escalation." },
 		{ label: "Chat notes", text: "Chat context and per-answer notes is off by default. Turn it on in Settings to add a prior session or an individual AI answer to project notes." },
 	] },
 ];

@@ -67,6 +67,8 @@ export interface SessionOptions {
 	mode?: SessionMode;
 	branch?: boolean;
 	loadNotes?: boolean;
+	projectContext?: boolean;
+	verifyAfterEdit?: boolean;
 	notesLimit?: number;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
@@ -114,6 +116,10 @@ const READ_ONLY_TOOLS = new Set([
 	"propose_workflow",
 ]);
 const NET_REMOTE_TOOLS = new Set(["net_iperf", "net_counters", "net_capture", "net_latency"]);
+const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
+const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|kts|c|cc|cpp|cxx|h|hh|hpp|v|sv|vh|svh|vhd|vhdl|tcl|sh|bash)$/i;
+const CHECK_COMMAND_RE = /(?:^|[;&|]\s*|\s)(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
+export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
 const MEMORY_CAP = 6000;
 
 async function readMemoryFile(filePath: string, cap = MEMORY_CAP): Promise<string | null> {
@@ -304,8 +310,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		}
 		const projectInstructions = await readMemoryFile(path.join(options.workspace, "AGENTS.md"));
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
-		const projectContext = await buildProjectContext(options.workspace);
-		systemPrompt += `\n\n${projectContext.text}\n\n${CODING_WORKFLOW_GUIDANCE}`;
+		// The desktop UI opts in by default, while API/CLI callers that omit this
+		// newer field retain the smaller legacy prompt.
+		if (options.projectContext === true) {
+			const projectContext = await buildProjectContext(options.workspace);
+			systemPrompt += `\n\n${projectContext.text}\n\n${CODING_WORKFLOW_GUIDANCE}`;
+		}
 		const projectNotes = options.loadNotes === false
 			? null
 			: await readMemoryFile(path.join(options.workspace, NOTES_PATH), notesLimit);
@@ -362,6 +372,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let lastContextTokens = 0;
 		let saved = false;
 		let reminded = false;
+		let sourceEditedSinceCheck = false;
+		let verificationReminded = false;
+		const verificationCalls = new Set<string>();
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
 		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
 		const applyCompaction = (messages: AgentMessage[]): AgentMessage[] => {
@@ -709,6 +722,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						agent.followUp({ role: "user", content: SAVE_REMINDER, timestamp: Date.now() });
 						return;
 					}
+					if (mode !== "plan" && options.verifyAfterEdit === true && sourceEditedSinceCheck && !verificationReminded) {
+						verificationReminded = true;
+						trace.write({ type: "guard", reason: VERIFY_AFTER_EDIT_REMINDER, stop: false });
+						note(VERIFY_AFTER_EDIT_REMINDER);
+						agent.followUp({ role: "user", content: VERIFY_AFTER_EDIT_REMINDER, timestamp: Date.now() });
+						return;
+					}
 					const answer = text.join("\n").trim();
 					const thought = reasoning.join("\n\n").trim();
 					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(thought ? { thinking: thought } : {}), ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
@@ -718,6 +738,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 			} else if (event.type === "tool_execution_start") {
 				const args = (event.args ?? {}) as Record<string, unknown>;
+				if (CHECK_TOOLS.has(event.toolName) || projectToolNames.has(event.toolName)
+					|| (event.toolName === "run_shell" && CHECK_COMMAND_RE.test(String(args.command ?? "")))) {
+					verificationCalls.add(event.toolCallId);
+				}
 				const invalid = event.toolName === INVALID_CALL;
 				const { content, ...plain } = args;
 				const call = invalid
@@ -746,14 +770,20 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
 				const step = steps.get(event.toolCallId);
+				const proposal = proposals.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
 				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) saved = true;
+				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) {
+					const editedPath = proposal?.path ?? step?.target ?? "";
+					if (SOURCE_FILE_RE.test(editedPath)) sourceEditedSinceCheck = true;
+				}
+				if (status === "ok" && verificationCalls.has(event.toolCallId)) sourceEditedSinceCheck = false;
+				verificationCalls.delete(event.toolCallId);
 				if (status === "ok" && (event.toolName === "read_file" || EDIT_TOOLS.has(event.toolName)) && step?.target) {
 					noteRecentFile(step.target);
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
 				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
-				const proposal = proposals.get(event.toolCallId);
 				if (status === "ok" && proposal && EDIT_TOOLS.has(event.toolName)) emit({ type: "file", path: proposal.path });
 			}
 		});
@@ -762,6 +792,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			busy = true;
 			saved = false;
 			reminded = false;
+			sourceEditedSinceCheck = false;
+			verificationReminded = false;
+			verificationCalls.clear();
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 			const turnEventStart = Math.max(0, events.length - 1);

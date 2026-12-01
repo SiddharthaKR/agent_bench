@@ -4,13 +4,14 @@ import { expect, it } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
 it("starts with optional chat extras off, and keeps only known, well-typed values", () => {
-	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, notesLimit: 4000, theme: "dark" });
+	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, notesLimit: 4000, theme: "dark" });
 	expect(parseSettings('{"speculativeDecoding":true}', null).speculativeDecoding).toBe(true);
 	expect(parseSettings('{"speculativeDecoding":"yes"}', null).speculativeDecoding).toBe(false);
 	expect(parseSettings('{"gtkwaveButton":false}', null).gtkwaveButton).toBe(false);
 	expect(parseSettings('{"wiresharkButton":false}', null).wiresharkButton).toBe(false);
 	expect(parseSettings('{"ipPins":false,"compileAfterEdit":true}', null)).toMatchObject({ ipPins: false, compileAfterEdit: true });
 	expect(parseSettings('{"ipPins":"no","compileAfterEdit":0}', null)).toMatchObject({ ipPins: true, compileAfterEdit: false });
+	expect(parseSettings('{"projectContext":false,"verifyAfterEdit":false}', null)).toMatchObject({ projectContext: false, verifyAfterEdit: false });
 	expect(parseSettings('{"renderMarkdown":false}', null).renderMarkdown).toBe(false);
 	expect(parseSettings('{"renderMarkdown":"off"}', null).renderMarkdown).toBe(true);
 	expect(parseSettings('{"chatExtras":true}', null).chatExtras).toBe(true);
@@ -35,7 +36,7 @@ it("renders a gear that opens a VS Code style menu of switches", () => {
 	for (const text of ["Show model thinking", "Send open file and selection", "Chat context and per-answer notes", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
 	expect(open).toContain("Render Markdown");
 	expect(open).toContain('<div class="settings-head">Harness</div>');
-	for (const text of ["IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
+	for (const text of ["Automatic project understanding", "Verify source edits", "IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
 	expect(open).toContain("Cloud helper");
 	expect(open).toContain("Cloud provider");
 	expect(open).toContain("Edit redaction list");

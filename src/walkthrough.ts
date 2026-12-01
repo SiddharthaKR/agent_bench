@@ -21,6 +21,7 @@ export interface WalkthroughEvent {
 	branch?: string;
 	files: WalkthroughFile[];
 	checks: WalkthroughCheck[];
+	verification: "passed" | "failed" | "stale" | "not-run" | "not-applicable";
 	modelCalls: number;
 	toolCalls: number;
 	seconds: number;
@@ -40,6 +41,7 @@ export interface BuildWalkthroughInput {
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
+const CHECK_SHELL_CALL_RE = /(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
 
 function firstErrorLine(result: string): string | undefined {
 	const lines = result.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -96,7 +98,9 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	const checks: WalkthroughCheck[] = [];
 	for (let i = 0; i < steps.length; i++) {
 		const step = steps[i]!;
-		if (!(CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)) || step.status === "running" || step.status === "waiting") continue;
+		const isCheck = CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)
+			|| (step.tool === "run_shell" && CHECK_SHELL_CALL_RE.test(step.call));
+		if (!isCheck || step.status === "running" || step.status === "waiting") continue;
 		const passed = step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
 		const stale = lastEditIndex > i;
@@ -114,6 +118,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		id: input.id,
 		files: [...fileMap.values()],
 		checks,
+		verification: verificationState([...fileMap.values()], checks),
 		modelCalls: input.modelCalls,
 		toolCalls: steps.length,
 		seconds: Math.round(Math.max(0, input.seconds) * 10) / 10,
@@ -123,4 +128,13 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	}
 	if (input.model) out.model = input.model;
 	return out;
+}
+
+function verificationState(files: readonly WalkthroughFile[], checks: readonly WalkthroughCheck[]): WalkthroughEvent["verification"] {
+	if (files.length === 0) return "not-applicable";
+	const fresh = checks.filter((check) => !check.ranBeforeLastEdit);
+	if (fresh.length === 0) return checks.length > 0 ? "stale" : "not-run";
+	const latest = new Map<string, WalkthroughCheck>();
+	for (const check of fresh) latest.set(`${check.tool}\0${check.target}`, check);
+	return [...latest.values()].every((check) => check.passed) ? "passed" : "failed";
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { approvePlan, filesAffectedFromTurn, summarizeRestorePreview } from "./safety.ts";
+import { approvePlan, filesAffectedFromTurn, summarizeRestorePreview, walkthroughVerification } from "./safety.ts";
 import { initialState, reduce } from "./reduce.ts";
 
 describe("work safety helpers", () => {
@@ -42,6 +42,13 @@ describe("work safety helpers", () => {
 		const next = reduce(initialState(), wt as never);
 		expect(next.items).toHaveLength(1);
 		expect(next.items[0]).toEqual(wt);
+	});
+
+	it("derives truthful verification for walkthroughs saved before the field existed", () => {
+		const base = { type: "walkthrough" as const, id: "w", files: [{ path: "a.ts", added: 1, removed: 0 }], modelCalls: 1, toolCalls: 1, seconds: 1 };
+		expect(walkthroughVerification({ ...base, checks: [] })).toBe("not-run");
+		expect(walkthroughVerification({ ...base, checks: [{ tool: "test", target: "", passed: true, ranBeforeLastEdit: true }] })).toBe("stale");
+		expect(walkthroughVerification({ ...base, checks: [{ tool: "test", target: "", passed: true }] })).toBe("passed");
 	});
 
 	it("groups restore preview items into restore, delete, conflict, and notRestorable", () => {

@@ -90,6 +90,7 @@ describe("buildWalkthrough", () => {
 					error: "mux.v:2: error: syntax error",
 				},
 			],
+			verification: "failed",
 			modelCalls: 2,
 			toolCalls: 3,
 			seconds: 3.5,
@@ -176,6 +177,7 @@ describe("buildWalkthrough", () => {
 			id: "w2",
 			files: [{ path: "a.v", added: 3, removed: 1 }],
 			checks: [{ tool: "run_sim", target: "a.v", passed: true }],
+			verification: "passed",
 			modelCalls: 1,
 			toolCalls: 4,
 			seconds: 1,
@@ -207,5 +209,22 @@ describe("buildWalkthrough", () => {
 		expect(wt?.checks).toEqual([
 			{ tool: "compile", target: "rtl.v", passed: true },
 		]);
+	});
+
+	it("labels edited code without a fresh check as not-run or stale", () => {
+		const edit: SessionEvent = { type: "step", id: "e", tool: "write_file", target: "a.ts", status: "ok", thinking: "", call: "", result: "Saved" };
+		const proposal: SessionEvent = { type: "proposal", id: "e", path: "a.ts", isNew: true, diff: [{ kind: "add", text: "x", line: 1 }], state: "accepted" };
+		expect(buildWalkthrough({ id: "none", events: [edit, proposal], modelCalls: 1, seconds: 1 })?.verification).toBe("not-run");
+		const oldCheck: SessionEvent = { type: "step", id: "c", tool: "compile", target: "a.ts", status: "ok", thinking: "", call: "", result: "OK" };
+		expect(buildWalkthrough({ id: "stale", events: [oldCheck, edit, proposal], modelCalls: 1, seconds: 1 })?.verification).toBe("stale");
+	});
+
+	it("counts a successful test command run through the shell as verification", () => {
+		const events: SessionEvent[] = [
+			{ type: "step", id: "e", tool: "write_file", target: "a.ts", status: "ok", thinking: "", call: "", result: "Saved" },
+			{ type: "proposal", id: "e", path: "a.ts", isNew: true, diff: [{ kind: "add", text: "x", line: 1 }], state: "accepted" },
+			{ type: "step", id: "c", tool: "run_shell", target: "", status: "ok", thinking: "", call: "@tool run_shell\ncommand: npm test\n@end", result: "PASS" },
+		];
+		expect(buildWalkthrough({ id: "shell", events, modelCalls: 1, seconds: 1 })?.verification).toBe("passed");
 	});
 });

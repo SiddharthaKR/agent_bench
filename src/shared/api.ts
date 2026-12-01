@@ -130,6 +130,8 @@ export interface CreateSessionRequest {
 	yolo?: boolean;
 	branch?: boolean;
 	loadNotes?: boolean;
+	projectContext?: boolean;
+	verifyAfterEdit?: boolean;
 	notesLimit?: number;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
