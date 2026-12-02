@@ -60,6 +60,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	const shippedWorkflowsDir = path.join(options.root, "workflows");
 	const hasUserWorkflowsDir = resolvedDataDir !== resolvedRoot;
 	const evalWorkflowsDir = path.resolve(options.root, "examples", "eval", "workflows");
+	const generatedEvalWorkflowsDir = path.resolve(dataDir, "runs", "eval-workflows");
 	const examplesDir = path.resolve(options.root, "examples");
 	const workflowDirs = hasUserWorkflowsDir
 		? [userWorkflowsDir, shippedWorkflowsDir, ...(options.extraWorkflowDirs ?? [])]
@@ -69,7 +70,10 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		const resolved = path.resolve(dir);
 		if (hasUserWorkflowsDir && resolved === path.resolve(userWorkflowsDir)) return "yours";
 		if (resolved === path.resolve(shippedWorkflowsDir)) return "starters";
-		if (resolved === evalWorkflowsDir || resolved.startsWith(evalWorkflowsDir + path.sep)) return "evaluation";
+		if (
+			resolved === evalWorkflowsDir || resolved.startsWith(evalWorkflowsDir + path.sep)
+			|| resolved === generatedEvalWorkflowsDir || resolved.startsWith(generatedEvalWorkflowsDir + path.sep)
+		) return "evaluation";
 		if (resolved === examplesDir || resolved.startsWith(examplesDir + path.sep)) return "examples";
 		return "examples";
 	};

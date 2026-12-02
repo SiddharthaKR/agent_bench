@@ -61,3 +61,16 @@ it("assigns group from workflow source folder, ignores group in JSON, and omits 
 	const afterSave = await engine.listWorkflows();
 	expect(afterSave.find((w) => w.id === "ex")?.group).toBe("yours");
 });
+
+it("groups generated evaluation workflows with the other evaluation workflows", async () => {
+	const dataDir = path.join(root, "user");
+	const generatedEvalDir = path.join(dataDir, "runs", "eval-workflows");
+	mkdirSync(path.join(root, "workflows"), { recursive: true });
+	mkdirSync(generatedEvalDir, { recursive: true });
+	writeFileSync(path.join(generatedEvalDir, "model-hardware.json"), JSON.stringify({
+		id: "model-hardware", name: "Evaluate model and hardware performance", task: "", vars: {}, steps: [],
+	}));
+
+	const engine = createEngine({ root, dataDir, extraWorkflowDirs: [generatedEvalDir], defaultFolder: root });
+	expect((await engine.listWorkflows()).find((workflow) => workflow.id === "model-hardware")?.group).toBe("evaluation");
+});
