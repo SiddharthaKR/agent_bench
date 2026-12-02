@@ -189,9 +189,9 @@ Track success, first-try success, repaired success, false-success rate, regressi
 
 ## Ordered work queue
 
-1. Write the Milestone 1 debugging workflow contract and fixtures; use `docs/research/2026-11-29-rtl-debugging.md` and the existing item-12 brief as inputs.
-2. Add the first four held-out defect families: always-zero, one-cycle shift, signed/fixed-point and stuck FSM.
-3. Implement reproduce-before-edit and original-test-plus-regression gating.
+1. **Done, 2026-12-02:** write the Milestone 1 debugging workflow contract and fixtures; use `docs/research/2026-11-29-rtl-debugging.md` and the existing item-12 brief as inputs. Implemented by `c2732a7`, `98655d8` and `59ff68f`.
+2. **Done, 2026-12-02:** add the first four held-out defect families: always-zero, one-cycle shift, signed/fixed-point and stuck FSM. Implemented by `1bda049`.
+3. **Done for the first debug starter, 2026-12-02:** implement reproduce-before-edit and original-test-plus-regression gating. The fail-first semantic gate and ordered post-repair checks are in `c2732a7` and `59ff68f`; live-model scoring still remains.
 4. Add the unified evidence schema and summary.
 5. Measure raw, OpenCode and Agent Bench on the same local model.
 6. Only then begin the licensed Vivado loop and its evaluation fixtures.

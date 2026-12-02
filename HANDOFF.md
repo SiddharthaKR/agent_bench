@@ -9,6 +9,7 @@
 - **Next concrete work:** define the debugging workflow contract and fixtures, then add held-out always-zero, one-cycle-shift, signed/fixed-point and stuck-FSM defect families. Do not start the licensed Vivado optimization loop until this milestone has measured acceptance evidence.
 - **Deferred:** item 10b (Copilot MCP), enterprise RAG, general editor expansion and new non-FPGA domain features unless they directly unblock an FPGA acceptance criterion.
 - **Keep the baseline:** Gemma 4 E4B held-out VerilogEval is 64/117 (54.7%) through the harness versus 49/117 (41.9%) raw, with median time 18.3 s versus 3.7 s. This is specification-to-RTL evidence only; debugging, timing, BD and HLS suites still need to be created.
+- **Implemented on 2026-12-02:** `c2732a7` adds the fail-first `expectFailure` command gate; `98655d8` adds bounded SystemVerilog driver tracing and the debugging skill; `59ff68f` adds two opt-in debug workflow starters; `1bda049` adds four held-out SystemVerilog defect families with private checks. Focused tests and both TypeScript checks passed. The next implementation item is the unified FPGA evidence schema and summary, followed by live same-model measurement.
 
 ## Branch `master`, 2026-12-01: read this first
 
