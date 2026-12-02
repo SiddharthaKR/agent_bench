@@ -42,9 +42,21 @@ export async function runOpenCodeTask(options: { workspace: string; prompt: stri
 	await writeFile(path.join(options.workspace,taskFile),options.prompt+"\n");
 	const executable = process.platform === "win32" ? "opencode.cmd" : "opencode";
 	const command = `${executable} run --standalone --auto --model ${options.model} --format json --file ${taskFile} Implement the attached task. Edit the project files and verify the result.`;
-	const output = await (options.runCommand ?? runShellCommand)(command,{cwd:options.workspace,timeoutMs:options.seconds*1000,signal:options.signal});
-	const text = [output.stdout,output.stderr].filter(Boolean).join("\n").trim();
-	const usage = summarizeOpenCodeJsonl(text);
+	const started = Date.now();
+	let output: Awaited<ReturnType<typeof runShellCommand>>;
+	let text = "";
+	let usage = summarizeOpenCodeJsonl("");
+	// OpenCode sometimes reports the local provider route as unavailable before any model call; retry that, never a real attempt.
+	for (let attempt = 0; ; attempt++) {
+		const left = options.seconds*1000 - (Date.now()-started);
+		output = await (options.runCommand ?? runShellCommand)(command,{cwd:options.workspace,timeoutMs:Math.max(1000,left),signal:options.signal});
+		text = [output.stdout,output.stderr].filter(Boolean).join("\n").trim();
+		usage = summarizeOpenCodeJsonl(text);
+		const noRoute = usage.modelCalls === 0 && /"type":"error"[^\n]*provider\.no-route/.test(text);
+		if (!noRoute) break;
+		if (attempt >= 2 || left < 30_000) return {ok:false,status:"unavailable",text:`OpenCode could not reach the model provider.\n${text}`,...usage};
+		await new Promise(resolve => setTimeout(resolve,options.runCommand ? 0 : 5000));
+	}
 	if (output.notFound) return {ok:false,status:"unavailable",text:"OpenCode is not installed or is not on PATH.",...usage};
 	if (output.timedOut) return {ok:false,status:"timeout",text:`OpenCode timed out after ${options.seconds} s.\n${text}`.trim(),...usage};
 	if (output.code !== 0) return {ok:false,status:"failed",text:text || `OpenCode exited with code ${output.code}.`,...usage};

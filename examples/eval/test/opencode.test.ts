@@ -35,4 +35,18 @@ describe("OpenCode evaluation adapter", () => {
 			expect((await runOpenCodeTask({workspace,prompt:"x",model:"m",seconds:2,runCommand:missing})).status).toBe("unavailable");
 		} finally { await rm(workspace,{recursive:true,force:true}); }
 	});
+
+	it("retries a provider no-route error and reports it as unavailable, not a failed attempt", async () => {
+		const workspace = await mkdtemp(path.join(os.tmpdir(),"opencode-eval-"));
+		const noRoute = {code:1,stdout:JSON.stringify({type:"error",error:{type:"provider.no-route",message:"Model unavailable"}}),stderr:"",timedOut:false,notFound:false};
+		const ok = {code:0,stdout:JSON.stringify({type:"step_finish",part:{tokens:{output:3}}}),stderr:"",timedOut:false,notFound:false};
+		try {
+			const flaky = vi.fn().mockResolvedValueOnce(noRoute).mockResolvedValueOnce(ok);
+			expect(await runOpenCodeTask({workspace,prompt:"x",model:"m",seconds:300,runCommand:flaky})).toMatchObject({status:"done",modelCalls:1});
+			expect(flaky).toHaveBeenCalledTimes(2);
+			const down = vi.fn().mockResolvedValue(noRoute);
+			expect((await runOpenCodeTask({workspace,prompt:"x",model:"m",seconds:300,runCommand:down})).status).toBe("unavailable");
+			expect(down).toHaveBeenCalledTimes(3);
+		} finally { await rm(workspace,{recursive:true,force:true}); }
+	});
 });
