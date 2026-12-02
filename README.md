@@ -1,12 +1,12 @@
 # Agent Bench
 
-Agent Bench is a light harness that lets local language models do hardware coding for FPGA, DPU and GPU projects. It runs agents and workflows through an OpenAI-compatible model server and records their tool calls. A browser app (also packaged as a desktop app) provides Work, Workflows, Trace, Agents, Calculators, Help and an optional Evals screen for the owner's Lab tests.
+Agent Bench is a light, local-first harness for AMD/Xilinx FPGA engineering, prioritizing SystemVerilog, ZCU208/RFSoC and PyRPL-style mixed Python/RTL DSP projects. It helps local language models generate and debug RTL, run verification workflows, and work with Vivado and Vitis HLS through an OpenAI-compatible model server while recording their tool evidence. GPU, DPU, networking and other domain experiments remain in the repository, but FPGA is the current product and development focus. A browser app (also packaged as a desktop app) provides Work, Workflows, Trace, Agents, Calculators, Help and an optional Evals screen for the owner's Lab tests.
 
-Newcomers: [First-use guide](docs/GUIDE.md) · [Create a workflow](docs/WORKFLOW-GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [How-tos](docs/HOWTO.md) · [Examples](examples/)
+Newcomers: [FPGA roadmap](docs/FPGA-ROADMAP.md) · [First-use guide](docs/GUIDE.md) · [Create a workflow](docs/WORKFLOW-GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [How-tos](docs/HOWTO.md) · [Examples](examples/)
 
 ## Status
 
-Work in progress, developed on one Windows PC and meant to run on Linux. The code is on GitHub (`master`). Current state, measured results and next steps are in [HANDOFF.md](HANDOFF.md); what was built and the plan ahead are in [docs/plan-big-models.md](docs/plan-big-models.md); the older history is in [PLAN.md](PLAN.md).
+Work in progress, developed on one Windows PC and meant to run on Linux. The code is on GitHub (`master`). Current state and immediate handoff are in [HANDOFF.md](HANDOFF.md); the prioritized FPGA milestones are in [docs/FPGA-ROADMAP.md](docs/FPGA-ROADMAP.md); the earlier application plan is retained in [docs/plan-big-models.md](docs/plan-big-models.md), and older history is in [PLAN.md](PLAN.md).
 
 What it offers today:
 
@@ -17,7 +17,7 @@ What it offers today:
 - **Optional, off by default**: escalate to a bigger model after failed checks, speculative decoding on LM Studio, git option and Try on both, and a private **cloud helper** (`ask_cloud`) with redaction.
 - **Also**: traces for chats and workflows, an **Evals** screen (model and hardware performance, model quality) in the example plug-in, `bench` terminal chat, a Settings menu, an in-app **Help** reference, and the desktop app.
 
-At the office the cloud models are **GitHub Copilot** (through the Copilot CLI) and the **Gemini API**; there is no Claude or Codex. See [Cloud helper](docs/GUIDE.md#11-cloud-helper) and [HOWTO](docs/HOWTO.md#set-up-the-private-cloud-helper). Still to come: the MCP server for Copilot (item 10b) and debugging flows for existing RTL (item 12), both on hold, and the enterprise RAG connector.
+At the office the cloud models are **GitHub Copilot** (through the Copilot CLI) and the **Gemini API**; there is no Claude or Codex. See [Cloud helper](docs/GUIDE.md#11-cloud-helper) and [HOWTO](docs/HOWTO.md#set-up-the-private-cloud-helper). Existing-RTL debugging (item 12) is now the next FPGA milestone. The Copilot MCP server (item 10b) and enterprise RAG connector are deferred.
 
 Measured on 2026-11-15 with a small local model (Gemma 4 E4B on Ollama, thinking off), VerilogEval specification-to-RTL, one run each:
 

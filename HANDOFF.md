@@ -1,10 +1,20 @@
 # Handoff: where the work stands and what comes next
 
+## FPGA-first direction, 2026-12-02: read this before the older plan
+
+- **Product focus:** Agent Bench is now focused on local-first AMD/Xilinx FPGA engineering: verified RTL, Vivado, Vitis HLS, AXI, fixed-point and DSP pipelines. GPU, DPU/AI accelerator, SmartNIC/networking, separate DSP and quantum work are deferred and maintenance-only for now.
+- **Primary HDL and projects:** SystemVerilog is the implementation and fixture priority. ZCU208/RFSoC is the first real-hardware acceptance flow. PyRPL-style mixed Python/RTL DSP projects are the second priority, especially register-map synchronization and bit-true fixed-point behavior.
+- **Authoritative next plan:** [`docs/FPGA-ROADMAP.md`](docs/FPGA-ROADMAP.md). It records the current gaps, acceptance criteria, evaluation policy and ordered work queue. The older `docs/plan-big-models.md` remains useful history for features already built, but it no longer sets product priority.
+- **Next milestone:** reliable debugging of existing RTL. Plan item 12 is no longer on hold. Start with reproduce-before-edit, failure classification, first-mismatch evidence, the smallest coherent repair, the original reproduction, and regression gating.
+- **Next concrete work:** define the debugging workflow contract and fixtures, then add held-out always-zero, one-cycle-shift, signed/fixed-point and stuck-FSM defect families. Do not start the licensed Vivado optimization loop until this milestone has measured acceptance evidence.
+- **Deferred:** item 10b (Copilot MCP), enterprise RAG, general editor expansion and new non-FPGA domain features unless they directly unblock an FPGA acceptance criterion.
+- **Keep the baseline:** Gemma 4 E4B held-out VerilogEval is 64/117 (54.7%) through the harness versus 49/117 (41.9%) raw, with median time 18.3 s versus 3.7 s. This is specification-to-RTL evidence only; debugging, timing, BD and HLS suites still need to be created.
+
 ## Branch `master`, 2026-12-01: read this first
 
 - **State:** the work is on `master` and pushed to GitHub (`SiddharthaKR/agent_bench`); `origin/master` was at 271fae0 (in-app Help) when this section was written. `big-models` was merged into `master` on 2026-11-29 (30773f0). The last full check, on 2026-11-30 after the Linux setup round, was root and web tsc clean, `web:build` ok, and 1,406 tests passing (204 files, run serially with Icarus on PATH and `.claude/**` excluded).
 - **Merged, not pending:** item 6 escalation (7c1ba63, merged 56f19d2) and item 10a cloud helper (56385c0, merged fe9fff8) are in `master`. The earlier note that item 6 is unmerged and that 10a has two type errors and two failing tests is out of date: `feat/escalate` and `feat/cloud` have nothing that `master` lacks, and `../Harness-cloud` is clean. Their worktrees (`../Harness-esc`, `../Harness-cloud`) and the `worktree-agent-*` branches under `.claude/worktrees/` can be removed once the owner agrees. `Harness-exp/*` (branches `exp/*`) is kept on purpose.
-- **Plan items (docs/plan-big-models.md):** 6 escalation, 7 AI workflow drafts, 8 speculative decoding, 9 CSV summary and plots, 10a cloud helper, 11 `bench` terminal chat and 13 error library are built and merged. **10b (MCP server for Copilot) and 12 (debugging flows) are on hold** by the owner and not in the code. Item 4 (enterprise RAG) waits for the API contract.
+- **Plan items (docs/plan-big-models.md):** 6 escalation, 7 AI workflow drafts, 8 speculative decoding, 9 CSV summary and plots, 10a cloud helper, 11 `bench` terminal chat and 13 error library are built and merged. **10b (MCP server for Copilot) remains on hold. Item 12 (debugging flows) is reopened by the FPGA-first direction above** and is not yet in the code. Item 4 (enterprise RAG) remains deferred pending the API contract.
 - **Built since the evening of 2026-11-29** (read from `git log`, checked against the code):
   - Chat: approvals in the chat with a per-session YOLO switch, Output shows completed command results, chat context extras (`+ Session`, `+ Notes`) are opt-in, panels can be closed, restored and resized (b3ddfec, c71af70, 1eea923).
   - Agents: searchable Enabled and Available lists and global skills by reference (`~/.agents/skills`, `~/.codex/skills`, repository and app-data `skills/`).
