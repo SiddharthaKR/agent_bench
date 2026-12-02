@@ -8,7 +8,7 @@ import { realExec } from "../../../src/tools/index.ts";
 import type { AgentStep, VerificationSummary, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
 import { summarizeChecks } from "../../../src/fpga/evidence.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
-import { debugWorkflowForTask, gatedDebugVerdict } from "../src/debug-workflow.ts";
+import { debugWorkflowForTask, gatedWorkflowVerdict } from "../src/debug-workflow.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
 import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
 
@@ -83,7 +83,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		return {ok:true,text:"Answer saved."};
 	};
 	if (mode === "harness") {
-		const debugFlow = project === "rtl-debug"
+		const debugFlow = project === "rtl-debug" || project === "pyrpl"
 			? debugWorkflowForTask({ project, files, seconds, check: { kind: "icarus", file: "tb.sv" } })
 			: undefined;
 		if (!debugFlow) { await agent(prompt); return; }
@@ -168,9 +168,9 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		if (values.seconds !== undefined && (!Number.isInteger(Number(values.seconds)) || Number(values.seconds) < 1 || Number(values.seconds) > 3600)) throw Error("--seconds must be an integer between 1 and 3600.");
 		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
 			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage,task.project));
-		if (mode === "harness" && project === "rtl-debug") {
+		if (mode === "harness" && (project === "rtl-debug" || project === "pyrpl")) {
 			const privateVerdict = result.verdict;
-			result = {...result,privateVerdict,verdict:gatedDebugVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
+			result = {...result,privateVerdict,verdict:gatedWorkflowVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
 		}
 	}
 	if (!usage.verification) {

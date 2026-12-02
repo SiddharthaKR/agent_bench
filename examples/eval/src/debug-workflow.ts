@@ -4,7 +4,7 @@ import type { ProjectTask } from "./project-tasks.ts";
 
 /** Adapt the real opt-in debug starter to one isolated evaluation workspace. */
 export function debugWorkflowForTask(task: ProjectTask): Workflow | undefined {
-	if (task.project !== "rtl-debug") return undefined;
+	if (task.project !== "rtl-debug" && task.project !== "pyrpl") return undefined;
 	const template = listWorkflowStarters().find((starter) => starter.id === "debug-reproduce-fix")?.workflow;
 	if (!template) throw new Error("The reproduce/fix workflow starter is unavailable.");
 	const workflow = structuredClone(template);
@@ -22,6 +22,6 @@ export function debugWorkflowForTask(task: ProjectTask): Workflow | undefined {
 }
 
 /** A harness repair passes only when both its workflow gates and private judge pass. */
-export function gatedDebugVerdict(privateVerdict: string, workflowStatus: RunStatus | undefined): "PASS" | "FAIL" {
+export function gatedWorkflowVerdict(privateVerdict: string, workflowStatus: RunStatus | undefined): "PASS" | "FAIL" {
 	return privateVerdict === "PASS" && workflowStatus === "done" ? "PASS" : "FAIL";
 }

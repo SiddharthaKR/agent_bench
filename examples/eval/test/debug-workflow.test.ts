@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { debugWorkflowForTask, gatedDebugVerdict } from "../src/debug-workflow.ts";
+import { debugWorkflowForTask, gatedWorkflowVerdict } from "../src/debug-workflow.ts";
 import { validateWorkflow } from "../../../src/workflow.ts";
 
 describe("RTL debug evaluation workflow", () => {
@@ -14,16 +14,16 @@ describe("RTL debug evaluation workflow", () => {
 		expect(workflow.steps.find((step) => step.id === "regression")?.type).toBe("command");
 	});
 
-	it("leaves existing PyRPL and ZCU208 tasks on their current harness path", () => {
-		for (const project of ["pyrpl", "zcu208"] as const) {
-			expect(debugWorkflowForTask({ project, files: ["rtl/top.sv"], seconds: 300, check: { kind: "icarus", file: "tb.sv" } })).toBeUndefined();
-		}
+	it("uses the same gated repair flow for PyRPL and leaves ZCU208 on its licensed path", () => {
+		const pyrpl = debugWorkflowForTask({ project: "pyrpl", files: ["rtl/red_pitaya_saturate.v"], seconds: 600, check: { kind: "icarus", file: "tb.sv" } });
+		expect(pyrpl?.vars).toMatchObject({ design: "rtl/red_pitaya_saturate.v", reproducer: "sim/tb_debug.sv" });
+		expect(debugWorkflowForTask({ project: "zcu208", files: ["rtl/top.sv"], seconds: 300, check: { kind: "vivado", file: "build.tcl" } })).toBeUndefined();
 	});
 
 	it("requires completed workflow gates as well as a passing private judge", () => {
-		expect(gatedDebugVerdict("PASS", "done")).toBe("PASS");
-		expect(gatedDebugVerdict("PASS", "failed")).toBe("FAIL");
-		expect(gatedDebugVerdict("PASS", undefined)).toBe("FAIL");
-		expect(gatedDebugVerdict("FAIL", "done")).toBe("FAIL");
+		expect(gatedWorkflowVerdict("PASS", "done")).toBe("PASS");
+		expect(gatedWorkflowVerdict("PASS", "failed")).toBe("FAIL");
+		expect(gatedWorkflowVerdict("PASS", undefined)).toBe("FAIL");
+		expect(gatedWorkflowVerdict("FAIL", "done")).toBe("FAIL");
 	});
 });
