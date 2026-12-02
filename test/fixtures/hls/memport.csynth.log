@@ -1,0 +1,2 @@
+WARNING: [HLS 200-448] Lower bound of II is 2 due to multiple 'load' operation 32 bit ('a_load', k.cpp:4) on array 'a', 'load' operation 32 bit ('a_load_1', k.cpp:4) on array 'a', 'load' operation 32 bit ('a_load_2', k.cpp:4) on array 'a' accessing core:RAM:a
+INFO: [HLS 200-1470] Pipelining result : Target II = 1, Final II = 2, Depth = 3, loop 'VITIS_LOOP_2_1'

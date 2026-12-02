@@ -324,6 +324,8 @@ export interface VerificationCheck {
 	timing?: { worstSlackNs: number; targetClockNs?: number };
 	/** Present only when a utilization report was parsed. */
 	resources?: Partial<Record<VerificationResource, number>>;
+	/** Present only for Vitis HLS csynth checks. */
+	hls?: { ii?: number; latencyCycles?: number; diagnostics?: string[] };
 }
 export type VerificationResource = "lut" | "ff" | "bram" | "uram" | "dsp";
 export interface VerificationSummary {
@@ -331,7 +333,7 @@ export interface VerificationSummary {
 	checks: VerificationCheck[];
 	unverified: string[];
 	/** Candidate minus baseline; only for values present in both. */
-	deltas?: Partial<Record<VerificationResource | "worstSlackNs", number>>;
+	deltas?: Partial<Record<VerificationResource | "worstSlackNs" | "ii" | "latencyCycles", number>>;
 	latency?: { declared?: number; observed?: number };
 	changedFiles?: string[];
 	checkpoint?: string;

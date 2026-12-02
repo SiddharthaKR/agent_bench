@@ -96,11 +96,15 @@ export function checkFromOutput(input: CheckOutputInput): VerificationCheck {
 	};
 }
 
-function metrics(checks: readonly VerificationCheck[]): Partial<Record<VerificationResource | "worstSlackNs", number>> {
-	const out: Partial<Record<VerificationResource | "worstSlackNs", number>> = {};
+type DeltaKey = keyof NonNullable<VerificationSummary["deltas"]>;
+
+function metrics(checks: readonly VerificationCheck[]): Partial<Record<DeltaKey, number>> {
+	const out: Partial<Record<DeltaKey, number>> = {};
 	for (const check of checks) {
 		Object.assign(out, check.resources);
 		if (check.timing) out.worstSlackNs = check.timing.worstSlackNs;
+		if (check.hls?.ii !== undefined) out.ii = check.hls.ii;
+		if (check.hls?.latencyCycles !== undefined) out.latencyCycles = check.hls.latencyCycles;
 	}
 	return out;
 }
