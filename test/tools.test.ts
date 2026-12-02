@@ -608,6 +608,7 @@ describe("pickTools", () => {
 			"ask_user",
 			"tb_skeleton",
 			"tb_checks",
+			"trace_drivers",
 			"calc_fixed",
 			"calc_cordic",
 			"calc_crc",
