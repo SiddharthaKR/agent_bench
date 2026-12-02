@@ -12,6 +12,7 @@ import { TutorialTour } from "./TutorialTour.tsx";
 import { freeTutorialFolder, TUTORIAL_FILES, TUTORIAL_WORKFLOW_ID, tutorialWorkflow, type TutorialStep } from "./tutorial.ts";
 import { showsEvalPanel } from "../eval-panel.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
+import { VerificationCard } from "../fpga/VerificationCard.tsx";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
 import { addProjectCommand } from "../work/project-commands.ts";
@@ -465,11 +466,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 	return <div ref={screenRef} className="wf-screen">
 		{tutorialOpen && props.config.guides !== false && props.settings.guides && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} rootRef={screenRef} />}
 		<header className="wf-row"><h1>Workflows</h1>{props.config.guides !== false && props.settings.guides && <button type="button" className="btn btn-primary small" disabled={tutorialOpen} onClick={() => setTutorialOpen(true)}>Workflow tutorial</button>}<span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
-		{state?.verification && <section className="card" aria-label="Verification evidence">
-			<div className="wf-row"><strong>Verification</strong><span className={`pill ${state.verification.overall === "pass" ? "ok" : state.verification.overall === "fail" ? "bad" : "warn"}`}>{state.verification.overall.toUpperCase()}</span></div>
-			<div className="small mono">{state.verification.checks.map((check) => `${check.kind}: ${check.status === "not_run" ? "NOT RUN" : check.status.toUpperCase()}`).join(" · ") || "No command checks in this workflow."}</div>
-			{state.verification.unverified.length > 0 && <div className="small muted">{state.verification.unverified.join(" · ")}</div>}
-		</section>}
+		{state?.verification && <VerificationCard verification={state.verification} />}
 		<section className="card wf-workflow">
 			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || drafting} onClick={() => setDraftOpen((v) => !v)}>Draft with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StepRun, Workflow } from "../src/shared/api.ts";
-import { buildWorkflowVerification, classifyVerificationKind } from "../src/fpga/evidence.ts";
+import { buildToolVerification, buildWorkflowVerification, classifyVerificationKind } from "../src/fpga/evidence.ts";
 
 const workflow: Workflow = {
 	id: "evidence", name: "Evidence", task: "", vars: { design: "rtl/top.sv" }, steps: [
@@ -35,5 +35,23 @@ describe("FPGA workflow evidence", () => {
 		expect(buildWorkflowVerification(workflow, []).overall).toBe("incomplete");
 		const all = workflow.steps.map((step) => run(step.id, "passed", "PASS"));
 		expect(buildWorkflowVerification(workflow, all).overall).toBe("pass");
+	});
+
+	it("summarizes interactive tool checks and marks stale or missing post-edit checks NOT RUN", () => {
+		const missing = buildToolVerification(true, []);
+		expect(missing.overall).toBe("incomplete");
+		expect(missing.unverified).toEqual(["Verification after last edit: NOT RUN"]);
+
+		const stale = buildToolVerification(true, [{ tool: "compile", target: "rtl/top.sv", passed: true, ranBeforeLastEdit: true }]);
+		expect(stale.overall).toBe("incomplete");
+		expect(stale.unverified).toEqual(["Verification after last edit: NOT RUN (stale)"]);
+
+		const passed = buildToolVerification(true, [
+			{ tool: "compile", target: "rtl/top.sv", passed: false, error: "syntax error", ranBeforeLastEdit: false },
+			{ tool: "compile", target: "rtl/top.sv", passed: true, ranBeforeLastEdit: false },
+			{ tool: "run_sim", target: "sim/tb.sv", passed: true, ranBeforeLastEdit: false },
+		]);
+		expect(passed.overall).toBe("pass");
+		expect(passed.checks.map((c) => `${c.kind}:${c.status}`)).toEqual(["compile:pass", "simulation:pass"]);
 	});
 });

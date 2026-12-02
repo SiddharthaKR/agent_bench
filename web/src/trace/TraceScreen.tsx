@@ -3,6 +3,7 @@ import type { ScreenProps } from "../App.tsx";
 import type { TraceDetail, TraceInfo, TraceRow } from "../../../src/shared/trace.ts";
 import { api } from "../api.ts";
 import { filterRows, filterRuns, formatElapsed, formatTokens, isTraceError, selectTrace, traceStatus, type TraceFilters } from "./logic.ts";
+import { VerificationCard } from "../fpga/VerificationCard.tsx";
 import "./trace.css";
 
 function TimelineRow({ row }: { row: TraceRow }) {
@@ -155,6 +156,7 @@ export function TraceScreen({ sessionId, visible }: ScreenProps & { sessionId: s
 					<div className="trace-stats">
 						{[["Questions", current.info.questions ?? 0], ["Unanswered", current.info.unanswered ?? 0], ["LLM calls", current.info.modelCalls], ["Context (last)", formatTokens(current.contextTokens)], ["Tool errors", current.info.toolErrors], ["Elapsed", formatElapsed(current.elapsedMs)], ...(current.info.tokensPerSec !== undefined ? [["Speed", `${current.info.tokensPerSec} tok/s`]] : [])].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{label}</div><div>{value}</div></div>)}
 					</div>
+					{current.verification && <VerificationCard verification={current.verification} />}
 					<div className="trace-timeline">
 						{rows.length === 0 ? <p className="muted">{errorsOnly ? "No errors or guards recorded." : "No events to show yet."}</p> : rows.map((row) => <TimelineRow key={`${selected}:${row.id}`} row={row} />)}
 					</div>

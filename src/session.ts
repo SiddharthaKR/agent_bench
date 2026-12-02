@@ -848,6 +848,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				model: currentServer.model,
 				checkTools: projectToolNames,
 			});
+			if (wt?.evidence) {
+				const speed = tokensPerSec !== undefined && Number.isFinite(tokensPerSec) && tokensPerSec > 0 ? Math.round(tokensPerSec * 10) / 10 : undefined;
+				trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, contextTokens: lastContextTokens, ...(speed !== undefined ? { tokensPerSec: speed } : {}), verification: wt.evidence, ...totals });
+			}
 			if (sessionBranch) {
 				if (wt) wt.branch = sessionBranch;
 				const dirty = await changedFiles(ctx.workspace);

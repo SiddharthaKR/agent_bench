@@ -1,4 +1,5 @@
-import type { SessionEvent } from "./shared/api.ts";
+import type { SessionEvent, VerificationSummary } from "./shared/api.ts";
+import { buildToolVerification } from "./fpga/evidence.ts";
 
 export interface WalkthroughFile {
 	path: string;
@@ -22,6 +23,7 @@ export interface WalkthroughEvent {
 	files: WalkthroughFile[];
 	checks: WalkthroughCheck[];
 	verification: "passed" | "failed" | "stale" | "not-run" | "not-applicable";
+	evidence?: VerificationSummary;
 	modelCalls: number;
 	toolCalls: number;
 	seconds: number;
@@ -119,6 +121,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		files: [...fileMap.values()],
 		checks,
 		verification: verificationState([...fileMap.values()], checks),
+		...(fileMap.size > 0 || checks.length > 0 ? { evidence: buildToolVerification(fileMap.size > 0, checks) } : {}),
 		modelCalls: input.modelCalls,
 		toolCalls: steps.length,
 		seconds: Math.round(Math.max(0, input.seconds) * 10) / 10,

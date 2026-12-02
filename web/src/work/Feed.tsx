@@ -6,6 +6,7 @@ import { filesAffectedFromTurn, summarizeRestorePreview, walkthroughVerification
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 import { NetResultCard } from "./NetResultCard.tsx";
 import { PlotChart } from "./PlotChart.tsx";
+import { VerificationCard } from "../fpga/VerificationCard.tsx";
 
 interface FeedProps {
 	item: FeedItem;
@@ -200,6 +201,7 @@ export function Feed({
 				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
 			<div className={`small ${verificationTone}`}><strong>{verificationLabel}</strong></div>
+			{item.evidence && <VerificationCard verification={item.evidence} compact />}
 			{item.files.length > 0 && <div className="work-walkthrough-files">
 				{item.files.map((f) => <div key={f.path} className="work-walkthrough-row">
 					<button type="button" className="btn btn-ghost mono small" onClick={() => onOpenFile?.(f.path)}>{f.path}</button>

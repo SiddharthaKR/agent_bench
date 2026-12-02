@@ -1,3 +1,5 @@
+import type { VerificationSummary } from "./api.ts";
+
 export interface TraceInfo {
 	questions?: number;
 	unanswered?: number;
@@ -39,4 +41,5 @@ export interface TraceDetail {
 	outputTokens: number;
 	elapsedMs: number;
 	rows: TraceRow[];
+	verification?: VerificationSummary;
 }

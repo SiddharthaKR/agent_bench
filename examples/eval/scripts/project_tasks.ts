@@ -5,7 +5,8 @@ import { loadConfig } from "../../../src/config.ts";
 import { runAgent } from "../../../src/agent.ts";
 import { createWorkflowRun } from "../../../src/workflow.ts";
 import { realExec } from "../../../src/tools/index.ts";
-import type { AgentStep, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
+import type { AgentStep, VerificationSummary, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
+import { summarizeChecks } from "../../../src/fpga/evidence.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
 import { debugWorkflowForTask, gatedDebugVerdict } from "../src/debug-workflow.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
@@ -41,7 +42,7 @@ await mkdir(parent,{recursive:true});
 const run = values.output ? path.resolve(values.output) : await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
 await mkdir(run,{recursive:true});
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; workflowStatus?: WorkflowRunState["status"] }
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
@@ -95,6 +96,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 				recorded = true;
 				const state: WorkflowRunState = event.state;
 				usage.workflowStatus = state.status;
+				if (state.verification) usage.verification = state.verification;
 				void writeFile(path.join(path.dirname(workspace),"workflow-state.json"),JSON.stringify(state,null,"\t")+"\n").then(()=>resolve(),reject);
 			});
 			handle.start();
@@ -168,6 +170,20 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 			const privateVerdict = result.verdict;
 			result = {...result,privateVerdict,verdict:gatedDebugVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
 		}
+	}
+	if (!usage.verification) {
+		const skipped = result.verdict.startsWith("skipped:");
+		const firstLine = result.text.split(/\r?\n/).find((line) => line.trim())?.trim();
+		usage.verification = summarizeChecks([{
+			stepId: "private-check",
+			name: "Held-out verification",
+			kind: result.text.startsWith("COMPILE_ERROR") ? "compile" : "simulation",
+			status: skipped ? "not_run" : result.verdict === "PASS" ? "pass" : "fail",
+			command: "private-check",
+			expectation: "success",
+			ms: Math.round(result.seconds * 1000),
+			...(!skipped && result.verdict !== "PASS" && firstLine ? { firstFailure: firstLine } : {}),
+		}]);
 	}
 	const row = {suite,level,task:id,server:serverName,model:server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");

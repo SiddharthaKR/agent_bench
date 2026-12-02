@@ -3,6 +3,8 @@ import { readFile, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import type { TraceDetail, TraceInfo, TraceRow } from "./shared/trace.ts";
+import type { VerificationSummary } from "./shared/api.ts";
+import { buildToolVerification, type ToolCheckInput } from "./fpga/evidence.ts";
 
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const string = (value: unknown): string => typeof value === "string" ? value : "";
@@ -49,6 +51,14 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 	if (typeof summary.contextTokens === "number" && Number.isFinite(summary.contextTokens)) info.contextTokens = summary.contextTokens;
 	if (running) info.ended = false;
 	const detail: TraceDetail = { info, contextTokens: 0, outputTokens: 0, elapsedMs: 0, rows: [] };
+	if (summary.verification && typeof summary.verification === "object" && !Array.isArray(summary.verification)) {
+		detail.verification = summary.verification as VerificationSummary;
+	}
+	const checkTools = new Set(["compile", "lint", "synth", "run_sim"]);
+	const editTools = new Set(["write_file", "replace_lines"]);
+	let hasSourceEdits = false;
+	const pendingChecks: { tool: string; target: string }[] = [];
+	const toolChecks: ToolCheckInput[] = [];
 	let firstTime: number | undefined;
 	let lastTime: number | undefined;
 	let call = 0;
@@ -133,10 +143,32 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 					info.ended = !running;
 					if (typeof event.reason === "string") info.reason = event.reason;
 					break;
+				case "tool_call": {
+					const tool = string(event.tool);
+					const args = object(event.args);
+					const target = Array.isArray(args.files) ? args.files.map(String).join(", ") : string(args.path) || string(args.file) || string(args.top);
+					if (checkTools.has(tool)) pendingChecks.push({ tool, target });
+					break;
+				}
+				case "tool_result": {
+					const tool = string(event.tool);
+					const ok = event.ok === true;
+					if (ok && editTools.has(tool)) {
+						hasSourceEdits = true;
+						for (const item of toolChecks) item.ranBeforeLastEdit = true;
+					} else if (checkTools.has(tool)) {
+						const pending = pendingChecks.shift();
+						toolChecks.push({ tool, target: pending?.target ?? "", passed: ok, ...(ok ? {} : { error: string(event.text) }), ranBeforeLastEdit: false });
+					}
+					break;
+				}
 			}
 		}
 	} finally { reader.close(); input.destroy(); }
 	detail.elapsedMs = Math.max(0, (lastTime ?? 0) - (firstTime ?? 0));
+	if (!detail.verification && (hasSourceEdits || toolChecks.length > 0)) {
+		detail.verification = buildToolVerification(hasSourceEdits, toolChecks);
+	}
 	return detail;
 }
 

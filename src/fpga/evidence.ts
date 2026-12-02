@@ -9,15 +9,32 @@ function commandText(step: CommandStep, vars: Record<string, string>): string {
 	return (step.command ?? []).map((part) => fill(part, vars)).join(" ");
 }
 
-export function classifyVerificationKind(step: CommandStep): VerificationKind {
-	const text = `${step.id} ${step.name} ${step.projectCommand ?? ""} ${(step.command ?? []).join(" ")}`.toLowerCase();
-	if (/\b(?:timing|slack|sta)\b/.test(text)) return "timing";
-	if (/\b(?:implement|implementation|impl_\d|place|route|bitstream)\b/.test(text)) return "implementation";
-	if (/\b(?:synth|synthesis|yosys)\b/.test(text)) return "synthesis";
-	if (/\b(?:lint|verilator|svlint)\b/.test(text)) return "lint";
-	if (/\b(?:sim|simulate|simulation|vvp|xsim|vsim)\b/.test(text)) return "simulation";
-	if (/\b(?:compile|build|iverilog|xvlog|vlog)\b/.test(text)) return "compile";
+export function classifyCheckText(text: string): VerificationKind {
+	const lower = text.toLowerCase();
+	if (/\b(?:timing|slack|sta)\b/.test(lower)) return "timing";
+	if (/\b(?:implement|implementation|impl_\d|place|route|bitstream)\b/.test(lower)) return "implementation";
+	if (/\b(?:synth|synthesis|yosys)\b/.test(lower)) return "synthesis";
+	if (/\b(?:lint|verilator|svlint)\b/.test(lower)) return "lint";
+	if (/\b(?:sim|simulate|simulation|run_sim|vvp|xsim|vsim)\b/.test(lower)) return "simulation";
+	if (/\b(?:compile|build|iverilog|xvlog|vlog)\b/.test(lower)) return "compile";
 	return "command";
+}
+
+export function classifyVerificationKind(step: CommandStep): VerificationKind {
+	return classifyCheckText(`${step.id} ${step.name} ${step.projectCommand ?? ""} ${(step.command ?? []).join(" ")}`);
+}
+
+export function summarizeChecks(checks: VerificationCheck[], extraUnverified: readonly string[] = []): VerificationSummary {
+	const unverified = [
+		...checks.filter((check) => check.status === "not_run").map((check) => `${check.name}: NOT RUN`),
+		...extraUnverified,
+	];
+	const overall: VerificationSummary["overall"] = checks.some((check) => check.status === "fail")
+		? "fail"
+		: checks.length > 0 && unverified.length === 0 && checks.every((check) => check.status === "pass")
+			? "pass"
+			: "incomplete";
+	return { overall, checks, unverified };
 }
 
 function verificationStatus(run: StepRun | undefined): VerificationCheck["status"] {
@@ -46,11 +63,44 @@ export function buildWorkflowVerification(workflow: Workflow, runs: readonly Ste
 			...(status === "fail" && firstLine ? { firstFailure: firstLine } : {}),
 		});
 	}
-	const unverified = checks.filter((check) => check.status === "not_run").map((check) => `${check.name}: NOT RUN`);
-	const overall: VerificationSummary["overall"] = checks.some((check) => check.status === "fail")
-		? "fail"
-		: checks.length > 0 && checks.every((check) => check.status === "pass")
-			? "pass"
-			: "incomplete";
-	return { overall, checks, unverified };
+	return summarizeChecks(checks);
+}
+
+export interface ToolCheckInput {
+	tool: string;
+	target: string;
+	passed: boolean;
+	error?: string;
+	ranBeforeLastEdit?: boolean;
+}
+
+/** Build unified verification evidence from interactive/agent check calls. */
+export function buildToolVerification(hasSourceEdits: boolean, checks: readonly ToolCheckInput[]): VerificationSummary {
+	const out: VerificationCheck[] = [];
+	const seen = new Set<string>();
+	// Keep the latest outcome per (tool, target) without inventing unrun checks.
+	for (let i = checks.length - 1; i >= 0; i--) {
+		const item = checks[i]!;
+		const key = `${item.tool}\0${item.target}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const name = item.target ? `${item.tool} ${item.target}` : item.tool;
+		const firstLine = item.error?.split(/\r?\n/).find((line) => line.trim())?.trim();
+		out.unshift({
+			stepId: `${item.tool}-${out.length + 1}`,
+			name,
+			kind: classifyCheckText(`${item.tool} ${item.target}`),
+			status: item.passed ? "pass" : "fail",
+			command: name,
+			expectation: "success",
+			ms: 0,
+			...(item.passed ? {} : firstLine ? { firstFailure: firstLine } : {}),
+		});
+	}
+	const hasFresh = checks.some((item) => !item.ranBeforeLastEdit);
+	const unverified: string[] = [];
+	if (hasSourceEdits && !hasFresh) {
+		unverified.push(checks.length > 0 ? "Verification after last edit: NOT RUN (stale)" : "Verification after last edit: NOT RUN");
+	}
+	return summarizeChecks(out, unverified);
 }

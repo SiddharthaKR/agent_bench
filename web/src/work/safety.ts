@@ -36,6 +36,8 @@ export interface CheckpointInfo {
 	files: CheckpointFile[];
 }
 
+import type { VerificationSummary } from "../../../src/shared/api.ts";
+
 export interface WalkthroughItem {
 	type: "walkthrough";
 	id: string;
@@ -43,6 +45,7 @@ export interface WalkthroughItem {
 	files: { path: string; added: number; removed: number }[];
 	checks: { tool: string; target: string; passed: boolean; error?: string; ranBeforeLastEdit?: boolean; editedAfter?: string }[];
 	verification?: "passed" | "failed" | "stale" | "not-run" | "not-applicable";
+	evidence?: VerificationSummary;
 	modelCalls: number;
 	toolCalls: number;
 	seconds: number;
