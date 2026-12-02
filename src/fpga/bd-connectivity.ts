@@ -1,3 +1,6 @@
+import { readdir, readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+
 export type BdFindingKind = "address" | "clock" | "reset" | "interface";
 export type BdFindingSeverity = "error" | "warning";
 
@@ -1983,4 +1986,248 @@ export function checkBlockDesignTcl(text: string): BdConnectivityReport {
 		intfPorts: state.intfPorts,
 		addresses: state.addresses,
 	};
+}
+
+export type BdConnectionPair = [string, string];
+
+export interface BdPropertyDiff {
+	before: string | undefined;
+	after: string | undefined;
+}
+
+export interface BdDesignDiff {
+	hasChanges: boolean;
+	addedCells: string[];
+	removedCells: string[];
+	addedNetConnections: BdConnectionPair[];
+	removedNetConnections: BdConnectionPair[];
+	addedIntfConnections: BdConnectionPair[];
+	removedIntfConnections: BdConnectionPair[];
+	changedConfig: Record<string, Record<string, BdPropertyDiff>>;
+}
+
+function asciiCompare(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function extractConnectionPairs(nets: Record<string, { endpoints: BdEndpoint[] }>): Map<string, BdConnectionPair> {
+	const pairs = new Map<string, BdConnectionPair>();
+	for (const net of Object.values(nets)) {
+		const unique = [...new Set(net.endpoints.map((ep) => ep.raw))].sort(asciiCompare);
+		for (let i = 0; i < unique.length; i++) {
+			for (let j = i + 1; j < unique.length; j++) {
+				const a = unique[i]!;
+				const b = unique[j]!;
+				pairs.set(`${a}\0${b}`, [a, b]);
+			}
+		}
+	}
+	return pairs;
+}
+
+function diffConnectionMaps(
+	basePairs: Map<string, BdConnectionPair>,
+	candPairs: Map<string, BdConnectionPair>,
+): { added: BdConnectionPair[]; removed: BdConnectionPair[] } {
+	const added: BdConnectionPair[] = [];
+	const removed: BdConnectionPair[] = [];
+	for (const [key, pair] of candPairs.entries()) {
+		if (!basePairs.has(key)) added.push(pair);
+	}
+	for (const [key, pair] of basePairs.entries()) {
+		if (!candPairs.has(key)) removed.push(pair);
+	}
+	const sortPairs = (a: BdConnectionPair, b: BdConnectionPair) =>
+		asciiCompare(a[0], b[0]) || asciiCompare(a[1], b[1]);
+	added.sort(sortPairs);
+	removed.sort(sortPairs);
+	return { added, removed };
+}
+
+/** Diff two Vivado write_bd_tcl scripts by cells, hierarchical net/interface connections, and cell CONFIG properties. */
+export function diffBlockDesigns(baselineTcl: string, candidateTcl: string): BdDesignDiff {
+	const base = checkBlockDesignTcl(baselineTcl);
+	const cand = checkBlockDesignTcl(candidateTcl);
+
+	const baseCellNames = Object.keys(base.cells).sort(asciiCompare);
+	const candCellNames = Object.keys(cand.cells).sort(asciiCompare);
+	const baseCellSet = new Set(baseCellNames);
+	const candCellSet = new Set(candCellNames);
+
+	const addedCells = candCellNames.filter((name) => !baseCellSet.has(name));
+	const removedCells = baseCellNames.filter((name) => !candCellSet.has(name));
+
+	const netDiff = diffConnectionMaps(
+		extractConnectionPairs(base.nets),
+		extractConnectionPairs(cand.nets),
+	);
+	const intfDiff = diffConnectionMaps(
+		extractConnectionPairs(base.intfNets),
+		extractConnectionPairs(cand.intfNets),
+	);
+
+	const changedConfig: Record<string, Record<string, BdPropertyDiff>> = {};
+	for (const name of candCellNames) {
+		if (!baseCellSet.has(name)) continue;
+		const baseCfg = base.cells[name]!.config;
+		const candCfg = cand.cells[name]!.config;
+		const keys = [...new Set([...Object.keys(baseCfg), ...Object.keys(candCfg)])]
+			.filter((k) => k.startsWith("CONFIG."))
+			.sort(asciiCompare);
+		const cellDiff: Record<string, BdPropertyDiff> = {};
+		for (const k of keys) {
+			if (baseCfg[k] !== candCfg[k]) {
+				cellDiff[k] = { before: baseCfg[k], after: candCfg[k] };
+			}
+		}
+		if (Object.keys(cellDiff).length > 0) {
+			changedConfig[name] = cellDiff;
+		}
+	}
+
+	const hasChanges =
+		addedCells.length > 0 ||
+		removedCells.length > 0 ||
+		netDiff.added.length > 0 ||
+		netDiff.removed.length > 0 ||
+		intfDiff.added.length > 0 ||
+		intfDiff.removed.length > 0 ||
+		Object.keys(changedConfig).length > 0;
+
+	return {
+		hasChanges,
+		addedCells,
+		removedCells,
+		addedNetConnections: netDiff.added,
+		removedNetConnections: netDiff.removed,
+		addedIntfConnections: intfDiff.added,
+		removedIntfConnections: intfDiff.removed,
+		changedConfig,
+	};
+}
+
+/** Format a block design diff into human-readable lines. */
+export function formatBlockDesignDiff(diff: BdDesignDiff): string {
+	if (!diff.hasChanges) return "Block design matches baseline.";
+	const lines: string[] = ["Block design changed compared to baseline:"];
+	if (diff.addedCells.length > 0) {
+		lines.push("Added cells:");
+		for (const cell of diff.addedCells) lines.push(`- ${cell}`);
+	}
+	if (diff.removedCells.length > 0) {
+		lines.push("Removed cells:");
+		for (const cell of diff.removedCells) lines.push(`- ${cell}`);
+	}
+	const configEntries = Object.entries(diff.changedConfig);
+	if (configEntries.length > 0) {
+		lines.push("Changed CONFIG properties:");
+		for (const [cell, props] of configEntries) {
+			for (const [prop, change] of Object.entries(props)) {
+				lines.push(`- ${cell} ${prop}: ${change.before ?? "<unset>"} -> ${change.after ?? "<unset>"}`);
+			}
+		}
+	}
+	if (diff.addedNetConnections.length > 0) {
+		lines.push("Added net connections:");
+		for (const [a, b] of diff.addedNetConnections) lines.push(`- ${a} <-> ${b}`);
+	}
+	if (diff.removedNetConnections.length > 0) {
+		lines.push("Removed net connections:");
+		for (const [a, b] of diff.removedNetConnections) lines.push(`- ${a} <-> ${b}`);
+	}
+	if (diff.addedIntfConnections.length > 0) {
+		lines.push("Added interface connections:");
+		for (const [a, b] of diff.addedIntfConnections) lines.push(`- ${a} <-> ${b}`);
+	}
+	if (diff.removedIntfConnections.length > 0) {
+		lines.push("Removed interface connections:");
+		for (const [a, b] of diff.removedIntfConnections) lines.push(`- ${a} <-> ${b}`);
+	}
+	return lines.join("\n");
+}
+
+const SKIP_BD_DIRS = new Set(["node_modules", ".git", "runs", ".agentbench", "build", "out", "dist"]);
+const BASELINE_BD_NAMES = new Set(["accepted_bd.tcl", "baseline.tcl", "design_1.baseline.tcl"]);
+
+async function readFirstExistingTcl(paths: readonly string[]): Promise<{ path: string; text: string } | null> {
+	for (const p of paths) {
+		try {
+			return { path: p, text: await readFile(p, "utf8") };
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	return null;
+}
+
+async function findCandidateBdTcl(workspace: string, excludePaths: readonly string[] = []): Promise<{ path: string; text: string } | null> {
+	const excluded = new Set(excludePaths.map((p) => resolve(p)));
+	const preferred = await readFirstExistingTcl(
+		[join(workspace, "bd", "design_1.tcl"), join(workspace, "design_1.tcl")].filter(
+			(p) => !excluded.has(resolve(p)),
+		),
+	);
+	if (preferred) return preferred;
+
+	const found: Array<{ path: string; text: string }> = [];
+	async function scan(dir: string): Promise<void> {
+		const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+		entries.sort((a, b) => asciiCompare(a.name, b.name));
+		for (const entry of entries) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				if (!SKIP_BD_DIRS.has(entry.name)) await scan(full);
+				continue;
+			}
+			if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".tcl")) continue;
+			if (BASELINE_BD_NAMES.has(entry.name.toLowerCase()) || excluded.has(resolve(full))) continue;
+			const text = await readFile(full, "utf8").catch(() => "");
+			if (/\b(?:create_bd_cell|create_bd_design)\b/.test(text)) {
+				found.push({ path: full, text });
+			}
+		}
+	}
+	await scan(workspace);
+	return found[0] ?? null;
+}
+
+/** Check workspace block design Tcl for connectivity, clock, reset, and address issues. */
+export async function checkBdConnectivity(workspace: string): Promise<{ ok: boolean; text: string }> {
+	const candidate = await findCandidateBdTcl(workspace);
+	if (!candidate) {
+		return { ok: false, text: "No block design Tcl found (expected bd/design_1.tcl)." };
+	}
+	const report = checkBlockDesignTcl(candidate.text);
+	if (report.findings.length === 0) {
+		return { ok: true, text: `BD connectivity check passed (0 findings) for ${candidate.path}.` };
+	}
+	const errors = report.findings.filter((f) => f.severity === "error");
+	const lines = report.findings.map((f) => `- [${f.severity}:${f.kind}] ${f.message}`);
+	return {
+		ok: errors.length === 0,
+		text: [`BD connectivity findings in ${candidate.path}:`, ...lines].join("\n"),
+	};
+}
+
+/** Diff workspace block design Tcl against an accepted baseline Tcl script. */
+export async function checkBdDiff(workspace: string): Promise<{ ok: boolean; text: string }> {
+	const baseline = await readFirstExistingTcl([
+		join(workspace, "bd", "accepted_bd.tcl"),
+		join(workspace, "bd", "baseline.tcl"),
+		join(workspace, "bd", "design_1.baseline.tcl"),
+		join(workspace, "accepted_bd.tcl"),
+		join(workspace, "reports", "accepted_bd.tcl"),
+	]);
+	const candidate = await findCandidateBdTcl(workspace, baseline ? [baseline.path] : []);
+	if (!candidate) {
+		return { ok: false, text: "No candidate block design Tcl found (expected bd/design_1.tcl)." };
+	}
+	if (!baseline) {
+		return {
+			ok: true,
+			text: `No baseline block design Tcl found for ${candidate.path}. Save baseline as bd/accepted_bd.tcl to enforce BD diffs.`,
+		};
+	}
+	const diff = diffBlockDesigns(baseline.text, candidate.text);
+	return { ok: !diff.hasChanges, text: formatBlockDesignDiff(diff) };
 }

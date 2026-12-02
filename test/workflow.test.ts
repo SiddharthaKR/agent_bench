@@ -1,4 +1,4 @@
-import { readFile, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runWorkflow, createEngine } from "../src/index.ts";
@@ -644,6 +644,69 @@ describe("projectCommand steps (C1)", () => {
 			await settle(runMissingCmd, () => runMissingCmd.start());
 			expect(runMissingCmd.state.status).toBe("failed");
 			expect(runMissingCmd.state.steps[0]!.text).toContain("Missing project.json command: sim");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("FPGA block design built-in workflow checks", () => {
+	it("runs fpga-bd-connectivity-check, fpga-bd-diff-check, and fpga-bd-freshness-check", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-fpga-bd-"));
+		try {
+			await mkdir(join(ws, "bd"), { recursive: true });
+			await mkdir(join(ws, "hdl"), { recursive: true });
+			const baseTcl = await readFile(join(import.meta.dirname, "fixtures", "bd-connectivity", "diff-base.tcl"), "utf8");
+			const candTcl = await readFile(join(import.meta.dirname, "fixtures", "bd-connectivity", "diff-cand.tcl"), "utf8");
+
+			const tclPath = join(ws, "bd", "design_1.tcl");
+			const wrapperPath = join(ws, "hdl", "design_1_wrapper.v");
+			const bitPath = join(ws, "design_1.bit");
+
+			await writeFile(join(ws, "bd", "accepted_bd.tcl"), baseTcl, "utf8");
+			await writeFile(tclPath, baseTcl, "utf8");
+			await writeFile(wrapperPath, "module design_1_wrapper(); endmodule\n", "utf8");
+			await writeFile(bitPath, "bit", "utf8");
+			await utimes(tclPath, 1000, 1000);
+			await utimes(wrapperPath, 2000, 2000);
+			await utimes(bitPath, 3000, 3000);
+
+			const okRun = createWorkflowRun(
+				"r-bd-ok",
+				workflow([
+					{ id: "conn", name: "BD connectivity", type: "command", command: ["fpga-bd-connectivity-check"] },
+					{ id: "diff", name: "BD diff", type: "command", command: ["fpga-bd-diff-check"] },
+					{ id: "fresh", name: "BD freshness", type: "command", command: ["fpga-bd-freshness-check"] },
+				]),
+				"",
+				deps({ workspace: ws }),
+			);
+			await settle(okRun, () => okRun.start());
+			expect(okRun.state.status).toBe("done");
+			expect(okRun.state.steps.map((s) => s.status)).toEqual(["passed", "passed", "passed"]);
+
+			await writeFile(tclPath, candTcl, "utf8");
+			await utimes(tclPath, 5000, 5000);
+
+			const diffFailRun = createWorkflowRun(
+				"r-bd-diff",
+				workflow([{ id: "diff", name: "BD diff", type: "command", command: ["fpga-bd-diff-check"] }]),
+				"",
+				deps({ workspace: ws }),
+			);
+			await settle(diffFailRun, () => diffFailRun.start());
+			expect(diffFailRun.state.status).toBe("failed");
+			expect(diffFailRun.state.steps[0]!.text).toContain("subsys/axi_bram_ctrl_0");
+
+			const freshFailRun = createWorkflowRun(
+				"r-bd-fresh",
+				workflow([{ id: "fresh", name: "BD freshness", type: "command", command: ["fpga-bd-freshness-check"] }]),
+				"",
+				deps({ workspace: ws }),
+			);
+			await settle(freshFailRun, () => freshFailRun.start());
+			expect(freshFailRun.state.status).toBe("failed");
+			expect(freshFailRun.state.steps[0]!.text).toContain("Stale BD artefacts");
 		} finally {
 			await rm(ws, { recursive: true, force: true });
 		}

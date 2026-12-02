@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkBlockDesignTcl } from "../src/fpga/bd-connectivity.ts";
+import {
+	checkBdConnectivity,
+	checkBdDiff,
+	checkBlockDesignTcl,
+	diffBlockDesigns,
+	formatBlockDesignDiff,
+} from "../src/fpga/bd-connectivity.ts";
 
 const FIXTURES_DIR = join(import.meta.dirname, "fixtures", "bd-connectivity");
 
@@ -185,5 +192,116 @@ assign_bd_address -offset 0x40000000 -range 64K -target_address_space [get_bd_ad
 `;
 		const result = checkBlockDesignTcl(tcl);
 		expect(result.findings).toEqual([]);
+	});
+
+	it("diffs added/removed cells, hierarchical net/intf connections, and changed CONFIG properties", async () => {
+		const [baseTcl, candTcl] = await Promise.all([
+			loadFixture("diff-base.tcl"),
+			loadFixture("diff-cand.tcl"),
+		]);
+
+		const same = diffBlockDesigns(baseTcl, baseTcl);
+		expect(same.hasChanges).toBe(false);
+		expect(same.addedCells).toEqual([]);
+		expect(same.removedCells).toEqual([]);
+		expect(same.addedNetConnections).toEqual([]);
+		expect(same.removedNetConnections).toEqual([]);
+		expect(same.addedIntfConnections).toEqual([]);
+		expect(same.removedIntfConnections).toEqual([]);
+		expect(same.changedConfig).toEqual({});
+
+		const diff = diffBlockDesigns(baseTcl, candTcl);
+		expect(diff.hasChanges).toBe(true);
+		expect(diff.addedCells).toEqual(["subsys", "subsys/axi_bram_ctrl_0"]);
+		expect(diff.removedCells).toEqual(["old_timer_0"]);
+		expect(diff.changedConfig).toEqual({
+			axi_gpio_0: {
+				"CONFIG.C_ALL_OUTPUTS": { before: undefined, after: "1" },
+				"CONFIG.C_GPIO_WIDTH": { before: "4", after: "8" },
+			},
+			smartconnect_0: {
+				"CONFIG.NUM_MI": { before: "2", after: "3" },
+			},
+		});
+
+		expect(diff.addedIntfConnections).toEqual([
+			["smartconnect_0/M01_AXI", "subsys/S_AXI"],
+			["smartconnect_0/M01_AXI", "subsys/axi_bram_ctrl_0/S_AXI"],
+			["subsys/S_AXI", "subsys/axi_bram_ctrl_0/S_AXI"],
+		]);
+		expect(diff.removedIntfConnections).toEqual([
+			["old_timer_0/S_AXI", "smartconnect_0/M01_AXI"],
+		]);
+
+		expect(diff.addedNetConnections).toContainEqual([
+			"subsys/axi_bram_ctrl_0/s_axi_aclk",
+			"subsys/s_axi_aclk",
+		]);
+		expect(diff.addedNetConnections).toContainEqual([
+			"clk_wiz_0/clk_out1",
+			"subsys/s_axi_aclk",
+		]);
+		expect(diff.removedNetConnections).toContainEqual([
+			"clk_wiz_0/clk_out1",
+			"old_timer_0/s_axi_aclk",
+		]);
+
+		const formatted = formatBlockDesignDiff(diff);
+		expect(formatted).toContain("Added cells:");
+		expect(formatted).toContain("subsys/axi_bram_ctrl_0");
+		expect(formatted).toContain("Removed cells:");
+		expect(formatted).toContain("old_timer_0");
+		expect(formatted).toContain("CONFIG.NUM_MI: 2 -> 3");
+	});
+
+	it("ignores net renames and auto-net renumbering when endpoints match", () => {
+		const a = `
+create_bd_cell -type ip -vlnv generic:ip:axi_gpio:2.0 g0
+create_bd_cell -type ip -vlnv generic:ip:axi_gpio:2.0 g1
+connect_bd_net -net clk_a [get_bd_pins g0/s_axi_aclk] [get_bd_pins g1/s_axi_aclk]
+connect_bd_intf_net [get_bd_intf_pins g0/S_AXI] [get_bd_intf_pins g1/S_AXI]
+`;
+		const b = `
+create_bd_cell -type ip -vlnv generic:ip:axi_gpio:2.0 g1
+create_bd_cell -type ip -vlnv generic:ip:axi_gpio:2.0 g0
+connect_bd_net -net clk_b [get_bd_pins g1/s_axi_aclk] [get_bd_pins g0/s_axi_aclk]
+connect_bd_intf_net -intf_net link_1 [get_bd_intf_pins g1/S_AXI] [get_bd_intf_pins g0/S_AXI]
+`;
+		const diff = diffBlockDesigns(a, b);
+		expect(diff.hasChanges).toBe(false);
+	});
+
+	it("checks and diffs BD Tcl files in a workspace", async () => {
+		const [goodTcl, brokenResetTcl, baseTcl, candTcl] = await Promise.all([
+			loadFixture("good.tcl"),
+			loadFixture("broken-reset.tcl"),
+			loadFixture("diff-base.tcl"),
+			loadFixture("diff-cand.tcl"),
+		]);
+		const ws = await mkdtemp(join(tmpdir(), "fpga-bd-conn-"));
+		try {
+			await mkdir(join(ws, "bd"), { recursive: true });
+			await writeFile(join(ws, "bd", "design_1.tcl"), goodTcl, "utf8");
+			const okConn = await checkBdConnectivity(ws);
+			expect(okConn.ok).toBe(true);
+
+			await writeFile(join(ws, "bd", "design_1.tcl"), brokenResetTcl, "utf8");
+			const failConn = await checkBdConnectivity(ws);
+			expect(failConn.ok).toBe(false);
+			expect(failConn.text).toContain("reset");
+
+			await writeFile(join(ws, "bd", "accepted_bd.tcl"), baseTcl, "utf8");
+			await writeFile(join(ws, "bd", "design_1.tcl"), baseTcl, "utf8");
+			const okDiff = await checkBdDiff(ws);
+			expect(okDiff.ok).toBe(true);
+
+			await writeFile(join(ws, "bd", "design_1.tcl"), candTcl, "utf8");
+			const failDiff = await checkBdDiff(ws);
+			expect(failDiff.ok).toBe(false);
+			expect(failDiff.text).toContain("subsys/axi_bram_ctrl_0");
+			expect(failDiff.text).toContain("old_timer_0");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
 	});
 });

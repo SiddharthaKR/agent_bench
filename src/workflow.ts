@@ -17,6 +17,8 @@ import { loadProjectConfig } from "./project.ts";
 import { realExec, runShellCommand } from "./tools/exec.ts";
 import { checkTimingReport } from "./fpga/timing-paths.ts";
 import { checkBdAddressMap } from "./fpga/bd-address-map.ts";
+import { checkBdConnectivity, checkBdDiff } from "./fpga/bd-connectivity.ts";
+import { checkWorkspaceBdFreshness } from "./fpga/bd-freshness.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 import { buildWorkflowVerification } from "./fpga/evidence.ts";
 
@@ -177,6 +179,15 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		}
 		if (step.command[0] === "fpga-bd-addr-check") {
 			return checkBdAddressMap(deps.workspace);
+		}
+		if (step.command[0] === "fpga-bd-connectivity-check") {
+			return checkBdConnectivity(deps.workspace);
+		}
+		if (step.command[0] === "fpga-bd-diff-check") {
+			return checkBdDiff(deps.workspace);
+		}
+		if (step.command[0] === "fpga-bd-freshness-check") {
+			return checkWorkspaceBdFreshness(deps.workspace);
 		}
 		if (step.command[0] === "fpga-hls-ii-check") {
 			return checkHlsSynthesis(deps.workspace);
