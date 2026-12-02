@@ -1,5 +1,7 @@
 import type { CommandStep, StepRun, VerificationCheck, VerificationKind, VerificationSummary, Workflow } from "../shared/api.ts";
 
+import { evaluateCompletion } from "./tool-output.ts";
+
 function fill(text: string, vars: Record<string, string>): string {
 	return text.replace(/\{([^{}]+)\}/g, (match, name: string) => Object.hasOwn(vars, name) ? vars[name]! : match);
 }
@@ -75,7 +77,7 @@ export interface ToolCheckInput {
 }
 
 /** Build unified verification evidence from interactive/agent check calls. */
-export function buildToolVerification(hasSourceEdits: boolean, checks: readonly ToolCheckInput[]): VerificationSummary {
+export function buildToolVerification(hasSourceEdits: boolean, checks: readonly ToolCheckInput[], required?: readonly VerificationKind[]): VerificationSummary {
 	const out: VerificationCheck[] = [];
 	const seen = new Set<string>();
 	// Keep the latest outcome per (tool, target) without inventing unrun checks.
@@ -102,5 +104,10 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 	if (hasSourceEdits && !hasFresh) {
 		unverified.push(checks.length > 0 ? "Verification after last edit: NOT RUN (stale)" : "Verification after last edit: NOT RUN");
 	}
-	return summarizeChecks(out, unverified);
+	const summary = summarizeChecks(out, unverified);
+	if (!required) return summary;
+	// Stale checks (before the last edit) cannot satisfy the gate.
+	const fresh = buildToolVerification(false, checks.filter((item) => !item.ranBeforeLastEdit));
+	const gate = evaluateCompletion(fresh, { sourceEdit: hasSourceEdits, required });
+	return { ...summary, completion: gate.state, unverified: [...unverified, ...gate.missing.map((m) => `Required ${m}`)] };
 }

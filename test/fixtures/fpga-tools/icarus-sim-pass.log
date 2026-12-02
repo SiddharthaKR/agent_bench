@@ -1,0 +1,3 @@
+VCD info: dumpfile wave.vcd opened for output.
+TEST PASSED: 128 vectors, 0 mismatches
+tb.sv:60: $finish called at 1290000 (1ps)

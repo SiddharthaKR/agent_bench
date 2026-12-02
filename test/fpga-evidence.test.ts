@@ -55,3 +55,13 @@ describe("FPGA workflow evidence", () => {
 		expect(passed.checks.map((c) => `${c.kind}:${c.status}`)).toEqual(["compile:pass", "simulation:pass"]);
 	});
 });
+
+describe("tool verification completion gate", () => {
+	it("marks a source edit unverified until required kinds pass", () => {
+		const checks = [{ tool: "compile", target: "rtl/top.sv", passed: true, ranBeforeLastEdit: false }];
+		expect(buildToolVerification(true, checks, ["compile", "simulation"]).completion).toBe("unverified");
+		const both = [...checks, { tool: "run_sim", target: "sim/tb.sv", passed: true, ranBeforeLastEdit: false }];
+		expect(buildToolVerification(true, both, ["compile", "simulation"]).completion).toBe("verified");
+		expect(buildToolVerification(true, both).completion).toBeUndefined();
+	});
+});

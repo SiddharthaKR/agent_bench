@@ -317,11 +317,27 @@ export interface VerificationCheck {
 	expectation: "success" | "failure";
 	ms: number;
 	firstFailure?: string;
+	/** Tool version as printed by the tool; absent when unknown. */
+	toolVersion?: string;
+	artifacts?: string[];
+	/** Present only when a timing report was parsed. */
+	timing?: { worstSlackNs: number; targetClockNs?: number };
+	/** Present only when a utilization report was parsed. */
+	resources?: Partial<Record<VerificationResource, number>>;
 }
+export type VerificationResource = "lut" | "ff" | "bram" | "uram" | "dsp";
 export interface VerificationSummary {
 	overall: "pass" | "fail" | "incomplete";
 	checks: VerificationCheck[];
 	unverified: string[];
+	/** Candidate minus baseline; only for values present in both. */
+	deltas?: Partial<Record<VerificationResource | "worstSlackNs", number>>;
+	latency?: { declared?: number; observed?: number };
+	changedFiles?: string[];
+	checkpoint?: string;
+	reproduction?: string;
+	/** Set once a source edit is known; "verified" needs every required check to pass. */
+	completion?: "verified" | "unverified";
 }
 
 export interface WorkflowRunState {

@@ -1,0 +1,4 @@
+rtl/top.sv:12: syntax error
+rtl/top.sv:12: error: Invalid module item.
+rtl/top.sv:20: error: Unable to bind wire/reg/memory `cnt' in `top'
+2 error(s) during elaboration.

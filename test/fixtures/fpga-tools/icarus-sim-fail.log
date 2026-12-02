@@ -1,0 +1,4 @@
+VCD info: dumpfile wave.vcd opened for output.
+FAIL: t=450 out=0 expected=5
+TEST FAILED: 3 mismatches
+tb.sv:60: $finish called at 1290000 (1ps)

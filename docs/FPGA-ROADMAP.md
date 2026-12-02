@@ -195,7 +195,7 @@ Track success, first-try success, repaired success, false-success rate, regressi
 1. **Done, 2026-12-02:** write the Milestone 1 debugging workflow contract and fixtures; use `docs/research/2026-11-29-rtl-debugging.md` and the existing item-12 brief as inputs. Implemented by `c2732a7`, `98655d8` and `59ff68f`.
 2. **Done, 2026-12-02:** add the first four held-out defect families: always-zero, one-cycle shift, signed/fixed-point and stuck FSM. Implemented by `1bda049`.
 3. **Done for the first debug starter, 2026-12-02:** implement reproduce-before-edit and original-test-plus-regression gating. The fail-first semantic gate and ordered post-repair checks are in `c2732a7` and `59ff68f`; initial `local12` `rtl-debug` and `pyrpl` baselines are recorded in `docs/rounds/2026-12-02-fpga-baseline.md` (`e45dbd7`).
-4. **In progress, 2026-12-02:** add the unified evidence schema and summary (`ae2b294` added `VerificationSummary` in `src/fpga/evidence.ts` and `WorkflowsScreen`; `Work`, `Trace`, and `Evals` still need wiring).
+4. **Mostly done, 2026-12-03:** unified evidence schema, parsers (`src/fpga/tool-output.ts`), verified-complete gate and the shared `VerificationCard` in Work, Workflows, Trace and Evals. Remaining: feed real Vivado/Icarus runs through `checkFromOutput` and pass the project required-check list to `buildToolVerification`.
 5. Measure raw, OpenCode and Agent Bench on the same local model.
 6. Only then begin the licensed Vivado loop and its evaluation fixtures.
 

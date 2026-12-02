@@ -1,0 +1,3 @@
+%Warning-WIDTHEXPAND: rtl/top.sv:8:17: Operator ADD expects 8 bits on the RHS, but RHS's VARREF 'a' generates 4 bits.
+%Error: rtl/top.sv:15:5: syntax error, unexpected endmodule
+%Error: Exiting due to 1 error(s)
