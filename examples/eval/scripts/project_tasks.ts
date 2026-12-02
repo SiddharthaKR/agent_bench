@@ -5,8 +5,9 @@ import { loadConfig } from "../../../src/config.ts";
 import { runAgent } from "../../../src/agent.ts";
 import { createWorkflowRun } from "../../../src/workflow.ts";
 import { realExec } from "../../../src/tools/index.ts";
-import type { Workflow } from "../../../src/shared/api.ts";
+import type { AgentStep, Workflow } from "../../../src/shared/api.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
+import { debugWorkflowForTask } from "../src/debug-workflow.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
 import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
 
@@ -41,13 +42,13 @@ const run = values.output ? path.resolve(values.output) : await mkdtemp(path.joi
 await mkdir(run,{recursive:true});
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
 
-async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:{modelCalls:number;toolCalls:number;tokens:number}) {
+async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:{modelCalls:number;toolCalls:number;tokens:number}, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
 	await mkdir(traces,{recursive:true});
 	const deadline = Date.now()+1000*seconds;
 	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
-	const agent = async (task:string,signal?:AbortSignal) => {
-		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:path.join(root,"agents/fpga"),runsDir:traces,maxSeconds:remaining(),signal});
+	const agent = async (task:string,signal?:AbortSignal,step?:AgentStep) => {
+		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:path.join(root,"agents/fpga"),runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
 		usage.modelCalls += result.modelCalls;
 		usage.toolCalls += result.toolCalls;
 		usage.tokens += result.outputTokens;
@@ -77,7 +78,24 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		}
 		return {ok:true,text:"Answer saved."};
 	};
-	if (mode === "harness") { await agent(prompt); return; }
+	if (mode === "harness") {
+		const debugFlow = project === "rtl-debug"
+			? debugWorkflowForTask({ project, files, seconds, check: { kind: "icarus", file: "tb.sv" } })
+			: undefined;
+		if (!debugFlow) { await agent(prompt); return; }
+		const handle = createWorkflowRun("debug",debugFlow,prompt,{
+			workspace,exec:realExec,checkProblem:check,runAgent:(step,task,signal)=>agent(task,signal,step),
+		});
+		await new Promise<void>((resolve,reject)=>{
+			handle.subscribe(event=>{
+				if(event.type !== "state") return;
+				if(event.state.status === "done") resolve();
+				if(event.state.status === "failed" || event.state.status === "stopped") reject(Error(event.state.log.join("\n")));
+			});
+			handle.start();
+		});
+		return;
+	}
 	if (mode === "raw") { await raw(); return; }
 	// Final scoring belongs to the caller, after agent access has ended.
 	const workflow = {...flow,steps:flow.steps.filter(step=>step.type !== "judge")};
@@ -140,7 +158,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 	} else {
 		if (values.seconds !== undefined && (!Number.isInteger(Number(values.seconds)) || Number(values.seconds) < 1 || Number(values.seconds) > 3600)) throw Error("--seconds must be an integer between 1 and 3600.");
 		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
-			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage));
+			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage,task.project));
 	}
 	const row = {suite,level,task:id,server:serverName,model:server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
