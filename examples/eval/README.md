@@ -156,6 +156,22 @@ node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga -
 node examples/eval/scripts/deck_numbers.mjs --project
 ```
 
+For a reproducible same-model SystemVerilog comparison, run one project task in all three modes with the same server and time budget:
+
+```powershell
+npx tsx examples/eval/scripts/project_tasks.ts --server local-fast --mode raw --task rtl-debug/always-zero --seconds 300 --output runs/fpga-baseline/rtl-debug-e4b-raw
+npx tsx examples/eval/scripts/project_tasks.ts --server local-fast --mode harness --task rtl-debug/always-zero --seconds 300 --output runs/fpga-baseline/rtl-debug-e4b-harness
+npx tsx examples/eval/scripts/project_tasks.ts --server local-fast --mode opencode --opencodeModel ollama/gemma4-e4b-ctx32768:latest --task rtl-debug/always-zero --seconds 300 --output runs/fpga-baseline/rtl-debug-e4b-opencode
+```
+
+Each mode receives a fresh isolated workspace containing only the task's listed source files. The held-out check remains private until the model or workflow has finished. `raw` is scored by that private judge. The FPGA `harness` mode passes only when the reproduce/fix workflow reaches `done` and the private judge passes. `opencode` passes only when OpenCode exits successfully and the same private judge passes.
+
+Inspect each task folder for the audit evidence:
+
+- `result.json` records the mode, model, verdict, timing, usage fields and verification summary;
+- `workflow-state.json` records every harness step and its `PASS`, `FAIL` or `NOT RUN` evidence;
+- `opencode-output.txt` records OpenCode's raw output, including configuration or launch failures.
+
 ## 8. Common problems
 
 | Message | Fix |
