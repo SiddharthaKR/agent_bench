@@ -1,0 +1,7 @@
+{
+	"project": "rtl-debug",
+	"split": "heldout",
+	"files": ["rtl/axi_lite_write.sv"],
+	"check": { "kind": "icarus", "file": "tb.sv" },
+	"seconds": 300
+}

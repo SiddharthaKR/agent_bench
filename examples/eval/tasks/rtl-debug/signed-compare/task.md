@@ -1,0 +1,1 @@
+In `rtl/signed_compare.sv`, the lower-bound limiter lets negative samples pass through unmodified when `sample` is below `threshold` and mishandles mixed-sign comparisons. Repair the comparison so `sample` and `threshold` are compared as signed values. Preserve the port interface, combinational behavior, and output values when clamping or passing.

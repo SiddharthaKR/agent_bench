@@ -1,0 +1,1 @@
+In `rtl/latency_mismatch.sv`, `out_valid` asserts one clock cycle before the corresponding transformed payload appears on `out_data`. Repair the control pipeline so `out_valid` aligns with `out_data` for every cycle. Preserve the port interface, synchronous reset, and three-stage data transform.

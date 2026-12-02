@@ -1,0 +1,7 @@
+{
+	"project": "rtl-debug",
+	"split": "heldout",
+	"files": ["rtl/fsm_default.sv"],
+	"check": { "kind": "icarus", "file": "tb.sv" },
+	"seconds": 300
+}

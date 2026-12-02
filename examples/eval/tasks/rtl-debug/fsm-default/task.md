@@ -1,0 +1,1 @@
+In `rtl/fsm_default.sv`, if the state register enters an unlisted encoding, the controller locks up with both `ready` and `active` stuck low instead of returning to `IDLE`. Repair the state machine transitions so any unlisted state recovers to `IDLE` on the next clock cycle. Preserve the port interface, state encodings, synchronous reset, and all normal transitions.
