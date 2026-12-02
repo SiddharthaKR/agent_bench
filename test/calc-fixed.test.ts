@@ -19,6 +19,10 @@ describe("floatToFixed", () => {
 	it("converts positive and negative values in Q1.15 with known codes", () => {
 		const pos = floatToFixed(0.5, "Q1.15");
 		expect(pos.code).toBe(16384n);
+		expect(pos.signedCode).toBe(16384n);
+		expect(pos.unsignedCode).toBe(16384n);
+		expect(pos.signedBinary).toBe("0b0|100000000000000");
+		expect(pos.unsignedBinary).toBe("0b0100000000000000");
 		expect(pos.hex).toBe("0x4000");
 		expect(pos.binary).toBe("0|100000000000000");
 		expect(pos.value).toBe(0.5);
@@ -27,6 +31,10 @@ describe("floatToFixed", () => {
 
 		const neg = floatToFixed(-1.0, "Q1.15");
 		expect(neg.code).toBe(-32768n);
+		expect(neg.signedCode).toBe(-32768n);
+		expect(neg.unsignedCode).toBe(32768n);
+		expect(neg.signedBinary).toBe("0b1|000000000000000");
+		expect(neg.unsignedBinary).toBe("0b1000000000000000");
 		expect(neg.hex).toBe("0x8000");
 		expect(neg.binary).toBe("1|000000000000000");
 		expect(neg.value).toBe(-1.0);
@@ -56,7 +64,12 @@ describe("floatToFixed", () => {
 
 describe("fixedToFloat", () => {
 	it("decodes hex, binary, and signed integer codes", () => {
-		expect(fixedToFloat("0xC000", "Q1.15").value).toBe(-0.5);
+		const negative = fixedToFloat("0xC000", "Q1.15");
+		expect(negative.value).toBe(-0.5);
+		expect(negative.signedCode).toBe(-16384n);
+		expect(negative.unsignedCode).toBe(49152n);
+		expect(negative.signedBinary).toBe("0b1|100000000000000");
+		expect(negative.unsignedBinary).toBe("0b1100000000000000");
 		expect(fixedToFloat("0b1100000000000000", "Q1.15").value).toBe(-0.5);
 		expect(fixedToFloat(-16384, "Q1.15").value).toBe(-0.5);
 		expect(fixedToFloat("0xFF", "UQ4.4").value).toBe(15.9375);

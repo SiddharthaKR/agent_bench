@@ -32,6 +32,10 @@ describe("calc_* agent tools validation and line limits", () => {
 		const ok = await calcFixed.run({ format: "Q1.15", value: 0.5 }, ctx);
 		expect(ok.ok).toBe(true);
 		expect(ok.text).toContain("0x4000");
+		expect(ok.text).toContain("Signed decimal: 16384");
+		expect(ok.text).toContain("Unsigned decimal: 16384");
+		expect(ok.text).toContain("Signed binary: 0b0|100000000000000");
+		expect(ok.text).toContain("Unsigned binary: 0b0100000000000000");
 		expect(ok.text.split("\n").length).toBeLessThan(40);
 	});
 

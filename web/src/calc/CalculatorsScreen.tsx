@@ -156,9 +156,11 @@ function FixedSection() {
 			</div>
 			{!res.ok ? <div className="calc-error">{res.error}</div> : (
 				<div className="calc-result">
-					<div className="calc-kv"><span>Integer code</span><strong className="mono">{res.data.code.toString()}</strong></div>
+					<div className="calc-kv"><span>Signed decimal</span><strong className="mono">{res.data.signedCode.toString()}</strong></div>
+					<div className="calc-kv"><span>Unsigned decimal</span><strong className="mono">{res.data.unsignedCode.toString()}</strong></div>
+					<div className="calc-kv"><span>Signed binary</span><strong className="mono">{res.data.signedBinary}</strong></div>
+					<div className="calc-kv"><span>Unsigned binary</span><strong className="mono">{res.data.unsignedBinary}</strong></div>
 					<div className="calc-kv"><span>Hex</span><strong className="mono">{res.data.hex}</strong></div>
-					<div className="calc-kv"><span>Binary</span><strong className="mono">{res.data.binary}</strong></div>
 					<div className="calc-kv"><span>Value</span><strong className="mono">{res.data.value}</strong></div>
 					{dir === "f2q" && <>
 						<div className="calc-kv"><span>Error</span><strong className="mono">{res.data.error}</strong></div>

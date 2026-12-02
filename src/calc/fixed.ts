@@ -10,6 +10,14 @@ export interface QFormat {
 
 export interface FixedResult {
 	code: bigint;
+	/** The raw bit pattern interpreted as two's-complement. */
+	signedCode: bigint;
+	/** The raw bit pattern interpreted as an unsigned integer. */
+	unsignedCode: bigint;
+	/** Width-padded two's-complement bit pattern with its sign bit separated. */
+	signedBinary: string;
+	/** Width-padded raw unsigned bit pattern. */
+	unsignedBinary: string;
 	hex: string;
 	binary: string;
 	value: number;
@@ -82,6 +90,14 @@ function toSignedCode(raw: bigint, width: number): bigint {
 	return (raw & signBit) !== 0n ? raw - mod : raw;
 }
 
+function binaryInterpretations(raw: bigint, width: number): { signedBinary: string; unsignedBinary: string } {
+	const bits = raw.toString(2).padStart(width, "0");
+	return {
+		signedBinary: `0b${width > 1 ? `${bits[0]}|${bits.slice(1)}` : bits}`,
+		unsignedBinary: `0b${bits}`,
+	};
+}
+
 /** Converts a floating-point number to fixed-point Q<m>.<n>. */
 export function floatToFixed(
 	input: number,
@@ -112,9 +128,15 @@ export function floatToFixed(
 	}
 
 	const value = Number(code) / scale;
+	const raw = code & ((1n << BigInt(fmt.width)) - 1n);
 	const { hex, binary } = formatCode(code, fmt);
+	const { signedBinary, unsignedBinary } = binaryInterpretations(raw, fmt.width);
 	return {
 		code,
+		signedCode: toSignedCode(raw, fmt.width),
+		unsignedCode: raw,
+		signedBinary,
+		unsignedBinary,
 		hex,
 		binary,
 		value,
@@ -181,8 +203,13 @@ export function fixedToFloat(
 	const code = fmt.signed ? toSignedCode(raw, fmt.width) : raw;
 	const value = Number(code) / Math.pow(2, fmt.n);
 	const { hex, binary } = formatCode(code, fmt);
+	const { signedBinary, unsignedBinary } = binaryInterpretations(raw, fmt.width);
 	return {
 		code,
+		signedCode: toSignedCode(raw, fmt.width),
+		unsignedCode: raw,
+		signedBinary,
+		unsignedBinary,
 		hex,
 		binary,
 		value,

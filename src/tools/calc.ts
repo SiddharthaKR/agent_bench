@@ -92,7 +92,11 @@ export const calcFixed: ToolSpec = {
 					ok: true,
 					text: [
 						`Format: ${format}`,
-						`Code: ${res.code} (${res.hex}, ${res.binary})`,
+						`Signed decimal: ${res.signedCode}`,
+						`Unsigned decimal: ${res.unsignedCode}`,
+						`Signed binary: ${res.signedBinary}`,
+						`Unsigned binary: ${res.unsignedBinary}`,
+						`Hex: ${res.hex}`,
 						`Value: ${res.value}`,
 					].join("\n"),
 				};
@@ -104,7 +108,11 @@ export const calcFixed: ToolSpec = {
 				ok: true,
 				text: [
 					`Format: ${format} (${rounding}, ${overflow})`,
-					`Code: ${res.code} (${res.hex}, ${res.binary})`,
+					`Signed decimal: ${res.signedCode}`,
+					`Unsigned decimal: ${res.unsignedCode}`,
+					`Signed binary: ${res.signedBinary}`,
+					`Unsigned binary: ${res.unsignedBinary}`,
+					`Hex: ${res.hex}`,
 					`Value: ${res.value}`,
 					`Error: ${res.error}`,
 					`Saturated: ${res.saturated}`,
