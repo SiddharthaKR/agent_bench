@@ -1,0 +1,7 @@
+{
+	"project": "rtl-debug",
+	"split": "heldout",
+	"files": ["rtl/fifo_full_flag.sv"],
+	"check": { "kind": "icarus", "file": "tb.sv" },
+	"seconds": 300
+}

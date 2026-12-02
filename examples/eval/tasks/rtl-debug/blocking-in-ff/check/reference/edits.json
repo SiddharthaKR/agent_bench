@@ -1,0 +1,1 @@
+[["        end else if (en) begin\n            s0 = d;\n            s1 = s0;\n            s2 = s1;\n            q  = s2;\n        end", "        end else if (en) begin\n            s0 <= d;\n            s1 <= s0;\n            s2 <= s1;\n            q  <= s2;\n        end"]]

@@ -1,0 +1,1 @@
+[["    assign full    = (wr_ptr[2:0] == rd_ptr[2:0]);", "    assign full    = (wr_ptr[3] != rd_ptr[3]) && (wr_ptr[2:0] == rd_ptr[2:0]);"]]

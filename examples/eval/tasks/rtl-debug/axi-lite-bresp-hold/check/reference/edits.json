@@ -1,0 +1,1 @@
+[["            if (s_axi_bvalid)\n                s_axi_bvalid <= 1'b0;", "            if (s_axi_bvalid && s_axi_bready)\n                s_axi_bvalid <= 1'b0;"]]

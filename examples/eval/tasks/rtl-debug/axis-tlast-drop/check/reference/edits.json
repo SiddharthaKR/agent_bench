@@ -1,0 +1,1 @@
+[["            if (s_axis_tvalid)\n                m_axis_tdata <= s_axis_tdata;", "            if (s_axis_tvalid) begin\n                m_axis_tdata <= s_axis_tdata;\n                m_axis_tlast <= s_axis_tlast;\n            end"]]

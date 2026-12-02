@@ -1,0 +1,7 @@
+{
+	"project": "rtl-debug",
+	"split": "heldout",
+	"files": ["rtl/blocking_in_ff.sv"],
+	"check": { "kind": "icarus", "file": "tb.sv" },
+	"seconds": 300
+}

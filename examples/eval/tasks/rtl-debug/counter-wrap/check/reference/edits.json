@@ -1,0 +1,1 @@
+[["    assign terminal = (count == N[3:0]);", "    assign terminal = (count == (N[3:0] - 4'd1));"]]

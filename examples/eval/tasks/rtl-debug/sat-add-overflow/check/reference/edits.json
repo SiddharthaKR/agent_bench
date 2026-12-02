@@ -1,0 +1,1 @@
+[["    assign pos_ovf = !a[7] && !b[7] && ext_sum[8];\n    assign neg_ovf = a[7] && b[7] && !ext_sum[8];", "    assign pos_ovf = !a[7] && !b[7] && ext_sum[7];\n    assign neg_ovf = a[7] && b[7] && !ext_sum[7];"]]
