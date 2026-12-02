@@ -1,0 +1,1 @@
+The accumulator output remains zero. Repair `rtl/always_zero.sv` so each accepted unsigned input is added to the running 16-bit sum. Reset clears the sum and cycles with `valid == 0` hold it. Preserve the interface and single-cycle update behavior. Make the smallest coherent change and verify it.

@@ -3,7 +3,8 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 
 export interface ProjectTask {
-	project: "pyrpl" | "zcu208";
+	project: "pyrpl" | "zcu208" | "rtl-debug";
+	split?: "dev" | "heldout";
 	files: string[];
 	seconds: number;
 	check: {kind: "icarus" | "script" | "vivado"; file: string};
@@ -15,7 +16,8 @@ function safePath(value: unknown): value is string {
 
 export function validateTask(value: unknown): ProjectTask {
 	const task = value as Partial<ProjectTask> | null;
-	if (!task || !["pyrpl","zcu208"].includes(String(task.project)) ||
+	if (!task || !["pyrpl","zcu208","rtl-debug"].includes(String(task.project)) ||
+		(task.split !== undefined && !["dev","heldout"].includes(String(task.split))) ||
 		!Array.isArray(task.files) || !task.files.length || !task.files.every(safePath) ||
 		new Set(task.files).size !== task.files.length || !Number.isInteger(task.seconds) || Number(task.seconds) <= 0 ||
 		!task.check || !["icarus","script","vivado"].includes(task.check.kind) || !safePath(task.check.file)) {

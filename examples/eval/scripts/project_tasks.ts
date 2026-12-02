@@ -28,8 +28,9 @@ const server = configuredServer && modelOverride ? {...configuredServer,model:mo
 if (!server || !mode || !["raw","harness","cheap"].includes(mode)) throw Error("Select a configured --server and --mode raw|harness|cheap.");
 if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count.");
 const sources = new Map<string,string>();
+sources.set("rtl-debug", path.join(evalRoot,"fixtures","rtl-debug"));
 for (const item of values.source ?? []) {
-	const match = /^(pyrpl|zcu208)=(.+)$/.exec(item);
+	const match = /^(pyrpl|zcu208|rtl-debug)=(.+)$/.exec(item);
 	if (!match) throw Error("Expected --source project=path.");
 	sources.set(match[1]!,path.resolve(match[2]!));
 }
@@ -101,8 +102,11 @@ if (values.verilog) {
 	if (level !== "all" && level !== "heldout" && level !== "dev") throw Error("Invalid split.");
 	for (const id of (level === "all" ? names : splits[level]).slice(0,Number(values.limit ?? Infinity))) ids.push({project:"verilog",id,level:splits.dev.includes(id)?"dev":"heldout"});
 } else {
-	for (const project of sources.keys()) for (const item of await readdir(path.join(evalRoot,"tasks",project),{withFileTypes:true})) {
-		if (item.isDirectory() && (!values.task || values.task.includes(item.name) || values.task.includes(`${project}/${item.name}`))) ids.push({project,id:item.name,level:project});
+	for (const project of sources.keys()) for (const item of await readdir(path.join(evalRoot,"tasks",project),{withFileTypes:true}).catch(()=>[])) {
+		if (item.isDirectory() && (!values.task || values.task.includes(item.name) || values.task.includes(`${project}/${item.name}`))) {
+			const manifest = JSON.parse(await readFile(path.join(evalRoot,"tasks",project,item.name,"task.json"),"utf8"));
+			ids.push({project,id:item.name,level:manifest.split ?? project});
+		}
 	}
 	if (values.task?.some(id=>!ids.some(item=>item.id === id || `${item.project}/${item.id}` === id))) throw Error("Unknown task or missing --source.");
 	if (values.limit !== undefined) {

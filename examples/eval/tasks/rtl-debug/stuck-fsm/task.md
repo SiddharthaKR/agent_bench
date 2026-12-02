@@ -1,0 +1,1 @@
+After completing one transaction, `rtl/stuck_fsm.sv` remains in the done state and cannot accept another transaction. Repair the terminal transition so `ack` returns the machine to idle. Preserve the interface, state encoding and all other transitions.

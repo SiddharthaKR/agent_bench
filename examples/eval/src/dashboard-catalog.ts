@@ -81,19 +81,19 @@ export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, 
 	if (/_commercial/.test(path.basename(cvdpDataset)) && !/_no_commercial/.test(path.basename(cvdpDataset))) cvdp.issues.push("This runner supports the no-commercial-tool dataset; select that subset.");
 	cvdp.ready = cvdp.issues.length === 0;
 
-	const project: EvalSuiteInfo = { id: "project", name: "Project tasks", description: "Evaluate changes in fresh copies of PyRPL and ZCU208 repository files.", ready: false, issues: [], tasks: [] };
-	for (const [name, source] of [["pyrpl", query.get("pyrplSource")], ["zcu208", query.get("zcu208Source")]] as const) {
-		if (!source) continue;
-		if (!directory(source)) { project.issues.push(`${name} source folder does not exist.`); continue; }
+	const project: EvalSuiteInfo = { id: "project", name: "Project tasks", description: "Evaluate SystemVerilog debugging plus changes in fresh copies of PyRPL and ZCU208 repository files.", ready: false, issues: [], tasks: [] };
+	for (const [name, source] of [["rtl-debug", path.join(evalRoot, "fixtures", "rtl-debug")], ["pyrpl", query.get("pyrplSource")], ["zcu208", query.get("zcu208Source")]] as const) {
 		const taskRoot = path.join(evalRoot, "tasks", name);
 		if (!directory(taskRoot)) continue;
+		if (!source) continue;
+		if (!directory(source)) { project.issues.push(`${name} source folder does not exist.`); continue; }
 		for (const entry of readdirSync(taskRoot, { withFileTypes: true })) {
 			if (!entry.isDirectory()) continue;
 			try {
 				const task = validateTask(JSON.parse(readFileSync(path.join(taskRoot, entry.name, "task.json"), "utf8")));
 				if (task.project !== name || !task.files.every(relative => file(path.join(source, relative)))) continue;
 				if ((task.check.kind === "icarus" && simulatorIssues.length) || (task.check.kind === "vivado" && !vivado)) continue;
-				project.tasks.push({ id: `${name}/${entry.name}`, name: `${name}/${entry.name}`, set: name });
+				project.tasks.push({ id: `${name}/${entry.name}`, name: `${name}/${entry.name}`, set: task.split ?? name });
 			} catch { /* Invalid manifests are not runnable. */ }
 		}
 	}

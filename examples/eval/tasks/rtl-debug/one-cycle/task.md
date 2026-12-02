@@ -1,0 +1,1 @@
+`out_valid` is one cycle ahead of the transformed `out_data`. Repair `rtl/one_cycle.sv` so an accepted input produces `in_data + 1` with `out_valid` asserted for that same result exactly one cycle later. Preserve bubbles, reset behavior, interface, and pipeline latency.

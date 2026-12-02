@@ -1,0 +1,1 @@
+Negative fixed-point products are wrong in `rtl/fixed_point.sv`. Inputs and output are signed Q1.7 values. Repair the multiply-and-rescale operation so both operands and the Q2.14 intermediate retain signed meaning. Preserve the interface, combinational behavior and truncation policy; do not add latency.

@@ -22,6 +22,11 @@ it("rejects escaping paths and invalid budgets or checks",async () => {
 	expect(validateTask(base)).toEqual(base);
 	for (const overrides of [{files:["../a"]},{files:["C:/a"]},{seconds:0},{check:{kind:"unknown"}},{check:{kind:"script",file:"../script"}}]) expect(() => validateTask({...base,...overrides})).toThrow();
 });
+it("accepts held-out SystemVerilog debug tasks",async () => {
+	const {validateTask} = await import("../src/project-tasks.ts");
+	const task = {project:"rtl-debug",split:"heldout",files:["rtl/top.sv"],seconds:30,check:{kind:"icarus",file:"tb.sv"}};
+	expect(validateTask(task)).toEqual(task);
+});
 it("copies only listed files and keeps the check private until the agent finishes",async () => {
 	const {runProjectTask} = await import("../src/project-tasks.ts");
 	const options = await fixture();

@@ -1,0 +1,1 @@
+[["sum <= 16'd0;\n    end\nendmodule", "sum <= sum + din;\n    end\nendmodule"]]

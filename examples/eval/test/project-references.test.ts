@@ -7,6 +7,7 @@ import path from "node:path";
 import { checkProject,validateTask } from "../src/project-tasks.ts";
 
 const projects = [
+	{ project:"rtl-debug", source:"examples/eval/fixtures/rtl-debug", ids:["always-zero","one-cycle","fixed-point","stuck-fsm"] },
 	{ project:"pyrpl", source:process.env.PYRPL_SOURCE ?? "C:/Users/siddh/Documents/Personal/DUMP/fpga_agent_ws/pyrpl/pyrpl/fpga", ids:["clip-direction","unity-width","product-truncation","pfd-width","pfd-hold-rails","lehmer-decimation","xor-seed-load","symmetric-clipping"] },
 	{ project:"zcu208", source:process.env.ZCU208_SOURCE ?? "C:/Users/siddh/Documents/Personal/Study/ZCU208/RFSoC-PYNQ/boards/ZCU208/base", ids:["mgt-clock","emit-bin","implementation-strategy","build-jobs"] },
 ];
@@ -19,7 +20,7 @@ for (const {project,source,ids} of projects) for (const id of ids) {
 			await mkdir(path.dirname(path.join(folder,file)),{recursive:true});
 			await copyFile(path.join(source,file),path.join(folder,file));
 		}
-		if(project === "pyrpl") execFileSync("iverilog",["-g2012","-tnull",...task.files],{cwd:folder});
+		if(project === "pyrpl" || project === "rtl-debug") execFileSync("iverilog",["-g2012","-tnull",...task.files],{cwd:folder});
 		const check = () => checkProject(task,folder,path.join(dir,"check"),folder);
 		expect((await check()).ok).toBe(false);
 		const file = path.join(folder,task.files[0]!);
