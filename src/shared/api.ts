@@ -306,6 +306,24 @@ export interface StepRun {
 	plotData?: CsvPlotData;
 }
 
+export type VerificationKind = "compile" | "lint" | "simulation" | "synthesis" | "implementation" | "timing" | "command";
+export type VerificationStatus = "pass" | "fail" | "not_run" | "running";
+export interface VerificationCheck {
+	stepId: string;
+	name: string;
+	kind: VerificationKind;
+	status: VerificationStatus;
+	command: string;
+	expectation: "success" | "failure";
+	ms: number;
+	firstFailure?: string;
+}
+export interface VerificationSummary {
+	overall: "pass" | "fail" | "incomplete";
+	checks: VerificationCheck[];
+	unverified: string[];
+}
+
 export interface WorkflowRunState {
 	status: RunStatus;
 	/** 1-based step number when a partial run stops at `toStep`. */
@@ -316,6 +334,8 @@ export interface WorkflowRunState {
 	steps: StepRun[];
 	/** One line per loop back, pause, stop and finished round. */
 	log: string[];
+	/** Structured tool evidence derived from command steps; missing checks remain NOT RUN. */
+	verification?: VerificationSummary;
 }
 
 export type WorkflowEvent =

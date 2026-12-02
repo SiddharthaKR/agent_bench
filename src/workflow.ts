@@ -18,6 +18,7 @@ import { realExec, runShellCommand } from "./tools/exec.ts";
 import { checkTimingReport } from "./fpga/timing-paths.ts";
 import { checkBdAddressMap } from "./fpga/bd-address-map.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
+import { buildWorkflowVerification } from "./fpga/evidence.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>, globalSkillDirs?: readonly string[]): Promise<Workflow> {
@@ -313,6 +314,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		});
 	};
 	const emitState = (): void => {
+		state.verification = buildWorkflowVerification(workflow, state.steps, vars);
 		if (state.status === "done" || state.status === "failed" || state.status === "stopped") {
 			cleanupHosts();
 		}
