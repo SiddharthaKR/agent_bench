@@ -10,6 +10,7 @@ import type {
 	RunWorkflowRequest,
 	SessionEvent,
 	Workflow,
+	WorkflowStarter,
 	WorkflowEvent,
 	WorkflowRunState,
 } from "./api.ts";
@@ -51,6 +52,8 @@ export interface Engine {
 	listServerModels?(serverId: string): Promise<{ models: string[]; reachable: boolean }>;
 	createSession(request: CreateSessionRequest): Promise<Session>;
 	listWorkflows(): Promise<Workflow[]>;
+	listWorkflowStarters?(): Promise<WorkflowStarter[]>;
+	addWorkflowStarter?(id: string): Promise<Workflow>;
 	saveWorkflow(workflow: Workflow): Promise<void>;
 	deleteWorkflow(id: string): Promise<void>;
 	createWorkflowRun(request: RunWorkflowRequest): Promise<WorkflowRun>;

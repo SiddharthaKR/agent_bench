@@ -8,6 +8,7 @@ import type {
 	RunWorkflowResponse,
 	TreeNode,
 	Workflow,
+	WorkflowStarter,
 } from "../../src/shared/api.ts";
 import type { TraceDetail, TraceInfo } from "../../src/shared/trace.ts";
 
@@ -48,6 +49,8 @@ export const api = {
 	setYolo: (id: string, yolo: boolean) => call<{ ok: true }>("POST", `/api/sessions/${id}/yolo`, { yolo }),
 
 	workflows: () => call<Workflow[]>("GET", "/api/workflows"),
+	workflowStarters: () => call<WorkflowStarter[]>("GET", "/api/workflow-starters"),
+	addWorkflowStarter: (id: string) => call<Workflow>("POST", `/api/workflow-starters/${encodeURIComponent(id)}`),
 	saveWorkflow: (workflow: Workflow) => call<{ ok: true }>("PUT", `/api/workflows/${workflow.id}`, workflow),
 	deleteWorkflow: (id: string) => call<{ ok: true }>("DELETE", `/api/workflows/${id}`),
 	startRun: (request: RunWorkflowRequest) => call<RunWorkflowResponse>("POST", "/api/runs", request),

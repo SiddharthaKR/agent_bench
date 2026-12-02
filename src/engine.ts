@@ -24,6 +24,7 @@ import { draftNotes } from "./notes.ts";
 import { summarizeSessionTranscript } from "./context.ts";
 import { draftWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
 import { makeLibraryContext } from "./error-library/index.ts";
+import { addWorkflowStarter, listWorkflowStarters } from "./workflow-starters.ts";
 
 export interface EngineOptions {
 	/** Folder holding config.json, agents/ and workflows/. */
@@ -280,13 +281,21 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					if (!name.endsWith(".json")) continue;
 					try {
 						const workflow = JSON.parse(await readFile(path.join(dir, name), "utf8")) as Workflow;
-						if (!byId.has(workflow.id)) byId.set(workflow.id, { ...workflow, group });
+						if (!byId.has(workflow.id)) byId.set(workflow.id, { ...workflow, group: workflow.starterId ? "yours" : group });
 					} catch {
 						// An unreadable file is skipped; the others still load.
 					}
 				}
 			}
 			return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+		},
+
+		async listWorkflowStarters() {
+			return listWorkflowStarters();
+		},
+
+		async addWorkflowStarter(id) {
+			return addWorkflowStarter(id, userWorkflowsDir, await engineApi.listWorkflows());
 		},
 
 		async saveWorkflow(workflow) {

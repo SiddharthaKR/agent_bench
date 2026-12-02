@@ -1081,6 +1081,22 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			method(request, "GET");
 			return sendJson(response, await engine.listWorkflows());
 		}
+		if (pathname === "/api/workflow-starters") {
+			method(request, "GET");
+			if (!engine.listWorkflowStarters) throw new HttpError(501, "Workflow starters are not available.");
+			return sendJson(response, await engine.listWorkflowStarters());
+		}
+		const workflowStarterRoute = /^\/api\/workflow-starters\/([^/]+)$/.exec(pathname);
+		if (workflowStarterRoute) {
+			method(request, "POST");
+			await readJson(request, true);
+			if (!engine.addWorkflowStarter) throw new HttpError(501, "Workflow starters are not available.");
+			try {
+				return sendJson(response, await engine.addWorkflowStarter(workflowStarterRoute[1]!));
+			} catch (error) {
+				throw new HttpError(/Unknown workflow starter/.test(String(error)) ? 404 : 400, error instanceof Error ? error.message : String(error));
+			}
+		}
 		if (pathname === "/api/workflows/draft") {
 			method(request, "POST");
 			const body = record(await readJson(request));

@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Workflow } from "../../../src/shared/api.ts";
+import type { Workflow, WorkflowStarter } from "../../../src/shared/api.ts";
 import { groupWorkflows, nextHighlightIndex } from "./selector.ts";
 
-export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled = false, initiallyOpen = false, onSelect }: {
+export function WorkflowSelector({ workflows, starters = [], selectedId, evalLoaded, disabled = false, initiallyOpen = false, onSelect, onAddStarter }: {
 	workflows: readonly Workflow[];
+	starters?: readonly WorkflowStarter[];
 	selectedId: string;
 	evalLoaded: boolean;
 	disabled?: boolean;
 	/** For tests: render the dropdown already open. */
 	initiallyOpen?: boolean;
 	onSelect: (id: string) => void;
+	onAddStarter?: (id: string) => void;
 }) {
 	const [open, setOpen] = useState(initiallyOpen);
 	const [query, setQuery] = useState("");
@@ -22,6 +24,11 @@ export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled =
 	const current = workflows.find((item) => item.id === selectedId);
 	const groups = useMemo(() => groupWorkflows(workflows, query, evalLoaded), [workflows, query, evalLoaded]);
 	const flat = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+	const filteredStarters = useMemo(() => {
+		const q = query.trim().toLowerCase();
+		return q ? starters.filter((item) => `${item.name} ${item.description}`.toLowerCase().includes(q)) : [...starters];
+	}, [starters, query]);
+	const choiceCount = flat.length + filteredStarters.length;
 
 	useEffect(() => {
 		if (!open) return;
@@ -53,8 +60,8 @@ export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled =
 
 	useEffect(() => {
 		if (!open) return;
-		setHighlight(flat.length > 0 ? 0 : -1);
-	}, [query, open, flat.length]);
+		setHighlight(choiceCount > 0 ? 0 : -1);
+	}, [query, open, choiceCount]);
 
 	useEffect(() => {
 		if (open && highlight >= 0) {
@@ -66,14 +73,19 @@ export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled =
 		setOpen(false);
 		onSelect(id);
 	};
+	const addStarter = (id: string) => {
+		setOpen(false);
+		onAddStarter?.(id);
+	};
 
 	const onKeyDown = (event: React.KeyboardEvent) => {
 		if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 			event.preventDefault();
-			setHighlight((prev) => nextHighlightIndex(prev, flat.length, event.key as "ArrowDown" | "ArrowUp"));
-		} else if (event.key === "Enter" && highlight >= 0 && flat[highlight]) {
+			setHighlight((prev) => nextHighlightIndex(prev, choiceCount, event.key as "ArrowDown" | "ArrowUp"));
+		} else if (event.key === "Enter" && highlight >= 0) {
 			event.preventDefault();
-			choose(flat[highlight].id);
+			if (highlight < flat.length && flat[highlight]) choose(flat[highlight].id);
+			else if (filteredStarters[highlight - flat.length]) addStarter(filteredStarters[highlight - flat.length]!.id);
 		} else if (event.key === "Escape") {
 			event.preventDefault();
 			setOpen(false);
@@ -92,10 +104,10 @@ export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled =
 				aria-label="Workflow"
 				aria-haspopup="listbox"
 				aria-expanded={open}
-				disabled={disabled || workflows.length === 0}
+				disabled={disabled || (workflows.length === 0 && starters.length === 0)}
 				onClick={() => setOpen((prev) => !prev)}
 			>
-				<span className="wf-selector-title">{current ? (current.name || "Unnamed workflow") : "No workflows"}</span>
+				<span className="wf-selector-title">{current ? (current.name || "Unnamed workflow") : starters.length ? "Add a starter…" : "No workflows"}</span>
 				<span aria-hidden="true">▾</span>
 			</button>
 			{open && (
@@ -135,7 +147,26 @@ export function WorkflowSelector({ workflows, selectedId, evalLoaded, disabled =
 								})}
 							</div>
 						))}
-						{groups.length === 0 && <div className="small muted wf-selector-empty">No matching workflows.</div>}
+						{filteredStarters.length > 0 && <div className="wf-selector-section">
+							<div className="wf-selector-group" role="presentation">Add a starter…</div>
+							{filteredStarters.map((item) => {
+								const index = optionIndex++;
+								return <button
+									key={`starter:${item.id}`}
+									ref={(el) => { optionRefs.current[index] = el; }}
+									type="button"
+									role="option"
+									aria-selected="false"
+									className={`wf-selector-option${index === highlight ? " is-highlighted" : ""}`}
+									onMouseEnter={() => setHighlight(index)}
+									onClick={() => addStarter(item.id)}
+								>
+									<span className="wf-selector-option-name">{item.name}</span>
+									<span className="small muted wf-selector-option-desc">{item.description}</span>
+								</button>;
+							})}
+						</div>}
+						{groups.length === 0 && filteredStarters.length === 0 && <div className="small muted wf-selector-empty">No matching workflows or starters.</div>}
 					</div>
 				</div>
 			)}

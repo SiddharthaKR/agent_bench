@@ -1,7 +1,7 @@
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
-import type { Workflow, WorkflowEvent } from "../../../src/shared/api.ts";
+import type { Workflow, WorkflowEvent, WorkflowStarter } from "../../../src/shared/api.ts";
 import { api, listen, runEventsUrl } from "../api.ts";
 import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStatus } from "./logic.ts";
 import type { RunView } from "./logic.ts";
@@ -36,6 +36,7 @@ function sentence(error: unknown): string {
 export function WorkflowsScreen(props: ScreenProps) {
 	const evalPlugin = getEvalPlugin();
 	const [workflows, setWorkflows] = useState<Workflow[]>([]);
+	const [starters, setStarters] = useState<WorkflowStarter[]>([]);
 	const drafts = useRef<Workflow[]>([]);
 	const [selected, setSelected] = useState("");
 	const [saved, setSaved] = useState<Record<string, string>>({});
@@ -193,8 +194,9 @@ export function WorkflowsScreen(props: ScreenProps) {
 		mounted.current = true;
 		let cancelled = false;
 		refreshPastRuns();
-		void api.workflows().then((items) => {
+		void Promise.all([api.workflows(), api.workflowStarters()]).then(([items, availableStarters]) => {
 			if (cancelled) return;
+			setStarters(availableStarters);
 			replaceWorkflows(items);
 			setSaved(Object.fromEntries(items.map((item) => [item.id, JSON.stringify(item)])));
 			setVariableRows(Object.fromEntries(items.map((item) => [item.id, Object.entries(item.vars)])));
@@ -251,6 +253,17 @@ export function WorkflowsScreen(props: ScreenProps) {
 			replaceWorkflows([...drafts.current, item]);
 			selectWorkflow(item.id);
 			setVariableRows((rows) => ({ ...rows, [item.id]: [] }));
+		});
+	}
+
+	function addStarter(id: string) {
+		void action("", async () => {
+			const item = await api.addWorkflowStarter(id);
+			const remaining = drafts.current.filter((workflow) => workflow.id !== item.id);
+			replaceWorkflows([...remaining, item].sort((a, b) => a.name.localeCompare(b.name)));
+			setSaved((old) => ({ ...old, [item.id]: JSON.stringify(item) }));
+			setVariableRows((rows) => ({ ...rows, [item.id]: Object.entries(item.vars) }));
+			selectWorkflow(item.id);
 		});
 	}
 
@@ -453,7 +466,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 		{tutorialOpen && props.config.guides !== false && props.settings.guides && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} rootRef={screenRef} />}
 		<header className="wf-row"><h1>Workflows</h1>{props.config.guides !== false && props.settings.guides && <button type="button" className="btn btn-primary small" disabled={tutorialOpen} onClick={() => setTutorialOpen(true)}>Workflow tutorial</button>}<span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
 		<section className="card wf-workflow">
-			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || drafting} onClick={() => setDraftOpen((v) => !v)}>Draft with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
+			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || drafting} onClick={() => setDraftOpen((v) => !v)}>Draft with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
 			{draftOpen && (
 				<div className="wf-draft-box">

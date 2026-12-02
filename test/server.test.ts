@@ -5,10 +5,11 @@ import { request } from "node:http";
 import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Session, WorkflowRun } from "../src/shared/engine.ts";
-import type { SessionEvent, WorkflowEvent, Workflow, TreeNode } from "../src/shared/api.ts";
+import type { SessionEvent, WorkflowEvent, Workflow, WorkflowStarter, TreeNode } from "../src/shared/api.ts";
 import { createAppServer } from "../src/server/http.ts";
 
 const workflow: Workflow = { id: "build", name: "Build", task: "Compile", vars: {}, steps: [] };
+const workflowStarter: WorkflowStarter = { id: "debug", name: "Debug", description: "Reproduce first", workflow };
 const sessionRequest = { agent: "coder", folder: "project", server: "local", askFirst: true };
 const runRequest = { workflow, folder: "project", server: "local", task: "Compile" };
 
@@ -30,6 +31,8 @@ function fakeEngine() {
 		config: vi.fn(async () => ({ agents: [], servers: [], defaultFolder: "project" })),
 		createSession: vi.fn(async () => session),
 		listWorkflows: vi.fn(async () => [workflow]),
+		listWorkflowStarters: vi.fn(async () => [workflowStarter]),
+		addWorkflowStarter: vi.fn(async () => ({ ...workflow, id: "debug-copy", group: "yours" as const })),
 		saveWorkflow: vi.fn(async (_value: Workflow) => {}),
 		deleteWorkflow: vi.fn(async (_id: string) => {}),
 		createWorkflowRun: vi.fn(async () => run),
@@ -242,6 +245,13 @@ describe("local HTTP server", () => {
 		}
 		expect(await (await json("/api/workflows/build", "DELETE")).json()).toEqual({ ok: true });
 		expect(fake.engine.deleteWorkflow).toHaveBeenCalledWith("build");
+	});
+
+	it("lists and explicitly adds opt-in workflow starters", async () => {
+		expect(await (await fetch(base + "/api/workflow-starters")).json()).toEqual([workflowStarter]);
+		expect(await (await json("/api/workflow-starters/debug", "POST")).json()).toEqual({ ...workflow, id: "debug-copy", group: "yours" });
+		expect(fake.engine.addWorkflowStarter).toHaveBeenCalledWith("debug");
+		await expectError(await json("/api/workflow-starters/debug", "PUT"), 405);
 	});
 
 	it("creates and starts runs, resumes from a step and stops", async () => {

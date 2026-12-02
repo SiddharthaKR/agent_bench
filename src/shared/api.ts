@@ -272,6 +272,8 @@ export interface Workflow {
 	id: string;
 	name: string;
 	description?: string;
+	/** Set on a user copy created from an opt-in workflow starter. */
+	starterId?: string;
 	/** Set by the loader from where the workflow was read; not saved to disk. */
 	group?: WorkflowGroup;
 	/** Default task text shown in the run box. */
@@ -279,6 +281,13 @@ export interface Workflow {
 	/** Values for {name} placeholders, e.g. file paths. */
 	vars: Record<string, string>;
 	steps: WorkflowStep[];
+}
+
+export interface WorkflowStarter {
+	id: string;
+	name: string;
+	description: string;
+	workflow: Workflow;
 }
 
 export type RunStatus = "idle" | "running" | "waiting" | "paused" | "done" | "failed" | "stopped";

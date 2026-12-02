@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Workflow } from "../../../src/shared/api.ts";
+import type { Workflow, WorkflowStarter } from "../../../src/shared/api.ts";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 
 const workflows: Workflow[] = [
@@ -9,6 +9,7 @@ const workflows: Workflow[] = [
 	{ id: "zcu208-update", name: "ZCU208 base design update", group: "examples", description: "ZCU208 BD Tcl", task: "", vars: {}, steps: [] },
 	{ id: "verilog-compare", name: "VerilogEval: harness against raw", group: "evaluation", task: "", vars: {}, steps: [] },
 ];
+const starters: WorkflowStarter[] = [{ id: "debug", name: "Debug: reproduce, then fix", description: "Prove failure before repair", workflow: workflows[0]! }];
 
 describe("WorkflowSelector", () => {
 	it("shows the selected workflow name when closed", () => {
@@ -32,6 +33,15 @@ describe("WorkflowSelector", () => {
 		expect(html).toContain("Examples");
 		expect(html).toContain("Evaluation");
 		expect(html).toContain('aria-selected="true"');
+	});
+
+	it("shows opt-in workflow starters with descriptions without adding them to normal groups", () => {
+		const html = renderToStaticMarkup(
+			<WorkflowSelector workflows={workflows} starters={starters} selectedId="vivado-feature" evalLoaded={true} initiallyOpen={true} onSelect={() => {}} onAddStarter={() => {}} />,
+		);
+		expect(html).toContain("Add a starter…");
+		expect(html).toContain("Debug: reproduce, then fix");
+		expect(html).toContain("Prove failure before repair");
 	});
 
 	it("omits Evaluation group when eval plug-in is not loaded", () => {
