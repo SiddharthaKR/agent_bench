@@ -15,9 +15,9 @@ const reproduceThenFix: Workflow = {
 	},
 	steps: [
 		{
-			id: "reproducer", type: "agent", agent: "fpga", name: "Write a directed reproducer",
-			skills: ["debugging"], protect: ["{design}"], maxSeconds: 300,
-			tools: ["read_file", "repo_map", "tb_skeleton", "tb_checks", "run_sim", "wave_signals", "wave_find", "wave_window", "use_skill"],
+			id: "reproducer", type: "agent", agent: "testbench", name: "Write a directed reproducer",
+			protect: ["{design}"], maxSeconds: 300,
+			tools: ["read_file", "tb_skeleton", "tb_checks", "run_sim"],
 			task: "THIS STEP IS REPRODUCTION ONLY. Do not repair or rewrite {design}, even when the overall request asks for a repair. Use tb_skeleton and tb_checks as the only mutation tools in this step.\n\nOverall issue and expected behavior:\n{task}\n\nRead {design}. Create only the directed SystemVerilog reproducer {reproducer} under sim/. The reproducer must express the expected behavior and fail on the current RTL. Keep the stimulus narrow and generate a VCD around the first failure. Drive inputs before the active edge and check outputs after it. During reset checks, drive enables such as valid low; do not accidentally accept another transaction between reset and the reset-value check. Stop after confirming that failure; design repair belongs to the later repair step.",
 		},
 		{ id: "build-reproducer", type: "command", name: "Compile the reproducer", command: ["iverilog", "-g2012", "-o", ".build/debug-reproducer.out", "{design}", "{reproducer}"], onFail: { goTo: "reproducer", maxRounds: 3 } },

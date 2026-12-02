@@ -9,6 +9,7 @@ describe("RTL debug evaluation workflow", () => {
 		expect(workflow.vars).toMatchObject({ design: "rtl/broken.sv", reproducer: "sim/tb_debug.sv", regression: "sim/tb_debug.sv" });
 		const proof = workflow.steps.find((step) => step.id === "prove-failure");
 		expect(proof?.type === "command" && proof.expectFailure).toBe(true);
+		expect(workflow.steps.find((step) => step.id === "reproducer")).toMatchObject({ type: "agent", agent: "testbench" });
 		expect(workflow.steps.find((step) => step.id === "repair")?.type).toBe("agent");
 		expect(workflow.steps.find((step) => step.id === "regression")?.type).toBe("command");
 	});

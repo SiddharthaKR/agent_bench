@@ -63,10 +63,12 @@ describe("workflow starters", () => {
 		const reproduce = workflow.steps.find((step) => step.id === "reproducer");
 		expect(reproduce?.type).toBe("agent");
 		if (reproduce?.type === "agent") {
+			expect(reproduce.agent).toBe("testbench");
+			expect(reproduce.skills).toBeUndefined();
 			expect(reproduce.task).toMatch(/^THIS STEP IS REPRODUCTION ONLY/);
 			expect(reproduce.task).toContain("Stop after confirming that failure");
 			expect(reproduce.task).toContain("do not accidentally accept another transaction");
-			expect(reproduce.tools).not.toContain("write_file");
+			expect(reproduce.tools).toEqual(["read_file", "tb_skeleton", "tb_checks", "run_sim"]);
 		}
 		expect(workflow.steps.find((step) => step.id === "vivado")?.enabled).toBe(false);
 	});

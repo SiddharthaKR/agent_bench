@@ -50,7 +50,9 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 	const deadline = Date.now()+1000*seconds;
 	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
 	const agent = async (task:string,signal?:AbortSignal,step?:AgentStep) => {
-		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:path.join(root,"agents/fpga"),runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
+		const agentId = step?.agent ?? "fpga";
+		if (!/^[\w-]+$/.test(agentId)) throw new Error(`Invalid workflow agent id: ${agentId}`);
+		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:path.join(root,"agents",agentId),runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
 		usage.modelCalls += result.modelCalls;
 		usage.toolCalls += result.toolCalls;
 		usage.tokens += result.outputTokens;
