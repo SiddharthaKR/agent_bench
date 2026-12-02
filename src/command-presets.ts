@@ -1,7 +1,20 @@
 // Built-in Vivado and Vitis HLS Tcl command presets; used by project.ts and /api/project-commands.
+import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { resolveProjectFile } from "./wave/vcd.ts";
+
+/** Classic `vitis_hls` when present; otherwise unified `vitis-run` (2025.x ships no vitis_hls launcher). */
+export function chooseHlsLauncher(has: (command: string) => boolean): string {
+	return !has("vitis_hls") && has("vitis-run") ? "vitis-run --mode hls --tcl" : "vitis_hls -f";
+}
+
+function onPath(command: string): boolean {
+	const exts = process.platform === "win32" ? ["", ".bat", ".cmd", ".exe"] : [""];
+	return (process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && exts.some((ext) => existsSync(path.join(dir, command + ext))));
+}
+
+export const hlsLauncher = chooseHlsLauncher(onPath);
 
 interface PresetDefinition {
 	label: string;
@@ -70,7 +83,7 @@ const PRESET_DEFINITIONS: Record<string, PresetDefinition> = {
 export const templates = Object.entries(PRESET_DEFINITIONS).map(([name, def]) => ({
 	name,
 	label: def.label,
-	run: (name.startsWith("hls_") ? "vitis_hls -f " : "vivado -mode batch -source ") + `scripts/agentbench/${name}.tcl`,
+	run: (name.startsWith("hls_") ? `${hlsLauncher} ` : "vivado -mode batch -source ") + `scripts/agentbench/${name}.tcl`,
 }));
 
 function buildPresetScript(name: string, label: string, body: string): string {

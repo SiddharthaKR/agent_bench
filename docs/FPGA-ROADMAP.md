@@ -169,6 +169,8 @@ Complete the two integration paths after the core RTL and Vivado loop:
 - Explain loop-carried dependencies and memory bottlenecks using report evidence.
 - Add held-out correctness and performance tasks.
 
+Status 2026-12-03: `src/fpga/hls-flow.ts` runs csim, csynth, cosim and export_ip as evidence checks (II, latency, resources, deltas, bottleneck explanations); three held-out tasks live in `examples/eval/tasks/hls/` with `examples/eval/test/hls-references.test.ts` (real Vitis 2025.2 run recorded in `docs/rounds/2026-12-03-hls-references.md`). Numerical-accuracy comparison beyond exact csim match is not done.
+
 ## Milestone 6: FPGA product readiness
 
 - Validate the Electron `.deb` and AppImage on the target Linux machines.

@@ -1,0 +1,7 @@
+{
+	"project": "hls",
+	"split": "heldout",
+	"files": ["hls/dot.cpp"],
+	"check": { "kind": "hls", "file": "hls.json" },
+	"seconds": 900
+}

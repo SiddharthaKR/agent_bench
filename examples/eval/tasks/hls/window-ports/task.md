@@ -1,0 +1,1 @@
+The kernel `win3` in `hls/win3.cpp` computes a three-tap moving sum. It is correct in C simulation, but synthesis reports an initiation interval above 1 for the pipelined loop. Use the synthesis report to find the bottleneck, then change the kernel (not the interface behaviour) so the loop reaches II=1. Verify with C simulation and synthesis.

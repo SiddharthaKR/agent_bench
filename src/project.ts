@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { templates } from "./command-presets.ts";
+import { hlsLauncher, templates } from "./command-presets.ts";
 import path from "node:path";
 import type { CloudPolicy } from "./shared/cloud.ts";
 import type { VerificationKind } from "./shared/api.ts";
@@ -156,7 +156,7 @@ export function projectTemplateJson(): string {
 				seconds: 600,
 			},
 			hls: {
-				run: "vitis_hls -f scripts/hls.tcl",
+				run: `${hlsLauncher} scripts/hls.tcl`,
 				label: "HLS",
 				seconds: 1800,
 			},

@@ -73,3 +73,12 @@ describe("requiredChecks", () => {
 		expect(parseProjectConfig(JSON.stringify({ commands: {} }))).toMatchObject({ ok: true, config: { commands: [] } });
 	});
 });
+
+describe("HLS launcher", () => {
+	it("prefers vitis-run when vitis_hls is absent", async () => {
+		const { chooseHlsLauncher } = await import("../src/command-presets.ts");
+		expect(chooseHlsLauncher((c) => c === "vitis_hls" || c === "vitis-run")).toBe("vitis_hls -f");
+		expect(chooseHlsLauncher((c) => c === "vitis-run")).toBe("vitis-run --mode hls --tcl");
+		expect(chooseHlsLauncher(() => false)).toBe("vitis_hls -f");
+	});
+});

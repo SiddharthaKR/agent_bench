@@ -1,0 +1,36 @@
+import { it, expect } from "vitest";
+import { mkdtemp, readFile, writeFile, mkdir, copyFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { findVitisBin } from "../../../src/fpga/hls-flow.ts";
+import { checkHlsTask } from "../src/hls-check.ts";
+
+const ids = ["dot-accumulator", "float-accumulate", "window-ports"];
+const source = path.resolve("examples/eval/fixtures/hls");
+
+for (const id of ids) {
+	it.skipIf(!findVitisBin())(`hls/${id} rejects the starting design and accepts the reference`, async () => {
+		const dir = path.resolve("examples/eval/tasks/hls", id);
+		const task = JSON.parse(await readFile(path.join(dir, "task.json"), "utf8")) as { files: string[]; check: { file: string } };
+		const folder = await mkdtemp(path.join(os.tmpdir(), "hls-reference-"));
+		for (const file of task.files) {
+			await mkdir(path.dirname(path.join(folder, file)), { recursive: true });
+			await copyFile(path.join(source, file), path.join(folder, file));
+		}
+		const check = () => checkHlsTask(task, folder, path.join(dir, "check"), path.join(folder, "build"));
+		const before = await check();
+		console.log(`hls/${id} start: ${before.text.replaceAll("\n", " | ")}`);
+		expect(before.ok).toBe(false);
+		const file = path.join(folder, task.files[0]!);
+		let design = (await readFile(file, "utf8")).replaceAll("\r\n", "\n");
+		const edits: [string, string][] = JSON.parse(await readFile(path.join(dir, "check/reference/edits.json"), "utf8"));
+		for (const [from, to] of edits) {
+			expect(design).toContain(from);
+			design = design.replace(from, () => to);
+		}
+		await writeFile(file, design);
+		const after = await check();
+		console.log(`hls/${id} reference: ${after.text}`);
+		expect(after.ok, after.text).toBe(true);
+	}, 600_000);
+}
