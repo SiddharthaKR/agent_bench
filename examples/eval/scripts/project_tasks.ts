@@ -9,13 +9,14 @@ import type { AgentStep, VerificationSummary, Workflow, WorkflowRunState } from 
 import { summarizeChecks } from "../../../src/fpga/evidence.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
 import { debugWorkflowForTask, gatedWorkflowVerdict } from "../src/debug-workflow.ts";
+import { runOpenCodeTask } from "../src/opencode.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
 import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
 
 const evalRoot = path.resolve(import.meta.dirname, "..");
 
 const {values} = parseArgs({options:{
-	source:{type:"string",multiple:true}, server:{type:"string"}, mode:{type:"string"},
+	source:{type:"string",multiple:true}, server:{type:"string"}, mode:{type:"string"}, opencodeModel:{type:"string"},
 	task:{type:"string",multiple:true}, repeats:{type:"string",short:"r",default:"1"},
 	verilog:{type:"string"},seconds:{type:"string",short:"t"},limit:{type:"string",short:"n"},output:{type:"string"},
 }});
@@ -27,7 +28,8 @@ const configuredServer = config.servers[serverName];
 const modelOverrides = JSON.parse(process.env.AGENT_BENCH_MODEL_OVERRIDES ?? "{}") as Record<string,unknown>;
 const modelOverride = typeof modelOverrides[serverName] === "string" ? modelOverrides[serverName] as string : "";
 const server = configuredServer && modelOverride ? {...configuredServer,model:modelOverride} : configuredServer;
-if (!server || !mode || !["raw","harness","cheap"].includes(mode)) throw Error("Select a configured --server and --mode raw|harness|cheap.");
+if (!server || !mode || !["raw","harness","cheap","opencode"].includes(mode)) throw Error("Select a configured --server and --mode raw|harness|cheap|opencode.");
+const openCodeModel = values.opencodeModel ?? `ollama/${server.model}`;
 if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count.");
 const sources = new Map<string,string>();
 sources.set("rtl-debug", path.join(evalRoot,"fixtures","rtl-debug"));
@@ -42,7 +44,7 @@ await mkdir(parent,{recursive:true});
 const run = values.output ? path.resolve(values.output) : await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
 await mkdir(run,{recursive:true});
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary }
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary; openCodeStatus?: string }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
@@ -106,6 +108,11 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		return;
 	}
 	if (mode === "raw") { await raw(); return; }
+	if (mode === "opencode") {
+		const result = await runOpenCodeTask({workspace,prompt,model:openCodeModel,seconds:remaining(),exec:realExec});
+		usage.openCodeStatus = result.status;
+		return;
+	}
 	// Final scoring belongs to the caller, after agent access has ended.
 	const workflow = {...flow,steps:flow.steps.filter(step=>step.type !== "judge")};
 	const handle = createWorkflowRun("cheap",workflow,prompt,{
@@ -172,6 +179,11 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 			const privateVerdict = result.verdict;
 			result = {...result,privateVerdict,verdict:gatedWorkflowVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
 		}
+		if (mode === "opencode") {
+			const privateVerdict = result.verdict;
+			const verdict = privateVerdict === "PASS" && usage.openCodeStatus === "done" ? "PASS" : "FAIL";
+			result = {...result,privateVerdict,verdict,text:`OPENCODE_${usage.openCodeStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
+		}
 	}
 	if (!usage.verification) {
 		const skipped = result.verdict.startsWith("skipped:");
@@ -187,7 +199,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 			...(!skipped && result.verdict !== "PASS" && firstLine ? { firstFailure: firstLine } : {}),
 		}]);
 	}
-	const row = {suite,level,task:id,server:serverName,model:server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
+	const row = {suite,level,task:id,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
 	await appendFile(tsv,columns.map(k=>row[k]).join("\t")+"\n");
 	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s");
