@@ -7,7 +7,7 @@ import { createWorkflowRun } from "../../../src/workflow.ts";
 import { realExec } from "../../../src/tools/index.ts";
 import type { AgentStep, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
-import { debugWorkflowForTask } from "../src/debug-workflow.ts";
+import { debugWorkflowForTask, gatedDebugVerdict } from "../src/debug-workflow.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
 import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
 
@@ -41,8 +41,9 @@ await mkdir(parent,{recursive:true});
 const run = values.output ? path.resolve(values.output) : await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
 await mkdir(run,{recursive:true});
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; workflowStatus?: WorkflowRunState["status"] }
 
-async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:{modelCalls:number;toolCalls:number;tokens:number}, project?:string) {
+async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
 	await mkdir(traces,{recursive:true});
 	const deadline = Date.now()+1000*seconds;
@@ -93,6 +94,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 				if(!["done","failed","stopped"].includes(event.state.status) || recorded) return;
 				recorded = true;
 				const state: WorkflowRunState = event.state;
+				usage.workflowStatus = state.status;
 				void writeFile(path.join(path.dirname(workspace),"workflow-state.json"),JSON.stringify(state,null,"\t")+"\n").then(()=>resolve(),reject);
 			});
 			handle.start();
@@ -144,7 +146,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 	const folder = values.verilog
 		? path.join(run,repeats===1?id:id+"-"+attempt)
 		: path.join(run,project,repeats===1?id:id+"-"+attempt);
-	const usage = {modelCalls:0,toolCalls:0,tokens:0};
+	const usage: EvalUsage = {modelCalls:0,toolCalls:0,tokens:0};
 	let result;
 	if (values.verilog) {
 		const workspace = path.join(folder,"work");
@@ -162,6 +164,10 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		if (values.seconds !== undefined && (!Number.isInteger(Number(values.seconds)) || Number(values.seconds) < 1 || Number(values.seconds) > 3600)) throw Error("--seconds must be an integer between 1 and 3600.");
 		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
 			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage,task.project));
+		if (mode === "harness" && project === "rtl-debug") {
+			const privateVerdict = result.verdict;
+			result = {...result,privateVerdict,verdict:gatedDebugVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
+		}
 	}
 	const row = {suite,level,task:id,server:serverName,model:server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");

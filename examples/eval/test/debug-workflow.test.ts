@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { debugWorkflowForTask } from "../src/debug-workflow.ts";
+import { debugWorkflowForTask, gatedDebugVerdict } from "../src/debug-workflow.ts";
 import { validateWorkflow } from "../../../src/workflow.ts";
 
 describe("RTL debug evaluation workflow", () => {
@@ -17,5 +17,12 @@ describe("RTL debug evaluation workflow", () => {
 		for (const project of ["pyrpl", "zcu208"] as const) {
 			expect(debugWorkflowForTask({ project, files: ["rtl/top.sv"], seconds: 300, check: { kind: "icarus", file: "tb.sv" } })).toBeUndefined();
 		}
+	});
+
+	it("requires completed workflow gates as well as a passing private judge", () => {
+		expect(gatedDebugVerdict("PASS", "done")).toBe("PASS");
+		expect(gatedDebugVerdict("PASS", "failed")).toBe("FAIL");
+		expect(gatedDebugVerdict("PASS", undefined)).toBe("FAIL");
+		expect(gatedDebugVerdict("FAIL", "done")).toBe("FAIL");
 	});
 });

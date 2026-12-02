@@ -1,4 +1,4 @@
-import type { Workflow } from "../../../src/shared/api.ts";
+import type { RunStatus, Workflow } from "../../../src/shared/api.ts";
 import { listWorkflowStarters } from "../../../src/workflow-starters.ts";
 import type { ProjectTask } from "./project-tasks.ts";
 
@@ -19,4 +19,9 @@ export function debugWorkflowForTask(task: ProjectTask): Workflow | undefined {
 		regression: "sim/tb_debug.sv",
 	};
 	return workflow;
+}
+
+/** A harness repair passes only when both its workflow gates and private judge pass. */
+export function gatedDebugVerdict(privateVerdict: string, workflowStatus: RunStatus | undefined): "PASS" | "FAIL" {
+	return privateVerdict === "PASS" && workflowStatus === "done" ? "PASS" : "FAIL";
 }
