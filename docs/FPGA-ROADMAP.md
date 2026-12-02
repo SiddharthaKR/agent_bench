@@ -43,6 +43,8 @@ GPU, AI-accelerator/DPU, SmartNIC/networking, DSP as a separate product, and qua
 
 The current unbiased VerilogEval held-out result with Gemma 4 E4B is 64/117 (54.7%) through the harness versus 49/117 (41.9%) raw. Median time is 18.3 seconds through the harness versus 3.7 seconds raw. This establishes that the harness can improve a small local model, but it covers specification-to-RTL only, uses one principal held-out run, and does not prove superiority over OpenCode or a frontier coding agent.
 
+Initial `local12` (`gemma4-12b-ctx16k`) project baselines are recorded in [`docs/rounds/2026-12-02-fpga-baseline.md`](rounds/2026-12-02-fpga-baseline.md): `rtl-debug` is 4/4 `raw` vs 1/4 gated `harness` (two `harness` runs timed out under step caps on slow local calls, including `stuck-fsm` after a valid RTL fix), and `pyrpl` is 1/8 `raw` vs 3/8 `harness` (compile/tool loop helped 3 tasks, while `clip-direction` regressed and edge-case functional checks still missed without directed simulation).
+
 Keep the existing rule: pass or fail comes from a tool or judge, never from the agent saying that it is done. Every future result must also distinguish `PASS`, `FAIL` and `NOT RUN`; missing evidence is not success.
 
 ## Current gap summary
@@ -191,8 +193,8 @@ Track success, first-try success, repaired success, false-success rate, regressi
 
 1. **Done, 2026-12-02:** write the Milestone 1 debugging workflow contract and fixtures; use `docs/research/2026-11-29-rtl-debugging.md` and the existing item-12 brief as inputs. Implemented by `c2732a7`, `98655d8` and `59ff68f`.
 2. **Done, 2026-12-02:** add the first four held-out defect families: always-zero, one-cycle shift, signed/fixed-point and stuck FSM. Implemented by `1bda049`.
-3. **Done for the first debug starter, 2026-12-02:** implement reproduce-before-edit and original-test-plus-regression gating. The fail-first semantic gate and ordered post-repair checks are in `c2732a7` and `59ff68f`; live-model scoring still remains.
-4. Add the unified evidence schema and summary.
+3. **Done for the first debug starter, 2026-12-02:** implement reproduce-before-edit and original-test-plus-regression gating. The fail-first semantic gate and ordered post-repair checks are in `c2732a7` and `59ff68f`; initial `local12` `rtl-debug` and `pyrpl` baselines are recorded in `docs/rounds/2026-12-02-fpga-baseline.md` (`e45dbd7`).
+4. **In progress, 2026-12-02:** add the unified evidence schema and summary (`ae2b294` added `VerificationSummary` in `src/fpga/evidence.ts` and `WorkflowsScreen`; `Work`, `Trace`, and `Evals` still need wiring).
 5. Measure raw, OpenCode and Agent Bench on the same local model.
 6. Only then begin the licensed Vivado loop and its evaluation fixtures.
 
