@@ -7,7 +7,7 @@ import path from "node:path";
 import { checkProject,validateTask } from "../src/project-tasks.ts";
 
 const projects = [
-	{ project:"rtl-debug", source:"examples/eval/fixtures/rtl-debug", ids:["always-zero","one-cycle","fixed-point","stuck-fsm","reset-startup","reset-midwork","x-undriven","valid-ready-deadlock","axi-lite-write","latency-mismatch","fsm-default","signed-compare","axi-lite-bresp-hold","axis-tlast-drop","skid-buffer-overwrite","async-reset-sync","counter-wrap","fifo-full-flag","sat-add-overflow","blocking-in-ff"] },
+	{ project:"rtl-debug", source:"examples/eval/fixtures/rtl-debug", ids:["always-zero","one-cycle","fixed-point","stuck-fsm","reset-startup","reset-midwork","x-undriven","valid-ready-deadlock","axi-lite-write","latency-mismatch","fsm-default","signed-compare","axi-lite-bresp-hold","axis-tlast-drop","skid-buffer-overwrite","async-reset-sync","counter-wrap","fifo-full-flag","sat-add-overflow","blocking-in-ff","dev-gray-counter","dev-debounce-reset","dev-pwm-off-by-one","dev-crc8-shift","dev-axis-ready-comb","dev-uart-tx-stop","dev-mac-sign-extend","dev-x-default-output"] },
 	{ project:"pyrpl", source:process.env.PYRPL_SOURCE ?? "C:/Users/siddh/Documents/Personal/DUMP/fpga_agent_ws/pyrpl/pyrpl/fpga", ids:["clip-direction","unity-width","product-truncation","pfd-width","pfd-hold-rails","lehmer-decimation","xor-seed-load","symmetric-clipping","pid-limit-offsets","pid-gain-binary-point","pid-readback-sign","pid-limit-order"] },
 	{ project:"zcu208", source:process.env.ZCU208_SOURCE ?? "C:/Users/siddh/Documents/Personal/Study/ZCU208/RFSoC-PYNQ/boards/ZCU208/base", ids:["mgt-clock","emit-bin","implementation-strategy","build-jobs"] },
 ];

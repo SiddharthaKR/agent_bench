@@ -1,0 +1,1 @@
+[["    assign prod_ext = {8'd0, prod};", "    assign prod_ext = {{8{prod[15]}}, prod};"]]

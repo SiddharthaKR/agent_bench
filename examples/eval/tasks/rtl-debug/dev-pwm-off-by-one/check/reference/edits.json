@@ -1,0 +1,1 @@
+[["    assign pwm = en && (cnt <= duty);", "    assign pwm = en && (cnt < duty);"]]

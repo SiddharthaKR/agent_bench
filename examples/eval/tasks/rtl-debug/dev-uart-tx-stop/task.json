@@ -1,0 +1,7 @@
+{
+	"project": "rtl-debug",
+	"split": "dev",
+	"files": ["rtl/dev_uart_tx_stop.sv"],
+	"check": { "kind": "icarus", "file": "tb.sv" },
+	"seconds": 300
+}

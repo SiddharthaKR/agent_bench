@@ -1,0 +1,1 @@
+[["            2'b10: begin\n                y = a & b;\n            end", "            2'b10: begin\n                y   = a & b;\n                err = 1'b0;\n            end"]]

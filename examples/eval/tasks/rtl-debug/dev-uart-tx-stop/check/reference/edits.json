@@ -1,0 +1,1 @@
+[["                    if (bit_idx == 3'd7)\n                        state <= IDLE;", "                    if (bit_idx == 3'd7)\n                        state <= STOP;"]]

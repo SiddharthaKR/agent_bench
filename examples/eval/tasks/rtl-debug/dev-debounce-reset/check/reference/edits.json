@@ -1,0 +1,1 @@
+[["        if (rst) begin\n            clean_out <= 1'b0;\n        end", "        if (rst) begin\n            clean_out <= 1'b0;\n            cnt       <= 4'd0;\n        end"]]
