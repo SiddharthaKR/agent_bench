@@ -158,7 +158,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 						for (const item of toolChecks) item.ranBeforeLastEdit = true;
 					} else if (checkTools.has(tool)) {
 						const pending = pendingChecks.shift();
-						toolChecks.push({ tool, target: pending?.target ?? "", passed: ok, ...(ok ? {} : { error: string(event.text) }), ranBeforeLastEdit: false });
+						toolChecks.push({ tool, target: pending?.target ?? "", passed: ok, ...(ok ? {} : { error: string(event.text) }), output: string(event.text), ranBeforeLastEdit: false });
 					}
 					break;
 				}
@@ -167,7 +167,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 	} finally { reader.close(); input.destroy(); }
 	detail.elapsedMs = Math.max(0, (lastTime ?? 0) - (firstTime ?? 0));
 	if (!detail.verification && (hasSourceEdits || toolChecks.length > 0)) {
-		detail.verification = buildToolVerification(hasSourceEdits, toolChecks);
+		detail.verification = buildToolVerification(hasSourceEdits, toolChecks, hasSourceEdits ? ["compile", "simulation"] : undefined);
 	}
 	return detail;
 }

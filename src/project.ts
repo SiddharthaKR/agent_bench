@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { templates } from "./command-presets.ts";
 import path from "node:path";
 import type { CloudPolicy } from "./shared/cloud.ts";
+import type { VerificationKind } from "./shared/api.ts";
 
 export const COMMAND_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 export const DEFAULT_COMMAND_SECONDS = 600;
@@ -19,7 +20,11 @@ export interface ProjectConfig {
 	commands: ProjectCommand[];
 	agentTools: string[];
 	cloudPolicy?: CloudPolicy;
+	/** Check kinds that must pass before a source edit counts as verified. */
+	requiredChecks?: VerificationKind[];
 }
+
+const REQUIRED_CHECK_KINDS: readonly VerificationKind[] = ["compile", "lint", "simulation", "synthesis", "implementation", "timing"];
 
 export type ParseProjectResult =
 	| { ok: true; config: ProjectConfig }
@@ -101,7 +106,16 @@ export function parseProjectConfig(raw: string): ParseProjectResult {
 		cloudPolicy = obj.cloudPolicy;
 	}
 
-	return { ok: true, config: { commands, agentTools, ...(cloudPolicy ? { cloudPolicy } : {}) } };
+	let requiredChecks: VerificationKind[] | undefined;
+	if (obj.requiredChecks !== undefined) {
+		const list = obj.requiredChecks;
+		if (!Array.isArray(list) || list.some((k) => !REQUIRED_CHECK_KINDS.includes(k as VerificationKind))) {
+			return { ok: false, error: `project.json: "requiredChecks" must list only ${REQUIRED_CHECK_KINDS.join(", ")}.` };
+		}
+		requiredChecks = list as VerificationKind[];
+	}
+
+	return { ok: true, config: { commands, agentTools, ...(cloudPolicy ? { cloudPolicy } : {}), ...(requiredChecks ? { requiredChecks } : {}) } };
 }
 
 export async function loadProjectConfig(folder: string): Promise<{ exists: boolean; config: ProjectConfig; error?: string }> {

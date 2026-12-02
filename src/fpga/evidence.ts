@@ -1,6 +1,6 @@
 import type { CommandStep, StepRun, VerificationCheck, VerificationKind, VerificationSummary, Workflow } from "../shared/api.ts";
 
-import { evaluateCompletion } from "./tool-output.ts";
+import { checkFromOutput, evaluateCompletion } from "./tool-output.ts";
 
 function fill(text: string, vars: Record<string, string>): string {
 	return text.replace(/\{([^{}]+)\}/g, (match, name: string) => Object.hasOwn(vars, name) ? vars[name]! : match);
@@ -74,10 +74,24 @@ export interface ToolCheckInput {
 	passed: boolean;
 	error?: string;
 	ranBeforeLastEdit?: boolean;
+	/** Raw tool output; parsed for timing, utilization and the first error when present. */
+	output?: string;
+	/** Exact command to rerun this check, when the run recorded one. */
+	command?: string;
+}
+
+export interface ToolEvidenceExtra {
+	changedFiles?: string[];
+	checkpoint?: string;
+}
+
+/** Default required checks for an edit: compile and simulation for RTL, nothing declared otherwise. */
+export function defaultRequiredChecks(changedFiles: readonly string[]): VerificationKind[] {
+	return changedFiles.some((f) => /\.(?:s?vh?|vhdl?)$/i.test(f)) ? ["compile", "simulation"] : [];
 }
 
 /** Build unified verification evidence from interactive/agent check calls. */
-export function buildToolVerification(hasSourceEdits: boolean, checks: readonly ToolCheckInput[], required?: readonly VerificationKind[]): VerificationSummary {
+export function buildToolVerification(hasSourceEdits: boolean, checks: readonly ToolCheckInput[], required?: readonly VerificationKind[], extra: ToolEvidenceExtra = {}): VerificationSummary {
 	const out: VerificationCheck[] = [];
 	const seen = new Set<string>();
 	// Keep the latest outcome per (tool, target) without inventing unrun checks.
@@ -88,15 +102,18 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 		seen.add(key);
 		const name = item.target ? `${item.tool} ${item.target}` : item.tool;
 		const firstLine = item.error?.split(/\r?\n/).find((line) => line.trim())?.trim();
+		const kind = classifyCheckText(`${item.tool} ${item.target}`);
+		const parsed = item.output ? checkFromOutput({ kind, name, command: item.command ?? name, output: item.output, exitCode: item.passed ? 0 : 1 }) : undefined;
 		out.unshift({
+			...parsed,
 			stepId: `${item.tool}-${out.length + 1}`,
 			name,
-			kind: classifyCheckText(`${item.tool} ${item.target}`),
-			status: item.passed ? "pass" : "fail",
-			command: name,
+			kind,
+			status: !item.passed ? "fail" : parsed?.status ?? "pass",
+			command: item.command ?? name,
 			expectation: "success",
 			ms: 0,
-			...(item.passed ? {} : firstLine ? { firstFailure: firstLine } : {}),
+			...(item.passed ? {} : (parsed?.firstFailure ?? firstLine) ? { firstFailure: parsed?.firstFailure ?? firstLine! } : {}),
 		});
 	}
 	const hasFresh = checks.some((item) => !item.ranBeforeLastEdit);
@@ -104,8 +121,15 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 	if (hasSourceEdits && !hasFresh) {
 		unverified.push(checks.length > 0 ? "Verification after last edit: NOT RUN (stale)" : "Verification after last edit: NOT RUN");
 	}
-	const summary = summarizeChecks(out, unverified);
-	if (!required) return summary;
+	const repro = [...checks].reverse().find((item) => item.command)?.command;
+	const base = summarizeChecks(out, unverified);
+	const summary: VerificationSummary = {
+		...base,
+		...(extra.changedFiles?.length ? { changedFiles: extra.changedFiles } : {}),
+		...(extra.checkpoint ? { checkpoint: extra.checkpoint } : {}),
+		...(repro ? { reproduction: repro } : {}),
+	};
+	if (!required || !hasSourceEdits) return summary;
 	// Stale checks (before the last edit) cannot satisfy the gate.
 	const fresh = buildToolVerification(false, checks.filter((item) => !item.ranBeforeLastEdit));
 	const gate = evaluateCompletion(fresh, { sourceEdit: hasSourceEdits, required });

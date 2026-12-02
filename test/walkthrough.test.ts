@@ -91,6 +91,7 @@ describe("buildWalkthrough", () => {
 				},
 			],
 			verification: "failed",
+			evidence: expect.objectContaining({ completion: "unverified", changedFiles: ["mux.v", "tb.v"] }),
 			modelCalls: 2,
 			toolCalls: 3,
 			seconds: 3.5,
@@ -178,6 +179,7 @@ describe("buildWalkthrough", () => {
 			files: [{ path: "a.v", added: 3, removed: 1 }],
 			checks: [{ tool: "run_sim", target: "a.v", passed: true }],
 			verification: "passed",
+			evidence: expect.objectContaining({ completion: "unverified", changedFiles: ["a.v"], unverified: expect.arrayContaining(["Required compile: NOT RUN"]) }),
 			modelCalls: 1,
 			toolCalls: 4,
 			seconds: 1,
@@ -226,5 +228,22 @@ describe("buildWalkthrough", () => {
 			{ type: "step", id: "c", tool: "run_shell", target: "", status: "ok", thinking: "", call: "@tool run_shell\ncommand: npm test\n@end", result: "PASS" },
 		];
 		expect(buildWalkthrough({ id: "shell", events, modelCalls: 1, seconds: 1 })?.verification).toBe("passed");
+	});
+});
+
+describe("walkthrough completion gate", () => {
+	const step = (id: string, tool: string, target: string, call = "", result = "ok"): SessionEvent => ({ type: "step", id, tool, target, status: "ok", thinking: "", call, result });
+	const run = (extra: object) => buildWalkthrough({ id: "w", modelCalls: 1, seconds: 1, events: [step("1", "write_file", "rtl/a.sv"), step("2", "compile", "rtl/a.sv", "iverilog -g2012 rtl/a.sv"), step("3", "run_sim", "tb/tb.sv", "vvp .build/sim.out", "TEST PASSED")], ...extra })!.evidence!;
+
+	it("verifies an RTL edit once the default compile and simulation checks pass, with changed files, checkpoint and repro", () => {
+		const e = run({ checkpoint: "turn 2" });
+		expect(e).toMatchObject({ completion: "verified", changedFiles: ["rtl/a.sv"], checkpoint: "turn 2", reproduction: "vvp .build/sim.out" });
+		expect(e.latency).toBeUndefined();
+	});
+	it("uses the project's declared required checks and never verifies a non-RTL edit with none declared", () => {
+		expect(run({ requiredChecks: ["compile", "simulation", "timing"] }).completion).toBe("unverified");
+		const other = buildWalkthrough({ id: "w", modelCalls: 1, seconds: 1, events: [step("1", "write_file", "notes.txt"), step("2", "compile", "x", "iverilog x")] })!.evidence!;
+		expect(other).toMatchObject({ completion: "unverified" });
+		expect(other.unverified).toContain("Required No required checks configured");
 	});
 });

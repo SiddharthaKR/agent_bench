@@ -1,5 +1,5 @@
-import type { SessionEvent, VerificationSummary } from "./shared/api.ts";
-import { buildToolVerification } from "./fpga/evidence.ts";
+import type { SessionEvent, VerificationKind, VerificationSummary } from "./shared/api.ts";
+import { buildToolVerification, defaultRequiredChecks, type ToolCheckInput } from "./fpga/evidence.ts";
 
 export interface WalkthroughFile {
 	path: string;
@@ -39,6 +39,9 @@ export interface BuildWalkthroughInput {
 	tokensPerSec?: number;
 	model?: string;
 	checkTools?: ReadonlySet<string>;
+	/** From project.json; defaults to compile+simulation for RTL edits. */
+	requiredChecks?: readonly VerificationKind[];
+	checkpoint?: string;
 }
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
@@ -98,6 +101,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	}
 
 	const checks: WalkthroughCheck[] = [];
+	const evidenceInputs: ToolCheckInput[] = [];
 	for (let i = 0; i < steps.length; i++) {
 		const step = steps[i]!;
 		const isCheck = CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)
@@ -106,6 +110,8 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		const passed = step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
 		const stale = lastEditIndex > i;
+		const call = step.call.trim();
+		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
 		checks.push({
 			tool: step.tool,
 			target: step.target,
@@ -121,7 +127,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		files: [...fileMap.values()],
 		checks,
 		verification: verificationState([...fileMap.values()], checks),
-		...(fileMap.size > 0 || checks.length > 0 ? { evidence: buildToolVerification(fileMap.size > 0, checks) } : {}),
+		...(fileMap.size > 0 || checks.length > 0 ? { evidence: buildToolVerification(fileMap.size > 0, evidenceInputs, input.requiredChecks ?? defaultRequiredChecks([...fileMap.keys()]), { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) } : {}),
 		modelCalls: input.modelCalls,
 		toolCalls: steps.length,
 		seconds: Math.round(Math.max(0, input.seconds) * 10) / 10,

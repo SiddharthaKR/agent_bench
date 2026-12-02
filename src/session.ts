@@ -847,6 +847,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				tokensPerSec,
 				model: currentServer.model,
 				checkTools: projectToolNames,
+				...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}),
+				...(turn > 0 ? { checkpoint: `turn ${turn}` } : {}),
 			});
 			if (wt?.evidence) {
 				const speed = tokensPerSec !== undefined && Number.isFinite(tokensPerSec) && tokensPerSec > 0 ? Math.round(tokensPerSec * 10) / 10 : undefined;

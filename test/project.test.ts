@@ -64,3 +64,12 @@ describe("parseProjectConfig", () => {
 		}
 	});
 });
+
+describe("requiredChecks", () => {
+	it("parses declared required check kinds and rejects unknown ones", () => {
+		const ok = parseProjectConfig(JSON.stringify({ commands: {}, requiredChecks: ["compile", "timing"] }));
+		expect(ok).toMatchObject({ ok: true, config: { requiredChecks: ["compile", "timing"] } });
+		expect(parseProjectConfig(JSON.stringify({ commands: {}, requiredChecks: ["nope"] })).ok).toBe(false);
+		expect(parseProjectConfig(JSON.stringify({ commands: {} }))).toMatchObject({ ok: true, config: { commands: [] } });
+	});
+});
