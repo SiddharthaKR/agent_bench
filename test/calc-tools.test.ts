@@ -74,6 +74,11 @@ describe("calc_* agent tools validation and line limits", () => {
 		expect(ok.ok).toBe(true);
 		expect(ok.text).toContain("0xFB");
 		expect(ok.text.split("\n").length).toBeLessThan(40);
+
+		const sum = await calcNumbers.run({ value: "0xAA", op: "add", rhs: "0xBB", width: 16 }, ctx);
+		expect(sum.ok).toBe(true);
+		expect(sum.text).toContain("Hex: 0x0165");
+		expect(sum.text).toContain("Unsigned: 357");
 	});
 
 	it("calc_sizing rejects unknown op and returns under 40 lines", async () => {

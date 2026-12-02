@@ -68,7 +68,7 @@ describe("workflow starters", () => {
 			expect(reproduce.task).toMatch(/^THIS STEP IS REPRODUCTION ONLY/);
 			expect(reproduce.task).toContain("Stop after confirming that failure");
 			expect(reproduce.task).toContain("do not accidentally accept another transaction");
-			expect(reproduce.tools).toEqual(["read_file", "tb_skeleton", "tb_checks", "run_sim"]);
+			expect(reproduce.tools).toEqual(["read_file", "tb_skeleton", "tb_checks", "run_sim", "calc_numbers"]);
 		}
 		expect(workflow.steps.find((step) => step.id === "vivado")?.enabled).toBe(false);
 	});

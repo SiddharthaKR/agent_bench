@@ -46,6 +46,11 @@ function clampLines(text: string, maxLines = 38): string {
 	return [...lines.slice(0, maxLines - 1), `... (${lines.length - maxLines + 1} more lines omitted)`].join("\n");
 }
 
+function shiftCount(value: bigint): bigint {
+	if (value < 0n || value > 63n) throw new Error("Shift count must be between 0 and 63.");
+	return value;
+}
+
 export const calcFixed: ToolSpec = {
 	name: "calc_fixed",
 	summary: "Convert float <-> fixed-point Q<m>.<n> or evaluate a CSV column.",
@@ -246,10 +251,12 @@ export const calcCrc: ToolSpec = {
 
 export const calcNumbers: ToolSpec = {
 	name: "calc_numbers",
-	summary: "Convert hex/binary/decimal, two's complement, sign-extend, or bit-slice.",
+	summary: "Calculate integer arithmetic or convert hex/binary/decimal, two's complement, sign-extend, or bit-slice.",
 	args: [
 		{ name: "value", type: "string", required: true, help: "integer in dec, 0x hex, or 0b bin" },
 		{ name: "width", type: "number", required: true, help: "bit width 1..64" },
+		{ name: "op", type: "string", required: false, help: "add|sub|mul|and|or|xor|shl|shr|ashr" },
+		{ name: "rhs", type: "string", required: false, help: "right operand in dec, 0x hex, or 0b bin" },
 		{ name: "extend_to", type: "number", required: false, help: "target width for sign extension" },
 		{ name: "slice_hi", type: "number", required: false, help: "MSB of slice [hi:lo]" },
 		{ name: "slice_lo", type: "number", required: false, help: "LSB of slice [hi:lo]" },
@@ -258,6 +265,27 @@ export const calcNumbers: ToolSpec = {
 		try {
 			const val = String(args.value ?? "");
 			const width = numArg(args.width, "width");
+			if (args.op !== undefined) {
+				if (args.rhs === undefined) return { ok: false, text: "Provide rhs when op is set." };
+				const left = parseIntegerInput(val);
+				const right = parseIntegerInput(String(args.rhs));
+				const op = String(args.op).toLowerCase();
+				let result: bigint;
+				switch (op) {
+					case "add": result = left + right; break;
+					case "sub": result = left - right; break;
+					case "mul": result = left * right; break;
+					case "and": result = left & right; break;
+					case "or": result = left | right; break;
+					case "xor": result = left ^ right; break;
+					case "shl": result = left << shiftCount(right); break;
+					case "shr": result = convertNumber(left, width).unsigned >> shiftCount(right); break;
+					case "ashr": result = convertNumber(left, width).signed >> shiftCount(right); break;
+					default: return { ok: false, text: `Unknown integer op "${op}".` };
+				}
+				const res = convertNumber(result, width);
+				return { ok: true, text: `${val} ${op} ${args.rhs} (${width}-bit result):\nHex: ${res.hex}\nBin: ${res.binary}\nSigned: ${res.signed}\nUnsigned: ${res.unsigned}` };
+			}
 			if (args.extend_to !== undefined) {
 				const ext = signExtend(val, width, numArg(args.extend_to, "extend_to"));
 				return {
