@@ -60,6 +60,13 @@ describe("workflow starters", () => {
 		expect(ids.indexOf("prove-failure")).toBeLessThan(ids.indexOf("repair"));
 		expect(ids.indexOf("regression")).toBeLessThan(ids.indexOf("vivado"));
 		expect(workflow.vars.reproducer).toMatch(/^sim\//);
+		const reproduce = workflow.steps.find((step) => step.id === "reproducer");
+		expect(reproduce?.type).toBe("agent");
+		if (reproduce?.type === "agent") {
+			expect(reproduce.task).toMatch(/^THIS STEP IS REPRODUCTION ONLY/);
+			expect(reproduce.task).toContain("Stop after confirming that failure");
+			expect(reproduce.tools).not.toContain("write_file");
+		}
 		expect(workflow.steps.find((step) => step.id === "vivado")?.enabled).toBe(false);
 	});
 });

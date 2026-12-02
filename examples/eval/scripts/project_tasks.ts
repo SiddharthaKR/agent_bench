@@ -5,7 +5,7 @@ import { loadConfig } from "../../../src/config.ts";
 import { runAgent } from "../../../src/agent.ts";
 import { createWorkflowRun } from "../../../src/workflow.ts";
 import { realExec } from "../../../src/tools/index.ts";
-import type { AgentStep, Workflow } from "../../../src/shared/api.ts";
+import type { AgentStep, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
 import { debugWorkflowForTask } from "../src/debug-workflow.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
@@ -87,10 +87,13 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 			workspace,exec:realExec,checkProblem:check,runAgent:(step,task,signal)=>agent(task,signal,step),
 		});
 		await new Promise<void>((resolve,reject)=>{
+			let recorded = false;
 			handle.subscribe(event=>{
 				if(event.type !== "state") return;
-				if(event.state.status === "done") resolve();
-				if(event.state.status === "failed" || event.state.status === "stopped") reject(Error(event.state.log.join("\n")));
+				if(!["done","failed","stopped"].includes(event.state.status) || recorded) return;
+				recorded = true;
+				const state: WorkflowRunState = event.state;
+				void writeFile(path.join(path.dirname(workspace),"workflow-state.json"),JSON.stringify(state,null,"\t")+"\n").then(()=>resolve(),reject);
 			});
 			handle.start();
 		});
