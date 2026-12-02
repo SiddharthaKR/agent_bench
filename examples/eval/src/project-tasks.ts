@@ -55,6 +55,7 @@ export async function runProjectTask(options: TaskOptions, solve: (workspace: st
 	const task = validateTask(JSON.parse(await readFile(path.join(taskDir,"task.json"),"utf8")));
 	const started = Date.now();
 	const workspace = path.resolve(folder,"work");
+	await mkdir(path.dirname(folder),{recursive:true});
 	await mkdir(folder,{recursive:false});
 	if (task.check.kind === "vivado" && !(options.hasVivado?.() ?? command("vivado",["-version"],folder).ok)) {
 		return {verdict:"skipped: needs Vivado",seconds:0,text:""};

@@ -29,7 +29,8 @@ it("accepts held-out SystemVerilog debug tasks",async () => {
 });
 it("copies only listed files and keeps the check private until the agent finishes",async () => {
 	const {runProjectTask} = await import("../src/project-tasks.ts");
-	const options = await fixture();
+	const base = await fixture();
+	const options = {...base,folder:path.join(base.folder,"pyrpl","task")};
 	let files: string[] = [];
 	const result = await runProjectTask(options,async (workspace) => {
 		files = await readdir(workspace);
