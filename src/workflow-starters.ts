@@ -16,14 +16,14 @@ const reproduceThenFix: Workflow = {
 	steps: [
 		{
 			id: "reproducer", type: "agent", agent: "fpga", name: "Write a directed reproducer",
-			skills: ["debugging"], protect: ["{design}"], maxSeconds: 180,
+			skills: ["debugging"], protect: ["{design}"], maxSeconds: 300,
 			tools: ["read_file", "repo_map", "tb_skeleton", "tb_checks", "run_sim", "wave_signals", "wave_find", "wave_window", "use_skill"],
 			task: "THIS STEP IS REPRODUCTION ONLY. Do not repair or rewrite {design}, even when the overall request asks for a repair. Use tb_skeleton and tb_checks as the only mutation tools in this step.\n\nOverall issue and expected behavior:\n{task}\n\nRead {design}. Create only the directed SystemVerilog reproducer {reproducer} under sim/. The reproducer must express the expected behavior and fail on the current RTL. Keep the stimulus narrow and generate a VCD around the first failure. Drive inputs before the active edge and check outputs after it. During reset checks, drive enables such as valid low; do not accidentally accept another transaction between reset and the reset-value check. Stop after confirming that failure; design repair belongs to the later repair step.",
 		},
 		{ id: "build-reproducer", type: "command", name: "Compile the reproducer", command: ["iverilog", "-g2012", "-o", ".build/debug-reproducer.out", "{design}", "{reproducer}"], onFail: { goTo: "reproducer", maxRounds: 3 } },
 		{ id: "prove-failure", type: "command", name: "Prove the original RTL fails", command: ["vvp", ".build/debug-reproducer.out"], expectFailure: true, onFail: { goTo: "reproducer", maxRounds: 3 } },
 		{
-			id: "repair", type: "agent", agent: "fpga", name: "Localize and repair one cause", skills: ["debugging"], protect: ["{reproducer}", "{regression}"], maxSeconds: 240,
+			id: "repair", type: "agent", agent: "fpga", name: "Localize and repair one cause", skills: ["debugging"], protect: ["{reproducer}", "{regression}"], maxSeconds: 360,
 			tools: ["read_file", "replace_lines", "write_file", "compile", "run_sim", "repo_map", "trace_drivers", "wave_signals", "wave_find", "wave_window", "wave_diff", "calc_fixed", "calc_sizing", "use_skill"],
 			task: "{task}\n\nThe directed reproducer {reproducer} has failed on the original {design}. Find the first wrong output and cycle. Before reading each upstream waveform stage, state its expected value and timing. Use a compact wave_window and trace_drivers; read cited RTL around parser limits. Make one coherent repair to {design}. Do not edit the reproducer or regression test.",
 		},
