@@ -1,0 +1,1 @@
+`sum` resets at startup but ignores reset when a valid input is present during active work. Repair `rtl/reset_midwork.sv` so synchronous reset always has priority over accumulation. Preserve the interface, accumulation, and hold behavior.

@@ -1,0 +1,1 @@
+`count` is unknown during startup and remains zero after reset is released. Repair the active-low reset condition in `rtl/reset_startup.sv` so reset clears the counter and each enabled clock increments it. Preserve the interface and synchronous counter behavior.

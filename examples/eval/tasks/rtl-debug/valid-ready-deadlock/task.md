@@ -1,0 +1,1 @@
+The one-entry stream register deadlocks when the downstream stalls: it refuses the first input even though its output slot is empty. Repair the `s_ready` equation in `rtl/stream_deadlock.sv` so the stage accepts data when empty or when the current output transfers. Preserve the valid/ready interface, payload stability while stalled, reset, and one-entry capacity.

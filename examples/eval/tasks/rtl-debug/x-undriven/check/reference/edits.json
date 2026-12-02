@@ -1,0 +1,1 @@
+[["data_o = data_i ^ 8'hA5;", "data_o = data_i ^ 8'hA5;\n        valid_o = valid_i;"]]

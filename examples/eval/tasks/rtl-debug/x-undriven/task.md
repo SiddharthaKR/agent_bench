@@ -1,0 +1,1 @@
+`valid_o` is unknown while the transformed data is otherwise correct. Repair the undriven output in `rtl/x_undriven.sv` so `valid_o` follows `valid_i` combinationally. Preserve the interface and data transform.
