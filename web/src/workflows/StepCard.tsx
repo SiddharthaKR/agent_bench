@@ -119,6 +119,7 @@ export function StepCard(props: Props) {
 						<option value="project">Command from project.json</option>
 					</select></label>
 					<label>Time limit, seconds<input className="input" type="number" min={1} value={cmdStep.timeoutSec ?? ""} onChange={(event) => change({ ...cmdStep, timeoutSec: event.target.value ? Number(event.target.value) : undefined })} /></label>
+					<label className="check wf-wide"><input type="checkbox" checked={cmdStep.expectFailure ?? false} onChange={(event) => change({ ...cmdStep, expectFailure: event.target.checked })} />Expect failure (reproducer must fail)</label>
 					{usingProject
 						? <label className="wf-wide">Project command name<input className="input mono" placeholder="sim" value={cmdStep.projectCommand ?? ""} onChange={(event) => { const { command: _, ...rest } = cmdStep; change({ ...rest, projectCommand: event.target.value }); }} /></label>
 						: <CommandField command={cmdStep.command ?? []} change={(command) => { const { projectCommand: _, ...rest } = cmdStep; change({ ...rest, command }); }} />}

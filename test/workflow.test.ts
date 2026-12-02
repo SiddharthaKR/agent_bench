@@ -28,6 +28,48 @@ function settle(run: WorkflowRun, action: () => void): Promise<void> {
 }
 
 describe("workflow", () => {
+	it("inverts only completed semantic command failures when expectFailure is enabled", async () => {
+		const expected = { ...command, expectFailure: true };
+		for (const [execResult, status, message] of [
+			[result({ code: 1, stdout: "assertion failed" }), "done", "Observed the expected reproducer failure"],
+			[result({ code: 0, stdout: "ERROR: mismatch" }), "done", "Observed the expected reproducer failure"],
+			[result({ code: 0, stdout: "PASS" }), "failed", "Expected the reproducer to fail, but it passed"],
+		] as const) {
+			const run = createWorkflowRun("r", workflow([expected]), "", deps({ exec: vi.fn(async () => execResult) }));
+			await settle(run, () => run.start());
+			expect(run.state.status).toBe(status);
+			expect(run.state.steps[0]!.text).toContain(message);
+		}
+	});
+	it("does not turn expected-failure infrastructure errors into passes", async () => {
+		for (const execResult of [
+			result({ code: null }),
+			result({ code: null, timedOut: true }),
+			result({ code: null, notFound: true }),
+		]) {
+			const run = createWorkflowRun("r", workflow([{ ...command, expectFailure: true }]), "", deps({ exec: vi.fn(async () => execResult) }));
+			await settle(run, () => run.start());
+			expect(run.state.status).toBe("failed");
+		}
+		const thrown = createWorkflowRun("r", workflow([{ ...command, expectFailure: true }]), "", deps({ exec: vi.fn(async () => { throw new Error("runner broke"); }) }));
+		await settle(thrown, () => thrown.start());
+		expect(thrown.state.status).toBe("failed");
+		expect(thrown.state.steps[0]!.text).toContain("runner broke");
+
+		const dir = await mkdtemp(join(tmpdir(), "wf-expect-missing-"));
+		try {
+			const missing = createWorkflowRun("r", workflow([{ ...command, command: undefined, projectCommand: "reproduce", expectFailure: true }]), "", deps({ workspace: dir }));
+			await settle(missing, () => missing.start());
+			expect(missing.state.status).toBe("failed");
+			expect(missing.state.steps[0]!.text).toContain("Missing project.json");
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+	it("validates expectFailure as a boolean", () => {
+		const bad = workflow([{ ...command, expectFailure: "yes" } as unknown as WorkflowStep]);
+		expect(validateWorkflow(bad)).toContain('Step "check" expectFailure must be true or false.');
+	});
 	it("finishes with disabled steps and still validates their jump targets", async () => {
 		const d = deps();
 		const w = workflow([{ ...agent, enabled: false, pause: true }, { ...command, enabled: false }]);

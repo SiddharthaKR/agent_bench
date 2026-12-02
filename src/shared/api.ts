@@ -208,6 +208,8 @@ export interface CommandStep extends StepBase {
 	command?: string[];
 	/** Name of a command in project.json ("commands.<name>"). Used instead of `command`. */
 	projectCommand?: string;
+	/** The command is a reproducer: a normal semantic failure passes, while an unexpected success fails. Infrastructure failures never pass. */
+	expectFailure?: boolean;
 	timeoutSec?: number;
 }
 

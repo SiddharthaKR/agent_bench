@@ -131,6 +131,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			} else if (!hasInline && !hasProject) {
 				problems.push(`Step "${step.id}" needs a command.`);
 			}
+			if (cmdStep.expectFailure !== undefined && typeof cmdStep.expectFailure !== "boolean") problems.push(`Step "${step.id}" expectFailure must be true or false.`);
 		} else if (step.type === "judge" || step.type === "raw") {
 			const specialStep = step as SpecialStep;
 			if (step.type === "judge" && step.onFail) problems.push(`Step "${step.id}" is a judge step; it never sends its result back, so it cannot have "if it fails".`);
@@ -204,14 +205,21 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		if (output.notFound) return { ok: false, text: `The program "${program}" is not installed on this machine.` };
 	}
 	if (output.timedOut) return { ok: false, text: `Timed out after ${seconds} s.` };
+	if (output.code === null) return { ok: false, text: "The command was cancelled or terminated before it completed." };
 	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
 	const failures = lines.filter(isFailureLine);
-	const ok = output.code === 0 && failures.length === 0;
-	const selected = ok ? lines.slice(-5) : failures.length ? failures.slice(0, 10) : lines.slice(-10);
+	const normalOk = output.code === 0 && failures.length === 0;
+	const ok = step.expectFailure ? !normalOk : normalOk;
+	const selected = normalOk ? lines.slice(-5) : failures.length ? failures.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");
-	if (!ok && lines.length > selected.length) text += `\n(${lines.length - selected.length} more lines not shown)`;
+	if (!normalOk && lines.length > selected.length) text += `\n(${lines.length - selected.length} more lines not shown)`;
+	if (step.expectFailure) {
+		text = normalOk
+			? ["Expected the reproducer to fail, but it passed.", text].filter(Boolean).join("\n")
+			: ["Observed the expected reproducer failure.", text].filter(Boolean).join("\n");
+	}
 	const errorLines = failures.length ? failures : lines.slice(-10);
-	if (!ok) text = [text, ...simHints(failures), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
+	if (!normalOk && !step.expectFailure) text = [text, ...simHints(failures), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
 	observeCheck(deps.errorLibrary, { check: "command", key: `command ${step.id}`, ok, lines: ok ? [] : errorLines });
 	if (ok && !text) text = "Finished with no output.";
 	return { ok, text };
