@@ -1,6 +1,6 @@
-import type { Exec } from "../../../src/types.ts";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { runShellCommand } from "../../../src/tools/exec.ts";
 
 export interface OpenCodeRun {
 	ok: boolean;
@@ -9,19 +9,19 @@ export interface OpenCodeRun {
 }
 
 /** Run OpenCode in the same isolated workspace and budget used by other eval modes. */
-export async function runOpenCodeTask(options: { workspace: string; prompt: string; model: string; seconds: number; exec: Exec; providerBaseUrl?: string; signal?: AbortSignal }): Promise<OpenCodeRun> {
+export async function runOpenCodeTask(options: { workspace: string; prompt: string; model: string; seconds: number; providerBaseUrl?: string; signal?: AbortSignal; runCommand?: typeof runShellCommand }): Promise<OpenCodeRun> {
+	if (!/^[\w./:+-]+$/.test(options.model)) return {ok:false,status:"failed",text:"Invalid OpenCode model id."};
 	if (options.providerBaseUrl && options.model.startsWith("ollama/")) {
 		await writeFile(path.join(options.workspace,"opencode.json"),JSON.stringify({
 			$schema:"https://opencode.ai/config.json",
 			providers:{ollama:{settings:{baseURL:options.providerBaseUrl}}},
 		},null,"\t")+"\n");
 	}
-	const openCodeArgs = ["run","--standalone","--auto","--model",options.model,"--format","json",options.prompt];
-	const program = process.platform === "win32" ? "cmd.exe" : "opencode";
-	const args = process.platform === "win32" ? ["/d","/s","/c","opencode.cmd",...openCodeArgs] : openCodeArgs;
-	const output = await options.exec(program,args,{
-		cwd:options.workspace,timeoutMs:options.seconds*1000,signal:options.signal,
-	});
+	const taskFile = ".agentbench-opencode-task.md";
+	await writeFile(path.join(options.workspace,taskFile),options.prompt+"\n");
+	const executable = process.platform === "win32" ? "opencode.cmd" : "opencode";
+	const command = `${executable} run --standalone --auto --model ${options.model} --format json --file ${taskFile} Implement the attached task. Edit the project files and verify the result.`;
+	const output = await (options.runCommand ?? runShellCommand)(command,{cwd:options.workspace,timeoutMs:options.seconds*1000,signal:options.signal});
 	const text = [output.stdout,output.stderr].filter(Boolean).join("\n").trim();
 	if (output.notFound) return {ok:false,status:"unavailable",text:"OpenCode is not installed or is not on PATH."};
 	if (output.timedOut) return {ok:false,status:"timeout",text:`OpenCode timed out after ${options.seconds} s.\n${text}`.trim()};
