@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { runOpenCodeTask } from "../src/opencode.ts";
+import { runOpenCodeTask, summarizeOpenCodeJsonl } from "../src/opencode.ts";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,14 +7,23 @@ import path from "node:path";
 describe("OpenCode evaluation adapter", () => {
 	it("runs the selected model inside the isolated task workspace", async () => {
 		const workspace = await mkdtemp(path.join(os.tmpdir(),"opencode-eval-"));
-		const runCommand = vi.fn(async () => ({code:0,stdout:"edited",stderr:"",timedOut:false,notFound:false}));
+		const stdout = [
+			JSON.stringify({type:"tool_use",part:{type:"tool"}}),
+			JSON.stringify({type:"step_finish",part:{type:"step-finish",tokens:{output:17}}}),
+		].join("\n");
+		const runCommand = vi.fn(async () => ({code:0,stdout,stderr:"",timedOut:false,notFound:false}));
 		try {
 			const result = await runOpenCodeTask({workspace,prompt:"Repair RTL",model:"ollama/gemma4",seconds:300,runCommand,providerBaseUrl:"http://localhost:11434/v1"});
-			expect(result).toMatchObject({ok:true,status:"done"});
+			expect(result).toMatchObject({ok:true,status:"done",modelCalls:1,toolCalls:1,outputTokens:17});
 			expect(runCommand).toHaveBeenCalledWith(expect.stringContaining("--model ollama/gemma4"),expect.objectContaining({cwd:workspace,timeoutMs:300000}));
 			expect(JSON.parse(await readFile(path.join(workspace,"opencode.json"),"utf8"))).toMatchObject({providers:{ollama:{settings:{baseURL:"http://localhost:11434/v1"}}}});
 			expect(await readFile(path.join(workspace,".agentbench-opencode-task.md"),"utf8")).toBe("Repair RTL\n");
 		} finally { await rm(workspace,{recursive:true,force:true}); }
+	});
+
+	it("summarizes JSONL usage while ignoring non-JSON diagnostics", () => {
+		const text = `warning\n${JSON.stringify({type:"step_finish",part:{tokens:{output:9}}})}\n${JSON.stringify({type:"tool_use"})}\nbad {`;
+		expect(summarizeOpenCodeJsonl(text)).toEqual({modelCalls:1,toolCalls:1,outputTokens:9});
 	});
 
 	it("reports timeout and missing executable without claiming success", async () => {

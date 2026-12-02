@@ -6,11 +6,32 @@ export interface OpenCodeRun {
 	ok: boolean;
 	status: "done" | "failed" | "timeout" | "unavailable";
 	text: string;
+	modelCalls: number;
+	toolCalls: number;
+	outputTokens: number;
+}
+
+export function summarizeOpenCodeJsonl(text: string): Pick<OpenCodeRun,"modelCalls"|"toolCalls"|"outputTokens"> {
+	let modelCalls = 0;
+	let toolCalls = 0;
+	let outputTokens = 0;
+	for (const line of text.split(/\r?\n/)) {
+		if (!line.trim().startsWith("{")) continue;
+		try {
+			const event = JSON.parse(line) as {type?:string;part?:{type?:string;tokens?:{output?:number}}};
+			if (event.type === "step_finish") {
+				modelCalls++;
+				outputTokens += Number(event.part?.tokens?.output ?? 0);
+			}
+			if (event.type === "tool_use") toolCalls++;
+		} catch { /* retain raw output; malformed lines simply do not contribute metrics */ }
+	}
+	return {modelCalls,toolCalls,outputTokens};
 }
 
 /** Run OpenCode in the same isolated workspace and budget used by other eval modes. */
 export async function runOpenCodeTask(options: { workspace: string; prompt: string; model: string; seconds: number; providerBaseUrl?: string; signal?: AbortSignal; runCommand?: typeof runShellCommand }): Promise<OpenCodeRun> {
-	if (!/^[\w./:+-]+$/.test(options.model)) return {ok:false,status:"failed",text:"Invalid OpenCode model id."};
+	if (!/^[\w./:+-]+$/.test(options.model)) return {ok:false,status:"failed",text:"Invalid OpenCode model id.",modelCalls:0,toolCalls:0,outputTokens:0};
 	if (options.providerBaseUrl && options.model.startsWith("ollama/")) {
 		await writeFile(path.join(options.workspace,"opencode.json"),JSON.stringify({
 			$schema:"https://opencode.ai/config.json",
@@ -23,8 +44,9 @@ export async function runOpenCodeTask(options: { workspace: string; prompt: stri
 	const command = `${executable} run --standalone --auto --model ${options.model} --format json --file ${taskFile} Implement the attached task. Edit the project files and verify the result.`;
 	const output = await (options.runCommand ?? runShellCommand)(command,{cwd:options.workspace,timeoutMs:options.seconds*1000,signal:options.signal});
 	const text = [output.stdout,output.stderr].filter(Boolean).join("\n").trim();
-	if (output.notFound) return {ok:false,status:"unavailable",text:"OpenCode is not installed or is not on PATH."};
-	if (output.timedOut) return {ok:false,status:"timeout",text:`OpenCode timed out after ${options.seconds} s.\n${text}`.trim()};
-	if (output.code !== 0) return {ok:false,status:"failed",text:text || `OpenCode exited with code ${output.code}.`};
-	return {ok:true,status:"done",text:text || "OpenCode finished with no output."};
+	const usage = summarizeOpenCodeJsonl(text);
+	if (output.notFound) return {ok:false,status:"unavailable",text:"OpenCode is not installed or is not on PATH.",...usage};
+	if (output.timedOut) return {ok:false,status:"timeout",text:`OpenCode timed out after ${options.seconds} s.\n${text}`.trim(),...usage};
+	if (output.code !== 0) return {ok:false,status:"failed",text:text || `OpenCode exited with code ${output.code}.`,...usage};
+	return {ok:true,status:"done",text:text || "OpenCode finished with no output.",...usage};
 }

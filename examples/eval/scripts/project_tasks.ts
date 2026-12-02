@@ -111,6 +111,9 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 	if (mode === "opencode") {
 		const result = await runOpenCodeTask({workspace,prompt,model:openCodeModel,seconds:remaining(),providerBaseUrl:server!.baseUrl});
 		usage.openCodeStatus = result.status;
+		usage.modelCalls += result.modelCalls;
+		usage.toolCalls += result.toolCalls;
+		usage.tokens += result.outputTokens;
 		await writeFile(path.join(path.dirname(workspace),"opencode-output.txt"),result.text+"\n");
 		return;
 	}
