@@ -10,7 +10,7 @@ For now the supported product scope is:
 
 - AMD/Xilinx FPGA projects;
 - SystemVerilog as the primary HDL, with Verilog compatibility where it costs little;
-- ZCU208/RFSoC as the primary real-board development and acceptance flow;
+- the private target RFSoC board as the primary real-board development and acceptance flow;
 - PyRPL-style mixed Python/SystemVerilog DSP projects as the second priority project family;
 - Icarus and Verilator for fast checks;
 - Vivado simulation, synthesis, implementation, timing and block designs;
@@ -26,7 +26,8 @@ GPU, AI-accelerator/DPU, SmartNIC/networking, DSP as a separate product, and qua
 - Focus the product on FPGA for now; retain other domain experiments without advancing them.
 - Use the existing workflow engine for debugging instead of building a benchmark-only path.
 - Keep SystemVerilog as the HDL priority.
-- Keep the ZCU208 development flow as the first real-hardware priority.
+- Keep the private target RFSoC development flow as the first real-hardware priority.
+- Treat Gemma runs as development and baseline measurements only; rerun acceptance on Qwen 3.7-class open models on the server. Those acceptance runs have not yet been completed.
 - Keep PyRPL-style mixed Python/RTL projects as a priority FPGA/DSP development flow.
 - Commit completed changes with descriptions that preserve both user and implementation decisions.
 
@@ -36,7 +37,7 @@ GPU, AI-accelerator/DPU, SmartNIC/networking, DSP as a separate product, and qua
 - A reproducer uses an explicit `expectFailure` command gate. Only a completed semantic failure is accepted; timeout, cancellation, missing commands and execution errors remain failures.
 - Fault localization starts from a compact failure/waveform window and walks recognized SystemVerilog drivers backward with a bounded, explicitly best-effort parser.
 - Initial fixtures and parsers use idiomatic SystemVerilog (`logic`, `always_comb`, `always_ff`, assertions/testbench checks) before Verilog-only variants.
-- Licensed Vivado acceptance work targets the ZCU208 first, including RFSoC clocks/resets, AXI integration, block design, timing and bitstream evidence.
+- Licensed Vivado acceptance work targets the private target RFSoC board first, including RFSoC clocks/resets, AXI integration, block design, timing and bitstream evidence.
 - PyRPL acceptance keeps Python hardware modules, RTL register maps and fixed-point DSP behavior synchronized and bit-true.
 
 ## Baseline and evidence
@@ -55,7 +56,7 @@ Keep the existing rule: pass or fail comes from a tool or judge, never from the 
 | Existing RTL debugging | Failure output, retry workflows, waveform inspection, error library | No complete reproduce-localize-fix-regress workflow; item 12 was on hold |
 | Vivado engineering | Batch commands, IP reference, BD address checks, log digest, timing/report parsers | No validated synthesis-to-implementation repair loop on representative licensed projects |
 | Timing/resources | Timing-path parsing, HLS II parsing, pipelining and fixed-point guidance | No enforced baseline comparison, latency policy, functional-equivalence gate or resource budget |
-| BD/IP integration | IP pins/parameters, Tcl and address-map guidance, ZCU208 examples | Clock/reset/interface connectivity and regenerated-design verification are incomplete |
+| BD/IP integration | IP pins/parameters, Tcl and address-map guidance, private target RFSoC examples | Clock/reset/interface connectivity and regenerated-design verification are incomplete |
 | Vitis HLS | Skills, starters and report parsing | No measured C reference -> csim -> csynth -> cosim -> Vivado integration workflow |
 | Product readiness | Desktop/browser app, approvals, checkpoints, traces, starters and Linux scripts | Linux packages and real office-server flows are not fully validated; no consolidated FPGA evidence report |
 | Evaluation | VerilogEval and small project tasks | No held-out debug, timing, BD or HLS suites; no same-model comparison with OpenCode |
@@ -127,7 +128,7 @@ Turn the current Vivado helpers into a closed loop:
 
 Acceptance criteria:
 
-- Validated first on the ZCU208 flow, then on a PyRPL-style project and at least one additional representative licensed AMD/Xilinx project; the set must include a multi-clock or block-design project.
+- Validated first on the private target RFSoC flow, then on a PyRPL-style project and at least one additional representative licensed AMD/Xilinx project; the set must include a multi-clock or block-design project.
 - An improvement is rejected if functional regression fails or latency changes without permission.
 - The final report includes timing and resource deltas, not only the latest absolute values.
 - Interrupted or timed-out Vivado jobs retain logs and end in an explicit non-passing state.
@@ -155,7 +156,7 @@ Complete the two integration paths after the core RTL and Vivado loop:
 ### Block design and IP
 
 - Verify clocks, resets, interface widths, protocol conversions and address assignments.
-- Prioritize ZCU208 RFSoC data converters, clocking, AXI control and stream connectivity.
+- Prioritize the private target RFSoC data converters, clocking, AXI control and stream connectivity.
 - For PyRPL-style projects, verify that Python register definitions, RTL offsets and fixed-point formats stay synchronized.
 - Compare regenerated Tcl/BD state with the accepted baseline.
 - Confirm wrapper and XSA freshness.

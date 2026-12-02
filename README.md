@@ -1,6 +1,6 @@
 # Agent Bench
 
-Agent Bench is a light, local-first harness for AMD/Xilinx FPGA engineering, prioritizing SystemVerilog, ZCU208/RFSoC and PyRPL-style mixed Python/RTL DSP projects. It helps local language models generate and debug RTL, run verification workflows, and work with Vivado and Vitis HLS through an OpenAI-compatible model server while recording their tool evidence. GPU, DPU, networking and other domain experiments remain in the repository, but FPGA is the current product and development focus. A browser app (also packaged as a desktop app) provides Work, Workflows, Trace, Agents, Calculators, Help and an optional Evals screen for the owner's Lab tests.
+Agent Bench is a light, local-first harness for AMD/Xilinx FPGA engineering, prioritizing SystemVerilog, a private target RFSoC board and PyRPL-style mixed Python/RTL DSP projects. It helps local language models generate and debug RTL, run verification workflows, and work with Vivado and Vitis HLS through an OpenAI-compatible model server while recording their tool evidence. GPU, DPU, networking and other domain experiments remain in the repository, but FPGA is the current product and development focus. A browser app (also packaged as a desktop app) provides Work, Workflows, Trace, Agents, Calculators, Help and an optional Evals screen for the owner's Lab tests.
 
 Newcomers: [FPGA roadmap](docs/FPGA-ROADMAP.md) · [First-use guide](docs/GUIDE.md) · [Create a workflow](docs/WORKFLOW-GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [How-tos](docs/HOWTO.md) · [Examples](examples/)
 
@@ -12,7 +12,7 @@ What it offers today:
 
 - **Work screen** in VS Code style: files, editor with tabs, a real terminal with splits, Problems and Output, a waveform view, and an agent chat that can send the open file and selection as context. Edits and commands wait for your approval in the chat (or run at once with the per-session YOLO switch). Checkpoints, Plan and Act modes, saved sessions, project notes and "Continue from" a session.
 - **Agents**: a plain **General** assistant by default, plus FPGA, DPU, GPU, testbench, verifier, network measurement and two research agents (web and office knowledge, off by default). Skills, MCP servers and a shared tool and MCP library are edited on the Agents screen; global skills can be used by reference.
-- **Workflows** with retries, per-step server and time limit, parallel groups, a dropdown with search, **Draft with AI**, a beginner **Workflow tutorial**, and example workflows (network packet capture, RTL waveform, ZCU208, PyRPL).
+- **Workflows** with retries, per-step server and time limit, parallel groups, a dropdown with search, **Draft with AI**, a beginner **Workflow tutorial**, and example workflows (network packet capture, RTL waveform, private target RFSoC, PyRPL).
 - **Tools**: FPGA calculators, CSV summary and plots with Save as PNG, Vivado IP lookup, Vivado log digest, register map generator, hosts and network measurement tools (`host_*`, `net_*`) with a safety check and a results card, and an error library of known errors and fixes.
 - **Optional, off by default**: escalate to a bigger model after failed checks, speculative decoding on LM Studio, git option and Try on both, and a private **cloud helper** (`ask_cloud`) with redaction.
 - **Also**: traces for chats and workflows, an **Evals** screen (model and hardware performance, model quality) in the example plug-in, `bench` terminal chat, a Settings menu, an in-app **Help** reference, and the desktop app.
@@ -34,7 +34,7 @@ Folder layout:
 - `desktop/`: Electron app. `scripts/linux/`: Linux setup and build scripts.
 - `web/`: React browser app.
 - `agents/`, `workflows/`: agent definitions, agent skills and workflow files.
-- `examples/`: optional add-ons: `eval/` (benchmarks and the Evals screen), `network/`, `zcu208/`, `pyrpl/`, `workflows/`.
+- `examples/`: optional add-ons: `eval/` (benchmarks and the Evals screen), `network/`, the private target RFSoC example, `pyrpl/`, and `workflows/`.
 - `library/errors/`: the error library entries.
 - `runs/`: traces and scored results in `results.jsonl`.
 - `test/`, `docs/`: tests and documentation.

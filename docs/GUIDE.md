@@ -64,4 +64,4 @@ When **Beginner guides** is enabled, press **Help** at the top any time. It open
 - `docs/WORKFLOW-GUIDE.md`: create a workflow, step by step, with a worked example.
 - `docs/HOWTO.md`: add models, commands, tools, skills, workflows and starters.
 - `docs/plan-big-models.md`: what was built and what comes next.
-- `examples/`: optional evaluation, ZCU208 base design, ZCU208 ASG/scope and PyRPL samples.
+- `examples/`: optional evaluation, private target RFSoC base-design and ASG/scope samples, and PyRPL samples.

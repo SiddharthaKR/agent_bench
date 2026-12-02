@@ -14,7 +14,7 @@ For correctness, choose **Model quality**, **RTLLM**, **CVDP**, or **Project tas
 
 LM Studio profiles discover their currently loaded models from `/v1/models`. One endpoint such as `172.20.1.187:1234` may therefore serve many selectable models without a separate saved profile for each one. After loading or unloading a model, use **Settings → Scan LM Studio models**; scanning is manual and does not poll the server in the background. The exact selected model is pinned for the complete evaluation and written to its results.
 
-Model quality uses VerilogEval with a stable five-task Quick check, All tasks, or manually chosen tasks. Its workflow selector includes scoring workflows and defaults to harness against raw. The app does not show research split controls. RTLLM uses a benchmark checkout with Icarus Verilog on PATH. CVDP needs its checkout, Python dependencies, a working Docker engine, and Bash (Git Bash on Windows); use a no-commercial-tool dataset. Project tasks need a PyRPL or ZCU208 source checkout and the task's simulator or Vivado. Sources are copied into a fresh evaluation workspace.
+Model quality uses VerilogEval with a stable five-task Quick check, All tasks, or manually chosen tasks. Its workflow selector includes scoring workflows and defaults to harness against raw. The app does not show research split controls. RTLLM uses a benchmark checkout with Icarus Verilog on PATH. CVDP needs its checkout, Python dependencies, a working Docker engine, and Bash (Git Bash on Windows); use a no-commercial-tool dataset. Project tasks need a PyRPL or private target RFSoC source checkout and the task's simulator or Vivado. Sources are copied into a fresh evaluation workspace.
 
 RTLLM, CVDP, and project tasks default to a one-task limit. RTLLM supports raw and harness modes; project tasks also support cheap mode. CVDP runs one limited batch using its runner timeout, without custom repeats or seconds controls. Nothing downloads or starts automatically. The research split CLI commands below remain compatible with historical evaluation scripts.
 
@@ -148,11 +148,11 @@ node examples/eval/scripts/deck_numbers.mjs
 ```
 Keep cheap-first as a default only if it beats raw and the plain harness on dev and held-out for that model.
 
-Run the project task set (PyRPL and ZCU208):
+Run the project task set (PyRPL and the private target RFSoC flow):
 ```bash
-node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source zcu208=/path/to/ZCU208/base --server mac-gptoss --mode cheap
-node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source zcu208=/path/to/ZCU208/base --server mac-qwen --mode cheap
-node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source zcu208=/path/to/ZCU208/base --server office --mode cheap
+node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server mac-gptoss --mode cheap
+node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server mac-qwen --mode cheap
+node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server office --mode cheap
 node examples/eval/scripts/deck_numbers.mjs --project
 ```
 

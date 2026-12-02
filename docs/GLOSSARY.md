@@ -30,7 +30,7 @@ Short definitions of the terms used in Agent Bench.
 : An optional run behaviour (off by default). After 2 failed checks in one run, the run moves to the next reachable server in the agent's or step's `escalate` list and stays there.
 
 **example**
-: A self-contained folder under `examples/` (such as `examples/eval/`, `examples/pyrpl/`, `examples/zcu208/`). Examples are optional add-ons; deleting any folder under `examples/` never breaks the core app.
+: A self-contained folder under `examples/` (such as `examples/eval/`, `examples/pyrpl/`, or the private target RFSoC example). Examples are optional add-ons; deleting any folder under `examples/` never breaks the core app.
 
 **host**
 : A machine named under `hosts` in `config.local.json`, reached with an ssh alias from `~/.ssh/config` (or the local machine when `ssh` is omitted). The `host_*` and `net_*` tools run commands on it. Measurement commands run at once, others ask first, and reboot, shutdown and PCI reset writes are always refused.

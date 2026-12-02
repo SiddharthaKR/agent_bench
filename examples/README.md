@@ -6,7 +6,7 @@ Examples are task-specific add-ons; deleting a folder here never breaks the app.
 
 - `eval/`: benchmarks (VerilogEval, RTLLM, CVDP, project tasks), reports, the **Evals** screen and the model and hardware performance workflow. See `eval/README.md`.
 - `network/`: DOCA Flow and one-server namespace test workflows and a DPU skill. See `network/README.md`.
-- `zcu208/` and `pyrpl/`: ZCU208 base design and ASG/scope, and PyRPL change workflows with their skills.
+- The private target RFSoC example and `pyrpl/`: base-design and ASG/scope templates for the private target, plus PyRPL change workflows with their skills.
 - `workflows/`: a read-only code review workflow.
 - `run-workflow.ts`, `custom-workflow.ts`: run a workflow from code (below).
 
@@ -30,12 +30,12 @@ Import `runWorkflow` and the `Workflow` type from `src/index.ts` for your own sc
 Run these PowerShell commands from the Agent Bench repository root. To recover a tracked example file deleted locally, give Git its exact path:
 
 ```powershell
-git checkout -- examples/zcu208/zcu208-update.json
+git checkout -- examples/<private-rfsoc-example-dir>/<private-rfsoc-update>.json
 ```
 
-If you deleted the whole folder, use `git checkout -- examples/zcu208` (or `git checkout -- examples/pyrpl`, `git checkout -- examples/network`, or `git checkout -- examples/workflows`). This replaces local edits to tracked files in that folder. For a committed deletion, use `git checkout <commit-containing-the-file> -- <path>`.
+If you deleted the whole private target folder, use `git checkout -- examples/<private-rfsoc-example-dir>` (or `git checkout -- examples/pyrpl`, `git checkout -- examples/network`, or `git checkout -- examples/workflows`). This replaces local edits to tracked files in that folder. For a committed deletion, use `git checkout <commit-containing-the-file> -- <path>`.
 
-The ZCU208 and PyRPL folders hold templates. To add the read-only code review sample to a repository-run app, copy its JSON into `workflows/`:
+The private target RFSoC and PyRPL folders hold templates. To add the read-only code review sample to a repository-run app, copy its JSON into `workflows/`:
 
 ```powershell
 Copy-Item examples/workflows/code-review.json workflows/
@@ -44,11 +44,11 @@ Copy-Item examples/workflows/code-review.json workflows/
 It becomes available after reload and runs only when selected and started by the user. To add the ASG/scope sample, copy the workflow to the list the server reads and the skill to the FPGA agent:
 
 ```powershell
-Copy-Item examples/zcu208/zcu208-asg-scope.json workflows/
-Copy-Item examples/zcu208/zcu208-asg-scope.md agents/fpga/skills/
+Copy-Item examples/<private-rfsoc-example-dir>/<private-rfsoc-asg-workflow>.json workflows/
+Copy-Item examples/<private-rfsoc-example-dir>/<private-rfsoc-asg-skill>.md agents/fpga/skills/
 ```
 
-Reload the app and select **Workflows → ZCU208 ASG and scope update**. For the base design, copy `zcu208-update.json` and `zcu208-base-design.md` to the same destinations. For PyRPL, use `examples/pyrpl/pyrpl-change.json` and `examples/pyrpl/pyrpl-fpga.md`.
+Reload the app and select the private target ASG/scope workflow. For the base design, copy the private update workflow and base-design skill to the same destinations. For PyRPL, use `examples/pyrpl/pyrpl-change.json` and `examples/pyrpl/pyrpl-fpga.md`.
 
 **Delete workflow** removes the writable `workflows/<id>.json`. For a copied sample, repeat the workflow copy above. For a tracked workflow such as `bd-update`, run `git checkout -- workflows/bd-update.json`. A custom workflow needs a saved copy or a commit containing its JSON. In the packaged app the writable workflows folder is under the app's user-data directory. A bundled workflow with the same ID becomes visible again on reload. The optional eval plug-in also supplies workflows directly from `examples/eval/workflows/`.
 
