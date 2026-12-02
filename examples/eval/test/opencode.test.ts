@@ -1,15 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
 import { runOpenCodeTask } from "../src/opencode.ts";
 import type { Exec } from "../../../src/types.ts";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 describe("OpenCode evaluation adapter", () => {
 	it("runs the selected model inside the isolated task workspace", async () => {
+		const workspace = await mkdtemp(path.join(os.tmpdir(),"opencode-eval-"));
 		const exec: Exec = vi.fn(async () => ({code:0,stdout:"edited",stderr:"",timedOut:false,notFound:false}));
-		const result = await runOpenCodeTask({workspace:"C:/task/work",prompt:"Repair RTL",model:"ollama/gemma4",seconds:300,exec});
-		expect(result).toMatchObject({ok:true,status:"done"});
-		expect(exec).toHaveBeenCalledWith(process.platform === "win32" ? "opencode.cmd" : "opencode",[
-			"run","--standalone","--auto","--model","ollama/gemma4","--format","json","Repair RTL",
-		],expect.objectContaining({cwd:"C:/task/work",timeoutMs:300000}));
+		try {
+			const result = await runOpenCodeTask({workspace,prompt:"Repair RTL",model:"ollama/gemma4",seconds:300,exec,providerBaseUrl:"http://localhost:11434/v1"});
+			expect(result).toMatchObject({ok:true,status:"done"});
+			expect(exec).toHaveBeenCalledWith(process.platform === "win32" ? "opencode.cmd" : "opencode",[
+				"run","--standalone","--auto","--model","ollama/gemma4","--format","json","Repair RTL",
+			],expect.objectContaining({cwd:workspace,timeoutMs:300000}));
+			expect(JSON.parse(await readFile(path.join(workspace,"opencode.json"),"utf8"))).toMatchObject({providers:{ollama:{settings:{baseURL:"http://localhost:11434/v1"}}}});
+		} finally { await rm(workspace,{recursive:true,force:true}); }
 	});
 
 	it("reports timeout and missing executable without claiming success", async () => {

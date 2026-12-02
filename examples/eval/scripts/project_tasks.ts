@@ -109,8 +109,9 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 	}
 	if (mode === "raw") { await raw(); return; }
 	if (mode === "opencode") {
-		const result = await runOpenCodeTask({workspace,prompt,model:openCodeModel,seconds:remaining(),exec:realExec});
+		const result = await runOpenCodeTask({workspace,prompt,model:openCodeModel,seconds:remaining(),exec:realExec,providerBaseUrl:server!.baseUrl});
 		usage.openCodeStatus = result.status;
+		await writeFile(path.join(path.dirname(workspace),"opencode-output.txt"),result.text+"\n");
 		return;
 	}
 	// Final scoring belongs to the caller, after agent access has ended.

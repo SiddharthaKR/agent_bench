@@ -1,4 +1,6 @@
 import type { Exec } from "../../../src/types.ts";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 
 export interface OpenCodeRun {
 	ok: boolean;
@@ -7,7 +9,13 @@ export interface OpenCodeRun {
 }
 
 /** Run OpenCode in the same isolated workspace and budget used by other eval modes. */
-export async function runOpenCodeTask(options: { workspace: string; prompt: string; model: string; seconds: number; exec: Exec; signal?: AbortSignal }): Promise<OpenCodeRun> {
+export async function runOpenCodeTask(options: { workspace: string; prompt: string; model: string; seconds: number; exec: Exec; providerBaseUrl?: string; signal?: AbortSignal }): Promise<OpenCodeRun> {
+	if (options.providerBaseUrl && options.model.startsWith("ollama/")) {
+		await writeFile(path.join(options.workspace,"opencode.json"),JSON.stringify({
+			$schema:"https://opencode.ai/config.json",
+			providers:{ollama:{settings:{baseURL:options.providerBaseUrl}}},
+		},null,"\t")+"\n");
+	}
 	const program = process.platform === "win32" ? "opencode.cmd" : "opencode";
 	const output = await options.exec(program,["run","--standalone","--auto","--model",options.model,"--format","json",options.prompt],{
 		cwd:options.workspace,timeoutMs:options.seconds*1000,signal:options.signal,
