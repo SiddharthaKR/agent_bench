@@ -16,8 +16,10 @@ export async function runOpenCodeTask(options: { workspace: string; prompt: stri
 			providers:{ollama:{settings:{baseURL:options.providerBaseUrl}}},
 		},null,"\t")+"\n");
 	}
-	const program = process.platform === "win32" ? "opencode.cmd" : "opencode";
-	const output = await options.exec(program,["run","--standalone","--auto","--model",options.model,"--format","json",options.prompt],{
+	const openCodeArgs = ["run","--standalone","--auto","--model",options.model,"--format","json",options.prompt];
+	const program = process.platform === "win32" ? "cmd.exe" : "opencode";
+	const args = process.platform === "win32" ? ["/d","/s","/c","opencode.cmd",...openCodeArgs] : openCodeArgs;
+	const output = await options.exec(program,args,{
 		cwd:options.workspace,timeoutMs:options.seconds*1000,signal:options.signal,
 	});
 	const text = [output.stdout,output.stderr].filter(Boolean).join("\n").trim();

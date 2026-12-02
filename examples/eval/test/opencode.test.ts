@@ -12,9 +12,8 @@ describe("OpenCode evaluation adapter", () => {
 		try {
 			const result = await runOpenCodeTask({workspace,prompt:"Repair RTL",model:"ollama/gemma4",seconds:300,exec,providerBaseUrl:"http://localhost:11434/v1"});
 			expect(result).toMatchObject({ok:true,status:"done"});
-			expect(exec).toHaveBeenCalledWith(process.platform === "win32" ? "opencode.cmd" : "opencode",[
-				"run","--standalone","--auto","--model","ollama/gemma4","--format","json","Repair RTL",
-			],expect.objectContaining({cwd:workspace,timeoutMs:300000}));
+			const openCodeArgs = ["run","--standalone","--auto","--model","ollama/gemma4","--format","json","Repair RTL"];
+			expect(exec).toHaveBeenCalledWith(process.platform === "win32" ? "cmd.exe" : "opencode",process.platform === "win32" ? ["/d","/s","/c","opencode.cmd",...openCodeArgs] : openCodeArgs,expect.objectContaining({cwd:workspace,timeoutMs:300000}));
 			expect(JSON.parse(await readFile(path.join(workspace,"opencode.json"),"utf8"))).toMatchObject({providers:{ollama:{settings:{baseURL:"http://localhost:11434/v1"}}}});
 		} finally { await rm(workspace,{recursive:true,force:true}); }
 	});
