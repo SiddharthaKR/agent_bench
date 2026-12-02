@@ -163,7 +163,14 @@ export const FINAL_CHECK_FAILED = "You finished, but the changed Verilog failed 
 export function hasUnsavedCode(message: AssistantMessage): boolean {
 	if (message.stopReason === "error" || message.stopReason === "aborted" || message.content.some((block) => block.type === "toolCall")) return false;
 	const text = message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
-	return /```[\s\S]*?```|~~~[\s\S]*?~~~/.test(text) || /^module [\s\S]*?\bendmodule\b/m.test(text);
+	const fence = /(```|~~~)([^\r\n]*)\r?\n([\s\S]*?)\1/g;
+	const codeLanguage = /^(?:systemverilog|sv|verilog|vhdl|c|cpp|c\+\+|python|py|tcl|bash|sh|powershell|javascript|js|typescript|ts)\b/i;
+	let match: RegExpExecArray | null;
+	while ((match = fence.exec(text))) {
+		if (codeLanguage.test(match[2]!.trim()) || /^\s*module\b[\s\S]*?\bendmodule\b/m.test(match[3]!)) return true;
+	}
+	const prose = text.replace(fence, "");
+	return /^module\b[\s\S]*?\bendmodule\b/m.test(prose);
 }
 
 export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {

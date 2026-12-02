@@ -137,6 +137,13 @@ describe("runAgent with a scripted model", () => {
 		expect(model.requests[1]!.messages.at(-1)).toMatchObject({ role: "user", content: SAVE_REMINDER });
 		expect(await traceEvents(result.traceDir)).toContainEqual(expect.objectContaining({ type: "guard", reason: expect.stringContaining("nothing is saved") }));
 	});
+	it("does not mistake fenced simulation output for unsaved source code", async () => {
+		const model = fakeModel(["The reproduction is complete.\n\n```text\nFAIL sum got 0 wanted 10\n```"]);
+		const result = await run(model);
+		expect(result.reason).toBe("done");
+		expect(result.modelCalls).toBe(1);
+		expect(model.requests).toHaveLength(1);
+	});
 
 	it("compiles changed Verilog before the run may end and hands back a failure", async () => {
 		let compiles = 0;
