@@ -1,4 +1,4 @@
-import { copyFile, cp, mkdir, readFile } from "node:fs/promises";
+import { chmod, copyFile, cp, mkdir, readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 
@@ -62,8 +62,10 @@ export async function runProjectTask(options: TaskOptions, solve: (workspace: st
 	}
 	await mkdir(workspace);
 	for (const file of task.files) {
-		await mkdir(path.dirname(path.join(workspace,file)),{recursive:true});
-		await copyFile(path.join(source,file),path.join(workspace,file));
+		const target = path.join(workspace,file);
+		await mkdir(path.dirname(target),{recursive:true});
+		await copyFile(path.join(source,file),target);
+		await chmod(target, 0o644);
 	}
 	const checks = path.join(taskDir,"check");
 	const build = path.join(folder,"build");

@@ -1,5 +1,5 @@
 import { it, expect } from "vitest";
-import { mkdtemp, mkdir, writeFile, readdir, readFile, access } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, writeFile, readdir, readFile, access } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
 
@@ -44,4 +44,14 @@ it("skips Vivado before invoking the agent when unavailable",async () => {
 	const {runProjectTask} = await import("../src/project-tasks.ts");
 	const result = await runProjectTask({...await fixture("vivado"),hasVivado:()=>false},async () => {throw Error("unexpected agent");});
 	expect(result.verdict).toBe("skipped: needs Vivado");
+});
+it("clears read-only permissions on copied workspace files",async () => {
+	const {runProjectTask} = await import("../src/project-tasks.ts");
+	const base = await fixture();
+	await chmod(path.join(base.source,"a.v"),0o444);
+	const result = await runProjectTask(base,async (workspace) => {
+		await writeFile(path.join(workspace,"a.v"),"updated");
+	});
+	expect(result.verdict).toBe("PASS");
+	expect(await readFile(path.join(base.folder,"work/a.v"),"utf8")).toBe("updated");
 });
