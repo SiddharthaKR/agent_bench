@@ -1,7 +1,7 @@
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
-import type { Workflow, WorkflowEvent, WorkflowStarter } from "../../../src/shared/api.ts";
+import type { Workflow, WorkflowEvent, WorkflowStarter, WorkflowStep } from "../../../src/shared/api.ts";
 import { api, listen, runEventsUrl } from "../api.ts";
 import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStatus } from "./logic.ts";
 import type { RunView } from "./logic.ts";
@@ -12,10 +12,14 @@ import { TutorialTour } from "./TutorialTour.tsx";
 import { freeTutorialFolder, TUTORIAL_FILES, TUTORIAL_WORKFLOW_ID, tutorialWorkflow, type TutorialStep } from "./tutorial.ts";
 import { showsEvalPanel } from "../eval-panel.ts";
 import { WorkflowGraph } from "./WorkflowGraph.tsx";
+import { WorkflowCanvas } from "./WorkflowCanvas.tsx";
+import { connectWorkflowSteps, preflightWorkflowGraph } from "./graph-connections.ts";
+import { GraphAttemptPanel } from "./GraphAttemptPanel.tsx";
+import { applyGraphEvidence, graphEvidenceFromSnapshot, type GraphEvidence } from "./graph-evidence.ts";
 import { VerificationCard } from "../fpga/VerificationCard.tsx";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
-import { addProjectCommand } from "../work/project-commands.ts";
+import { addProjectCommand, fetchProjectCommands } from "../work/project-commands.ts";
 import {
 	DraftBanner,
 	OPEN_WORKFLOW_DRAFT_EVENT,
@@ -53,6 +57,13 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [pastRuns, setPastRuns] = useState<SavedRunSummary[]>([]);
 	const [openedPastRun, setOpenedPastRun] = useState<SavedRunDetail | undefined>();
 	const [pastRunsOpen, setPastRunsOpen] = useState(false);
+	const [workflowView, setWorkflowView] = useState<"graph" | "steps">("steps");
+	const [connectionMode, setConnectionMode] = useState<"sequence" | "parallel">("sequence");
+	const [graphSelection, setGraphSelection] = useState<{ workflowId: string; stepId: string }>();
+	const [graphEvidence, setGraphEvidence] = useState<{ runId: string; value: GraphEvidence }>();
+	const [pastGraphStep, setPastGraphStep] = useState<string>();
+	const [graphFeedback, setGraphFeedback] = useState<{ id: string; text: string; error?: boolean }>();
+	const [preflight, setPreflight] = useState<{ workflow: Workflow; folder: string; server: string; result: ReturnType<typeof preflightWorkflowGraph> }>();
 	const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
 	const saves = useRef(new Map<string, Promise<void>>());
 	const deleting = useRef(new Set<string>());
@@ -339,7 +350,11 @@ export function WorkflowsScreen(props: ScreenProps) {
 		active.current = { workflowId: initial.workflow.id, id: initial.id };
 		setRuns((previous) => ({ ...previous, [initial.workflow.id]: initial }));
 		closeStream.current = listen<WorkflowEvent>(runEventsUrl(initial.id), (event) => {
-			if (!mounted.current) return;
+			if (!mounted.current || active.current?.id !== initial.id) return;
+			setGraphEvidence((previous) => ({
+				runId: initial.id,
+				value: applyGraphEvidence(previous?.runId === initial.id ? previous.value : undefined, event),
+			}));
 			// Work stays mounted behind this screen. Tell its file tree when a workflow may
 			// have created an artifact such as a VCD, instead of leaving it stale.
 			if (event.type === "state") window.dispatchEvent(new CustomEvent("agent-bench:workflow-files-changed", { detail: initial.folder }));
@@ -348,6 +363,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 				if (!prior || prior.id !== initial.id) return previous;
 				return { ...previous, [initial.workflow.id]: applyRunEvent(prior, event) };
 			});
+		}, () => {
+			if (mounted.current && active.current?.id === initial.id) setGraphEvidence(undefined);
 		});
 	}
 
@@ -403,6 +420,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			const detail = await runsApi.get(id);
 			if (mounted.current) {
 				setOpenedPastRun(detail);
+				setPastGraphStep(undefined);
 				setPastRunsOpen(false);
 			}
 		});
@@ -445,6 +463,50 @@ export function WorkflowsScreen(props: ScreenProps) {
 		setOpen((previous) => ({ ...previous, [`${selected}/${id}`]: true }));
 		requestAnimationFrame(() => cards.current.get(id)?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
 	}
+
+	function inspectGraphStep(id: string) {
+		if (!workflow) return;
+		setGraphSelection({ workflowId: workflow.id, stepId: id });
+		setOpen((previous) => ({ ...previous, [`${selected}/${id}`]: true }));
+	}
+	function addStep(type: "agent" | "command") {
+		if (!workflow || busy || running || paused) return;
+		const id = nextId("step", workflow.steps.map((step) => step.id));
+		const step: WorkflowStep = type === "command"
+			? { id, name: "New command", type, command: [] }
+			: { id, name: "New step", type, agent: props.agent || props.config.agents[0]?.id || "", task: "" };
+		edit({ ...workflow, steps: [...workflow.steps, step] });
+		setOpen((previous) => ({ ...previous, [`${selected}/${id}`]: true }));
+	}
+
+	function connectSteps(from: string, to: string) {
+		if (!workflow || busy || running || paused) return;
+		const result = connectWorkflowSteps(workflow, from, to, connectionMode, props.server || undefined);
+		if (!result.ok) {
+			setGraphFeedback({ id: workflow.id, text: result.error, error: true });
+			return;
+		}
+		if (result.workflow !== workflow) edit(result.workflow);
+		setGraphFeedback({ id: workflow.id, text: connectionMode === "parallel" ? "Parallel group set." : "Execution order set." });
+	}
+
+	function checkSetup() {
+		if (!workflow) return;
+		const current = workflow;
+		const folder = props.folder;
+		const server = props.server;
+		void action(current.id, async () => {
+			const project = await fetchProjectCommands(folder);
+			if (!mounted.current) return;
+			const result = preflightWorkflowGraph(current, {
+				serverIds: props.config.servers.map((item) => item.id),
+				defaultServer: server || undefined,
+				projectCommandNames: project.error ? undefined : project.commands.map((item) => item.name),
+			});
+			if (project.error) result.issues.push({ severity: "warning", message: project.error });
+			setPreflight({ workflow: current, folder, server, result });
+		});
+	}
 	function updateVariables(rows: [string, string][]) {
 		if (!workflow) return;
 		setVariableRows((previous) => ({ ...previous, [workflow.id]: rows }));
@@ -457,6 +519,9 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const canResume = !evalView && state && ["failed", "stopped", "paused"].includes(state.status);
 	const running = !!run && (!state || state.status === "running" || state.status === "waiting");
 	const paused = state?.status === "paused";
+	const canEditGraph = !busy && !running && !paused && !evalView;
+	const graphStep = graphSelection?.workflowId === workflow?.id ? workflow?.steps.find((step) => step.id === graphSelection?.stepId) : undefined;
+	const currentPreflight = preflight?.workflow === workflow && preflight?.folder === props.folder && preflight?.server === props.server ? preflight.result : undefined;
 	const mainText = running ? "Stop" : paused ? "Continue" : state && state.status !== "idle" ? "Run again" : "Run workflow";
 	const workflowNeedsModel = Boolean(workflow?.steps.some((step) => step.type === "agent" || step.type === "raw" || step.type === "judge"));
 	const rows = variableRows[activeId] ?? [];
@@ -541,7 +606,53 @@ export function WorkflowsScreen(props: ScreenProps) {
 			});
 		}} />}
 		{workflow && <>
-			{workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
+			<section className="card wf-workflow" aria-label="Workflow authoring">
+				<div className="wf-row wf-between">
+					<div className="wf-row" role="group" aria-label="Workflow view">
+						<button type="button" className="btn" aria-pressed={workflowView === "steps"} onClick={() => setWorkflowView("steps")}>Steps</button>
+						<button type="button" className="btn" aria-pressed={workflowView === "graph"} onClick={() => setWorkflowView("graph")}>Graph</button>
+					</div>
+					<div className="wf-row">
+						{workflowView === "graph" && <>
+							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("agent")}>Add agent</button>
+							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("command")}>Add command</button>
+							<label>Connect <select className="input" disabled={!canEditGraph} value={connectionMode} onChange={(event) => {
+								setConnectionMode(event.target.value === "parallel" ? "parallel" : "sequence");
+								setGraphFeedback(undefined);
+							}}><option value="sequence">Run after</option><option value="parallel">Run together</option></select></label>
+						</>}
+						<button type="button" className="btn" disabled={busy} onClick={checkSetup}>Check workflow</button>
+					</div>
+				</div>
+				{workflowView === "graph" && graphFeedback?.id === workflow.id && <p className={graphFeedback.error ? "tone-bad" : "muted"} role={graphFeedback.error ? "alert" : "status"}>{graphFeedback.text}</p>}
+				{currentPreflight && <div aria-live="polite">
+					<p className={currentPreflight.canRun ? "tone-ok" : "tone-bad"}>{currentPreflight.canRun ? "No setup errors found." : "Fix the workflow setup before running."}</p>
+					{currentPreflight.issues.map((issue, i) => <div key={i} className={issue.severity === "error" ? "tone-bad" : "tone-warn"}>
+						{issue.stepId ? <button type="button" className="btn btn-ghost" onClick={() => showStep(issue.stepId!)}>{issue.message}</button> : issue.message}
+					</div>)}
+				</div>}
+			</section>
+			{workflowView === "graph"
+				? <>
+					<WorkflowCanvas key={`${workflow.id}/${connectionMode}`} steps={workflow.steps} results={state?.steps ?? []} open={inspectGraphStep} connect={canEditGraph ? connectSteps : undefined} mode={connectionMode} />
+					{graphStep && <section className="card wf-workflow" aria-label="Selected graph step">
+						<div className="wf-row wf-between"><strong>{graphStep.name}</strong><button type="button" className="btn btn-ghost" onClick={() => showStep(graphStep.id)}>Open step settings</button></div>
+						<label>Parallel group <input key={graphStep.id} className="input" disabled={!canEditGraph} value={graphStep.parallel ?? ""} onChange={(event) => {
+							const group = event.target.value;
+							const steps = workflow.steps.map((step) => {
+								if (step.id !== graphStep.id) return step;
+								const updated = { ...step };
+								if (group) updated.parallel = group;
+								else delete updated.parallel;
+								return updated;
+							});
+							edit({ ...workflow, steps });
+						}} /></label>
+						<p className="small muted">Consecutive steps with the same group run together. Parallel agents need different model servers.</p>
+						<GraphAttemptPanel key={`${run?.id ?? workflow.id}/${graphStep.id}`} attempts={(graphEvidence?.runId === run?.id ? graphEvidence?.value : graphEvidenceFromSnapshot(state))?.get(graphStep.id) ?? []} />
+					</section>}
+				</>
+				: workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
 			<div className="wf-columns">
 				<div className="wf-steps">
 					{workflow.steps.length === 0 && <p className="muted">This workflow has no steps yet. Add a step to begin.</p>}
@@ -557,11 +668,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 							return rest;
 						}) });
 					}} remove={() => edit({ ...workflow, steps: removeStep(workflow.steps, step.id) })} resume={() => resume(step.id)} />)}
-					<button type="button" className="btn btn-dashed wf-add" disabled={busy} onClick={() => {
-						const id = nextId("step", workflow.steps.map((step) => step.id));
-						edit({ ...workflow, steps: [...workflow.steps, { id, name: "New step", type: "agent", agent: props.agent || props.config.agents[0]?.id || "", task: "" }] });
-						setOpen((previous) => ({ ...previous, [`${selected}/${id}`]: true }));
-					}}>Add step</button>
+					<button type="button" className="btn btn-dashed wf-add" disabled={!canEditGraph} onClick={() => addStep("agent")}>Add step</button>
 				</div>
 				<aside className="wf-panel">
 					{run?.question && state?.status === "waiting" && <QuestionCard key={run.question.id} question={run.question} answer={(text) => api.answerRun(run.id, run.question!.id, text)} />}
@@ -585,7 +692,11 @@ export function WorkflowsScreen(props: ScreenProps) {
 					</div>
 				</div>
 				<div className="small muted">Task: {openedPastRun.task || "—"} · Folder: {openedPastRun.folder}</div>
-				<WorkflowGraph steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={() => {}} />
+				<WorkflowCanvas key={openedPastRun.id} steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={setPastGraphStep} />
+				{pastGraphStep && <section aria-label="Saved step evidence">
+					<strong>{openedPastRun.workflow.steps.find((step) => step.id === pastGraphStep)?.name}</strong>
+					<GraphAttemptPanel key={`${openedPastRun.id}/${pastGraphStep}`} attempts={graphEvidenceFromSnapshot(openedPastRun.state).get(pastGraphStep) ?? []} />
+				</section>}
 				<div className="wf-columns">
 					<div className="wf-steps">
 						{openedPastRun.workflow.steps.map((step, index) => (

@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import type { AgentStep, CommandStep, Workflow, WorkflowStep } from "../../../src/shared/api.ts";
+import { connectWorkflowSteps, preflightWorkflowGraph } from "./graph-connections.ts";
+
+const command = (id: string, options: Partial<CommandStep> = {}): CommandStep => ({
+	id, name: id, type: "command", command: ["check"], ...options,
+});
+const agent = (id: string, options: Partial<AgentStep> = {}): AgentStep => ({
+	id, name: id, type: "agent", agent: "coder", task: "Edit", ...options,
+});
+const workflow = (...steps: WorkflowStep[]): Workflow => ({
+	id: "flow", name: "Workflow", task: "", vars: {}, steps,
+});
+
+describe("connecting workflow steps", () => {
+	it("moves an existing parallel stage as a unit and leaves the original workflow intact", () => {
+		const original = workflow(command("a"), command("b", { parallel: "checks" }), command("c", { parallel: "checks" }), command("d"));
+		const result = connectWorkflowSteps(original, "d", "c");
+		expect(result.ok && result.workflow.steps.map((step) => step.id)).toEqual(["a", "d", "b", "c"]);
+		expect(original.steps.map((step) => step.id)).toEqual(["a", "b", "c", "d"]);
+		expect(connectWorkflowSteps(original, "a", "b")).toEqual({ ok: true, workflow: original });
+	});
+
+	it("rejects a connection that would change the steps rerun by a failure route", () => {
+		const conditional = { ...agent("edit"), afterFailure: true };
+		const original = workflow(command("prepare"), conditional, command("check", { onFail: { goTo: "edit", maxRounds: 2 } }));
+		expect(connectWorkflowSteps(original, "edit", "prepare")).toMatchObject({ ok: false, error: expect.stringContaining("failure route") });
+		expect(connectWorkflowSteps(original, "check", "edit")).toMatchObject({ ok: false, error: expect.stringContaining("failure route") });
+	});
+
+	it("preserves the adjacent forward repair route", () => {
+		const original = workflow(command("prepare"), command("check", { command: ["problem-check"], onFail: { goTo: "repair", maxRounds: 2 } }), agent("repair"));
+		expect(connectWorkflowSteps(original, "check", "prepare")).toMatchObject({ ok: false });
+		expect(preflightWorkflowGraph(original).canRun).toBe(true);
+	});
+
+	it("rejects accidentally joining two parallel stages with the same name", () => {
+		const original = workflow(command("a", { parallel: "checks" }), command("b"), command("c", { parallel: "checks" }));
+		expect(connectWorkflowSteps(original, "c", "b")).toMatchObject({ ok: false, error: expect.stringContaining("join") });
+	});
+
+	it("combines adjacent stages using a fresh group and checks effective model servers", () => {
+		const original = workflow(agent("a"), agent("b", { server: "local" }), command("c", { parallel: "parallel-1" }));
+		expect(connectWorkflowSteps(original, "b", "a", "parallel", "local")).toMatchObject({ ok: false });
+		const result = connectWorkflowSteps(original, "b", "a", "parallel", "remote");
+		expect(result.ok && result.workflow.steps.map((step) => step.parallel)).toEqual(["parallel-2", "parallel-2", "parallel-1"]);
+		expect(connectWorkflowSteps(original, "a", "c", "parallel")).toMatchObject({ ok: false });
+	});
+});
+
+describe("workflow graph preflight", () => {
+	it("checks model availability and parallel conflicts among enabled agents", () => {
+		const original = workflow(
+			agent("a", { parallel: "checks" }),
+			agent("b", { parallel: "checks", server: "local" }),
+			agent("c", { parallel: "checks", server: "other", enabled: false }),
+		);
+		const state = preflightWorkflowGraph(original, { serverIds: ["local"], defaultServer: "local" });
+		expect(state.canRun).toBe(false);
+		expect(state.issues.map(({ stepId }) => stepId)).toEqual(["c", "b"]);
+	});
+
+	it("uses workflow variables and the current run task when looking up project commands", () => {
+		const original = {
+			...workflow(command("a", { command: [], projectCommand: "{check}-{task}" })),
+			vars: { check: "run" },
+		};
+		expect(preflightWorkflowGraph(original, { task: "fast", projectCommandNames: ["run-fast"] }).canRun).toBe(true);
+		expect(preflightWorkflowGraph(original, { task: "fast", projectCommandNames: [] })).toMatchObject({
+			canRun: false, issues: [{ stepId: "a", message: expect.stringContaining("run-fast") }],
+		});
+	});
+
+	it("warns about singleton groups while allowing them to run", () => {
+		const original = workflow(command("a", { parallel: "checks" }), command("b", { parallel: "checks", enabled: false }));
+		expect(preflightWorkflowGraph(original)).toMatchObject({
+			canRun: true, issues: [{ stepId: "a", severity: "warning" }],
+		});
+	});
+});

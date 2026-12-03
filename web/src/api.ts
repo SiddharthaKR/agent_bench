@@ -66,8 +66,9 @@ export const api = {
  * Listens to a server event stream. The server replays every past event first,
  * so the caller should start from an empty state. Returns a function that stops listening.
  */
-export function listen<T>(url: string, onEvent: (event: T) => void): () => void {
+export function listen<T>(url: string, onEvent: (event: T) => void, onOpen?: () => void): () => void {
 	const source = new EventSource(url);
+	if (onOpen) source.onopen = onOpen;
 	source.onmessage = (message) => onEvent(JSON.parse(message.data) as T);
 	return () => source.close();
 }

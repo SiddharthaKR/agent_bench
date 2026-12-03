@@ -1,0 +1,159 @@
+.wf-canvas {
+	display: grid;
+	gap: 12px;
+}
+
+.wf-canvas-heading,
+.wf-canvas-help,
+.wf-canvas-group-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px 12px;
+}
+
+.wf-canvas-heading {
+	justify-content: space-between;
+}
+
+.wf-canvas-stages {
+	display: grid;
+	gap: 0;
+	width: min(100%, 880px);
+	margin: 0 auto;
+	padding: 0;
+	list-style: none;
+}
+
+.wf-canvas-stage {
+	display: grid;
+	justify-items: center;
+	width: 100%;
+	min-width: 0;
+}
+
+.wf-canvas-arrow {
+	position: relative;
+	height: 26px;
+	border-inline-start: 1px solid var(--muted);
+}
+
+.wf-canvas-arrow::after {
+	position: absolute;
+	inset: auto auto 4px -4px;
+	width: 7px;
+	height: 7px;
+	border: solid var(--muted);
+	border-width: 0 1px 1px 0;
+	transform: rotate(45deg);
+	content: "";
+}
+
+.wf-canvas-stage > div {
+	box-sizing: border-box;
+	width: min(100%, 420px);
+}
+
+.wf-canvas-stage > .wf-canvas-group {
+	width: 100%;
+	padding: 12px;
+	border: 1px dashed var(--line2);
+	border-radius: var(--r);
+	background: var(--bg);
+}
+
+.wf-canvas-group-title {
+	justify-content: center;
+	margin-block-end: 10px;
+	text-align: center;
+	overflow-wrap: anywhere;
+}
+
+.wf-canvas-nodes {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+	gap: 8px;
+}
+
+.wf-canvas-node {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-content: start;
+	min-width: 0;
+	padding: 6px;
+	border: 1px solid var(--line2);
+	border-radius: var(--r);
+	background: var(--card);
+}
+
+.wf-canvas-node > .wf-canvas-open {
+	grid-column: 2;
+	display: grid;
+	justify-items: start;
+	gap: 3px;
+	min-width: 0;
+	padding: 7px;
+	text-align: start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.wf-canvas-kind {
+	font-weight: 600;
+}
+
+.wf-canvas-notes {
+	grid-column: 2;
+	grid-row: 2;
+	display: grid;
+	gap: 3px;
+	padding-inline: 7px;
+	padding-block-end: 6px;
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+
+.wf-canvas-retry {
+	color: var(--ink);
+}
+
+.wf-canvas-port {
+	grid-row: 1;
+	align-self: start;
+	min-width: 32px;
+	min-height: 30px;
+	padding: 2px 4px;
+	border: 1px solid var(--line2);
+	border-radius: var(--pill);
+	background: var(--bg);
+	color: var(--ink);
+	font: inherit;
+	font-size: 11px;
+	cursor: pointer;
+}
+
+.wf-canvas-port:first-child {
+	grid-column: 1;
+}
+
+.wf-canvas-port:last-child {
+	grid-column: 3;
+}
+
+.wf-canvas-port[aria-disabled="true"] {
+	color: var(--muted);
+	cursor: default;
+}
+
+.wf-canvas-port[data-highlighted="true"],
+.wf-canvas-port[aria-pressed="true"] {
+	border-color: var(--acc);
+	background: var(--tint);
+	color: var(--tintink);
+}
+
+.wf-canvas-port:focus-visible,
+.wf-canvas-node > .wf-canvas-open:focus-visible {
+	outline: 2px solid var(--acc);
+	outline-offset: 2px;
+}

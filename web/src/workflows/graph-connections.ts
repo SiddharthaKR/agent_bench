@@ -1,0 +1,197 @@
+import type { Workflow, WorkflowStep } from "../../../src/shared/api.ts";
+
+export interface WorkflowGraphOptions {
+	serverIds?: readonly string[];
+	defaultServer?: string;
+	projectCommandNames?: readonly string[];
+	task?: string;
+}
+
+export interface WorkflowGraphIssue {
+	severity: "error" | "warning";
+	message: string;
+	stepId?: string;
+}
+
+type ConnectionResult = { ok: true; workflow: Workflow } | { ok: false; error: string };
+
+function executionStages(steps: readonly WorkflowStep[]): WorkflowStep[][] {
+	const stages: WorkflowStep[][] = [];
+	for (const step of steps) {
+		const group = step.parallel?.trim();
+		const prior = stages.at(-1);
+		if (group && prior?.[0]?.parallel?.trim() === group) prior.push(step);
+		else stages.push([step]);
+	}
+	return stages;
+}
+
+function retrySpan(steps: readonly WorkflowStep[], step: WorkflowStep): WorkflowStep[] {
+	const target = steps.findIndex(({ id }) => id === step.onFail?.goTo);
+	if (target < 0) return [];
+	const source = steps.findIndex(({ id }) => id === step.id);
+	// Preserve both the direction and the steps covered by the retry, including
+	// the forward problem-check repair case.
+	return steps.slice(Math.min(source, target), Math.max(source, target) + 1);
+}
+
+function parallelServerConflict(stage: readonly WorkflowStep[], defaultServer?: string): WorkflowStep | undefined {
+	const servers = new Set<string | undefined>();
+	for (const step of stage) {
+		if (step.type !== "agent" || step.enabled === false) continue;
+		const server = step.server ?? defaultServer;
+		if (servers.has(server)) return step;
+		servers.add(server);
+	}
+}
+
+/** Sequence moves the target stage to immediately after the source stage.
+ * Parallel combines adjacent stages into a single concurrent stage.
+ */
+export function connectWorkflowSteps(
+	workflow: Workflow,
+	fromId: string,
+	toId: string,
+	mode: "sequence" | "parallel" = "sequence",
+	defaultServer?: string,
+): ConnectionResult {
+	if (fromId === toId) return { ok: false, error: "Choose two different steps." };
+	if (new Set(workflow.steps.map(({ id }) => id)).size !== workflow.steps.length) {
+		return { ok: false, error: "Use unique step IDs before connecting steps." };
+	}
+	const stages = executionStages(workflow.steps);
+	const source = stages.find((stage) => stage.some(({ id }) => id === fromId));
+	const target = stages.find((stage) => stage.some(({ id }) => id === toId));
+	if (!source || !target) return { ok: false, error: "One of these steps is no longer in the workflow." };
+	if (source === target) {
+		return mode === "parallel"
+			? { ok: true, workflow }
+			: { ok: false, error: "These steps share a parallel group. Change the group before putting them in sequence." };
+	}
+	const sourceIndex = stages.indexOf(source);
+	const targetIndex = stages.indexOf(target);
+	const routes = workflow.steps.filter((step) => step.onFail);
+	const mergeIndex = Math.min(sourceIndex, targetIndex);
+	if (mode === "parallel") {
+		if (Math.abs(sourceIndex - targetIndex) !== 1) {
+			return { ok: false, error: "Put the steps next to each other before running them in parallel." };
+		}
+		const members = [...stages[mergeIndex]!, ...stages[mergeIndex + 1]!];
+		const touched = new Set(members);
+		if (members.some((step) => ("afterFailure" in step && step.afterFailure === true) || step.onFail)
+			|| routes.some((step) => retrySpan(workflow.steps, step).some((item) => touched.has(item)))) {
+			return { ok: false, error: "This parallel group would change an existing failure route." };
+		}
+		if (parallelServerConflict(members, defaultServer)) {
+			return { ok: false, error: "Assign these agent steps to different model servers before running them in parallel." };
+		}
+		let number = 1;
+		const existing = new Set(workflow.steps.map((step) => step.parallel?.trim()));
+		while (existing.has(`parallel-${number}`)) number++;
+		const group = `parallel-${number}`;
+		stages.splice(mergeIndex, 2, members.map((step) => ({ ...step, parallel: group })));
+	} else {
+		if (sourceIndex + 1 === targetIndex) return { ok: true, workflow };
+		stages.splice(targetIndex, 1);
+		stages.splice(stages.indexOf(source) + 1, 0, target);
+	}
+
+	const steps = stages.flat();
+	if (executionStages(steps).length !== stages.length) {
+		return { ok: false, error: "This order would join existing parallel groups. Give them distinct names first." };
+	}
+	if (mode === "sequence") {
+		for (const route of routes) {
+			const previous = retrySpan(workflow.steps, route);
+			const next = retrySpan(steps, route);
+			if (previous.length !== next.length || previous.some((step, index) => step !== next[index])) {
+				return { ok: false, error: `This order would change the failure route from “${route.name}”.` };
+			}
+			// A disabled retry target advances to the next enabled step. Guard that
+			// effective destination even when it falls outside the route span.
+			const destination = (order: WorkflowStep[]) => {
+				const index = order.findIndex(({ id }) => id === route.onFail?.goTo);
+				return index < 0 ? undefined : order.slice(index).find((step) => step.enabled !== false);
+			};
+			if (destination(workflow.steps) !== destination(steps)) {
+				return { ok: false, error: `This order would change where “${route.name}” goes on failure.` };
+			}
+		}
+	}
+	return { ok: true, workflow: { ...workflow, steps } };
+}
+
+/** Editor checks for sequence, parallel groups, and selected run resources. */
+export function preflightWorkflowGraph(
+	workflow: Workflow,
+	options: WorkflowGraphOptions = {},
+): { issues: WorkflowGraphIssue[]; canRun: boolean } {
+	const issues: WorkflowGraphIssue[] = [];
+	const add = (message: string, stepId?: string, severity: WorkflowGraphIssue["severity"] = "error") => {
+		issues.push({ severity, message, stepId });
+	};
+	const { steps } = workflow;
+	const servers = options.serverIds && new Set(options.serverIds);
+	const commands = options.projectCommandNames && new Set(options.projectCommandNames);
+	const vars: Record<string, string> = { ...workflow.vars, task: options.task ?? workflow.task };
+	const seen = new Set<string>();
+	if (steps.every((step) => step.enabled === false)) add("Add an enabled step before running this workflow.");
+
+	for (const [index, step] of steps.entries()) {
+		const name = step.name.trim() || step.id;
+		if (seen.has(step.id)) add(`Step ID “${step.id}” is used more than once.`, step.id);
+		seen.add(step.id);
+		if (step.parallel !== undefined && !step.parallel.trim()) add(`Enter a parallel group name for “${name}” or clear its group.`, step.id);
+		if (step.onFail) {
+			const target = steps.findIndex(({ id }) => id === step.onFail?.goTo);
+			const repair = step.type === "command" && !step.projectCommand && step.command?.length === 1
+				&& step.command[0] === "problem-check" && !step.parallel
+				&& target === index + 1 && steps[target]?.type === "agent" && !steps[target]?.parallel;
+			if (target < 0 || (target > index && !repair) || step.type === "judge") {
+				add(`Check the failure destination for “${name}”.`, step.id);
+			}
+			if (!Number.isInteger(step.onFail.maxRounds) || step.onFail.maxRounds < 1) {
+				add(`Set at least one round for the failure route from “${name}”.`, step.id);
+			}
+		}
+		if ("afterFailure" in step && step.afterFailure === true && (step.once || !steps.slice(index + 1).some((later) => later.onFail?.goTo === step.id))) {
+			add(`“${name}” needs a later failure route back to it and cannot run only once.`, step.id);
+		}
+		if (step.type === "agent" || step.type === "judge" || step.type === "raw") {
+			if (step.server !== undefined && (!step.server.trim() || (servers && !servers.has(step.server)))) {
+				add(`Choose an available model server for “${name}”.`, step.id);
+			}
+			if (step.type === "agent") {
+				if (!step.agent.trim()) add(`Choose an agent for “${name}”.`, step.id);
+				if (!step.task.trim()) add(`Enter a task for “${name}”.`, step.id);
+				for (const server of step.escalate ?? []) {
+					if (!server.trim() || (servers && !servers.has(server))) {
+						add(`“${name}” uses an unavailable fallback server “${server}”.`, step.id);
+					}
+				}
+			}
+		}
+		if (step.type === "command") {
+			const inline = Boolean(step.command?.[0]?.trim());
+			const project = step.projectCommand?.trim();
+			if (inline === Boolean(project)) add(`Choose either an inline command or a project command for “${name}”.`, step.id);
+			if (commands && project && step.enabled !== false) {
+				const command = project.replace(/\{([^{}]+)\}/g, (match, key: string) => Object.hasOwn(vars, key) ? vars[key]! : match).trim();
+				if (!commands.has(command)) add(`“${name}” references a missing project command “${command}”.`, step.id);
+			}
+		}
+		if (step.type === "csv_plot" && !step.path?.trim()) add(`Enter a CSV path for “${name}”.`, step.id);
+	}
+
+	for (const stage of executionStages(steps)) {
+		const first = stage[0]!;
+		const group = first.parallel?.trim();
+		if (!group) continue;
+		const conflict = parallelServerConflict(stage, options.defaultServer);
+		if (conflict) add(`Assign different model servers to the agent steps in parallel group “${group}”.`, conflict.id);
+		if (stage.filter((step) => step.enabled !== false).length === 1) {
+			add(`Only one enabled step is in parallel group “${group}”.`, first.id, "warning");
+		}
+	}
+	return { issues, canRun: !issues.some(({ severity }) => severity === "error") };
+}
