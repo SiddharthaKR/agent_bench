@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import type { StepRun, WorkflowStep } from "../../../src/shared/api.ts";
 import { stepDetail, stepKind, stepStatus } from "./logic.ts";
 import "./WorkflowCanvas.css";
@@ -25,7 +25,10 @@ function executionStages(steps: WorkflowStep[]) {
 
 export function WorkflowCanvas({ steps, results, open, connect, annotate, mode = "sequence" }: WorkflowCanvasProps) {
 	const [sourceId, setSourceId] = useState<string>();
-	const source = connect ? steps.find((step) => step.id === sourceId) : undefined;
+	const canvas = useRef<HTMLElement>(null);
+	const dragStart = useRef<{ id: string; pointer: number; x: number; y: number; moved: boolean } | undefined>(undefined);
+	const [drag, setDrag] = useState<{ id: string; x1: number; y1: number; x2: number; y2: number; target?: string }>();
+	const source = connect ? steps.find((step) => step.id === (drag?.id ?? sourceId)) : undefined;
 	const stepsById = new Map(steps.map((step) => [step.id, step]));
 	const resultsById = new Map(results.map((result) => [result.stepId, result]));
 
@@ -35,12 +38,63 @@ export function WorkflowCanvas({ steps, results, open, connect, annotate, mode =
 		setSourceId(undefined);
 	}
 
-	return <section className="card wf-canvas" aria-label="Workflow graph" onKeyDown={(event) => {
+	function inputUnderPointer(event: PointerEvent<HTMLButtonElement>): string | undefined {
+		const port = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLButtonElement>("[data-canvas-input]");
+		return port && canvas.current?.contains(port) ? port.dataset.canvasInput : undefined;
+	}
+
+	function beginDrag(event: PointerEvent<HTMLButtonElement>, id: string) {
+		if (!connect || !event.isPrimary || event.button !== 0) return;
+		dragStart.current = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
+		event.currentTarget.setPointerCapture(event.pointerId);
+	}
+
+	function moveDrag(event: PointerEvent<HTMLButtonElement>) {
+		const start = dragStart.current;
+		const container = canvas.current?.getBoundingClientRect();
+		if (!start || start.pointer !== event.pointerId || !container) return;
+		if (!start.moved && Math.hypot(start.x - event.clientX, start.y - event.clientY) < 5) return;
+		start.moved = true;
+		const port = event.currentTarget.getBoundingClientRect();
+		const target = inputUnderPointer(event);
+		setDrag({
+			id: start.id,
+			x1: port.left + port.width / 2 - container.left,
+			y1: port.top + port.height / 2 - container.top,
+			x2: event.clientX - container.left,
+			y2: event.clientY - container.top,
+			target: target === start.id ? undefined : target,
+		});
+	}
+
+	function clearDrag() {
+		dragStart.current = undefined;
+		setDrag(undefined);
+	}
+
+	function endDrag(event: PointerEvent<HTMLButtonElement>) {
+		const start = dragStart.current;
+		if (!start || start.pointer !== event.pointerId) return;
+		const target = start.moved ? inputUnderPointer(event) : undefined;
+		clearDrag();
+		if (start.moved) {
+			setSourceId(undefined);
+			if (target && target !== start.id) connect?.(start.id, target);
+		} else {
+			setSourceId((previous) => previous === start.id ? undefined : start.id);
+		}
+	}
+
+	return <section ref={canvas} className="card wf-canvas" aria-label="Workflow graph" onKeyDown={(event) => {
 		if (event.key === "Escape" && source) {
 			event.stopPropagation();
+			clearDrag();
 			setSourceId(undefined);
 		}
 	}}>
+		{connect && drag && <svg className="wf-canvas-drag-line" aria-hidden="true">
+			<line x1={drag.x1} y1={drag.y1} x2={drag.x2} y2={drag.y2} />
+		</svg>}
 		<div className="wf-canvas-heading">
 			<span className="label">Execution flow</span>
 			{connect && steps.length > 1 && <div className="wf-canvas-help small muted">
@@ -74,21 +128,12 @@ export function WorkflowCanvas({ steps, results, open, connect, annotate, mode =
 									{connect && steps.length > 1 && <button
 										type="button"
 										className="wf-canvas-port"
+										data-canvas-input={step.id}
 										data-highlighted={canChooseTarget}
+										data-drop-target={drag?.target === step.id}
 										aria-disabled={!canChooseTarget}
 										aria-label={`Execution input for ${step.name}`}
 										onClick={() => finishConnection(step.id)}
-										onDragOver={(event) => {
-											if (canChooseTarget) {
-												event.preventDefault();
-												event.dataTransfer.dropEffect = "move";
-											}
-										}}
-										onDrop={(event) => {
-											if (!canChooseTarget || event.dataTransfer.getData("application/x-workflow-step") !== source?.id) return;
-											event.preventDefault();
-											finishConnection(step.id);
-										}}
 									>In</button>}
 									<button type="button" className="btn btn-ghost wf-canvas-open" aria-label={`Open step: ${step.name}`} onClick={() => open(step.id)}>
 										<span className="wf-canvas-kind small muted">{stepKind(step)}</span>
@@ -114,14 +159,14 @@ export function WorkflowCanvas({ steps, results, open, connect, annotate, mode =
 										className="wf-canvas-port"
 										aria-label={`Execution output for ${step.name}`}
 										aria-pressed={source?.id === step.id}
-										draggable
-										onClick={() => setSourceId(source?.id === step.id ? undefined : step.id)}
-										onDragStart={(event) => {
-											event.dataTransfer.effectAllowed = "move";
-											event.dataTransfer.setData("application/x-workflow-step", step.id);
-											setSourceId(step.id);
+										onClick={(event) => {
+											if (event.detail === 0) setSourceId((previous) => previous === step.id ? undefined : step.id);
 										}}
-										onDragEnd={() => setSourceId(undefined)}
+										onPointerDown={(event) => beginDrag(event, step.id)}
+										onPointerMove={moveDrag}
+										onPointerUp={endDrag}
+										onPointerCancel={clearDrag}
+										onLostPointerCapture={clearDrag}
 									>Out</button>}
 								</div>;
 							})}
