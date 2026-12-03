@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { runOpenCodeTask, summarizeOpenCodeJsonl } from "../src/opencode.ts";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -48,5 +48,60 @@ describe("OpenCode evaluation adapter", () => {
 			expect((await runOpenCodeTask({workspace,prompt:"x",model:"m",seconds:300,runCommand:down})).status).toBe("unavailable");
 			expect(down).toHaveBeenCalledTimes(3);
 		} finally { await rm(workspace,{recursive:true,force:true}); }
+	});
+
+	it("configures LM Studio provider when lmStudio is enabled", async () => {
+		const workspace = await mkdtemp(path.join(os.tmpdir(),"opencode-eval-"));
+		const runCommand = vi.fn(async () => ({code:0,stdout:"",stderr:"",timedOut:false,notFound:false}));
+		try {
+			const res = await runOpenCodeTask({workspace,prompt:"Fix RTL",model:"lmstudio/qwen3-coder",seconds:120,providerBaseUrl:"http://127.0.0.1:1234/v1",lmStudio:true,runCommand});
+			expect(res.ok).toBe(true);
+			expect(JSON.parse(await readFile(path.join(workspace,"opencode.json"),"utf8"))).toEqual({
+				$schema:"https://opencode.ai/config.json",
+				providers:{lmstudio:{settings:{baseURL:"http://127.0.0.1:1234/v1"}}},
+			});
+		} finally { await rm(workspace,{recursive:true,force:true}); }
+	});
+
+	it("writes Ross MCP servers and copies skill folders into .opencode/skills", async () => {
+		const temp = await mkdtemp(path.join(os.tmpdir(),"opencode-ross-"));
+		const workspace = path.join(temp,"work");
+		const skillDir = path.join(temp,"guides","vivado-rtl-lint");
+		await mkdir(workspace,{recursive:true});
+		await mkdir(path.join(skillDir,"refs"),{recursive:true});
+		await writeFile(path.join(skillDir,"SKILL.md"),"---\nname: vivado-rtl-lint\ndescription: Lint RTL\n---\nCheck lint.\n");
+		await writeFile(path.join(skillDir,"refs","rules.txt"),"rule-1\n");
+		const runCommand = vi.fn(async () => ({code:0,stdout:"",stderr:"",timedOut:false,notFound:false}));
+		try {
+			const result = await runOpenCodeTask({
+				workspace,
+				prompt:"Lint RTL",
+				model:"lmstudio/qwen3-coder",
+				seconds:120,
+				providerBaseUrl:"http://127.0.0.1:1234/v1",
+				lmStudio:true,
+				ross:{
+					mcp:[
+						{name:"ross_vivado",command:"node",args:["vivado-mcp.mjs","--stdio-bridge"],env:{VIVADO_MODE:"batch"},tools:["vivado_execute","vivado_status","vivado_log_messages"],enabled:true},
+						{name:"ross_docs",command:"",args:[],url:"http://127.0.0.1:8080/mcp/doc-search",env:{Authorization:"Bearer secret"},enabled:true},
+					],
+					skills:[{name:"vivado-rtl-lint",dir:skillDir}],
+				},
+				runCommand,
+			});
+			expect(result.ok).toBe(true);
+			expect(JSON.parse(await readFile(path.join(workspace,"opencode.json"),"utf8"))).toEqual({
+				$schema:"https://opencode.ai/config.json",
+				providers:{lmstudio:{settings:{baseURL:"http://127.0.0.1:1234/v1"}}},
+				mcp:{
+					servers:{
+						ross_vivado:{type:"local",command:["node","vivado-mcp.mjs","--stdio-bridge"],environment:{VIVADO_MODE:"batch"}},
+						ross_docs:{type:"remote",url:"http://127.0.0.1:8080/mcp/doc-search",headers:{Authorization:"Bearer secret"}},
+					},
+				},
+			});
+			expect(await readFile(path.join(workspace,".opencode/skills/vivado-rtl-lint/SKILL.md"),"utf8")).toContain("Check lint.");
+			expect(await readFile(path.join(workspace,".opencode/skills/vivado-rtl-lint/refs/rules.txt"),"utf8")).toBe("rule-1\n");
+		} finally { await rm(temp,{recursive:true,force:true}); }
 	});
 });
