@@ -21,6 +21,11 @@
 .wf-screen .input.mono {
 	font-size: 13px;
 }
+.wf-screen .wf-tool-select {
+	width: auto;
+	min-width: 150px;
+	max-width: 220px;
+}
 .wf-row {
 	display: flex;
 	flex-wrap: wrap;

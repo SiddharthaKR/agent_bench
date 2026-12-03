@@ -81,7 +81,26 @@ export function StepCard(props: Props) {
 					<label>Model<input className="input" placeholder="server default" value={agentStep.model ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "model", event.target.value))} /></label>
 					<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={agentStep.temperature ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "temperature", event.target.value))} /></label>
 					<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={agentStep.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "maxTurns", event.target.value))} /></label>
-					<div className="wf-wide"><span className="label">Tools</span>{(props.agents.find((agent) => agent.id === agentStep.agent)?.tools ?? []).map((tool) => <label className="check" key={tool}><input type="checkbox" checked={agentStep.tools?.includes(tool) ?? false} onChange={(event) => change(setStepTools(agentStep, event.target.checked ? [...(agentStep.tools ?? []), tool] : (agentStep.tools ?? []).filter((name) => name !== tool)))} /><span className="mono">{tool}</span></label>)}<div className="small muted">All unchecked uses the agent's own tools.</div></div>
+					{(() => {
+						const available = props.agents.find((agent) => agent.id === agentStep.agent)?.tools ?? [];
+						const active = agentStep.tools ?? [];
+						const remaining = available.filter((tool) => !active.includes(tool));
+						return <div className="wf-wide">
+							<span className="label">Tools</span>
+							<div className="wf-row">
+								{active.length === 0
+									? <span className="small muted">All agent tools ({available.length})</span>
+									: active.map((tool) => <button key={tool} type="button" className="btn btn-ghost mono small" title={`Remove ${tool}`} onClick={() => change(setStepTools(agentStep, active.filter((name) => name !== tool)))}>{tool} ×</button>)}
+								{remaining.length > 0 && <select className="input wf-tool-select" aria-label="Add tool" value="" onChange={(event) => {
+									if (event.target.value) change(setStepTools(agentStep, [...active, event.target.value]));
+								}}>
+									<option value="">+ Add tool…</option>
+									{remaining.map((tool) => <option key={tool} value={tool}>{tool}</option>)}
+								</select>}
+								{active.length > 0 && <button type="button" className="btn btn-ghost small" onClick={() => change(setStepTools(agentStep, []))}>Reset</button>}
+							</div>
+						</div>;
+					})()}
 					<label className="wf-wide">Task<textarea className="input" rows={3} value={agentStep.task} onChange={(event) => change({ ...agentStep, task: event.target.value })} /></label>
 				</>; })() : step.type === "judge" ? (() => { const judgeStep = step as SpecialStep; return <>
 					<label>File to judge<input className="input mono" placeholder="{design}" value={judgeStep.file ?? ""} onChange={(event) => { const { file: _, ...rest } = judgeStep; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>

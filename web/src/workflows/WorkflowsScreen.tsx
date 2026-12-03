@@ -57,6 +57,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [pastRuns, setPastRuns] = useState<SavedRunSummary[]>([]);
 	const [openedPastRun, setOpenedPastRun] = useState<SavedRunDetail | undefined>();
 	const [pastRunsOpen, setPastRunsOpen] = useState(false);
+	const [varsOpen, setVarsOpen] = useState(false);
+	const [protectOpen, setProtectOpen] = useState(false);
 	const [workflowView, setWorkflowView] = useState<"graph" | "steps">("steps");
 	const [connectionMode, setConnectionMode] = useState<"sequence" | "parallel">("sequence");
 	const [graphSelection, setGraphSelection] = useState<{ workflowId: string; stepId: string }>();
@@ -152,8 +154,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 		if (priorSelected.current) setSelected(priorSelected.current);
 	}
 
-	async function runDraft() {
-		const goal = draftGoal.trim();
+	async function runDraft(goalOverride?: string) {
+		const goal = (goalOverride ?? draftGoal).trim();
 		if (!goal || drafting) return;
 		draftAbort.current?.abort();
 		const controller = new AbortController();
@@ -179,6 +181,15 @@ export function WorkflowsScreen(props: ScreenProps) {
 			if (mounted.current) setDrafting(false);
 			if (draftAbort.current === controller) draftAbort.current = undefined;
 		}
+	}
+
+	function requestInterfaceFix(focus: string) {
+		if (!workflow || drafting) return;
+		const summary = workflow.steps.map((s, i) => `${i + 1}. ${s.name} (${s.type}${s.parallel ? `, parallel:${s.parallel}` : ""})`).join("; ");
+		const goal = `Diagnose and fix interfaces/connections in workflow "${workflow.name}" (${summary}). Issue: ${focus}. Keep existing steps and variables (${Object.keys(workflow.vars).join(", ") || "none"}) and propose the smallest fix.`;
+		setDraftGoal(goal);
+		setDraftOpen(true);
+		void runDraft(goal);
 	}
 
 	function saveDraft() {
@@ -566,8 +577,12 @@ export function WorkflowsScreen(props: ScreenProps) {
 				{workflowNeedsModel && !props.model && <p className="tone-bad small" role="status">Load a model in LM Studio, then use Settings → Scan LM Studio models.</p>}
 				<div className="wf-fields"><label>Name<input className="input" disabled={busy} value={workflow.name} onChange={(event) => edit({ ...workflow, name: event.target.value })} /></label><label className="wf-task" data-tutorial-target="task">Task for this run<input className="input" disabled={busy} value={workflow.task} onChange={(event) => edit({ ...workflow, task: event.target.value })} /></label>{workflow.steps.length > 0 && <><label>Start from<select className="input" disabled={busy || running} value={selectedFrom} onChange={(event) => setStartFrom((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label><label>Stop after<select className="input" disabled={busy || running} value={selectedTo} onChange={(event) => setStopAfter((prev) => ({ ...prev, [workflow.id]: event.target.value }))}>{workflow.steps.map((step, i) => <option key={step.id} value={step.id}>{i + 1}. {step.name}</option>)}</select></label></>}<div className="wf-actions" data-tutorial-target="run-button"><button type="button" className={`btn ${running && !evalView ? "btn-danger" : "btn-primary"}`} disabled={busy} onClick={evalView ? () => setRuns((previous) => { const next = { ...previous }; delete next[selected]; return next; }) : running ? stop : paused ? () => resume() : start}>{evalView ? "Clear the VerilogEval view" : mainText}</button>{paused && <button type="button" className="btn btn-danger" disabled={busy} onClick={stop}>Stop</button>}</div></div>
 				{[errors[selected], saveErrors[selected], errors[""]].filter(Boolean).map((error, index) => <div key={index} role="alert" className="tone-bad">{error}</div>)}
-				<div className="wf-variables" data-tutorial-target="variables"><span className="label">Variables</span>{rows.map(([name, value], index) => <div className="wf-variable" key={index}><label>Name<input className="input" disabled={busy} value={name} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [event.target.value, value] : row))} /></label><label>Value<input className="input" disabled={busy} value={value} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [name, event.target.value] : row))} /></label><button type="button" className="btn btn-ghost" disabled={busy} aria-label={`Remove variable ${name || index + 1}`} onClick={() => updateVariables(rows.filter((_, n) => n !== index))}>Remove</button></div>)}<div><button type="button" className="btn" disabled={busy} onClick={() => updateVariables([...rows, ["", ""]])}>Add variable</button></div><div className="small muted">Use {"{name}"} in tasks and commands. {"{task}"} is the task for this run.</div></div>
-				<label className="wf-protect" data-tutorial-target="protect">Protected files<textarea className="input mono" rows={Math.min(4, Math.max(2, (workflow.protect ?? []).length))} disabled={busy} value={(workflow.protect ?? []).join("\n")} placeholder="One path or {variable} per line" onChange={(event) => edit({ ...workflow, protect: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) })} /></label>
+				<div className="wf-row">
+					<button type="button" className="wf-section-toggle" data-tutorial-target="variables" aria-expanded={varsOpen} onClick={() => setVarsOpen((v) => !v)}><span aria-hidden="true">{varsOpen ? "▾" : "▸"}</span><span className="label">Variables ({rows.filter(([name]) => name !== "").length})</span></button>
+					<button type="button" className="wf-section-toggle" data-tutorial-target="protect" aria-expanded={protectOpen} onClick={() => setProtectOpen((v) => !v)}><span aria-hidden="true">{protectOpen ? "▾" : "▸"}</span><span className="label">Protected files ({(workflow.protect ?? []).length})</span></button>
+				</div>
+				{varsOpen && <div className="wf-variables">{rows.map(([name, value], index) => <div className="wf-variable" key={index}><label>Name<input className="input" disabled={busy} value={name} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [event.target.value, value] : row))} /></label><label>Value<input className="input" disabled={busy} value={value} onChange={(event) => updateVariables(rows.map((row, n) => n === index ? [name, event.target.value] : row))} /></label><button type="button" className="btn btn-ghost" disabled={busy} aria-label={`Remove variable ${name || index + 1}`} onClick={() => updateVariables(rows.filter((_, n) => n !== index))}>Remove</button></div>)}<div><button type="button" className="btn" disabled={busy} onClick={() => updateVariables([...rows, ["", ""]])}>Add variable</button></div><div className="small muted">Use {"{name}"} in tasks and commands. {"{task}"} is the task for this run.</div></div>}
+				{protectOpen && <label className="wf-protect">Protected files<textarea className="input mono" rows={Math.min(4, Math.max(2, (workflow.protect ?? []).length))} disabled={busy} value={(workflow.protect ?? []).join("\n")} placeholder="One path or {variable} per line" onChange={(event) => edit({ ...workflow, protect: event.target.value.split(/\r?\n/).map((item) => item.trim()).filter(Boolean) })} /></label>}
 				{!isDraft && <div><button type="button" className="btn btn-ghost" disabled={busy} onClick={deleteWorkflow}>Delete workflow</button></div>}
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
@@ -626,37 +641,21 @@ export function WorkflowsScreen(props: ScreenProps) {
 				</div>
 				{workflowView === "graph" && graphFeedback?.id === workflow.id && <p className={graphFeedback.error ? "tone-bad" : "muted"} role={graphFeedback.error ? "alert" : "status"}>{graphFeedback.text}</p>}
 				{currentPreflight && <div aria-live="polite">
-					<p className={currentPreflight.canRun ? "tone-ok" : "tone-bad"}>{currentPreflight.canRun ? "No setup errors found." : "Fix the workflow setup before running."}</p>
+					<div className="wf-row wf-between">
+						<p className={currentPreflight.canRun ? "tone-ok" : "tone-bad"}>{currentPreflight.canRun ? "No setup errors found." : "Fix the workflow setup before running."}</p>
+						{currentPreflight.issues.length > 0 && <button type="button" className="btn btn-dashed small" disabled={busy || drafting} onClick={() => requestInterfaceFix(currentPreflight.issues.map((issue) => issue.message).join(" "))}>Fix interfaces with AI</button>}
+					</div>
 					{currentPreflight.issues.map((issue, i) => <div key={i} className={issue.severity === "error" ? "tone-bad" : "tone-warn"}>
 						{issue.stepId ? <button type="button" className="btn btn-ghost" onClick={() => showStep(issue.stepId!)}>{issue.message}</button> : issue.message}
 					</div>)}
 				</div>}
 			</section>
 			{workflowView === "graph"
-				? <>
-					<WorkflowCanvas key={`${workflow.id}/${connectionMode}`} steps={workflow.steps} results={state?.steps ?? []} open={inspectGraphStep} connect={canEditGraph ? connectSteps : undefined} mode={connectionMode} />
-					{graphStep && <section className="card wf-workflow" aria-label="Selected graph step">
-						<div className="wf-row wf-between"><strong>{graphStep.name}</strong><button type="button" className="btn btn-ghost" onClick={() => showStep(graphStep.id)}>Open step settings</button></div>
-						<label>Parallel group <input key={graphStep.id} className="input" disabled={!canEditGraph} value={graphStep.parallel ?? ""} onChange={(event) => {
-							const group = event.target.value;
-							const steps = workflow.steps.map((step) => {
-								if (step.id !== graphStep.id) return step;
-								const updated = { ...step };
-								if (group) updated.parallel = group;
-								else delete updated.parallel;
-								return updated;
-							});
-							edit({ ...workflow, steps });
-						}} /></label>
-						<p className="small muted">Consecutive steps with the same group run together. Parallel agents need different model servers.</p>
-						<GraphAttemptPanel key={`${run?.id ?? workflow.id}/${graphStep.id}`} attempts={(graphEvidence?.runId === run?.id ? graphEvidence?.value : graphEvidenceFromSnapshot(state))?.get(graphStep.id) ?? []} />
-					</section>}
-				</>
+				? <WorkflowCanvas key={`${workflow.id}/${connectionMode}`} steps={workflow.steps} results={state?.steps ?? []} selectedId={graphStep?.id} open={inspectGraphStep} connect={canEditGraph ? connectSteps : undefined} mode={connectionMode} />
 				: workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
-			<div className="wf-columns">
-				<div className="wf-steps">
-					{workflow.steps.length === 0 && <p className="muted">This workflow has no steps yet. Add a step to begin.</p>}
-					{workflow.steps.map((step, index) => <StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={open[`${selected}/${step.id}`] ?? false} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={() => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
+			{(() => {
+				const renderStepCard = (step: WorkflowStep, index: number, isOpen: boolean, toggle: () => void) => (
+					<StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={isOpen} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={toggle} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
 						const steps = [...workflow.steps];
 						const other = steps[index + direction];
 						if (!other) return;
@@ -667,9 +666,45 @@ export function WorkflowsScreen(props: ScreenProps) {
 							const { onFail: _, ...rest } = item;
 							return rest;
 						}) });
-					}} remove={() => edit({ ...workflow, steps: removeStep(workflow.steps, step.id) })} resume={() => resume(step.id)} />)}
-					<button type="button" className="btn btn-dashed wf-add" disabled={!canEditGraph} onClick={() => addStep("agent")}>Add step</button>
-				</div>
+					}} remove={() => edit({ ...workflow, steps: removeStep(workflow.steps, step.id) })} resume={() => resume(step.id)} />
+				);
+				return <div className="wf-columns">
+					<div className="wf-steps">
+						{workflowView === "graph" ? (
+							graphStep ? (
+								<section className="card wf-workflow" aria-label="Selected graph step">
+									<div className="wf-row wf-between">
+										<strong>{graphStep.name}</strong>
+										<div className="wf-row">
+											<button type="button" className="btn btn-dashed small" disabled={busy || drafting} onClick={() => requestInterfaceFix(`Check and fix step "${graphStep.name}" (${graphStep.id}) and its neighboring connections/interfaces.`)}>Diagnose / fix with AI</button>
+											<button type="button" className="btn btn-ghost small" onClick={() => setGraphSelection(undefined)}>Close</button>
+										</div>
+									</div>
+									<label>Parallel group <input key={graphStep.id} className="input" disabled={!canEditGraph} value={graphStep.parallel ?? ""} onChange={(event) => {
+										const group = event.target.value;
+										const steps = workflow.steps.map((step) => {
+											if (step.id !== graphStep.id) return step;
+											const updated = { ...step };
+											if (group) updated.parallel = group;
+											else delete updated.parallel;
+											return updated;
+										});
+										edit({ ...workflow, steps });
+									}} /></label>
+									{renderStepCard(graphStep, workflow.steps.findIndex((s) => s.id === graphStep.id), true, () => setGraphSelection(undefined))}
+									<GraphAttemptPanel key={`${run?.id ?? workflow.id}/${graphStep.id}`} attempts={(graphEvidence?.runId === run?.id ? graphEvidence?.value : graphEvidenceFromSnapshot(state))?.get(graphStep.id) ?? []} />
+								</section>
+							) : (
+								<p className="muted">Select a node in the graph to view or edit its settings.</p>
+							)
+						) : (
+							<>
+								{workflow.steps.length === 0 && <p className="muted">This workflow has no steps yet. Add a step to begin.</p>}
+								{workflow.steps.map((step, index) => renderStepCard(step, index, open[`${selected}/${step.id}`] ?? false, () => setOpen((previous) => ({ ...previous, [`${selected}/${step.id}`]: !previous[`${selected}/${step.id}`] }))))}
+								<button type="button" className="btn btn-dashed wf-add" disabled={!canEditGraph} onClick={() => addStep("agent")}>Add step</button>
+							</>
+						)}
+					</div>
 				<aside className="wf-panel">
 					{run?.question && state?.status === "waiting" && <QuestionCard key={run.question.id} question={run.question} answer={(text) => api.answerRun(run.id, run.question!.id, text)} />}
 					<div className="wf-counts">{[["Round", state?.round ?? "—"], ["Agent steps run", counts.agent], ["Command steps run", counts.command]].map(([label, value]) => <div className="card wf-stat" key={label}><span className="small muted">{label}</span><strong>{value}</strong></div>)}</div>
@@ -677,7 +712,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 					<section className="card wf-panel-card"><span className="label">Rounds</span>{state?.log.length ? <div className="wf-log">{state.log.map((line, index) => <div key={index}>{line}</div>)}</div> : <p className="muted">Nothing yet. Each loop back and each finished round is listed here.</p>}</section>
 					<div className="small muted wf-folder">{run?.folder ?? props.folder}</div>
 				</aside>
-			</div>
+			</div>;
+			})()}
 		</>}
 		{openedPastRun && (
 			<section className="card wf-workflow wf-past-run-details" aria-label="Past run details">

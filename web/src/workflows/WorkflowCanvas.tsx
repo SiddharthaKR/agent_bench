@@ -7,6 +7,7 @@ interface WorkflowCanvasProps {
 	steps: WorkflowStep[];
 	results: StepRun[];
 	open: (id: string) => void;
+	selectedId?: string;
 	connect?: (from: string, to: string) => void;
 	annotate?: (id: string) => string | undefined;
 	mode?: "sequence" | "parallel";
@@ -23,7 +24,7 @@ function executionStages(steps: WorkflowStep[]) {
 	return stages;
 }
 
-export function WorkflowCanvas({ steps, results, open, connect, annotate, mode = "sequence" }: WorkflowCanvasProps) {
+export function WorkflowCanvas({ steps, results, open, selectedId, connect, annotate, mode = "sequence" }: WorkflowCanvasProps) {
 	const [sourceId, setSourceId] = useState<string>();
 	const canvas = useRef<HTMLElement>(null);
 	const dragStart = useRef<{ id: string; pointer: number; x: number; y: number; moved: boolean } | undefined>(undefined);
@@ -124,7 +125,7 @@ export function WorkflowCanvas({ steps, results, open, connect, annotate, mode =
 								const retry = step.onFail;
 								const target = retry && stepsById.get(retry.goTo);
 								const canChooseTarget = Boolean(source && source.id !== step.id);
-								return <div className="wf-canvas-node" key={step.id}>
+								return <div className="wf-canvas-node" key={step.id} data-selected={selectedId === step.id ? "true" : undefined}>
 									{connect && steps.length > 1 && <button
 										type="button"
 										className="wf-canvas-port"
