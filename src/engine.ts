@@ -8,7 +8,7 @@ import path from "node:path";
 import { runAgent } from "./agent.ts";
 import { globalSkillDirsForAgents } from "./skills.ts";
 import { guidesEnabled, loadConfig, setServerDraftModel as saveServerDraftModel, type HostConfig } from "./config.ts";
-import { fetchLmStudioModelCatalog, isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
+import { fetchLoadedLmStudioModels, isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
 import { HostManager } from "./tools/hosts/index.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
@@ -143,7 +143,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const config = await readConfig();
 			const server = config.servers[serverId];
 			if (!server) throw new Error(`No model server named "${serverId}" in config.json.`);
-			const catalog = await fetchLmStudioModelCatalog(server, options.fetchFn);
+			const catalog = await fetchLoadedLmStudioModels(server, options.fetchFn);
 			// A reachable LM Studio response is authoritative, including an empty list.
 			// Keep the configured model only when the endpoint itself could not be read.
 			return { models: catalog.reachable ? [...new Set(catalog.models)] : [server.model].filter(Boolean), reachable: catalog.reachable };

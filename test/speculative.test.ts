@@ -3,12 +3,41 @@ import type { ServerConfig } from "../src/model.ts";
 import {
 	clearSpeculativeCache,
 	fetchLmStudioModelCatalog,
+	fetchLoadedLmStudioModels,
 	fetchLmStudioModels,
 	isLmStudioServer,
 	pickSuggestedDraftModel,
 	probeSpeculativeDecoding,
 	suggestDraftForServer,
 } from "../src/speculative.ts";
+
+describe("loaded LM Studio models", () => {
+	const server = { baseUrl: "http://172.20.1.187:1234/v1", model: "qwen/qwen3.7-32b" };
+	it("lists only the chat models LM Studio has loaded, not every downloaded one", async () => {
+		const fetchFn = vi.fn(async (url: string) => String(url).endsWith("/api/v0/models")
+			? new Response(JSON.stringify({ data: [
+				{ id: "qwen/qwen3.7-32b", type: "llm", state: "loaded" },
+				{ id: "openai/gpt-oss-120b", type: "llm", state: "not-loaded" },
+				{ id: "gemma-4-12b", type: "vlm", state: "not-loaded" },
+				{ id: "text-embedding-nomic", type: "embeddings", state: "loaded" },
+			] }), { status: 200 })
+			: new Response("no", { status: 500 })) as unknown as typeof fetch;
+		await expect(fetchLoadedLmStudioModels(server, fetchFn)).resolves.toEqual({ reachable: true, models: ["qwen/qwen3.7-32b"] });
+		expect(fetchFn).toHaveBeenCalledWith("http://172.20.1.187:1234/api/v0/models", expect.objectContaining({ method: "GET" }));
+	});
+
+	it("says nothing is loaded when LM Studio has models downloaded but none loaded", async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "a", type: "llm", state: "not-loaded" }] }), { status: 200 })) as unknown as typeof fetch;
+		await expect(fetchLoadedLmStudioModels(server, fetchFn)).resolves.toEqual({ reachable: true, models: [] });
+	});
+
+	it("falls back to /v1/models when the native API is missing", async () => {
+		const fetchFn = vi.fn(async (url: string) => String(url).endsWith("/api/v0/models")
+			? new Response("Not found", { status: 404 })
+			: new Response(JSON.stringify({ data: [{ id: "only-one" }] }), { status: 200 })) as unknown as typeof fetch;
+		await expect(fetchLoadedLmStudioModels(server, fetchFn)).resolves.toEqual({ reachable: true, models: ["only-one"] });
+	});
+});
 
 describe("speculative decoding helper", () => {
 	it("discovers exactly the models LM Studio currently advertises", async () => {

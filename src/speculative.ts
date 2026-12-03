@@ -60,6 +60,36 @@ export async function fetchLmStudioModelCatalog(
 	}
 }
 
+/**
+ * The chat models LM Studio has loaded right now, for the top bar's Model list. Its OpenAI
+ * /v1/models lists every downloaded model (it loads one on demand), so this asks LM Studio's own
+ * /api/v0/models, which marks each model "loaded" or "not-loaded", and leaves out embedding
+ * models. An LM Studio without that API (or a proxy) falls back to the /v1/models list.
+ */
+export async function fetchLoadedLmStudioModels(
+	server: ServerConfig,
+	fetchFn: typeof fetch = fetch,
+	timeoutMs = 5000,
+): Promise<{ reachable: boolean; models: string[] }> {
+	if (!isLmStudioServer(server)) return { reachable: false, models: [] };
+	const origin = server.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
+	try {
+		const res = await fetchFn(`${origin}/api/v0/models`, { method: "GET", headers: authHeaders(server), signal: AbortSignal.timeout(timeoutMs) });
+		if (res.ok) {
+			const data = (await res.json()) as { data?: Array<{ id?: unknown; state?: unknown; type?: unknown }> };
+			if (Array.isArray(data?.data) && data.data.some((m) => typeof m?.state === "string")) {
+				const models = data.data
+					.filter((m) => m?.state === "loaded" && m?.type !== "embeddings" && typeof m?.id === "string")
+					.map((m) => m.id as string);
+				return { reachable: true, models };
+			}
+		}
+	} catch {
+		// No native API here: use the OpenAI list below.
+	}
+	return fetchLmStudioModelCatalog(server, fetchFn, timeoutMs);
+}
+
 function parseModelFamilyAndSize(id: string): { family: string; sizeB?: number } {
 	const lower = id.toLowerCase();
 	const sizeMatch = /(?:^|[-_:/])(?:e)?(\d+(?:\.\d+)?)b(?=$|[-_:/])/i.exec(lower);

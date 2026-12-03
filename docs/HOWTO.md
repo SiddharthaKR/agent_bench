@@ -4,7 +4,7 @@ Each task below gives the exact files to edit and the test to add. Keep changes 
 
 ## Add a model server
 
-For LM Studio endpoints (normally port 1234), one configured server can expose many loaded models. Select the server in the top bar, then choose any model returned by its live `/v1/models` list. After loading or unloading models, open **Settings** and select **Scan LM Studio models**. Scanning is manual; the app does not poll the endpoint in the background. A reachable empty list shows **No model loaded** and prevents new model work. If the endpoint is unreachable, the configured model remains as the offline fallback.
+For LM Studio endpoints (normally port 1234), one configured server can expose many loaded models. Select the server in the top bar, then choose one of the models LM Studio has loaded right now (from its `/api/v0/models`, which marks each downloaded model loaded or not; embedding models are left out, and an LM Studio without that API falls back to `/v1/models`). The configured `model` is selected when it is loaded. After loading or unloading models, open **Settings** and select **Scan LM Studio models**. Scanning is manual; the app does not poll the endpoint in the background. A reachable empty list shows **No model loaded** and prevents new model work. If the endpoint is unreachable, the configured model remains as the offline fallback.
 
 1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the packaged desktop app; `config.json` holds the shared defaults).
 2. Add an entry under `"servers"` with `baseUrl`, `model`, and optional `draftModel`, `temperature`, `seconds`, `maxTokens`, `contextTokens`, and `extra`.
