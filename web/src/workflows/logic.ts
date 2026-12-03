@@ -127,14 +127,14 @@ export function stepDetail(step: WorkflowStep): string {
 
 /** A blank step of the given type that keeps the shared fields. A judge has no onFail. */
 export function changeStepType(step: WorkflowStep, type: WorkflowStep["type"], agent: string): WorkflowStep {
-	const { id, name, onFail, pause, once, enabled } = step;
-	const base = { id, name, onFail, pause, once, enabled };
+	const { id, name, onFail, pause, once, afterFailure, enabled } = step;
+	const base = { id, name, onFail, pause, once, afterFailure, enabled };
 	if (type === "agent") return { ...base, type, agent, task: "" };
 	if (type === "command") return { ...base, type, command: [], timeoutSec: 60 };
 	if (type === "raw") return { ...base, type };
 	if (type === "csv_plot") return { ...base, type, path: "", columns: [] };
-	if (type === "judge") return { id, name, pause, once, enabled, type };
-	return { id, name, pause, once, enabled, type };
+	if (type === "judge") return { id, name, pause, once, afterFailure, enabled, type };
+	return { id, name, pause, once, afterFailure, enabled, type };
 }
 
 export function setAgentSetting(step: AgentStep, key: "model" | "temperature" | "maxTurns", value: string): AgentStep {

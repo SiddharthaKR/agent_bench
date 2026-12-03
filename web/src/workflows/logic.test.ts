@@ -67,4 +67,8 @@ describe("Workflow helpers", () => {
 	it("formats projectCommand step detail", () => {
 		expect(stepDetail({ id: "s", name: "Sim", type: "command", projectCommand: "csim" })).toBe("project.json: csim");
 	});
+	it("preserves afterFailure when changing step type", () => {
+		const step = changeStepType({ id: "s", name: "S", type: "agent", agent: "fpga", task: "x", afterFailure: true }, "command", "fpga");
+		expect(step.afterFailure).toBe(true);
+	});
 });

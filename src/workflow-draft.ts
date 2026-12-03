@@ -38,7 +38,7 @@ const SYSTEM_PROMPT = [
 	"- steps: non-empty array of step objects, each with:",
 	"  - id: unique string",
 	"  - name: short step title",
-	"  - enabled?: boolean, pause?: boolean, once?: boolean, parallel?: string",
+	"  - enabled?: boolean, pause?: boolean, once?: boolean, afterFailure?: boolean, parallel?: string",
 	"  - onFail?: { goTo: \"<earlier step id>\", maxRounds: <integer >= 1> }",
 	"  Step types:",
 	"  1) type: \"agent\" — agent: \"<agent id>\", task: \"...\" (may use {task} and {name}), optional skills?: string[], protect?: string[], maxTurns?: number, maxSeconds?: number, temperature?: number, tools?: string[], retry?: { task?, skills?, protect?, maxTurns?, maxSeconds? }",

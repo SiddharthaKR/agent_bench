@@ -73,7 +73,8 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 	if (workflow.steps.length === 0) problems.push("The workflow has no steps.");
 	let currentGroup: string | undefined;
 	let groupServers = new Set<string>();
-	for (const step of workflow.steps) {
+	for (let stepIndex = 0; stepIndex < workflow.steps.length; stepIndex++) {
+		const step = workflow.steps[stepIndex]!;
 		if (seen.has(step.id)) problems.push(`Step id "${step.id}" is duplicated.`);
 		seen.add(step.id);
 		if (!step.name.trim()) problems.push(`Step "${step.id}" needs a name.`);
@@ -149,6 +150,10 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 		if (step.onFail) {
 			if (!seen.has(step.onFail.goTo) && !hasRepairStep(step, workflow.steps)) problems.push(`Step "${step.id}" must go back to itself or an earlier step.`);
 			if (step.onFail.maxRounds < 1) problems.push(`Step "${step.id}" needs at least one round.`);
+		}
+		if (step.afterFailure && step.once) problems.push(`Step "${step.id}" cannot set both "afterFailure" and "once".`);
+		if (step.afterFailure && !workflow.steps.some((later, laterIndex) => laterIndex > stepIndex && later.onFail?.goTo === step.id)) {
+			problems.push(`Step "${step.id}" only runs after a check fails, but no step goes back to it.`);
 		}
 	}
 	return problems;
@@ -350,6 +355,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		if (step.once && previousRound !== undefined && (previousRound < state.round || stepIndex !== first)) {
 			state.steps[stepIndex] = { stepId: step.id, status: "kept", round: state.round, text: `Kept from round ${previousRound}.`, ms: 0 };
 			emitState();
+			return { kept: true };
+		}
+		if (step.afterFailure && !failure) {
+			state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: "Skipped: nothing has failed yet.", ms: 0 };
+			emitState();
+			// Treat skipped afterFailure steps like kept steps so the loop advances without pausing.
 			return { kept: true };
 		}
 		const started = Date.now();
@@ -576,7 +587,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					return;
 				}
 			} else {
-				const pauseIdx = indices.find((i) => workflow.steps[i]!.pause);
+				const pauseIdx = indices.find((i, pos) => workflow.steps[i]!.pause && !results[pos]!.kept);
 				const next = nextEnabled(groupEnd + 1);
 				if (pauseIdx !== undefined && next <= range.toIndex) {
 					state.status = "paused";

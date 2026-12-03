@@ -732,3 +732,136 @@ describe("fpga-vivado-loop-check workflow step", () => {
 		}
 	});
 });
+
+describe("afterFailure workflow steps", () => {
+	it("skips an afterFailure step without pausing when nothing has failed yet", async () => {
+		const d = deps({ exec: vi.fn(async () => result({ stdout: "PASS" })) });
+		const w = workflow([
+			{ ...agent, afterFailure: true, pause: true },
+			{ ...command, onFail: { goTo: "write", maxRounds: 2 } },
+		]);
+		expect(validateWorkflow(w)).toEqual([]);
+		const run = createWorkflowRun("r-af-skip", w, "Check", d);
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("done");
+		expect(run.state.round).toBe(1);
+		expect(run.state.steps[0]).toMatchObject({ status: "skipped", round: 1, text: "Skipped: nothing has failed yet." });
+		expect(run.state.steps[1]).toMatchObject({ status: "passed", round: 1 });
+		expect(d.runAgent).not.toHaveBeenCalled();
+	});
+
+	it("runs an afterFailure step with the failure text after a check fails and goes back", async () => {
+		const tasks: string[] = [];
+		const d = deps({
+			runAgent: vi.fn(async (_step, task) => { tasks.push(task); return { ok: true, text: "Explained" }; }),
+			exec: vi.fn().mockResolvedValueOnce(result({ code: 1, stdout: "FAIL timing -0.2 ns" })).mockResolvedValueOnce(result({ stdout: "PASS" })),
+		});
+		const w = workflow([
+			{ ...agent, afterFailure: true, pause: true },
+			{ ...command, onFail: { goTo: "write", maxRounds: 2 } },
+		]);
+		const run = createWorkflowRun("r-af-run", w, "Check", d);
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("paused");
+		expect(run.state.round).toBe(2);
+		expect(run.state.steps[0]).toMatchObject({ status: "passed", round: 2, text: "Explained" });
+		expect(tasks).toHaveLength(1);
+		expect(tasks[0]).toContain("FAIL timing -0.2 ns");
+		await settle(run, () => run.resume());
+		expect(run.state.status).toBe("done");
+		expect(d.runAgent).toHaveBeenCalledTimes(1);
+	});
+
+	it("reports validation problems for unused afterFailure and afterFailure combined with once", () => {
+		const noLoop = validateWorkflow(workflow([{ ...agent, afterFailure: true }, command]));
+		expect(noLoop).toEqual(['Step "write" only runs after a check fails, but no step goes back to it.']);
+
+		const selfLoopOnly = validateWorkflow(workflow([{ ...agent, afterFailure: true, onFail: { goTo: "write", maxRounds: 2 } }, command]));
+		expect(selfLoopOnly).toEqual(['Step "write" only runs after a check fails, but no step goes back to it.']);
+
+		const withOnce = validateWorkflow(workflow([
+			{ ...agent, afterFailure: true, once: true },
+			{ ...command, onFail: { goTo: "write", maxRounds: 2 } },
+		]));
+		expect(withOnce).toEqual(['Step "write" cannot set both "afterFailure" and "once".']);
+	});
+});
+
+describe("check-design shipped workflows", () => {
+	it("ships valid check-design, check-design-explain, and check-design-fix workflows", async () => {
+		const load = async (file: string) => JSON.parse(await readFile(new URL(`../workflows/${file}`, import.meta.url), "utf8")) as Workflow;
+		const tellMe = await load("check-design.json");
+		const explain = await load("check-design-explain.json");
+		const fix = await load("check-design-fix.json");
+
+		for (const wf of [tellMe, explain, fix]) {
+			expect(validateWorkflow(wf), wf.id).toEqual([]);
+		}
+
+		expect(tellMe.steps.map((s) => [s.id, s.type, s.type === "command" ? s.projectCommand : undefined, s.onFail])).toEqual([
+			["sim", "command", "sim", undefined],
+			["synth", "command", "synth", undefined],
+			["timing", "command", "timing", undefined],
+		]);
+
+		expect(explain.steps[0]).toMatchObject({
+			id: "explain",
+			type: "agent",
+			agent: "fpga",
+			afterFailure: true,
+			pause: true,
+			tools: ["read_file", "repo_map", "trace_drivers", "ip_params", "ip_pins"],
+			protect: ["./"],
+		});
+		expect(explain.steps.slice(1).map((s) => [s.id, s.type === "command" ? s.projectCommand : undefined, s.onFail?.goTo])).toEqual([
+			["sim", "sim", "explain"],
+			["synth", "synth", "explain"],
+			["timing", "timing", "explain"],
+		]);
+
+		expect(fix.vars).toEqual({ tb: "tb/", constraints: "constraints/" });
+		expect(fix.description).toContain("Pause for me after this step");
+		expect(fix.steps[0]).toMatchObject({
+			id: "fix",
+			type: "agent",
+			agent: "fpga",
+			afterFailure: true,
+			protect: ["{tb}", "{constraints}"],
+		});
+		expect(fix.steps.slice(1).map((s) => [s.id, s.type === "command" ? s.projectCommand : undefined, s.onFail])).toEqual([
+			["sim", "sim", { goTo: "fix", maxRounds: 3 }],
+			["synth", "synth", { goTo: "fix", maxRounds: 2 }],
+			["timing", "timing", { goTo: "fix", maxRounds: 2 }],
+		]);
+
+		// Verify explain workflow skips explain initially, runs it after timing fails, and pauses.
+		const ws = await mkdtemp(join(tmpdir(), "wf-check-design-"));
+		try {
+			await writeFile(join(ws, "project.json"), JSON.stringify({
+				commands: { sim: "sim", synth: "synth", timing: "timing" },
+			}), "utf8");
+			let timingCalls = 0;
+			const explainTasks: string[] = [];
+			const run = createWorkflowRun("r-explain", explain, "", deps({
+				workspace: ws,
+				runAgent: async (_s, task) => { explainTasks.push(task); return { ok: true, text: "Check timing path X." }; },
+				exec: async (_cmd, args) => {
+					const cmdline = args.at(-1) ?? "";
+					if (cmdline === "timing") {
+						timingCalls++;
+						if (timingCalls === 1) return result({ code: 1, stdout: "ERROR: WNS -0.200 ns" });
+					}
+					return result({ stdout: "PASS" });
+				},
+			}));
+			await settle(run, () => run.start());
+			expect(run.state.status).toBe("paused");
+			expect(run.state.steps[0]).toMatchObject({ stepId: "explain", status: "passed", round: 2, text: "Check timing path X." });
+			expect(explainTasks[0]).toContain("ERROR: WNS -0.200 ns");
+			await settle(run, () => run.resume());
+			expect(run.state.status).toBe("done");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+});

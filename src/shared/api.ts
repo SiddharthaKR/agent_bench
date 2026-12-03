@@ -166,6 +166,8 @@ interface StepBase {
 	pause?: boolean;
 	/** Run only in the first round; later rounds keep the result. */
 	once?: boolean;
+	/** Run only when a later check failed and sent the run back here; skipped otherwise. */
+	afterFailure?: boolean;
 	/** Consecutive steps with the same group run at the same time. */
 	parallel?: string;
 }

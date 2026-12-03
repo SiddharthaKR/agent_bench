@@ -52,7 +52,7 @@ export function StepCard(props: Props) {
 			<span className={status.tone}>{status.text}</span><span aria-hidden="true">{props.open ? "▴" : "▾"}</span>
 		</button>
 		<div className="wf-step-body">
-			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.pause ? " · pauses for me after" : ""}</div>
+			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.afterFailure ? " · runs only after a failure" : ""}{step.pause ? " · pauses for me after" : ""}</div>
 			{(result?.server || result?.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
 			{result?.text && result.text !== status.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
 			{(() => {
@@ -131,6 +131,7 @@ export function StepCard(props: Props) {
 				{step.onFail && <label>Most rounds<select className="input" value={step.onFail.maxRounds} onChange={(event) => change({ ...step, onFail: { goTo: step.onFail!.goTo, maxRounds: Number(event.target.value) } })}>{[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
 				<label className="check wf-wide"><input type="checkbox" checked={step.pause ?? false} onChange={(event) => change({ ...step, pause: event.target.checked })} />Pause for me after this step</label>
 				<label className="check wf-wide"><input type="checkbox" checked={step.once ?? false} onChange={(event) => change({ ...step, once: event.target.checked })} />Run only once, keep the result in later rounds</label>
+				<label className="check wf-wide"><input type="checkbox" checked={step.afterFailure ?? false} onChange={(event) => change({ ...step, afterFailure: event.target.checked })} />Run only after a check fails</label>
 				<div className="wf-row wf-wide"><button type="button" className="btn" disabled={index === 0} onClick={() => props.move(-1)}>Move up</button><button type="button" className="btn" disabled={index === steps.length - 1} onClick={() => props.move(1)}>Move down</button><button type="button" className="btn btn-danger" onClick={props.remove}>Remove step</button></div>
 			</fieldset>}
 		</div>

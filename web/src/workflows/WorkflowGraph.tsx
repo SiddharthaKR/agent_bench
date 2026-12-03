@@ -21,7 +21,7 @@ export function WorkflowGraph({ steps, results, open }: { steps: WorkflowStep[];
 						<span className={`wf-marker wf-marker-${step.type === "agent" ? "agent" : "command"} wf-marker-${status}`}>{status === "passed" || status === "kept" ? "✓" : status === "failed" ? "!" : status === "skipped" ? "–" : index + 1}</span>
 						<span className="wf-node-name">{step.name}</span><span className="small muted wf-ellipsis">{stepDetail(step)}</span>
 						{status !== "waiting" && <span className={`small wf-node-status ${word.tone}`}>{word.text}</span>}
-						{step.pause && <span className="small muted">pauses for me</span>}{step.once && <span className="small muted">runs once</span>}
+						{step.pause && <span className="small muted">pauses for me</span>}{step.once && <span className="small muted">runs once</span>}{step.afterFailure && <span className="small muted">after failure</span>}
 					</button>;
 				})}
 			</div>
