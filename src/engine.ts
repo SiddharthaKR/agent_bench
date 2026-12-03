@@ -18,6 +18,7 @@ import type { Engine, WorkflowRun } from "./shared/engine.ts";
 import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
+import { filterResearchTools, runWorkflowResearch } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
@@ -395,6 +396,50 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				hosts: switches?.hosts,
 				hostManager,
 				runSpecial,
+				runResearch: async (step, query, tools, signal) => {
+					const allowed = filterResearchTools(tools);
+					const serverId = step.server ?? defaultServerId;
+					const baseServer = step.server ? servers[step.server] : defaultServer;
+					return await runWorkflowResearch({
+						policy: step.type === "research" ? "explicit" : (step.research?.policy ?? "off"),
+						query,
+						tools: allowed,
+						search: !baseServer ? undefined : async (q, searchTools) => {
+							const config = await readConfig();
+							const agentId = step.type === "agent" ? step.agent : "fpga";
+							const result = await runAgent({
+								globalSkillDirs,
+								workspace,
+								agentDir: await agentDirOf(agentId),
+								task: `Read-only research lookup. Do NOT modify any files. Answer with JSON {"findings": string[], "references": string[], "unresolved": string[]} only.\n\nQuery: ${q}`,
+								server: { ...baseServer, ...(step.model ? { model: step.model } : {}) },
+								serverName: serverId,
+								servers,
+								overrides: { maxTurns: 6, tools: searchTools },
+								maxSeconds: (step.type === "research" ? step.maxSeconds : undefined) ?? 90,
+								commands,
+								connectors: config.connectors,
+								runsDir,
+								exec,
+								fetchFn: options.fetchFn,
+								signal,
+							});
+							if (result.error) return { available: false, findings: [], references: [], unresolved: [result.error] };
+							try {
+								const cleaned = result.finalText.trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+								const parsed = JSON.parse(cleaned) as { findings?: unknown; references?: unknown; unresolved?: unknown };
+								return {
+									findings: Array.isArray(parsed.findings) ? parsed.findings.map(String) : [],
+									references: Array.isArray(parsed.references) ? parsed.references.map(String) : [],
+									unresolved: Array.isArray(parsed.unresolved) ? parsed.unresolved.map(String) : [],
+								};
+							} catch {
+								const text = result.finalText.trim();
+								return text ? { findings: [text], references: [] } : { findings: [], references: [] };
+							}
+						},
+					});
+				},
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {
 					const serverId = step.server ?? defaultServerId;
