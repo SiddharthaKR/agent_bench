@@ -27,7 +27,7 @@ The first design decision is to extend the existing graph and editor. Keep their
 | Agent | Task, agent and model server, read and write scope, tools, time or turn limit, retry budget, and files changed. |
 | Tool or command | Project command or tool, input paths, command arguments, timeout, expected outcome, output paths, and log. |
 | Human review | The diff or evidence to inspect, approval or requested changes, and where the workflow resumes. Initially use the existing pause and review mechanisms. |
-| Knowledge lookup | Approved source, question, timeout, returned excerpts or references, and a specific outcome such as found, empty, unavailable, or skipped. |
+| Research agent | A focused question, approved web, document, or read-only MCP search tools, timeout, and an evidence result with excerpts, references, and unresolved questions. |
 
 ## Connectors and interface contracts
 
@@ -43,6 +43,10 @@ Start artifact bindings with a few named types covering HDL sources, HDL testben
 
 ## Goal loops and branches
 
+Every runnable agent, tool, and research node has an execution budget in its inspector. Start with a per-attempt timeout, a maximum number of attempts, and a total node time budget. Agent nodes can also cap model turns. Show the inherited defaults and the effective values. Label attempts explicitly so a setting such as “2 attempts” means one initial run and one retry. A workflow deadline caps all work across nodes and loops. Human review shows a paused state and can have a separate response deadline.
+
+Distinguish rerunning one node after a transient failure from returning to an earlier node to repair a candidate after a failed engineering check. Both consume the applicable budget. Show how much time and how many attempts remain. An expired budget stops further retries and retains the latest diff and evidence with an explicit timeout or exhausted status. Later checks that did not execute remain visible as **Not run**.
+
 Use an observed result as the goal. For a repair loop, an example is that the ADC capture test and the original loopback regression both pass on the same candidate.
 
 1. Build or edit the candidate and run the configured check.
@@ -54,9 +58,11 @@ The existing failure retry is the first graph loop. A later goal node can suppor
 
 ## Knowledge lookup policy
 
-Offer three settings on eligible nodes. **Off** is the default. **When needed** allows the node to request a lookup from selected sources when project evidence is insufficient. The reason and query appear in the run, and the result includes a reference. **Always** makes retrieval a visible prerequisite when every run needs the same information.
+Offer a read-only research agent as an optional capability on eligible nodes. **Off** is the default. With **When needed** enabled, the calling node sends a focused question only when project evidence is insufficient. The user selects which search tools the researcher can use, such as web search, project or indexed document search, or a read-only MCP search connector. An explicit research node remains available for workflows that require the same lookup every run.
 
-The original paragraph can propose a policy such as “Use local project files first. If you cannot establish the IP parameter, consult the approved knowledge source and cite it. If the evidence is insufficient, pause.” Show that policy on the affected node. Reuse the existing knowledge agent where configured. External connectors need their own configured scope and approval behavior. Treat retrieved content as evidence and preserve the original instructions and permissions across the handoff.
+The researcher returns a concise evidence packet with findings, references, and unresolved questions. Its role is to supply information. The calling node retains responsibility for implementation, and the workflow retains responsibility for verification. Research has no project-write tools or MCP actions that mutate external state. Show why the lookup happened, which sources were searched, and whether it was found, empty, unavailable, or skipped.
+
+Configure the policy visually on the affected node. For an IP parameter, a workflow could read project files first, then ask the researcher to check approved documentation if the value remains unknown. Scope external requests to an approved source and avoid sending private project details in searches. Reuse the existing research agents and connector approvals where configured. Retrieved content remains evidence and cannot change the workflow's instructions or permissions.
 
 ## Delivery sequence and acceptance
 
@@ -66,7 +72,7 @@ The original paragraph can propose a policy such as “Use local project files f
 | 1. Editable graph | Extend the graph in Workflows. Add nodes from a palette, connect visible ports, configure parallel groups and existing failure loops, and share state with Steps. Support a first file binding where it can be represented with existing project variables and execution order. | From a blank canvas, connect an RTL output and a testbench to a simulator, then save and reload. Reject an incompatible connection, explain why, and confirm existing workflows retain their execution semantics. |
 | 2. Preflight and run evidence | Show validation findings at the relevant node. Render waits, retry counts, and verification details from the same run state. | Two scripted server profiles overlap, the group joins before simulation, and Icarus exercises a SystemVerilog pass, a retry, and an exhausted loop. Check timeout, skipped nodes, missing commands, and same-server errors in the app. |
 | 3. Artifact contracts and goal loops | Expand named file and report bindings to exact filename and argument mappings, explicit adapters, overlap checks, and bounded goals that support multiple checks. | Wrong type, missing output, concurrent write, and stale evidence are detected. Test direct path binding, explicit staging, and rejection of a filename match with a wrong module interface. A verified prior candidate remains identifiable after a later failed attempt. |
-| 4. Optional retrieval | Wire an approved lookup or a local fixture through the node policy. | Verify Off, When needed, Always, no matching source, and unavailable connector. Show lookup reason and evidence. |
+| 4. Optional research | Wire a read-only research agent through the node policy and expose an explicit research node. Test locally with fixture search results. | Verify Off, When needed, explicit research, no matching source, and unavailable connector. Confirm that known facts trigger no lookup and that a successful lookup returns sources without modifying project files. |
 | 5. Explicit dependencies if needed | Support partial joins and conditional branches when a real project repeatedly requires them. Preserve existing workflows and saved run history. | Simulation can begin when RTL and testbench are ready while an unrelated lane runs. Test failure propagation, cancellation, retry invalidation, and reopening old runs. |
 
 The first usable delivery is Phases 0 through 2. Complete it as an opt-in UI path, with existing starters and Steps remaining usable. Check the desktop-width layout and narrow editor layout. Use scripted servers to prove orchestration locally and use real tools to prove the FPGA checks. Benchmarking model quality is a separate acceptance exercise.
