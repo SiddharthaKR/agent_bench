@@ -146,7 +146,8 @@ export function WorkflowCanvas({ steps, results, open, selectedId, connect, anno
 											{result && result.ms > 0 && ` · ${(result.ms / 1000).toFixed(1)} s`}
 										</span>}
 									</button>
-									{(step.pause || step.once || afterFailure || retry || note) && <div className="wf-canvas-notes small">
+									{(step.pause || step.once || afterFailure || retry || note || step.dependsOn?.length || step.condition) && <div className="wf-canvas-notes small">
+										{step.dependsOn?.length ? <span>After: {step.dependsOn.map((id) => stepsById.get(id)?.name ?? id).join(" + ")}{step.condition ? ` (${step.condition})` : ""}</span> : null}
 										{step.pause && <span>Pauses for review</span>}
 										{step.once && <span>Runs once</span>}
 										{afterFailure && <span>Runs after failure</span>}

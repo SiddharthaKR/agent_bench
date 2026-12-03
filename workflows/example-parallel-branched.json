@@ -1,0 +1,60 @@
+{
+	"id": "example-parallel-branched",
+	"name": "Example: Parallel graph & branched execution",
+	"description": "Demonstrates parallel lanes, partial join via dependsOn, and conditional on_pass / on_fail branches without requiring a model server.",
+	"task": "Run parallel prepare lanes, join RTL + testbench for simulation, and branch on pass/fail.",
+	"vars": {},
+	"steps": [
+		{
+			"id": "rtl_lane",
+			"type": "command",
+			"name": "Lane A: Prepare RTL",
+			"parallel": "prepare",
+			"command": ["node", "-e", "console.log('PASS rtl lane ready')"],
+			"outputs": [
+				{ "name": "rtl_ready", "kind": "hdl_source", "path": "rtl/design.sv" }
+			]
+		},
+		{
+			"id": "tb_lane",
+			"type": "command",
+			"name": "Lane B: Prepare Testbench",
+			"parallel": "prepare",
+			"command": ["node", "-e", "console.log('PASS testbench lane ready')"],
+			"outputs": [
+				{ "name": "tb_ready", "kind": "hdl_testbench", "path": "sim/tb.sv" }
+			]
+		},
+		{
+			"id": "docs_lane",
+			"type": "command",
+			"name": "Lane C: Unrelated Lint/Docs",
+			"parallel": "prepare",
+			"command": ["node", "-e", "setTimeout(() => console.log('PASS docs lane done'), 150)"]
+		},
+		{
+			"id": "sim_branch",
+			"type": "command",
+			"name": "Join (RTL + TB): Simulate",
+			"dependsOn": ["rtl_lane", "tb_lane"],
+			"condition": "on_pass",
+			"command": ["node", "-e", "console.log('PASS simulation')"]
+		},
+		{
+			"id": "diag_branch",
+			"type": "command",
+			"name": "Branch (on_fail): Diagnose Failure",
+			"dependsOn": ["sim_branch"],
+			"condition": "on_fail",
+			"command": ["node", "-e", "console.log('Diagnosed simulation failure')"]
+		},
+		{
+			"id": "report_branch",
+			"type": "command",
+			"name": "Branch (on_pass): Final Report",
+			"dependsOn": ["sim_branch", "docs_lane"],
+			"condition": "on_pass",
+			"command": ["node", "-e", "console.log('PASS all branches complete')"]
+		}
+	]
+}

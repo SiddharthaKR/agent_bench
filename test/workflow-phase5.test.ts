@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -193,5 +193,22 @@ describe("Phase 5 explicit dependencies and real-project acceptance", () => {
 			expect.stringContaining("sim_loopback"),
 			expect.stringContaining("rtl/loopback.sv"),
 		]));
+	});
+
+	it("runs workflows/example-parallel-branched.json end-to-end", async () => {
+		const wf = JSON.parse(readFileSync(path.resolve("workflows/example-parallel-branched.json"), "utf8")) as Workflow;
+		expect(preflightWorkflowGraph(wf).canRun).toBe(true);
+		const workspace = makeTempDir();
+		const run = createWorkflowRun("ex-pb", wf, "", {
+			workspace,
+			exec: realExec,
+			runAgent: async () => ({ ok: true, text: "ok" }),
+		});
+		run.start();
+		const final = await waitDone(run);
+		expect(final.status).toBe("done");
+		expect(final.steps.find((s) => s.stepId === "sim_branch")?.status).toBe("passed");
+		expect(final.steps.find((s) => s.stepId === "diag_branch")?.status).toBe("skipped");
+		expect(final.steps.find((s) => s.stepId === "report_branch")?.status).toBe("passed");
 	});
 });
