@@ -2,6 +2,12 @@
 	position: relative;
 	display: grid;
 	gap: 12px;
+	padding: 16px;
+	border: 1px solid var(--line);
+	border-radius: 10px;
+	background:
+		radial-gradient(color-mix(in srgb, var(--line2) 45%, transparent) 1px, transparent 1px) 0 0 / 16px 16px,
+		var(--card);
 }
 
 .wf-canvas-drag-line {
@@ -75,9 +81,9 @@
 .wf-canvas-stage > .wf-canvas-group {
 	width: 268px;
 	padding: 10px;
-	border: 1px dashed var(--line2);
-	border-radius: var(--r);
-	background: var(--bg);
+	border: 1px dashed color-mix(in srgb, var(--acc) 45%, var(--line2));
+	border-radius: 10px;
+	background: color-mix(in srgb, var(--tint) 16%, var(--bg));
 }
 
 .wf-canvas-group-title {
@@ -103,10 +109,16 @@
 	grid-template-columns: auto minmax(0, 1fr) auto;
 	align-content: start;
 	min-width: 0;
-	padding: 6px;
-	border: 1px solid var(--line2);
-	border-radius: var(--r);
+	padding: 8px;
+	border: 1px solid var(--line);
+	border-radius: 8px;
 	background: var(--card);
+	box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+	transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.wf-canvas-node:hover {
+	border-color: var(--line2);
 }
 
 .wf-canvas-node > .wf-canvas-open {
@@ -142,17 +154,20 @@
 
 .wf-canvas-port {
 	grid-row: 1;
-	align-self: start;
-	min-width: 32px;
-	min-height: 30px;
-	padding: 2px 4px;
+	align-self: center;
+	min-width: 30px;
+	min-height: 26px;
+	padding: 2px 6px;
 	border: 1px solid var(--line2);
-	border-radius: var(--pill);
+	border-radius: 999px;
 	background: var(--bg);
 	color: var(--ink);
 	font: inherit;
-	font-size: 11px;
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.03em;
 	cursor: pointer;
+	transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
 }
 
 .wf-canvas-port:first-child {
