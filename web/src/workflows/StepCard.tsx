@@ -72,15 +72,6 @@ export function StepCard(props: Props) {
 						{!props.agents.some((agent) => agent.id === agentStep.agent) && <option value={agentStep.agent}>{agentStep.agent || "Choose an agent"}</option>}
 						{props.agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} ({agent.id})</option>)}
 					</select></label>
-					<div className="wf-wide label">Settings for this step</div>
-					<label>Server<select className="input" value={agentStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = agentStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
-						<option value="">(run's server)</option>
-						{agentStep.server && !props.servers.some((s) => s.id === agentStep.server) && <option value={agentStep.server}>{agentStep.server}</option>}
-						{props.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
-					</select></label>
-					<label>Model<input className="input" placeholder="server default" value={agentStep.model ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "model", event.target.value))} /></label>
-					<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={agentStep.temperature ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "temperature", event.target.value))} /></label>
-					<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={agentStep.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "maxTurns", event.target.value))} /></label>
 					{(() => {
 						const available = props.agents.find((agent) => agent.id === agentStep.agent)?.tools ?? [];
 						const active = agentStep.tools ?? [];
@@ -102,11 +93,24 @@ export function StepCard(props: Props) {
 						</div>;
 					})()}
 					<label className="wf-wide">Task<textarea className="input" rows={3} value={agentStep.task} onChange={(event) => change({ ...agentStep, task: event.target.value })} /></label>
-					<label>Knowledge lookup<select className="input" value={agentStep.research?.policy ?? "off"} onChange={(event) => {
-						const policy = event.target.value === "when_needed" ? "when_needed" : "off";
-						if (policy === "off") { const { research: _, ...rest } = agentStep; change(rest); }
-						else change({ ...agentStep, research: { policy: "when_needed", tools: agentStep.research?.tools ?? ["read_file", "repo_map"] } });
-					}}><option value="off">Off (default)</option><option value="when_needed">When needed (read-only)</option></select></label>
+					<details className="wf-wide">
+						<summary className="small muted">Model &amp; lookup options</summary>
+						<div className="wf-editor">
+							<label>Server<select className="input" value={agentStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = agentStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
+								<option value="">(run's server)</option>
+								{agentStep.server && !props.servers.some((s) => s.id === agentStep.server) && <option value={agentStep.server}>{agentStep.server}</option>}
+								{props.servers.map((s) => <option key={s.id} value={s.id}>{s.id} ({s.model})</option>)}
+							</select></label>
+							<label>Model<input className="input" placeholder="server default" value={agentStep.model ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "model", event.target.value))} /></label>
+							<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={agentStep.temperature ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "temperature", event.target.value))} /></label>
+							<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={agentStep.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "maxTurns", event.target.value))} /></label>
+							<label>Knowledge lookup<select className="input" value={agentStep.research?.policy ?? "off"} onChange={(event) => {
+								const policy = event.target.value === "when_needed" ? "when_needed" : "off";
+								if (policy === "off") { const { research: _, ...rest } = agentStep; change(rest); }
+								else change({ ...agentStep, research: { policy: "when_needed", tools: agentStep.research?.tools ?? ["read_file", "repo_map"] } });
+							}}><option value="off">Off (default)</option><option value="when_needed">When needed (read-only)</option></select></label>
+						</div>
+					</details>
 				</>; })() : step.type === "research" ? (() => {
 					const rStep = step as ResearchStep;
 					const allowed = ["read_file", "repo_map", "search_web", "ip_search", "ip_pins", "ip_params", "mcp_search"];
@@ -156,11 +160,6 @@ export function StepCard(props: Props) {
 						? <label className="wf-wide">Project command name<input className="input mono" placeholder="sim" value={cmdStep.projectCommand ?? ""} onChange={(event) => { const { command: _, ...rest } = cmdStep; change({ ...rest, projectCommand: event.target.value }); }} /></label>
 						: <CommandField command={cmdStep.command ?? []} change={(command) => { const { projectCommand: _, ...rest } = cmdStep; change({ ...rest, command }); }} />}
 				</>; })()}
-				{step.type !== "judge" && <label>If it fails<select className="input" value={step.onFail?.goTo ?? ""} onChange={(event) => {
-					if (event.target.value) change({ ...step, onFail: { goTo: event.target.value, maxRounds: step.onFail?.maxRounds ?? 3 } });
-					else { const { onFail: _, ...rest } = step; change(rest); }
-				}}><option value="">Stop and ask me</option>{steps.slice(0, index + 1).map((item, n) => <option key={item.id} value={item.id}>Go back to step {n + 1}: {item.name}</option>)}</select></label>}
-				{step.onFail && <label>Most rounds<select className="input" value={step.onFail.maxRounds} onChange={(event) => change({ ...step, onFail: { goTo: step.onFail!.goTo, maxRounds: Number(event.target.value) } })}>{[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
 				{(step.adapter || step.inputs?.length || step.outputs?.length) && <div className="wf-wide wf-row">
 					{step.adapter && <span className="pill warn">Adapter</span>}
 					{(step.inputs ?? []).map((port) => <span key={`in:${port.name}`} className="pill mono small">In: {port.name} ({port.kind}){port.stageAs ? ` → ${port.stageAs}` : ""}</span>)}
@@ -171,9 +170,19 @@ export function StepCard(props: Props) {
 					{props.result.research.sourcesSearched.length > 0 && <> · Sources: <span className="mono">{props.result.research.sourcesSearched.join(", ")}</span></>}
 					{props.result.research.references.length > 0 && <> · Refs: <span className="mono">{props.result.research.references.join(", ")}</span></>}
 				</div>}
-				<label className="check wf-wide"><input type="checkbox" checked={step.pause ?? false} onChange={(event) => change({ ...step, pause: event.target.checked })} />Pause for me after this step</label>
-				<label className="check wf-wide"><input type="checkbox" checked={step.once ?? false} onChange={(event) => change({ ...step, once: event.target.checked })} />Run only once, keep the result in later rounds</label>
-				<label className="check wf-wide"><input type="checkbox" checked={step.afterFailure ?? false} onChange={(event) => change({ ...step, afterFailure: event.target.checked })} />Run only after a check fails</label>
+				<details className="wf-wide">
+					<summary className="small muted">Flow &amp; retry options</summary>
+					<div className="wf-editor">
+						{step.type !== "judge" && <label>If it fails<select className="input" value={step.onFail?.goTo ?? ""} onChange={(event) => {
+							if (event.target.value) change({ ...step, onFail: { goTo: event.target.value, maxRounds: step.onFail?.maxRounds ?? 3 } });
+							else { const { onFail: _, ...rest } = step; change(rest); }
+						}}><option value="">Stop and ask me</option>{steps.slice(0, index + 1).map((item, n) => <option key={item.id} value={item.id}>Go back to step {n + 1}: {item.name}</option>)}</select></label>}
+						{step.onFail && <label>Most rounds<select className="input" value={step.onFail.maxRounds} onChange={(event) => change({ ...step, onFail: { goTo: step.onFail!.goTo, maxRounds: Number(event.target.value) } })}>{[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
+						<label className="check wf-wide"><input type="checkbox" checked={step.pause ?? false} onChange={(event) => change({ ...step, pause: event.target.checked })} />Pause for me after this step</label>
+						<label className="check wf-wide"><input type="checkbox" checked={step.once ?? false} onChange={(event) => change({ ...step, once: event.target.checked })} />Run only once, keep the result in later rounds</label>
+						<label className="check wf-wide"><input type="checkbox" checked={step.afterFailure ?? false} onChange={(event) => change({ ...step, afterFailure: event.target.checked })} />Run only after a check fails</label>
+					</div>
+				</details>
 				<div className="wf-row wf-wide"><button type="button" className="btn" disabled={index === 0} onClick={() => props.move(-1)}>Move up</button><button type="button" className="btn" disabled={index === steps.length - 1} onClick={() => props.move(1)}>Move down</button><button type="button" className="btn btn-danger" onClick={props.remove}>Remove step</button></div>
 			</fieldset>}
 		</div>

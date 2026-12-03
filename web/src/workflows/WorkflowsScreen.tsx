@@ -598,30 +598,6 @@ export function WorkflowsScreen(props: ScreenProps) {
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
 		</section>
-		<section className="card wf-workflow wf-past-runs">
-			<div className="wf-row wf-between">
-				<button type="button" className="wf-section-toggle" aria-expanded={pastRunsOpen} onClick={() => setPastRunsOpen((value) => !value)}><span aria-hidden="true">{pastRunsOpen ? "▾" : "▸"}</span><span className="label">Past runs ({pastRuns.length})</span></button>
-				{pastRunsOpen && <button type="button" className="btn btn-ghost" disabled={busy} onClick={refreshPastRuns}>Refresh</button>}
-			</div>
-			{pastRunsOpen && (pastRuns.length === 0 ? <p className="muted">No saved runs yet.</p> : (
-				<div className="wf-eval-table" role="table" aria-label="Past runs">
-					<div className="wf-eval-row wf-eval-head" role="row"><span role="columnheader">Workflow</span><span role="columnheader">Task</span><span role="columnheader">Status</span><span role="columnheader">Started</span><span role="columnheader">Seconds</span><span role="columnheader">Actions</span></div>
-					{pastRuns.map((item) => (
-						<div className="wf-eval-row" role="row" key={item.id}>
-							<span className="small">{item.workflowName}</span>
-							<span className="small muted">{item.taskLine || "—"}</span>
-							<span className={`small ${item.status === "done" ? "tone-ok" : item.status === "failed" ? "tone-bad" : item.status === "interrupted" || item.status === "paused" ? "tone-warn" : "muted"}`}>{item.status}</span>
-							<span className="small muted">{new Date(item.startedAt).toLocaleString()}</span>
-							<span className="small muted">{Math.round(item.seconds)}s</span>
-							<span className="wf-row">
-								<button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void openPastRun(item.id)}>Open</button>
-								{item.status !== "running" && item.status !== "waiting" && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void deletePastRun(item.id)}>Delete</button>}
-							</span>
-						</div>
-					))}
-				</div>
-			))}
-		</section>
 		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} model={props.model} busy={busy} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
@@ -727,6 +703,30 @@ export function WorkflowsScreen(props: ScreenProps) {
 			</div>;
 			})()}
 		</>}
+		<section className="card wf-workflow wf-past-runs">
+			<div className="wf-row wf-between">
+				<button type="button" className="wf-section-toggle" aria-expanded={pastRunsOpen} onClick={() => setPastRunsOpen((value) => !value)}><span aria-hidden="true">{pastRunsOpen ? "▾" : "▸"}</span><span className="label">Past runs ({pastRuns.length})</span></button>
+				{pastRunsOpen && <button type="button" className="btn btn-ghost" disabled={busy} onClick={refreshPastRuns}>Refresh</button>}
+			</div>
+			{pastRunsOpen && (pastRuns.length === 0 ? <p className="muted">No saved runs yet.</p> : (
+				<div className="wf-eval-table" role="table" aria-label="Past runs">
+					<div className="wf-eval-row wf-eval-head" role="row"><span role="columnheader">Workflow</span><span role="columnheader">Task</span><span role="columnheader">Status</span><span role="columnheader">Started</span><span role="columnheader">Seconds</span><span role="columnheader">Actions</span></div>
+					{pastRuns.map((item) => (
+						<div className="wf-eval-row" role="row" key={item.id}>
+							<span className="small">{item.workflowName}</span>
+							<span className="small muted">{item.taskLine || "—"}</span>
+							<span className={`small ${item.status === "done" ? "tone-ok" : item.status === "failed" ? "tone-bad" : item.status === "interrupted" || item.status === "paused" ? "tone-warn" : "muted"}`}>{item.status}</span>
+							<span className="small muted">{new Date(item.startedAt).toLocaleString()}</span>
+							<span className="small muted">{Math.round(item.seconds)}s</span>
+							<span className="wf-row">
+								<button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void openPastRun(item.id)}>Open</button>
+								{item.status !== "running" && item.status !== "waiting" && <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => void deletePastRun(item.id)}>Delete</button>}
+							</span>
+						</div>
+					))}
+				</div>
+			))}
+		</section>
 		{openedPastRun && (
 			<section className="card wf-workflow wf-past-run-details" aria-label="Past run details">
 				<div className="wf-row wf-between">
