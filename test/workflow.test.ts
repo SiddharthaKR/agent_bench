@@ -712,3 +712,23 @@ describe("FPGA block design built-in workflow checks", () => {
 		}
 	});
 });
+
+describe("fpga-vivado-loop-check workflow step", () => {
+	it("is wired as a built-in command and explains missing project goals", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-vivado-loop-"));
+		try {
+			const step = [{ id: "vl", name: "Vivado loop", type: "command" as const, command: ["fpga-vivado-loop-check"] }];
+			const missing = createWorkflowRun("r-vl-1", workflow(step), "", deps({ workspace: ws }));
+			await settle(missing, () => missing.start());
+			expect(missing.state.status).toBe("failed");
+			expect(missing.state.steps[0]!.text).toContain("Missing project.json");
+
+			await writeFile(join(ws, "project.json"), JSON.stringify({ commands: {} }), "utf8");
+			const noGoals = createWorkflowRun("r-vl-2", workflow(step), "", deps({ workspace: ws }));
+			await settle(noGoals, () => noGoals.start());
+			expect(noGoals.state.steps[0]!.text).toContain("no timingGoals");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+});

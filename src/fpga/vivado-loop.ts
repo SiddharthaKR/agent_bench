@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { VerificationResource } from "../shared/api.ts";
 import { parseUtilization } from "./tool-output.ts";
+import type { TimingGoals } from "./timing-goals.ts";
 
 /*
  * Closed Vivado loop: baseline synthesis + implementation evidence, failure classification,
@@ -150,6 +151,19 @@ export interface LoopPolicy {
 	/** Files the single bounded change may touch. */
 	allowedFiles?: string[];
 	maxChangedFiles?: number;
+	/** Implementation repeats (different placer directives) used to flag noisy conclusions. */
+	implRuns?: number;
+}
+
+/** Project goals (project.json timingGoals) become the loop policy. */
+export function policyFromGoals(goals: TimingGoals): LoopPolicy {
+	return {
+		targetClockNs: Math.min(...goals.clocks.map((c) => c.periodNs)),
+		latency: goals.latency,
+		allowLatencyChange: goals.allowLatencyChange,
+		...(Object.keys(goals.resources).length ? { budget: goals.resources } : {}),
+		...(goals.implRuns > 1 ? { implRuns: goals.implRuns } : {}),
+	};
 }
 
 export interface Measurement {
@@ -165,6 +179,38 @@ export interface Decision {
 	verdict: "PASS" | "NOT PASS";
 	reasons: string[];
 	deltas: Partial<Record<VerificationResource | "wns" | "tns" | "latency", number>>;
+	/** Present when the implementation was repeated; noisy conclusions must not be trusted blindly. */
+	noise?: NoiseAssessment;
+}
+
+export interface NoiseAssessment { noisy: boolean; runs: number; reasons: string[]; baselineWns: number[]; candidateWns: number[] }
+
+const sign = (n: number) => (n >= 0 ? 1 : -1);
+
+/** Flag a conclusion as noisy when WNS sign or the improvement direction differs between repeated implementations. */
+export function assessNoise(base: FlowEvidence[], cand: FlowEvidence[]): NoiseAssessment {
+	const wns = (runs: FlowEvidence[]) => runs.map((r) => (r.state === "complete" ? r.timing?.wns : undefined));
+	const b = wns(base), c = wns(cand);
+	const reasons: string[] = [];
+	const runs = Math.max(b.length, c.length);
+	if (runs > 1) {
+		for (const [name, list] of [["baseline", b], ["candidate", c]] as const) {
+			const known = list.filter((v): v is number => v !== undefined);
+			if (known.length < list.length) reasons.push(`${list.length - known.length} ${name} run(s) produced no timing`);
+			if (known.some((v) => v >= 0) && known.some((v) => v < 0)) reasons.push(`${name} WNS changes sign across runs (${known.join(", ")})`);
+		}
+		const deltas = c.map((v, i) => (v !== undefined && b[i] !== undefined ? round(v - b[i]!) : undefined)).filter((v): v is number => v !== undefined);
+		if (deltas.some((d) => d > 0) && deltas.some((d) => d < 0)) reasons.push(`improvement direction differs across runs (${deltas.map((d) => (d > 0 ? "+" : "") + d).join(", ")} ns)`);
+		else if (deltas.length > 1 && deltas.every((d) => d !== 0) && new Set(deltas.map(sign)).size > 1) reasons.push("improvement direction differs across runs");
+	}
+	return { noisy: reasons.length > 0, runs, reasons, baselineWns: b.filter((v): v is number => v !== undefined), candidateWns: c.filter((v): v is number => v !== undefined) };
+}
+
+/** Pick one run to represent several: the best baseline (never overstate gains) or the worst candidate. */
+export function pickRun(runs: FlowEvidence[], which: "best" | "worst"): FlowEvidence {
+	const bad = runs.find((r) => r.state !== "complete" || !r.timing);
+	if (bad) return bad;
+	return runs.reduce((a, r) => ((which === "best" ? r.timing!.wns > a.timing!.wns : r.timing!.wns < a.timing!.wns) ? r : a));
 }
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
@@ -225,9 +271,14 @@ export function decide(base: Measurement | undefined, cand: Measurement, policy:
 	return { accepted, meetsTiming, verdict: accepted && meetsTiming ? "PASS" : "NOT PASS", reasons, deltas };
 }
 
+/** Placer directives tried in turn when an implementation is repeated; Default is the plain flow. */
+export const PLACE_DIRECTIVES = ["Default", "Explore", "ExtraTimingOpt", "AltSpreadLogic_medium", "ExtraNetDelay_low"];
+
+export interface RunSpec { index: number; directive: string }
+
 export interface LoopDeps {
-	/** Run synthesis + implementation on the current workspace. */
-	flow: (label: string) => Promise<FlowEvidence>;
+	/** Run synthesis + implementation on the current workspace; `run` selects the placer directive of a repeat. */
+	flow: (label: string, run?: RunSpec) => Promise<FlowEvidence>;
 	/** Run the functional testbench on the current workspace; latency from the testbench when it measures one. */
 	regression: (label: string) => Promise<{ ok: boolean; latency?: number; text: string }>;
 }
@@ -240,25 +291,48 @@ export interface LoopResult {
 	changedFiles: string[];
 }
 
-/**
- * One bounded repair step: baseline evidence, classification, the caller's change, regression first
- * (Vivado is skipped when the change already breaks function), then the comparison.
- */
-export async function runRepairStep(deps: LoopDeps, policy: LoopPolicy, apply: () => Promise<string[]>): Promise<LoopResult> {
-	const baseReg = await deps.regression("baseline");
-	const baseFlow = await deps.flow("baseline");
-	const baseline: Measurement = { regression: baseReg.ok ? "pass" : "fail", latency: baseReg.latency, flow: baseFlow };
-	const classification = classifyFailure(baseFlow, policy.targetClockNs);
-	const changedFiles = await apply();
+export interface Captured { measurement: Measurement; runs: FlowEvidence[] }
+
+async function repeatFlow(deps: LoopDeps, label: string, count: number): Promise<FlowEvidence[]> {
+	const runs: FlowEvidence[] = [];
+	for (let i = 0; i < Math.max(1, count); i++) {
+		runs.push(await deps.flow(label, { index: i, directive: PLACE_DIRECTIVES[i % PLACE_DIRECTIVES.length]! }));
+		if (runs.at(-1)!.state !== "complete") break; // a dead run is already a NOT PASS; do not burn more time
+	}
+	return runs;
+}
+
+/** Baseline: regression plus (repeated) implementation; the best run represents it so gains are never overstated. */
+export async function captureBaseline(deps: LoopDeps, policy: LoopPolicy): Promise<Captured> {
+	const reg = await deps.regression("baseline");
+	const runs = await repeatFlow(deps, "baseline", policy.implRuns ?? 1);
+	return { measurement: { regression: reg.ok ? "pass" : "fail", latency: reg.latency, flow: pickRun(runs, "best") }, runs };
+}
+
+/** Candidate: regression first (Vivado is skipped when function already breaks), then compare with the baseline. */
+export async function evaluateCandidate(deps: LoopDeps, policy: LoopPolicy, baseline: Captured, changedFiles: string[]): Promise<{ candidate: Measurement; decision: Decision }> {
 	const reg = await deps.regression("candidate");
 	if (!reg.ok) {
-		const skipped: FlowEvidence = { state: "failed", stage: baseFlow.stage, logIssues: ["Vivado skipped: functional regression failed"] };
+		const skipped: FlowEvidence = { state: "failed", stage: baseline.measurement.flow.stage, logIssues: ["Vivado skipped: functional regression failed"] };
 		const candidate: Measurement = { regression: "fail", latency: reg.latency, flow: skipped };
-		const decision = decide(baseline, candidate, policy, changedFiles);
-		return { baseline, classification, candidate, decision: { ...decision, accepted: false, verdict: "NOT PASS" }, changedFiles };
+		return { candidate, decision: { ...decide(baseline.measurement, candidate, policy, changedFiles), accepted: false, verdict: "NOT PASS" } };
 	}
-	const candidate: Measurement = { regression: "pass", latency: reg.latency, flow: await deps.flow("candidate") };
-	return { baseline, classification, candidate, decision: decide(baseline, candidate, policy, changedFiles), changedFiles };
+	const runs = await repeatFlow(deps, "candidate", policy.implRuns ?? 1);
+	const candidate: Measurement = { regression: "pass", latency: reg.latency, flow: pickRun(runs, "worst") };
+	const decision = decide(baseline.measurement, candidate, policy, changedFiles);
+	return { candidate, decision: runs.length > 1 || baseline.runs.length > 1 ? { ...decision, noise: assessNoise(baseline.runs, runs) } : decision };
+}
+
+/**
+ * One bounded repair step: baseline evidence, classification, the caller's change, then the
+ * regression-gated comparison.
+ */
+export async function runRepairStep(deps: LoopDeps, policy: LoopPolicy, apply: () => Promise<string[]>): Promise<LoopResult> {
+	const baseline = await captureBaseline(deps, policy);
+	const classification = classifyFailure(baseline.measurement.flow, policy.targetClockNs);
+	const changedFiles = await apply();
+	const { candidate, decision } = await evaluateCandidate(deps, policy, baseline, changedFiles);
+	return { baseline: baseline.measurement, classification, candidate, decision, changedFiles };
 }
 
 const fmt = (n: number | undefined, d = 3) => (n === undefined ? "n/a" : n.toFixed(d).replace(/\.?0+$/, "") || "0");
@@ -277,6 +351,7 @@ export function formatLoopReport(result: LoopResult): string {
 		if (b.flow.resources?.[key] === undefined && c?.flow.resources?.[key] === undefined) continue;
 		lines.push(`${key.toUpperCase()} ${fmt(b.flow.resources?.[key])} -> ${fmt(c?.flow.resources?.[key])} (${signed(d.deltas[key])})`);
 	}
+	if (d.noise) lines.push(d.noise.noisy ? `NOISY over ${d.noise.runs} implementation runs: ${d.noise.reasons.join("; ")}` : `stable over ${d.noise.runs} implementation runs (WNS ${d.noise.baselineWns.join(", ")} -> ${d.noise.candidateWns.join(", ")})`);
 	for (const reason of d.reasons) lines.push(`- ${reason}`);
 	return lines.join("\n");
 }
@@ -309,6 +384,8 @@ export interface FlowOptions {
 	xdc?: string;
 	/** "synth" stops after synthesis. */
 	stage?: "synth" | "impl";
+	/** place_design directive for repeated, noise-checking implementations. */
+	placeDirective?: string;
 	timeoutMs?: number;
 	signal?: AbortSignal;
 }
@@ -324,7 +401,7 @@ export function flowTcl(o: FlowOptions): string {
 		"report_utilization -file synth_util.rpt",
 	];
 	if ((o.stage ?? "impl") === "impl") lines.push(
-		"opt_design", "place_design", "route_design",
+		"opt_design", o.placeDirective && /^\w+$/.test(o.placeDirective) && o.placeDirective !== "Default" ? `place_design -directive ${o.placeDirective}` : "place_design", "route_design",
 		"report_timing_summary -file impl_timing.rpt",
 		"report_utilization -file impl_util.rpt",
 		"report_drc -file drc.rpt",

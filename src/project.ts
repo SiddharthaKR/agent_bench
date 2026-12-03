@@ -3,6 +3,7 @@ import { hlsLauncher, templates } from "./command-presets.ts";
 import path from "node:path";
 import type { CloudPolicy } from "./shared/cloud.ts";
 import type { VerificationKind } from "./shared/api.ts";
+import { parseTimingGoals, type TimingGoals } from "./fpga/timing-goals.ts";
 
 export const COMMAND_NAME_RE = /^[a-z][a-z0-9_-]{0,31}$/;
 export const DEFAULT_COMMAND_SECONDS = 600;
@@ -22,6 +23,8 @@ export interface ProjectConfig {
 	cloudPolicy?: CloudPolicy;
 	/** Check kinds that must pass before a source edit counts as verified. */
 	requiredChecks?: VerificationKind[];
+	/** Target clocks, allowed latency and resource ceilings read by the Vivado loop. */
+	timingGoals?: TimingGoals;
 }
 
 const REQUIRED_CHECK_KINDS: readonly VerificationKind[] = ["compile", "lint", "simulation", "synthesis", "implementation", "timing"];
@@ -115,7 +118,14 @@ export function parseProjectConfig(raw: string): ParseProjectResult {
 		requiredChecks = list as VerificationKind[];
 	}
 
-	return { ok: true, config: { commands, agentTools, ...(cloudPolicy ? { cloudPolicy } : {}), ...(requiredChecks ? { requiredChecks } : {}) } };
+	let timingGoals: TimingGoals | undefined;
+	if (obj.timingGoals !== undefined) {
+		const goals = parseTimingGoals(obj.timingGoals);
+		if (!goals.ok) return { ok: false, error: goals.error };
+		timingGoals = goals.goals;
+	}
+
+	return { ok: true, config: { commands, agentTools, ...(cloudPolicy ? { cloudPolicy } : {}), ...(requiredChecks ? { requiredChecks } : {}), ...(timingGoals ? { timingGoals } : {}) } };
 }
 
 export async function loadProjectConfig(folder: string): Promise<{ exists: boolean; config: ProjectConfig; error?: string }> {
