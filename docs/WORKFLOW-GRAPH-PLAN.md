@@ -17,7 +17,7 @@ The first design decision is to extend the existing graph and editor. Keep their
 1. Open the canvas from **New workflow** or a starter. Add a node from the palette, then drag from an output port to an input port. Clicking a port and choosing a destination offers the same operation by keyboard. **Draft with AI** optionally puts a proposed workflow on that canvas for review. Show any newly proposed commands or capabilities before saving or running.
 2. Switch between **Graph** and **Steps** without losing the draft. Select a node to edit its task, agent, permissions, budget, or command. Use visible connectors for execution order and artifact inputs. Group parallel steps and draw a bounded failure return. The editor reports which execution graphs fit the current engine's ordering and group-join rules.
 3. Run **Check workflow** and fix any problems at the affected node or connection. Show errors that block a run and warnings that need review. Offer a clear reason when a connection is unavailable.
-4. Run the workflow. Each node shows its status, time, and the reason it is waiting. Click a node to see its files, actual commands, first actionable diagnostic, and links to logs or reports. On a retry, show which attempt ran and which later checks must run again.
+4. Run the workflow. Each node shows its status, time, and the reason it is waiting. Click a node to see its files, actual commands, and first actionable diagnostic. Open the trace or log for that exact attempt to see what happened in detail. On a retry, show which attempt ran and which later checks must run again.
 5. Save the workflow as a reusable template with named project inputs. Bind those inputs when using it in a new project. Prompt changes update a reviewable draft. They are applied only when the user accepts them.
 
 ## Nodes, inputs, and authority
@@ -26,7 +26,7 @@ The first design decision is to extend the existing graph and editor. Keep their
 |---|---|
 | Agent | Task, agent and model server, read and write scope, tools, time or turn limit, retry budget, and files changed. |
 | Tool or command | Project command or tool, input paths, command arguments, timeout, expected outcome, output paths, and log. |
-| Human review | The diff or evidence to inspect, approval or requested changes, and where the workflow resumes. Initially use the existing pause and review mechanisms. |
+| Human review | The diff or evidence to inspect and where the workflow resumes. Initially use the existing post-step pause. It allows review before downstream checks resume. Chat's ask-before-edit setting does not apply to workflow agent steps. |
 | Research agent | A focused question, approved web, document, or read-only MCP search tools, timeout, and an evidence result with excerpts, references, and unresolved questions. |
 
 ## Connectors and interface contracts
@@ -62,6 +62,14 @@ Use an observed result as the goal. For a repair loop, an example is that the AD
 
 The existing failure retry is the first graph loop. A later goal node can support pass, retry, or pause decisions based on multiple checks. Optimization loops can additionally retain the best passing candidate under an explicit timing or resource target and a functional regression gate. Keep ordinary dependency connections acyclic. Represent retries as an explicit bounded operation with its own attempt history.
 
+## Trace and log drill-down
+
+Keep the graph readable with a status and short reason. The node inspector shows the selected attempt, command or tool name, duration, first diagnostic, and available artifacts. Use **Open Trace** for an agent trace and **Open Log** or **Open Report** for a command or tool result. A tool event within an agent trace can link to the relevant event or output when available.
+
+Persist a reference per workflow run, node, and attempt. Link to the exact trace or artifact for that attempt and retain earlier attempts after a retry. A node that did not run has a reason and no execution link. If an old run lacks a link or an artifact is unavailable, keep the saved summary and show that limitation.
+
+For synthesis or simulation, show the evidence that determined the verdict. Distinguish a tool launch failure, compile failure, simulation mismatch, and a completed run that missed its timing goal. A passing command can still have warnings and reports worth opening. Check that navigation opens the correct attempt after a retry and after reopening a saved run.
+
 ## Knowledge lookup policy
 
 Offer a read-only research agent as an optional capability on eligible nodes. **Off** is the default. With **When needed** enabled, the calling node sends a focused question only when project evidence is insufficient. The user selects which search tools the researcher can use, such as web search, project or indexed document search, or a read-only MCP search connector. An explicit research node remains available for workflows that require the same lookup every run.
@@ -76,7 +84,7 @@ Configure the policy visually on the affected node. For an IP parameter, a workf
 |---|---|---|
 | 0. Align with current work | Review the current graph, editor, and check-only, explain, and fix flows. Agree file ownership while other work is active. | Identify reusable components, supported transitions, and tests before touching shared files. |
 | 1. Editable graph | Extend the graph in Workflows. Add nodes from a palette, connect visible ports, configure parallel groups and existing failure loops, and share state with Steps. Support a first file binding where it can be represented with existing project variables and execution order. | From a blank canvas, connect an RTL output and a testbench to a simulator, then save and reload. Reject an incompatible connection, explain why, and confirm existing workflows retain their execution semantics. |
-| 2. Preflight and run evidence | Show validation findings at the relevant node. Render waits, retry counts, and verification details from the same run state. | Two scripted server profiles overlap, the group joins before simulation, and Icarus exercises a SystemVerilog pass, a retry, and an exhausted loop. Check timeout, skipped nodes, missing commands, and same-server errors in the app. |
+| 2. Preflight and run evidence | Show validation findings at the relevant node. Render waits, retry counts, and verification details from the same run state. Add trace and artifact drill-down for each attempt. | Two scripted server profiles overlap, the group joins before simulation, and Icarus exercises a SystemVerilog pass, a retry, and an exhausted loop. Check timeout, skipped nodes, missing commands, and same-server errors in the app. Open the failed and passing attempts after reopening a saved run. |
 | 3. Artifact contracts, connection help, and goal loops | Expand named file and report bindings to exact filename and argument mappings, explicit adapters, overlap checks, and bounded goals that support multiple checks. Add AI assistance at the connection or validation finding. | Wrong type, missing output, concurrent write, and stale evidence are detected. With a scripted model, verify a suggested direct binding, a proposed adapter that needs review and a passing check, and a missing fact that stays unresolved. Test explicit staging and a filename match with a wrong module interface. A verified prior candidate remains identifiable after a later failed attempt. |
 | 4. Optional research | Wire a read-only research agent through the node policy and expose an explicit research node. Test locally with fixture search results. | Verify Off, When needed, explicit research, no matching source, and unavailable connector. Confirm that known facts trigger no lookup and that a successful lookup returns sources without modifying project files. |
 | 5. Explicit dependencies if needed | Support partial joins and conditional branches when a real project repeatedly requires them. Preserve existing workflows and saved run history. | Simulation can begin when RTL and testbench are ready while an unrelated lane runs. Test failure propagation, cancellation, retry invalidation, and reopening old runs. |
