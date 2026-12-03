@@ -22,6 +22,7 @@ const sections: HelpSection[] = [
 		{ label: "Agent step", text: "Uses the selected model and tools. Ask it to change existing files, inspect a log, or explain a result." },
 		{ label: "Command step", text: "Runs a custom command or a named command from project.json. It is ideal for your existing simulation, build, lint, or test target." },
 		{ label: "Retry rule", text: "If a check fails, send the run back to an earlier agent step for a limited number of rounds. Otherwise it stops and shows the failure." },
+		{ label: "Check your own design", text: "Pick Check my design — tell me if it fails (no AI), AI explains a failure (read-only, pauses), or AI fixes a failure (smallest fix, reruns checks); each runs sim, synth, and timing from project.json." },
 		{ label: "Past runs", text: "Past runs are collapsed by default. Open one only when you want its read-only details; it appears below the current workflow." },
 		{ label: "Examples and tutorials", text: "Use the built-in workflow tutorial to learn the editor. Network and RTL examples are safe starting points, but set their project paths and host names for your setup." },
 	] },

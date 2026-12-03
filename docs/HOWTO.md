@@ -50,6 +50,52 @@ For LM Studio endpoints (normally port 1234), one configured server can expose m
 4. For a reusable Vivado/HLS Tcl preset, add it to `PRESET_DEFINITIONS` in [`src/command-presets.ts`](../src/command-presets.ts).
 5. **Test:** Add a test in [`test/project-tools.test.ts`](../test/project-tools.test.ts) or [`test/project.test.ts`](../test/project.test.ts).
 
+## Run checks on your own code
+
+When you wrote the RTL yourself and just want Agent Bench to run simulation, synthesis, and timing on it, pick one of the three ready workflows:
+
+- **Check my design — tell me if it fails** (`check-design`): runs `sim`, `synth`, and `timing` with no AI step and stops on the first failure. Use this when you only want the tool output and verification card.
+- **Check my design — AI explains a failure** (`check-design-explain`): skips the `explain` step while checks pass; if one fails, the `fpga` agent inspects the error and files (read-only, all files locked under `./`), explains the likely cause and suggests a fix, then pauses so you can edit the code and press **Continue**.
+- **Check my design — AI fixes a failure** (`check-design-fix`): skips the `fix` step while checks pass; if one fails, the `fpga` agent makes the smallest fix (with `tb/` and `constraints/` locked via `tb` and `constraints` variables) and reruns the checks. Tick **Pause for me after this step** on `fix` if you want to review each change before the checks rerun.
+
+All three workflows use `sim`, `synth`, and `timing` from `project.json` in your project folder (the same names the Vivado project template creates):
+
+```json
+{
+  "commands": {
+    "sim": {
+      "run": "iverilog -g2012 -o .build/sim.vvp src/top.sv tb/tb_top.sv && vvp .build/sim.vvp",
+      "label": "Sim (Icarus)",
+      "seconds": 120
+    },
+    "synth": {
+      "run": "vivado -mode batch -source scripts/build.tcl",
+      "label": "Build & Synth",
+      "seconds": 3600
+    },
+    "timing": {
+      "run": "vivado -mode batch -source scripts/check_timing.tcl",
+      "label": "Timing check",
+      "seconds": 600
+    }
+  }
+}
+```
+
+Workflow command steps fail on a non-zero exit code or a `FAIL`/`ERROR`/`MISMATCH` output line. Because Vivado `report_timing_summary` normally exits 0 even when timing misses, make your `timing` Tcl script exit with code 1 when WNS is negative so the workflow sees the failure:
+
+```tcl
+open_project ./vivado_proj/fpga_proj.xpr
+open_run impl_1
+report_timing_summary -file reports/timing_summary.rpt
+set wns [get_property SLACK [get_timing_paths -max_paths 1]]
+if {$wns < 0} {
+  puts "ERROR: timing missed (WNS = $wns ns)"
+  exit 1
+}
+exit 0
+```
+
 ## Set the Vivado install root (`vivado.root`)
 
 1. Open `config.local.json` in the repo root (or `<userData>/config.local.json` for the desktop app; `config.json` has `"vivado": { "root": "" }`).
