@@ -4,6 +4,17 @@
 
 Let an FPGA developer assemble a workflow on an interactive canvas by connecting agents, tools, scripts, and human checks. Graph and Steps are two views of the same saved workflow. Text drafting is an optional shortcut. The graph should show what each connection carries, what is running, what is waiting, and what evidence is required to finish.
 
+The product must support bringing your own project, workflow, tools, and agents. Each piece is configured independently and bound into the workflow where it is needed.
+
+| Bring your own | How it plugs in |
+|---|---|
+| Project | Open an existing project folder. Bind project files and commands to the workflow's named inputs. Build outputs and logs are written to the configured project or run locations. |
+| Workflow | Create one on the canvas, duplicate a starter, or load a saved workflow definition. Rebind project resources when moving it to a new folder. |
+| Tools | Use built-in tools, existing project scripts and commands, or configured MCP tools. Give custom tools explicit inputs, outputs, arguments, and time limits where the tool cannot declare them. |
+| Agents | Choose a built-in or custom agent definition. Give it role instructions, an allowed tool set, a model server, and node limits. Let the same workflow use a different agent or model without rewiring its file contracts. |
+
+Check workflow should identify missing project paths, tool registrations, agent definitions, and model settings and offer a way to bind each one. When opening a workflow from another project, inspect its commands and requested capabilities before running it.
+
 SystemVerilog is the first implementation and verification target. The first real project trial is capture-only ADC to DDR on the private RFSoC flow. PyRPL-style mixed Python and RTL is the next project class. Use this PC for development and mechanical verification. Use the intended Qwen 3.7-class open models when server access returns to measure daily usefulness. Gemma can supply local smoke tests.
 
 ## Starting point
@@ -93,6 +104,7 @@ The first usable delivery is Phases 0 through 2. Complete it as an opt-in UI pat
 
 ## Real project acceptance
 
+- **Bring-your-own setup:** open an existing project with a user-defined workflow, bind a project-specific script and a custom agent, and complete a verified run. Reopen the workflow in another folder and confirm that the editor identifies which resources need to be rebound.
 - **Editor usefulness:** compare building and diagnosing the same workflow in Graph and Steps. Record setup time, mistakes caught before running, and whether the failed step and next action are clear.
 - **First FPGA trial:** run the capture-only ADC-to-DDR workflow with Qwen when the server is available. Preserve existing timing-measurement behavior, pass the SystemVerilog capture and loopback regressions, validate the block design, and record verified DDR readback on hardware. Mark unavailable checks explicitly.
 - **Daily usefulness:** track accepted patches, time to verified result, manual interventions, and any missed required check across several real tasks. Use the existing workflow as the comparison. Advance to a more flexible scheduler when the workflow itself repeatedly blocks useful work.
