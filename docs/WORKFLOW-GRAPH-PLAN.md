@@ -2,7 +2,7 @@
 
 ## Goal
 
-Let an FPGA developer describe a workflow in plain language or assemble it manually, inspect what each step can do, and reuse it across projects. Graph and Steps are two views of the same saved workflow. The graph should show what is running, what is waiting, and what evidence is required to finish.
+Let an FPGA developer assemble a workflow on an interactive canvas by connecting agents, tools, scripts, and human checks. Graph and Steps are two views of the same saved workflow. Text drafting is an optional shortcut. The graph should show what each connection carries, what is running, what is waiting, and what evidence is required to finish.
 
 SystemVerilog is the first implementation and verification target. The first real project trial is capture-only ADC to DDR on the private RFSoC flow. PyRPL-style mixed Python and RTL is the next project class. Use this PC for development and mechanical verification. Use the intended Qwen 3.7-class open models when server access returns to measure daily usefulness. Gemma can supply local smoke tests.
 
@@ -14,8 +14,8 @@ The first design decision is to extend the existing graph and editor. Keep their
 
 ## What the developer sees
 
-1. Start from **New workflow**, a starter, or **Draft with AI**. Keep the original request alongside the draft so edits and agent handoffs can be checked against it. Show any newly proposed commands or capabilities before saving or running.
-2. Switch between **Graph** and **Steps** without losing the draft. Select a node to edit its task, agent, permissions, budget, or command. Add nodes, change their order, group parallel steps, or set a failure loop. For the first release, connectors represent ordering, group joins, and bounded failure returns supported by the current engine.
+1. Open the canvas from **New workflow** or a starter. Add a node from the palette, then drag from an output port to an input port. Clicking a port and choosing a destination offers the same operation by keyboard. **Draft with AI** optionally puts a proposed workflow on that canvas for review. Show any newly proposed commands or capabilities before saving or running.
+2. Switch between **Graph** and **Steps** without losing the draft. Select a node to edit its task, agent, permissions, budget, or command. Use visible connectors for execution order and artifact inputs. Group parallel steps and draw a bounded failure return. The editor reports which execution graphs fit the current engine's ordering and group-join rules.
 3. Run **Check workflow** and fix any problems at the affected node or connection. Show errors that block a run and warnings that need review. Offer a clear reason when a connection is unavailable.
 4. Run the workflow. Each node shows its status, time, and the reason it is waiting. Click a node to see its files, actual commands, first actionable diagnostic, and links to logs or reports. On a retry, show which attempt ran and which later checks must run again.
 5. Save the workflow as a reusable template with named project inputs. Bind those inputs when using it in a new project. Prompt changes update a reviewable draft. They are applied only when the user accepts them.
@@ -28,6 +28,14 @@ The first design decision is to extend the existing graph and editor. Keep their
 | Tool or command | Project command or tool, input paths, command arguments, timeout, expected outcome, output paths, and log. |
 | Human review | The diff or evidence to inspect, approval or requested changes, and where the workflow resumes. Initially use the existing pause and review mechanisms. |
 | Knowledge lookup | Approved source, question, timeout, returned excerpts or references, and a specific outcome such as found, empty, unavailable, or skipped. |
+
+## Connectors and interface contracts
+
+Give each artifact port a name, type, and cardinality. File ports can also declare an exact path, a permitted pattern, or a configurable filename. For a registered tool, derive the ports from its declared inputs and outputs. For a custom script, let the user declare the files and reports it consumes and produces. The launcher binds those inputs to script arguments or to an explicitly configured staging path.
+
+When the user starts a connection, highlight compatible inputs. A compatible type with a different filename opens a mapping choice. The user can pass the real path as an argument, stage an explicit copy under the required name in the consumer's run folder, or insert a conversion step. An incompatible type stays disconnected and shows what the receiving port needs. An adapter is a visible node with its own inputs, outputs, and result.
+
+For example, an RTL agent produces `rtl/capture.sv`. If a simulation script accepts a path argument, bind that file directly. If the script requires `rtl/top.sv` and a module named `top`, changing the staged filename alone does not satisfy the module requirement. The editor can show that requirement and offer a wrapper or a script setting. Before the script starts, the runner checks that the declared artifact was produced by the current attempt and that any configured interface check passes.
 
 Keep execution order, artifact bindings, and permissions distinct. An execution connection says when a node can start. An artifact binding says which exact result it uses. A read or write permission applies through the execution tools regardless of how the node was reached. A simulator may consume a design and a testbench without allowing either agent to change the other's files.
 
@@ -55,9 +63,9 @@ The original paragraph can propose a policy such as “Use local project files f
 | Phase | Deliverable | Acceptance on this PC |
 |---|---|---|
 | 0. Align with current work | Review the current graph, editor, and check-only, explain, and fix flows. Agree file ownership while other work is active. | Identify reusable components, supported transitions, and tests before touching shared files. |
-| 1. Editable graph | Extend the graph in Workflows. Add, select, and edit nodes, configure parallel groups and existing failure loops, and share state with Steps. | Open an existing starter, change it visually, save and reload, and confirm the resulting JSON and execution semantics round-trip. |
+| 1. Editable graph | Extend the graph in Workflows. Add nodes from a palette, connect visible ports, configure parallel groups and existing failure loops, and share state with Steps. Support a first file binding where it can be represented with existing project variables and execution order. | From a blank canvas, connect an RTL output and a testbench to a simulator, then save and reload. Reject an incompatible connection, explain why, and confirm existing workflows retain their execution semantics. |
 | 2. Preflight and run evidence | Show validation findings at the relevant node. Render waits, retry counts, and verification details from the same run state. | Two scripted server profiles overlap, the group joins before simulation, and Icarus exercises a SystemVerilog pass, a retry, and an exhausted loop. Check timeout, skipped nodes, missing commands, and same-server errors in the app. |
-| 3. Artifact connections and goal loops | Add named file and report bindings, overlap checks, and bounded goals that support multiple checks. | Wrong type, missing output, concurrent write, and stale evidence are detected. A verified prior candidate remains identifiable after a later failed attempt. |
+| 3. Artifact contracts and goal loops | Expand named file and report bindings to exact filename and argument mappings, explicit adapters, overlap checks, and bounded goals that support multiple checks. | Wrong type, missing output, concurrent write, and stale evidence are detected. Test direct path binding, explicit staging, and rejection of a filename match with a wrong module interface. A verified prior candidate remains identifiable after a later failed attempt. |
 | 4. Optional retrieval | Wire an approved lookup or a local fixture through the node policy. | Verify Off, When needed, Always, no matching source, and unavailable connector. Show lookup reason and evidence. |
 | 5. Explicit dependencies if needed | Support partial joins and conditional branches when a real project repeatedly requires them. Preserve existing workflows and saved run history. | Simulation can begin when RTL and testbench are ready while an unrelated lane runs. Test failure propagation, cancellation, retry invalidation, and reopening old runs. |
 
