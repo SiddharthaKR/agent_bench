@@ -579,6 +579,33 @@ describe("command step failure detection", () => {
 });
 
 describe("projectCommand steps (C1)", () => {
+	it("uses the process verdict for an explicitly configured project command", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-projcmd-exit-"));
+		try {
+			await writeFile(join(ws, "project.json"), JSON.stringify({
+				commands: { sim: { run: "run-simulator", exitCodeOnly: true } },
+			}));
+			const w = workflow([{ id: "sim", name: "Simulate", type: "command", projectCommand: "sim" }]);
+			for (const code of [0, 1]) {
+				const run = createWorkflowRun("r-sim", w, "", deps({
+					workspace: ws,
+					exec: async () => ({
+						code,
+						stdout: code === 0 ? '{"first_failures":[],"failed":[]}' : "FAIL: final beat missing TLAST",
+						stderr: "",
+						timedOut: false,
+						notFound: false,
+					}),
+				}));
+				await settle(run, () => run.start());
+				expect(run.state.status).toBe(code === 0 ? "done" : "failed");
+				if (code !== 0) expect(run.state.steps[0]!.text).toContain("missing TLAST");
+			}
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+
 	it("validates projectCommand vs command", () => {
 		expect(validateWorkflow(workflow([{ id: "s1", name: "Sim", type: "command", projectCommand: "sim" }]))).toEqual([]);
 		const both = validateWorkflow(workflow([{ id: "s1", name: "Both", type: "command", command: ["echo"], projectCommand: "sim" }]));

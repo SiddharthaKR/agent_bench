@@ -15,6 +15,8 @@ export interface ProjectCommand {
 	label: string;
 	seconds: number;
 	agentTool: boolean;
+	/** Let a workflow use the process exit code as the gate verdict. */
+	exitCodeOnly?: boolean;
 }
 
 export interface ProjectConfig {
@@ -92,7 +94,10 @@ export function parseProjectConfig(raw: string): ParseProjectResult {
 			}
 			seconds = Math.min(MAX_COMMAND_SECONDS, Math.floor(spec.seconds));
 		}
-		commands.push({ name, run: spec.run.trim(), label, seconds, agentTool: agentSet.has(name) });
+		if (spec.exitCodeOnly !== undefined && typeof spec.exitCodeOnly !== "boolean") {
+			return { ok: false, error: `project.json: command "${name}" must set "exitCodeOnly" to a boolean.` };
+		}
+		commands.push({ name, run: spec.run.trim(), label, seconds, agentTool: agentSet.has(name), ...(spec.exitCodeOnly ? { exitCodeOnly: true } : {}) });
 	}
 
 	for (const name of agentTools) {
@@ -204,7 +209,9 @@ export function upsertProjectCommand(
 		? Math.min(MAX_COMMAND_SECONDS, Math.floor(input.seconds))
 		: DEFAULT_COMMAND_SECONDS;
 	const label = input.label?.trim() || name;
-	commands[name] = { run, label, seconds };
+	const previous = commands[name];
+	const exitCodeOnly = previous && typeof previous === "object" && (previous as Record<string, unknown>).exitCodeOnly === true;
+	commands[name] = { run, label, seconds, ...(exitCodeOnly ? { exitCodeOnly: true } : {}) };
 	base.commands = commands;
 	const agentTools = Array.isArray(base.agentTools) ? [...base.agentTools.filter((x): x is string => typeof x === "string")] : [];
 	if (input.agentTool && !agentTools.includes(name)) agentTools.push(name);

@@ -234,6 +234,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		}
 	}
 	let seconds = step.timeoutSec ?? 120;
+	let exitCodeOnly = false;
 	let output;
 	if (step.projectCommand?.trim()) {
 		const name = fillPlaceholders(step.projectCommand, vars).trim();
@@ -243,6 +244,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		const cmd = loaded.config.commands.find((entry) => entry.name === name);
 		if (!cmd) return { ok: false, text: `Missing project.json command: ${name}` };
 		seconds = step.timeoutSec ?? cmd.seconds;
+		exitCodeOnly = cmd.exitCodeOnly === true;
 		if (deps.exec === realExec) {
 			output = await runShellCommand(cmd.run, { cwd: deps.workspace, timeoutMs: seconds * 1000, signal });
 		} else {
@@ -260,7 +262,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	if (output.code === null) return { ok: false, text: "The command was cancelled or terminated before it completed." };
 	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
 	const failures = lines.filter(isFailureLine);
-	const normalOk = output.code === 0 && failures.length === 0;
+	const normalOk = output.code === 0 && (exitCodeOnly || failures.length === 0);
 	const ok = step.expectFailure ? !normalOk : normalOk;
 	const selected = normalOk ? lines.slice(-5) : failures.length ? failures.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");

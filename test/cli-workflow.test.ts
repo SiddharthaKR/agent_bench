@@ -30,6 +30,7 @@ it("runs command steps, applies vars, and automatically continues pauses", async
 		expect(await workflowMain(["--workflow", file, "--folder", folder, "--task", "Task", "--no-pause", "--var", "value=new"])).toBe(0);
 		const stdout = log.mock.calls.map((call) => call.join(" ")).join("\n");
 		expect(stdout).toContain("round 1 · step 1 Compile · passed");
+		expect(stdout).toContain("\n  new\n");
 		expect(stdout).toContain("round 1 · step 2 Check · passed");
 		expect(stdout).toContain("round 1 · done");
 		expect(await workflowMain(["--workflow", file, "--folder", folder, "--task", "Task"])).toBe(1);

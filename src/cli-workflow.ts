@@ -84,7 +84,11 @@ export async function workflowMain(argv: string[], reader?: (prompt: string) => 
 					const value = `${step.round}:${step.status}`;
 					if (shown.get(step.stepId) === value) continue;
 					shown.set(step.stepId, value);
-					console.log(`round ${step.round} · step ${index + 1} ${workflow.steps[index]!.name} · ${step.status}`);
+					const definition = workflow.steps[index]!;
+					console.log(`round ${step.round} · step ${index + 1} ${definition.name} · ${step.status}`);
+					if (definition.type === "command" && (step.status === "passed" || step.status === "failed") && step.text) {
+						for (const line of step.text.split(/\r?\n/)) console.log(`  ${line}`);
+					}
 				}
 				console.log(`round ${state.round} · ${state.status}`);
 				if (state.status === "paused") {

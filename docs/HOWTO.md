@@ -52,6 +52,10 @@ For LM Studio endpoints (normally port 1234), one configured server can expose m
 
 ## Run checks on your own code
 
+For a SystemVerilog project with reference vectors, select **Check RTL against reference vectors** in Workflows. Set `golden`, `lint`, and `sim` in the project's `project.json` to your existing vector generator, linter, and self-checking simulation. The graph runs them in that order and stops on the first failure. Use the failed step's output to find the affected case and its simulator log.
+
+A command that reports its verdict reliably through its process exit code can set `"exitCodeOnly": true` in its `project.json` command object. This is useful for scripts that emit JSON with keys like `"failed": []` on a successful run. Use the default output checks for tools that can print a failing result and still exit zero.
+
 When you wrote the RTL yourself and just want Agent Bench to run simulation, synthesis, and timing on it, pick one of the three ready workflows:
 
 - **Check my design — tell me if it fails** (`check-design`): runs `sim`, `synth`, and `timing` with no AI step and stops on the first failure. Use this when you only want the tool output and verification card.

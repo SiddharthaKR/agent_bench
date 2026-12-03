@@ -1,0 +1,29 @@
+{
+	"id": "check-rtl-vectors",
+	"name": "Check RTL against reference vectors",
+	"description": "Generate reference vectors, lint the RTL, and run a self-checking simulation with your project's own commands. A failed check fails the workflow.",
+	"task": "Check the RTL against the project's reference vectors.",
+	"vars": {},
+	"steps": [
+		{
+			"id": "golden",
+			"type": "command",
+			"name": "Generate reference vectors",
+			"projectCommand": "golden"
+		},
+		{
+			"id": "lint",
+			"type": "command",
+			"name": "Lint RTL",
+			"projectCommand": "lint",
+			"dependsOn": ["golden"]
+		},
+		{
+			"id": "sim",
+			"type": "command",
+			"name": "Run self-checking RTL simulation",
+			"projectCommand": "sim",
+			"dependsOn": ["lint"]
+		}
+	]
+}
