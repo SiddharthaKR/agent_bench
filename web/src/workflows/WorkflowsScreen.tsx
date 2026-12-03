@@ -22,6 +22,7 @@ import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
 import { addProjectCommand, fetchProjectCommands } from "../work/project-commands.ts";
 import {
 	DraftBanner,
+	DraftPromptHelper,
 	OPEN_WORKFLOW_DRAFT_EVENT,
 	acceptDraftCommand,
 	createDraftState,
@@ -552,7 +553,13 @@ export function WorkflowsScreen(props: ScreenProps) {
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
 			{draftOpen && (
 				<div className="wf-draft-box">
-					<textarea className="input wf-draft-goal" rows={2} placeholder="Describe what the workflow should do…" value={draftGoal} disabled={drafting} onChange={(e) => setDraftGoal(e.target.value)} />
+					<DraftPromptHelper
+						folder={props.folder}
+						agents={props.config.agents.map((a) => a.id)}
+						disabled={drafting}
+						onPick={(prompt) => setDraftGoal(prompt)}
+					/>
+					<textarea className="input wf-draft-goal" rows={3} placeholder="Describe your files, tools/scripts, agents, and flow (or pick a starter above)…" value={draftGoal} disabled={drafting} onChange={(e) => setDraftGoal(e.target.value)} />
 					<div className="wf-row">
 						{!drafting
 							? <button type="button" className="btn btn-primary small" disabled={!draftGoal.trim()} onClick={() => void runDraft()}>Draft</button>

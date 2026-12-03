@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { DraftNewCommand, Workflow } from "../../../src/shared/api.ts";
 import {
+	BYO_DRAFT_TEMPLATES,
 	DraftBanner,
 	acceptDraftCommand,
 	createDraftState,
@@ -119,5 +120,13 @@ describe("workflow draft UI", () => {
 		await expect(saveDraftWorkflow(draft, { saveWorkflow, addCommand })).rejects.toThrow(/command step.*command|command.*blank/i);
 		expect(addCommand).not.toHaveBeenCalled();
 		expect(saveWorkflow).not.toHaveBeenCalled();
+	});
+
+	it("provides bring-your-own workflow prompt templates for Draft with AI", () => {
+		expect(BYO_DRAFT_TEMPLATES.length).toBeGreaterThanOrEqual(4);
+		for (const tpl of BYO_DRAFT_TEMPLATES) {
+			expect(tpl.label.trim().length).toBeGreaterThan(0);
+			expect(tpl.prompt.trim().length).toBeGreaterThan(20);
+		}
 	});
 });

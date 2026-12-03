@@ -73,6 +73,75 @@ export function removeDraftCommand(draft: DraftState, name: string): DraftState 
 	};
 }
 
+export interface DraftTemplate {
+	id: string;
+	label: string;
+	prompt: string;
+}
+
+export const BYO_DRAFT_TEMPLATES: readonly DraftTemplate[] = [
+	{
+		id: "byo-rtl-sim",
+		label: "BYO RTL + Sim",
+		prompt: "Build a workflow for my project: agent fpga edits rtl/top.sv (keep sim/tb.sv protected), then run compile and simulation checks and retry up to 3 rounds on failure.",
+	},
+	{
+		id: "parallel-branch",
+		label: "Parallel + Branch",
+		prompt: "Run RTL prep and testbench prep in parallel, join them into simulation as soon as both pass, run a lint lane in parallel, and add an on_fail diagnosis branch.",
+	},
+	{
+		id: "debug-repro-fix",
+		label: "Debug: Reproduce → Fix",
+		prompt: "First reproduce the failure in rtl/design.sv using sim/tb_debug.sv (expect failure, protect rtl/design.sv), then repair rtl/design.sv and pass sim/tb_debug.sv.",
+	},
+	{
+		id: "stage-adapt",
+		label: "Stage / Adapt Interface",
+		prompt: "Connect rtl/capture.sv to a check expecting rtl/top.sv: stage or adapt the interface, compile with iverilog -g2012, and verify with vvp.",
+	},
+];
+
+export function DraftPromptHelper({
+	folder,
+	agents,
+	disabled,
+	onPick,
+}: {
+	folder: string;
+	agents: readonly string[];
+	disabled?: boolean;
+	onPick: (prompt: string) => void;
+}) {
+	return (
+		<div className="wf-draft-helper">
+			<div className="wf-row">
+				<span className="small muted">Quick starters:</span>
+				{BYO_DRAFT_TEMPLATES.map((tpl) => (
+					<button
+						key={tpl.id}
+						type="button"
+						className="btn btn-ghost small"
+						disabled={disabled}
+						onClick={() => onPick(tpl.prompt)}
+					>
+						{tpl.label}
+					</button>
+				))}
+			</div>
+			<details>
+				<summary className="small muted">How to ask &amp; what to provide for your project</summary>
+				<div className="small muted wf-draft-tips">
+					<div><strong>1. Files &amp; ports:</strong> Name your RTL, testbench, or script paths (e.g. <code>rtl/top.sv</code>, <code>sim/tb.sv</code>) and any files to protect.</div>
+					<div><strong>2. Tools &amp; checks:</strong> Name the command or <code>project.json</code> script that proves pass/fail (e.g. <code>iverilog</code> + <code>vvp</code>, <code>sim_loopback</code>).</div>
+					<div><strong>3. Flow &amp; agents:</strong> Say which agent edits what, plus any parallel lanes, retries, or <code>on_pass</code>/<code>on_fail</code> branches.</div>
+					<div><strong>Current project:</strong> <code>{folder}</code> · <strong>Agents:</strong> <code>{agents.join(", ") || "none"}</code></div>
+				</div>
+			</details>
+		</div>
+	);
+}
+
 export function discardDraftState(_draft: DraftState): undefined {
 	return undefined;
 }
