@@ -7,6 +7,7 @@
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Message, Model, TextContent, ThinkingContent, ToolCall, Usage } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { longFetch } from "./long-fetch.ts";
 import { INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
 import { probeSpeculativeDecoding } from "./speculative.ts";
 import type { ParsedCall, ToolHelp, TraceWriter } from "./types.ts";
@@ -297,7 +298,8 @@ export function nativeCallText(name: string, argsJson: string): string {
 }
 
 export function createStreamFn(options: StreamFnOptions): StreamFn {
-	const doFetch = options.fetchFn ?? fetch;
+	// longFetch: a queued request on a busy server must not fail at Node fetch's 300 s header timeout.
+	const doFetch = options.fetchFn ?? longFetch;
 	let requestNo = 0;
 	let sentCount = 0;
 
