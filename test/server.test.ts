@@ -19,7 +19,7 @@ function fakeEngine() {
 	const session: Session = {
 		id: "session-1", events: [{ type: "status", state: "idle" }],
 		subscribe(listener) { sessionListeners.add(listener); return () => { sessionListeners.delete(listener); }; },
-		send: vi.fn(), stop: vi.fn(), resolve: vi.fn(), setAskFirst: vi.fn(),
+		send: vi.fn(), stop: vi.fn(), resolve: vi.fn(() => true), setAskFirst: vi.fn(),
 	};
 	const run: WorkflowRun = {
 		id: "run-1", events: [{ type: "line", stepId: "compile", text: "Started" }],
@@ -231,6 +231,9 @@ describe("local HTTP server", () => {
 		expect(fake.session.stop).toHaveBeenCalledOnce();
 		expect(fake.session.resolve).toHaveBeenCalledWith("proposal", true);
 		expect(fake.session.setAskFirst).toHaveBeenCalledWith(false);
+		// An approval that matches no waiting change is an error, not a silent OK.
+		vi.mocked(fake.session.resolve).mockReturnValueOnce(false);
+		await expectError(await json("/api/sessions/session-1/resolve", "POST", { proposalId: "gone", accept: true }), 409, "This change is no longer waiting for approval, so nothing was changed.");
 		await expectError(await fetch(base + "/api/sessions/missing/events"), 404, "No such session.");
 	});
 

@@ -1,6 +1,9 @@
 import type { SessionEvent, VerificationKind, VerificationSummary } from "./shared/api.ts";
 import { buildToolVerification, defaultRequiredChecks, type ToolCheckInput } from "./fpga/evidence.ts";
 
+/** Code a check (test, build, compile, simulation) can verify; a page or note such as index.html is not. */
+export const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|kts|c|cc|cpp|cxx|h|hh|hpp|v|sv|vh|svh|vhd|vhdl|tcl|sh|bash)$/i;
+
 export interface WalkthroughFile {
 	path: string;
 	added: number;
@@ -121,13 +124,16 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		});
 	}
 
+	// No card for a turn that only wrote pages or notes (an index.html from a plain chat): nothing ran, nothing is required.
+	const required = input.requiredChecks ?? defaultRequiredChecks([...fileMap.keys()]);
+	const needsVerification = checks.length > 0 || (fileMap.size > 0 && (required.length > 0 || [...fileMap.keys()].some((file) => SOURCE_FILE_RE.test(file))));
 	const out: WalkthroughEvent = {
 		type: "walkthrough",
 		id: input.id,
 		files: [...fileMap.values()],
 		checks,
-		verification: verificationState([...fileMap.values()], checks),
-		...(fileMap.size > 0 || checks.length > 0 ? { evidence: buildToolVerification(fileMap.size > 0, evidenceInputs, input.requiredChecks ?? defaultRequiredChecks([...fileMap.keys()]), { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) } : {}),
+		verification: needsVerification ? verificationState([...fileMap.values()], checks) : "not-applicable",
+		...(needsVerification ? { evidence: buildToolVerification(fileMap.size > 0, evidenceInputs, required, { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) } : {}),
 		modelCalls: input.modelCalls,
 		toolCalls: steps.length,
 		seconds: Math.round(Math.max(0, input.seconds) * 10) / 10,

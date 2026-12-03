@@ -87,7 +87,7 @@ Short definitions of the terms used in Agent Bench.
 : A per-session switch that approves edits, commands and tool permission requests without asking. Agent questions still wait for you. Off for new sessions.
 
 **Try on both**
-: Running the same task on two model servers in parallel (`src/try-both.ts`), each in its own git worktree or filtered source copy, then comparing both diffs and keeping one or discarding both.
+: Running the same task on two model servers in parallel (`src/try-both.ts`), each in its own git worktree or filtered source copy, then comparing both diffs and keeping one or discarding both. The button by Send shows only when **Settings → Try on both** is on (off by default).
 
 **turn**
 : One user message plus all model calls, tool calls, file edits, and checks that happen until the agent finishes or stops.

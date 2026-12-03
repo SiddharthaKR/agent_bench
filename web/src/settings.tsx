@@ -11,6 +11,8 @@ export interface Settings {
 	contextChips: boolean;
 	/** Show optional chat extras: + Session context and per-answer Add to notes. */
 	chatExtras: boolean;
+	/** The Try on both button: send one message to two model servers side by side and compare. */
+	tryOnBoth: boolean;
 	/** Folder names stay pinned at the top of the file tree while you scroll inside them. */
 	stickyFolders: boolean;
 	/** Include IP pinouts in the first prompt for the fpga agent when Vivado is configured. */
@@ -46,7 +48,7 @@ export interface Settings {
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, tryOnBoth: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -55,7 +57,7 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "renderMarkdown", "contextChips", "chatExtras", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "errorLibraryHints", "collectErrorCandidates", "gtkwaveButton", "wiresharkButton", "askRemote", "speculativeDecoding", "escalate", "guides", "loadNotes", "projectContext", "verifyAfterEdit"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "renderMarkdown", "contextChips", "chatExtras", "tryOnBoth", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "errorLibraryHints", "collectErrorCandidates", "gtkwaveButton", "wiresharkButton", "askRemote", "speculativeDecoding", "escalate", "guides", "loadNotes", "projectContext", "verifyAfterEdit"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
 	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
@@ -98,7 +100,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "chatExtras" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes" | "projectContext" | "verifyAfterEdit", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "chatExtras" | "tryOnBoth" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes" | "projectContext" | "verifyAfterEdit", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -118,6 +120,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
 			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
 			{toggle("chatExtras", "Chat context and per-answer notes", "Show + Session in the chat composer and Add to notes under each AI answer. + Session sends a selected earlier chat's summary once with your next message. Off by default.")}
+			{toggle("tryOnBoth", "Try on both", "Show the Try on both button by Send: it sends one message to two model servers at once and shows both answers side by side, to compare models. Off by default.")}
 			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
 			{guidesAllowed && toggle("guides", "Beginner guides", "Show the Guide and the workflow, network and RTL tutorials.")}
 			{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}

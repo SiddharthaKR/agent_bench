@@ -9,7 +9,7 @@ import { Editor } from "./Editor.tsx";
 import { appendSelectionDraft, type EditorSelection } from "./editor-selection.ts";
 import { WaveView } from "./WaveView.tsx";
 import { SavedRunView } from "./SavedRunView.tsx";
-import { RegisterMenu } from "./RegisterMenu.tsx";
+import { FileMenu } from "./FileMenu.tsx";
 import { ImagePreview } from "./ImagePreview.tsx";
 import { Feed } from "./Feed.tsx";
 import { fetchGitStatus, parseUnifiedDiff, type GitStatusResponse } from "./git.ts";
@@ -257,6 +257,14 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		} finally { if (version === treeRequest.current) setLoadingTree(false); }
 	}, [props.folder, report]);
 
+	/** After a rename or delete in the tree: close the tabs it moved, and reopen the active one at its new path. */
+	const moveTabs = useCallback((from: string, to?: string) => {
+		const under = (path: string) => path === from || path.startsWith(`${from}/`);
+		const reopen = file.active && under(file.active) && to ? to + file.active.slice(from.length) : undefined;
+		for (const tab of file.tabs) if (under(tab.path)) file.close(tab.path);
+		if (reopen) void file.open(reopen);
+	}, [file]);
+
 	const loadGitStatus = useCallback(async () => {
 		try {
 			const status = await fetchGitStatus(props.folder);
@@ -281,6 +289,18 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			report(error);
 		}
 	}, [props.folder, report]);
+
+	// Files added, removed or renamed outside the app (file manager, git, a tool) show up without a manual refresh.
+	useEffect(() => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const reload = () => {
+			clearTimeout(timer);
+			timer = setTimeout(() => { void loadTree(); void loadGitStatus(); }, 150);
+		};
+		const stop = listen<{ type: string }>(`/api/tree/events?folder=${encodeURIComponent(props.folder)}`, reload);
+		window.addEventListener("focus", reload);
+		return () => { stop(); clearTimeout(timer); window.removeEventListener("focus", reload); };
+	}, [props.folder, loadTree, loadGitStatus]);
 
 	useEffect(() => {
 		const onWorkflowFilesChanged = (event: Event) => {
@@ -741,7 +761,10 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				</Closable>}
 				{shown.files && <SectionHeader panel="files" folded={!!folded.files} onToggle={() => toggleFold("files")} onClose={() => setShown("files", false)} />}
-				{shown.files && !folded.files && <div className="work-tree" data-contextual-target="network-files">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : !tree.length ? <p className="muted">This folder has no files yet.</p> : <RegisterMenu folder={props.folder} refresh={loadTree} report={report}><Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} /></RegisterMenu>}</div>}
+				{shown.files && !folded.files && <div className="work-tree" data-contextual-target="network-files">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : <FileMenu folder={props.folder} refresh={loadTree} report={report}
+					onCreated={(path) => { void file.open(path); }} beforeChange={file.flush} onMoved={moveTabs}>
+					{!tree.length ? <p className="muted">This folder has no files yet. Right-click to add one.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} />}
+				</FileMenu>}</div>}
 				{gitStatus?.repo && shown.changes && <>{!folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
 					<SectionHeader panel="changes" folded={!!folded.changes} onToggle={() => toggleFold("changes")} onClose={() => setShown("changes", false)}
 						actions={<><span className="pill">{gitStatus.branch}</span><button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button></>} />
@@ -1032,7 +1055,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					onRemoveSession={props.settings.chatExtras ? (id) => setSessionChips((prev) => prev.filter((s) => s.id !== id)) : undefined}
 					onRemoveFile={() => setRemovedFile(chatContext.current.file ?? "")}
 					onRemoveSelection={() => setRemovedSelection(selectionKey(selection))}
-				/>					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
+				/>					<form className="work-message" onSubmit={(event) => { event.preventDefault(); void send(message); }}><textarea ref={messageInput} rows={2} aria-label="Message to agent" placeholder="Tell the agent what to do" className="input" value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(message); } }} /><div className="work-actions"><button className="btn btn-primary" type="submit" disabled={!message.trim() || sending || opening}>Send</button>{props.settings.tryOnBoth && canTryOnBoth(props.config.servers) && <button type="button" className="btn" disabled={!message.trim() || sending || opening || tryBusy} onClick={() => {
 						setTryServers(defaultTryServers(props.config.servers, props.server));
 						setTryPickerOpen((v) => !v);
 					}}>Try on both</button>}<button className="btn btn-danger" type="button" disabled={state.status === "idle"} onClick={() => { if (session.current) void api.stopSession(session.current).catch(report); }}>Stop</button><button type="button" className="btn btn-ghost small" disabled={!state.items.some((i) => i.type === "user" || i.type === "agent")} onClick={() => setNotesSource(buildChatNotesSource(state.items, state.files))}>Save chat to notes</button>{message && <button type="button" className="btn btn-ghost work-clear-draft" aria-label="Clear message" title="Clear message (for example text sent from the terminal)" onClick={() => { setMessage(""); messageInput.current?.focus(); }}>× Clear</button>}</div></form>

@@ -13,7 +13,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, Session, WorkflowRun } from "../shared/engine.ts";
 import type { CreateSessionRequest, RunWorkflowRequest, Workflow } from "../shared/api.ts";
-import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic, filePath } from "./files.ts";
+import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic, filePath, createEntry, renameEntry, deleteEntry } from "./files.ts";
 import { savePlotPng } from "./plot-export.ts";
 import { changedFilesWithStats, currentBranch, fileDiff, isRepo } from "../git.ts";
 import { collectTryBothChanges, createTryBothRun, discardTryBoth, keepTryBoth, type TryBothRun } from "../try-both.ts";
@@ -21,6 +21,7 @@ import { killTree, spawnShell } from "../tools/exec.ts";
 import { benchEnv, createPtyManager, PtyError, type PtyFactory } from "../pty.ts";
 import { booleanField, HttpError, readJson, record, sendJson, stringField } from "./responses.ts";
 import { streamEvents } from "./sse.ts";
+import { streamTreeChanges } from "./tree-watch.ts";
 import { listTraces, readTrace } from "../traces.ts";
 import type { TraceInfo } from "../shared/trace.ts";
 import { wavePage } from "../wave/tools.ts";
@@ -554,6 +555,10 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				return sendJson(response, { ok: true });
 			}
 		}
+		if (pathname === "/api/tree/events") {
+			method(request, "GET");
+			return streamTreeChanges(response, await projectFolder(query.get("folder")));
+		}
 		if (pathname === "/api/tree") {
 			method(request, "GET");
 			return sendJson(response, await readTree(await projectFolder(query.get("folder")), options.configLocalPath));
@@ -835,6 +840,22 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			response.end(request.method === "HEAD" ? undefined : file.bytes);
 			return;
 		}
+		if (pathname === "/api/file/create") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			return sendJson(response, await createEntry(await projectFolder(body.folder), body.path, body.directory === true, options.configLocalPath));
+		}
+		if (pathname === "/api/file/rename") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			return sendJson(response, await renameEntry(await projectFolder(body.folder), body.from, body.to, options.configLocalPath));
+		}
+		if (pathname === "/api/file/delete") {
+			method(request, "POST");
+			const body = record(await readJson(request));
+			await deleteEntry(await projectFolder(body.folder), body.path, options.configLocalPath);
+			return sendJson(response, { ok: true });
+		}
 		if (pathname === "/api/file") {
 			if (request.method === "GET") {
 				return sendJson(response, await readText(await projectFolder(query.get("folder")), query.get("path"), options.configLocalPath));
@@ -1035,7 +1056,9 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					}
 					session.send(text);
 				}
-				if (action === "resolve") session.resolve(stringField(body.proposalId, "Proposal id"), booleanField(body.accept, "Accept"));
+				if (action === "resolve" && !session.resolve(stringField(body.proposalId, "Proposal id"), booleanField(body.accept, "Accept"))) {
+					throw new HttpError(409, "This change is no longer waiting for approval, so nothing was changed.");
+				}
 				if (action === "ask-first") {
 					info.askFirst = booleanField(body.askFirst, "Ask first");
 					session.setAskFirst(info.askFirst);

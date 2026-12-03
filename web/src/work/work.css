@@ -552,3 +552,12 @@
 .work-approval-command { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
 .work-proposal-tab { font-style: italic; }
 .work-proposal.work-proposal-full { flex: 1; max-height: none; min-height: 0; }
+
+/* Right-click file menu: the area fills the tree so empty space below the rows opens it too. */
+.work-tree { display: flex; flex-direction: column; }
+.work-file-menu-area { flex: 1 0 auto; min-height: 100%; }
+.work-file-menu { width: 260px; }
+.work-file-menu .settings-item { justify-content: flex-start; width: 100%; text-align: left; border: 0; }
+.work-file-menu-form { display: flex; flex-direction: column; gap: 8px; padding: 6px; }
+.work-file-menu-form label { display: flex; flex-direction: column; gap: 4px; }
+.work-file-menu-form .input { width: 100%; }

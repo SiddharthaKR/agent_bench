@@ -26,7 +26,8 @@ export interface Session {
 	send(text: string): void;
 	stop(): void;
 	/** Accept or reject a proposed edit. */
-	resolve(proposalId: string, accept: boolean): void;
+	/** False when no change with this id is waiting (it was already decided, or the agent stopped). */
+	resolve(proposalId: string, accept: boolean): boolean;
 	setAskFirst(askFirst: boolean): void;
 	setYolo?(yolo: boolean): void;
 	answer?(questionId: string, text: string): boolean;

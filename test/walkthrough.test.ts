@@ -213,6 +213,15 @@ describe("buildWalkthrough", () => {
 		]);
 	});
 
+	it("gives a page written in plain chat no verification card", () => {
+		const edit: SessionEvent = { type: "step", id: "e", tool: "write_file", target: "index.html", status: "ok", thinking: "", call: "", result: "Saved" };
+		const proposal: SessionEvent = { type: "proposal", id: "e", path: "index.html", isNew: true, diff: [{ kind: "add", text: "<h1>Hi</h1>", line: 1 }], state: "accepted" };
+		const wt = buildWalkthrough({ id: "page", events: [edit, proposal], modelCalls: 1, seconds: 1 });
+		expect(wt?.verification).toBe("not-applicable");
+		expect(wt?.evidence).toBeUndefined();
+		expect(wt?.files.map((f) => f.path)).toEqual(["index.html"]);
+	});
+
 	it("labels edited code without a fresh check as not-run or stale", () => {
 		const edit: SessionEvent = { type: "step", id: "e", tool: "write_file", target: "a.ts", status: "ok", thinking: "", call: "", result: "Saved" };
 		const proposal: SessionEvent = { type: "proposal", id: "e", path: "a.ts", isNew: true, diff: [{ kind: "add", text: "x", line: 1 }], state: "accepted" };

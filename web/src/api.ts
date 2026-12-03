@@ -38,6 +38,9 @@ export const api = {
 	tree: (folder: string) => call<TreeNode[]>("GET", `/api/tree?${q({ folder })}`),
 	readFile: (folder: string, path: string) => call<{ text: string }>("GET", `/api/file?${q({ folder, path })}`),
 	writeFile: (folder: string, path: string, text: string) => call<{ ok: true }>("PUT", "/api/file", { folder, path, text }),
+	createEntry: (folder: string, path: string, directory: boolean) => call<{ path: string }>("POST", "/api/file/create", { folder, path, directory }),
+	renameEntry: (folder: string, from: string, to: string) => call<{ path: string }>("POST", "/api/file/rename", { folder, from, to }),
+	deleteEntry: (folder: string, path: string) => call<{ ok: true }>("POST", "/api/file/delete", { folder, path }),
 
 	createSession: (request: CreateSessionRequest) => call<CreateSessionResponse>("POST", "/api/sessions", request),
 	sendMessage: (id: string, text: string) => call<{ ok: true }>("POST", `/api/sessions/${id}/message`, { text }),

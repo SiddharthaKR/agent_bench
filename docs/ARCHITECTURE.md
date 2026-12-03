@@ -105,7 +105,7 @@ The gear Settings menu has a switch for each of these (Harness group).
 
 - **What it does:**
   - **Git:** When the project is a git repository, `src/git.ts` provides diffs against `HEAD`, optional per-session branches with one commit per turn, and git worktrees.
-  - **Try on both:** Runs the same task on two model servers in parallel (`src/try-both.ts`), each in its own git worktree (or a filtered source copy via `copyProjectSources` for non-git folders, skipping `.git`, `node_modules`, `runs`, `dist`, `.Xil`, `*.runs`, `*.cache`, `*.sim`). You compare both diffs and keep one (`keepTryBoth`) or discard both (`discardTryBoth`).
+  - **Try on both:** Hidden until **Settings → Try on both** is on (off by default). Runs the same task on two model servers in parallel (`src/try-both.ts`), each in its own git worktree (or a filtered source copy via `copyProjectSources` for non-git folders, skipping `.git`, `node_modules`, `runs`, `dist`, `.Xil`, `*.runs`, `*.cache`, `*.sim`). You compare both diffs and keep one (`keepTryBoth`) or discard both (`discardTryBoth`).
 - **Main files:** [`src/git.ts`](../src/git.ts), [`src/try-both.ts`](../src/try-both.ts), [`web/src/work/TryBothView.tsx`](../web/src/work/TryBothView.tsx).
 - **Read first:** `createTryBothRun` in `src/try-both.ts`.
 

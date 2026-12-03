@@ -43,7 +43,7 @@ describe("harness switches HTTP validation and forwarding", () => {
 					send: async () => {},
 					answer: () => false,
 					stop: () => {},
-					resolve: () => {},
+					resolve: () => true,
 					setAskFirst: () => {},
 				};
 			},

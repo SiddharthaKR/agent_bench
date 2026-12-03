@@ -185,6 +185,51 @@ export async function writeText(folder: string, value: unknown, text: unknown, h
 	await writeWorkspaceText(folder, target.rel, text);
 }
 
+/** A path inside the project that a tree action may change: never the folder itself or the hidden settings file. */
+function changeablePath(folder: string, value: unknown, hiddenFile?: string): { abs: string; rel: string } {
+	const target = filePath(folder, value);
+	if (target.rel === ".") throw new HttpError(400, "Choose a file or folder inside the project.");
+	const hiddenReal = resolveHiddenPath(hiddenFile);
+	if (hiddenReal && samePath(target.abs, hiddenReal)) throw new HttpError(403, `Cannot change ${String(value)}.`);
+	return target;
+}
+
+async function exists(abs: string): Promise<boolean> {
+	try { await fs.lstat(abs); return true; } catch (error) { if (isMissing(error)) return false; throw error; }
+}
+
+/** Creates an empty file or a folder, like New File / New Folder in an editor. Refuses to replace anything. */
+export async function createEntry(folder: string, value: unknown, directory: boolean, hiddenFile?: string): Promise<{ path: string }> {
+	const target = changeablePath(folder, value, hiddenFile);
+	if (await exists(target.abs)) throw new HttpError(409, `${target.rel} already exists.`);
+	await fs.mkdir(directory ? target.abs : path.dirname(target.abs), { recursive: true });
+	if (!directory) await fs.writeFile(target.abs, "", { flag: "wx" });
+	return { path: target.rel };
+}
+
+/** Renames or moves a file or folder inside the project. Refuses to replace an existing entry. */
+export async function renameEntry(folder: string, from: unknown, to: unknown, hiddenFile?: string): Promise<{ path: string }> {
+	const source = changeablePath(folder, from, hiddenFile);
+	const target = changeablePath(folder, to, hiddenFile);
+	if (!(await exists(source.abs))) throw new HttpError(404, `${source.rel} was not found.`);
+	if (source.rel === target.rel) return { path: target.rel };
+	// The checked path takes an existing entry's real name, so keep the name as typed (a case-only rename).
+	const destination = path.join(path.dirname(target.abs), path.basename(target.rel));
+	const caseOnly = samePath(source.abs, target.abs);
+	if (!caseOnly && await exists(target.abs)) throw new HttpError(409, `${target.rel} already exists.`);
+	if (!caseOnly && inside(source.abs, target.abs)) throw new HttpError(400, "A folder cannot be moved into itself.");
+	await fs.mkdir(path.dirname(destination), { recursive: true });
+	await fs.rename(source.abs, destination);
+	return { path: target.rel };
+}
+
+/** Deletes a file, or a folder with everything in it. */
+export async function deleteEntry(folder: string, value: unknown, hiddenFile?: string): Promise<void> {
+	const target = changeablePath(folder, value, hiddenFile);
+	if (!(await exists(target.abs))) throw new HttpError(404, `${target.rel} was not found.`);
+	await fs.rm(target.abs, { recursive: true });
+}
+
 const contentTypes: Record<string, string> = {
 	".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",

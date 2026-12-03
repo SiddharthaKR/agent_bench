@@ -48,7 +48,7 @@ function makeFakeSession(id: string, folder: string, onSend: (folder: string, te
 			});
 		},
 		stop() {},
-		resolve() {},
+		resolve() { return true; },
 		setAskFirst() {},
 	};
 }

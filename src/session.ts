@@ -33,7 +33,7 @@ import type { SubagentRunner } from "./subagent.ts";
 import type { CommandConfig, Exec, ToolSpec } from "./types.ts";
 import { checkpointsDir, finalizeTurnCheckpoint, initTurnCheckpoint, listCheckpoints, previewRestoreToTurn, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary, type RestorePreview } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
-import { buildWalkthrough } from "./walkthrough.ts";
+import { buildWalkthrough, SOURCE_FILE_RE } from "./walkthrough.ts";
 import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
 import { loadProjectConfig } from "./project.ts";
 import { buildProjectCommandTools } from "./project-tools.ts";
@@ -117,7 +117,6 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 const NET_REMOTE_TOOLS = new Set(["net_iperf", "net_counters", "net_capture", "net_latency"]);
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
-const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|kts|c|cc|cpp|cxx|h|hh|hpp|v|sv|vh|svh|vhd|vhdl|tcl|sh|bash)$/i;
 const CHECK_COMMAND_RE = /(?:^|[;&|]\s*|\s)(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
 export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
 const MEMORY_CAP = 6000;
@@ -1028,7 +1027,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				note("Stopped by you.");
 			},
 			resolve(proposalId, accept) {
-				waiting.get(proposalId)?.(accept);
+				const decide = waiting.get(proposalId);
+				if (decide) { decide(accept); return true; }
+				// Nothing waits on it: a card still shown as pending is stale. Close it so it cannot look stuck.
+				const stale = [...events].reverse().find((e): e is Extract<SessionEvent, { type: "proposal" }> => e.type === "proposal" && e.id === proposalId && e.state === "pending");
+				if (stale) {
+					emit({ ...stale, state: "rejected" });
+					note(`That approval for ${stale.path} was no longer waiting, so nothing was changed. Ask the agent again if you still want it.`, "bad");
+				}
+				return false;
 			},
 			setAskFirst(value) {
 				askFirst = value;

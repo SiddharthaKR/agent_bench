@@ -242,6 +242,27 @@ describe("session", () => {
 		expect(model.requests).toHaveLength(2);
 		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toContain("localparam X = -8192;");
 	});
+	it("approves a write in a later turn, and closes a card that nothing waits on", async () => {
+		const model = fakeModel(["@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end", "Done.", "@tool write_file\npath: b.v\n---\nmodule b; endmodule\n@end", "Done."]);
+		const session = await open(model, true);
+		const proposals = () => session.events.filter((e): e is Extract<SessionEvent, { type: "proposal" }> => e.type === "proposal");
+		let done = idleAfterWork(session);
+		session.send("Write a");
+		const first = await until(session, (event) => event.type === "proposal" && event.state === "pending") as Extract<SessionEvent, { type: "proposal" }>;
+		expect(session.resolve(first.id, true)).toBe(true);
+		await done;
+		done = idleAfterWork(session);
+		session.send("Write b");
+		const second = await until(session, (event) => event.type === "proposal" && event.state === "pending" && event.path === "b.v") as Extract<SessionEvent, { type: "proposal" }>;
+		// Each change has its own id, so approving one can never land on another.
+		expect(second.id).not.toBe(first.id);
+		expect(session.resolve(second.id, true)).toBe(true);
+		await done;
+		expect(await readFile(path.join(workspace, "b.v"), "utf8")).toBe("module b; endmodule\n");
+		expect(proposals().map((p) => p.state)).toEqual(["accepted", "accepted"]);
+		// A click on something nothing waits on is reported, not silently dropped.
+		expect(session.resolve("call_gone", true)).toBe(false);
+	});
 	it("reminds once when code is unsaved", async () => {
 		const code = "```verilog\nmodule a; endmodule\n```";
 		const model = fakeModel([code, code]);

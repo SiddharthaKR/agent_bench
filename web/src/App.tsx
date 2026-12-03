@@ -7,6 +7,7 @@ import { WorkflowsScreen } from "./workflows/WorkflowsScreen.tsx";
 import { TraceScreen } from "./trace/TraceScreen.tsx";
 import { getEvalPlugin } from "./eval-plugin.ts";
 import { pickAgent } from "./agent-choice.ts";
+import { pickModel } from "./model-choice.ts";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
 import { HelpScreen } from "./guide/HelpScreen.tsx";
@@ -103,9 +104,13 @@ export function App() {
 
 	const current = available.servers.find((s) => s.id === serverId);
 	const liveModels = discoveredServer === serverId ? discoveredModels : [];
-	const selectedModel = modelByServer[serverId] && liveModels.includes(modelByServer[serverId]!)
-		? modelByServer[serverId]!
-		: liveModels[0] ?? (current?.isLmStudio && discoveredServer === serverId ? "" : current?.model ?? "");
+	const selectedModel = pickModel({
+		chosen: modelByServer[serverId],
+		configured: current?.model,
+		live: liveModels,
+		listed: discoveredServer === serverId,
+		isLmStudio: Boolean(current?.isLmStudio),
+	});
 	useEffect(() => {
 		if (!serverId || !current?.isLmStudio) { setDiscoveredServer(serverId); setDiscoveredModels(current?.model ? [current.model] : []); setModelsLoading(false); return; }
 		let active = true;

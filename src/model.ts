@@ -302,6 +302,9 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 	// longFetch: a queued request on a busy server must not fail at Node fetch's 300 s header timeout.
 	const doFetch = options.fetchFn ?? longFetch;
 	let requestNo = 0;
+	// Tool-call ids are unique in the session, not just in this stream: a new stream (another server, a
+	// restart) starting at call_1 again must not let an approval match an older change.
+	const callTag = Math.random().toString(36).slice(2, 8);
 	let sentCount = 0;
 
 	return (model, context, streamOptions) => {
@@ -412,7 +415,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				final = false;
 				content.push({
 					type: "toolCall",
-					id: `call_${n}`,
+					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
 					arguments: { problem: "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.", raw: "(empty reply)" },
 				});
@@ -424,7 +427,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				if (parsed.text) content.push({ type: "text", text: parsed.text });
 				content.push({
 					type: "toolCall",
-					id: `call_${n}`,
+					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
 					arguments: { problem: "Your tool call did not come through. Write it as an @tool block, as in the examples.", raw: text },
 				});
@@ -432,7 +435,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				content.push({ type: "text", text: parsed.text });
 			} else {
 				if (parsed.notes) content.push({ type: "text", text: parsed.notes });
-				const id = `call_${n}`;
+				const id = `call_${callTag}_${n}`;
 				if (parsed.kind === "malformed") {
 					content.push({ type: "toolCall", id, name: INVALID_CALL, arguments: { problem: parsed.problem, raw: text } });
 				} else {

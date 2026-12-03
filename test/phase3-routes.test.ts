@@ -25,7 +25,7 @@ beforeEach(async () => {
 		subscribe: () => () => {},
 		send: () => {},
 		stop: () => {},
-		resolve: () => {},
+		resolve: () => true,
 		setAskFirst: () => {},
 		snapshot: () => ({ events: [], messages: [], counter: 0 }),
 		restore: () => {},
