@@ -96,64 +96,67 @@ it("loads a complete Ross setup and reports every missing piece in one error", a
 	}
 });
 
-it("prepares a run-local Ross agent copy without modifying the source agent", async () => {
-	const { prepareRossAgent } = await import("../src/ross-setup.ts");
-	const { loadAgent } = await import("../../../src/agent.ts");
-	const root = await mkdtemp(path.join(tmpdir(), "ross-agent-"));
-	try {
-		const sourceDir = path.join(root, "agents", "fpga");
-		const testbenchDir = path.join(root, "agents", "testbench");
-		const targetDir = path.join(root, "runs", "run-1", "agents", "fpga-ross");
-		const guideDir = path.join(root, "guides", "vivado-rtl-lint");
-		await mkdir(path.join(sourceDir, "skills"), { recursive: true });
-		await mkdir(testbenchDir, { recursive: true });
-		await mkdir(guideDir, { recursive: true });
-
-		const origAgentJson = JSON.stringify({ name: "FPGA agent", tools: ["read_file", "use_skill"], skills: ["verilog-rules"], subagents: ["testbench"] }, null, "\t") + "\n";
-		const origPrompt = "Original prompt.\n";
-		const origSkill = "---\nname: verilog-rules\ndescription: Verilog rules\nalways: true\n---\nKeep clean.\n";
-		await writeFile(path.join(sourceDir, "agent.json"), origAgentJson);
-		await writeFile(path.join(sourceDir, "prompt.md"), origPrompt);
-		await writeFile(path.join(sourceDir, "skills", "verilog-rules.md"), origSkill);
-		await writeFile(path.join(testbenchDir, "agent.json"), JSON.stringify({ name: "Testbench", tools: ["read_file"] }));
-		await writeFile(path.join(testbenchDir, "prompt.md"), "TB prompt.\n");
-		await writeFile(path.join(guideDir, "SKILL.md"), "---\nname: vivado-rtl-lint\ndescription: Lint RTL with Vivado\n---\nRun lint first.\n");
-
-		await prepareRossAgent(sourceDir, targetDir, {
-			mcp: [
-				{ name: "ross_vivado", command: "node", args: ["bridge.mjs"], env: { A: "1" }, tools: ["vivado_execute", "vivado_status", "vivado_log_messages"], enabled: true },
-				{ name: "ross_docs", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true },
-			],
-			skills: [{ name: "vivado-rtl-lint", dir: guideDir }],
-		});
-
-		expect(await readFile(path.join(sourceDir, "agent.json"), "utf8")).toBe(origAgentJson);
-		expect(await readFile(path.join(sourceDir, "prompt.md"), "utf8")).toBe(origPrompt);
-		expect(await readFile(path.join(sourceDir, "skills", "verilog-rules.md"), "utf8")).toBe(origSkill);
-		expect(await readdir(path.join(sourceDir, "skills"))).toEqual(["verilog-rules.md"]);
-
-		const copiedAgent = JSON.parse(await readFile(path.join(targetDir, "agent.json"), "utf8"));
-		expect(copiedAgent.skills).toEqual(["verilog-rules", "vivado-rtl-lint"]);
-		expect(copiedAgent.ipPins).toBe(true);
-		expect(copiedAgent.mcp).toEqual([
-			{ name: "ross_vivado", command: "node", args: ["bridge.mjs"], env: { A: "1" }, tools: ["vivado_execute", "vivado_status", "vivado_log_messages"], enabled: true },
-			{ name: "ross_docs", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true },
-		]);
-		expect(await readFile(path.join(targetDir, "skills", "vivado-rtl-lint.md"), "utf8")).toContain("Run lint first.");
-
-		const loaded = await loadAgent(targetDir);
-		expect(loaded.systemPrompt).toContain("vivado-rtl-lint: Lint RTL with Vivado");
-	} finally {
-		await rm(root, { recursive: true, force: true });
-	}
-});
-
-it("rejects --ross with raw or cheap mode and invalid --agent ids", () => {
+it("rejects --ross outside opencode, --workflow outside harness, and invalid --agent ids", () => {
+	const expectedRossMsg = "--ross is for --mode opencode. To test Ross in Agent Bench, give your workflow an agent with Ross attached (Agents screen) and pass --workflow.";
 	const raw = spawnSync(process.execPath, ["examples/eval/scripts/project_tasks.ts", "--server", "local", "--mode", "raw", "--ross"], { encoding: "utf8" });
 	expect(raw.status).not.toBe(0);
-	expect(raw.stderr).toContain("--ross works with --mode harness or --mode opencode.");
+	expect(raw.stderr).toContain(expectedRossMsg);
+
+	const harnessRoss = spawnSync(process.execPath, ["examples/eval/scripts/project_tasks.ts", "--server", "local", "--mode", "harness", "--ross"], { encoding: "utf8" });
+	expect(harnessRoss.status).not.toBe(0);
+	expect(harnessRoss.stderr).toContain(expectedRossMsg);
+
+	const wfRaw = spawnSync(process.execPath, ["examples/eval/scripts/project_tasks.ts", "--server", "local", "--mode", "raw", "--workflow", "cheap-first"], { encoding: "utf8" });
+	expect(wfRaw.status).not.toBe(0);
+	expect(wfRaw.stderr).toContain("--workflow works only with --mode harness.");
 
 	const badAgent = spawnSync(process.execPath, ["examples/eval/scripts/project_tasks.ts", "--server", "local", "--mode", "harness", "--agent", "../bad"], { encoding: "utf8" });
 	expect(badAgent.status).not.toBe(0);
 	expect(badAgent.stderr).toContain("Invalid --agent id");
+});
+
+it("resolves workflows by id or .json path and validates workflows and agent folders", async () => {
+	const { loadWorkflowChoice, resolveAgentDir } = await import("../src/workflow-lookup.ts");
+	const root = await mkdtemp(path.join(tmpdir(), "wf-lookup-"));
+	try {
+		const dataDir = path.join(root, "data");
+		await mkdir(path.join(dataDir, "workflows"), { recursive: true });
+		await mkdir(path.join(root, "workflows"), { recursive: true });
+		await mkdir(path.join(root, "examples", "eval", "workflows"), { recursive: true });
+		await mkdir(path.join(dataDir, "agents", "fpga-ross"), { recursive: true });
+		await mkdir(path.join(root, "agents", "fpga"), { recursive: true });
+		await mkdir(path.join(root, "agents", "testbench"), { recursive: true });
+		await writeFile(path.join(dataDir, "agents", "fpga-ross", "agent.json"), JSON.stringify({ name: "fpga-ross", tools: ["read_file"] }));
+		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "fpga", tools: ["read_file"] }));
+		await writeFile(path.join(root, "agents", "testbench", "agent.json"), JSON.stringify({ name: "testbench", tools: ["read_file"] }));
+
+		const dataFlow = { id: "my-flow", name: "Data Flow", task: "x", steps: [{ id: "s1", type: "agent", agent: "fpga-ross", name: "Run", task: "{task}" }] };
+		const rootFlow = { id: "my-flow", name: "Root Flow", task: "x", steps: [{ id: "s1", type: "agent", agent: "fpga", name: "Run", task: "{task}" }] };
+		const evalFlow = { id: "eval-only", name: "Eval Only", task: "x", steps: [{ id: "s1", type: "agent", agent: "fpga", name: "Run", task: "{task}" }] };
+		await writeFile(path.join(dataDir, "workflows", "my-flow.json"), JSON.stringify(dataFlow));
+		await writeFile(path.join(root, "workflows", "my-flow.json"), JSON.stringify(rootFlow));
+		await writeFile(path.join(root, "examples", "eval", "workflows", "eval-only.json"), JSON.stringify(evalFlow));
+
+		const customPath = path.join(root, "custom-flow.json");
+		await writeFile(customPath, JSON.stringify({ id: "from-path", name: "From Path", task: "x", steps: [{ id: "s1", type: "agent", agent: "fpga-ross", name: "Run", task: "{task}" }] }));
+
+		expect((await loadWorkflowChoice("my-flow", { root, dataDir })).name).toBe("Data Flow");
+		expect((await loadWorkflowChoice("my-flow", { root })).name).toBe("Root Flow");
+		expect((await loadWorkflowChoice("eval-only", { root, dataDir })).name).toBe("Eval Only");
+		expect((await loadWorkflowChoice("debug-reproduce-fix", { root, dataDir })).id).toBe("debug-reproduce-fix");
+		expect((await loadWorkflowChoice(customPath, { root, dataDir })).id).toBe("from-path");
+		expect(await resolveAgentDir("fpga-ross", root, dataDir)).toBe(path.join(dataDir, "agents", "fpga-ross"));
+
+		await expect(loadWorkflowChoice("no-such-workflow", { root, dataDir })).rejects.toThrow(/Unknown workflow "no-such-workflow"/);
+
+		const badFlowPath = path.join(root, "invalid.json");
+		await writeFile(badFlowPath, JSON.stringify({ id: "bad", name: "Bad", task: "x", steps: [] }));
+		await expect(loadWorkflowChoice(badFlowPath, { root, dataDir })).rejects.toThrow(/Invalid workflow.*no steps/);
+
+		const missingAgentPath = path.join(root, "missing-agent.json");
+		await writeFile(missingAgentPath, JSON.stringify({ id: "miss", name: "Miss", task: "x", steps: [{ id: "s1", type: "agent", agent: "ghost", name: "Run", task: "{task}" }] }));
+		await expect(loadWorkflowChoice(missingAgentPath, { root, dataDir })).rejects.toThrow(/missing agent "ghost"/);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
 });

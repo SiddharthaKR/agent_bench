@@ -12,7 +12,9 @@ import { spawnSync } from "node:child_process";
 import { debugWorkflowForTask, gatedWorkflowVerdict, workflowClaim, failureLines, portsChanged, parseFileEdits, oneShotMessages } from "../src/debug-workflow.ts";
 import { runOpenCodeTask } from "../src/opencode.ts";
 import { isLmStudioServer } from "../../../src/speculative.ts";
-import { loadRossSetup, prepareRossAgent, type RossSetup } from "../src/ross-setup.ts";
+import { globalSkillDirsForAgents } from "../../../src/skills.ts";
+import { loadRossSetup, type RossSetup } from "../src/ross-setup.ts";
+import { agentDirsFor, dataDirFromConfigLocal, loadWorkflowChoice, resolveAgentDir } from "../src/workflow-lookup.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
 import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
 
@@ -20,7 +22,7 @@ const evalRoot = path.resolve(import.meta.dirname, "..");
 
 const {values} = parseArgs({options:{
 	source:{type:"string",multiple:true}, server:{type:"string"}, mode:{type:"string"}, opencodeModel:{type:"string"},
-	agent:{type:"string",default:"fpga"}, ross:{type:"boolean",default:false},
+	agent:{type:"string",default:"fpga"}, ross:{type:"boolean",default:false}, workflow:{type:"string"},
 	task:{type:"string",multiple:true}, repeats:{type:"string",short:"r",default:"1"},
 	verilog:{type:"string"},seconds:{type:"string",short:"t"},limit:{type:"string",short:"n"},output:{type:"string"},
 }});
@@ -28,17 +30,24 @@ const mode = values.mode;
 const chosenAgent = values.agent;
 if (!/^[\w-]+$/.test(chosenAgent)) throw Error(`Invalid --agent id: ${chosenAgent}`);
 const useRoss = values.ross;
+const workflowArg = values.workflow;
 const repeats = Number(values.repeats);
 const serverName = values.server ?? "";
+const configLocalPath = process.env.AGENT_BENCH_CONFIG_LOCAL ?? path.join(root,"config.local.json");
+const dataDir = dataDirFromConfigLocal(process.env.AGENT_BENCH_CONFIG_LOCAL);
 const config = await loadConfig(root,process.env.AGENT_BENCH_CONFIG_LOCAL);
 const configuredServer = config.servers[serverName];
 const modelOverrides = JSON.parse(process.env.AGENT_BENCH_MODEL_OVERRIDES ?? "{}") as Record<string,unknown>;
 const modelOverride = typeof modelOverrides[serverName] === "string" ? modelOverrides[serverName] as string : "";
 const server = configuredServer && modelOverride ? {...configuredServer,model:modelOverride} : configuredServer;
 if (!server || !mode || !["raw","harness","cheap","opencode"].includes(mode)) throw Error("Select a configured --server and --mode raw|harness|cheap|opencode.");
-if (useRoss && mode !== "harness" && mode !== "opencode") throw Error("--ross works with --mode harness or --mode opencode.");
+if (useRoss && mode !== "opencode") throw Error("--ross is for --mode opencode. To test Ross in Agent Bench, give your workflow an agent with Ross attached (Agents screen) and pass --workflow.");
+if (workflowArg !== undefined && mode !== "harness") throw Error("--workflow works only with --mode harness.");
 const rossSetup: RossSetup | undefined = useRoss
-	? await loadRossSetup(process.env.AGENT_BENCH_CONFIG_LOCAL ?? path.join(root,"config.local.json"), root)
+	? await loadRossSetup(configLocalPath, root)
+	: undefined;
+const selectedWorkflow = workflowArg !== undefined
+	? await loadWorkflowChoice(workflowArg, { root, dataDir, knownServers: Object.keys(config.servers) })
 	: undefined;
 const lmStudio = isLmStudioServer(server);
 const openCodeModel = values.opencodeModel ?? `${lmStudio ? "lmstudio" : "ollama"}/${server.model}`;
@@ -57,20 +66,18 @@ const parent = path.join(root,"runs",values.verilog ? "verilog-eval-cheap" : "pr
 await mkdir(parent,{recursive:true});
 const run = values.output ? path.resolve(values.output) : await mkdtemp(path.join(parent,new Date().toISOString().replace(/[:.]/g,"-")+"-"));
 await mkdir(run,{recursive:true});
-let rossAgentDir: string | undefined;
-if (rossSetup && mode === "harness") {
-	rossAgentDir = path.join(run,"agents",`${chosenAgent}-ross`);
-	await prepareRossAgent(path.join(root,"agents",chosenAgent),rossAgentDir,rossSetup);
-}
-const agentDirFor = (id: string) => rossAgentDir && id === chosenAgent ? rossAgentDir : path.join(root,"agents",id);
+const agentsDirs = agentDirsFor(root, dataDir);
+const globalSkillDirs = globalSkillDirsForAgents(agentsDirs);
+const agentDirFor = async (id: string) => (await resolveAgentDir(id, root, dataDir)) ?? path.join(root, "agents", id);
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary; openCodeStatus?: string }
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary; openCodeStatus?: string }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
 	await mkdir(traces,{recursive:true});
 	const deadline = Date.now()+1000*seconds;
 	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
+	const usedAgents = new Set<string>();
 	// Debug-workflow state: pre-repair design, one-shot outcome and first-failure evidence.
 	const debug = {hook:undefined as ((step:AgentStep)=>Promise<{ok:boolean;text:string}>)|undefined,original:undefined as string|undefined,oneShotPassed:false,failures:"",note:""};
 	const agent = async (task:string,signal?:AbortSignal,step?:AgentStep) => {
@@ -81,9 +88,11 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 			if (debug.note) task += "\n\nEarlier attempt: "+debug.note;
 		}
 		const rawAgentId = step?.agent ?? chosenAgent;
-		const agentId = rawAgentId === "fpga" ? chosenAgent : rawAgentId;
+		const agentId = !selectedWorkflow && rawAgentId === "fpga" ? chosenAgent : rawAgentId;
 		if (!/^[\w-]+$/.test(agentId)) throw new Error(`Invalid workflow agent id: ${agentId}`);
-		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:agentDirFor(agentId),runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
+		usedAgents.add(agentId);
+		usage.agents = [...usedAgents];
+		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:await agentDirFor(agentId),configLocalPath,mcpServers:config.mcpServers,globalSkillDirs,runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
 		usage.modelCalls += result.modelCalls;
 		usage.toolCalls += result.toolCalls;
 		usage.tokens += result.outputTokens;
@@ -113,7 +122,38 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		}
 		return {ok:true,text:"Answer saved."};
 	};
+	const runHarnessWorkflow = async (runId: string, workflow: Workflow, includeRaw = false) => {
+		const handle = createWorkflowRun(runId, workflow, prompt, {
+			workspace, exec: realExec, checkProblem: check,
+			...(includeRaw ? { runSpecial: raw } : {}),
+			runAgent: (step, task, signal) => agent(task, signal, step),
+		});
+		await new Promise<void>((resolve, reject) => {
+			let recorded = false;
+			handle.subscribe((event) => {
+				if (event.type !== "state") return;
+				if (!["done", "failed", "stopped"].includes(event.state.status) || recorded) return;
+				recorded = true;
+				const state: WorkflowRunState = event.state;
+				usage.workflowStatus = state.status;
+				if (state.verification) usage.verification = state.verification;
+				void writeFile(path.join(path.dirname(workspace), "workflow-state.json"), JSON.stringify(state, null, "\t") + "\n").then(() => resolve(), reject);
+			});
+			handle.start();
+		});
+	};
 	if (mode === "harness") {
+		if (selectedWorkflow) {
+			const workflow: Workflow = {
+				...selectedWorkflow,
+				...(selectedWorkflow.vars?.design !== undefined && files[0]
+					? { vars: { ...selectedWorkflow.vars, design: files[0] } }
+					: {}),
+				steps: selectedWorkflow.steps.filter((step) => step.type !== "judge"),
+			};
+			await runHarnessWorkflow(workflow.id, workflow, true);
+			return;
+		}
 		const debugFlow = project === "rtl-debug" || project === "pyrpl"
 			? debugWorkflowForTask({ project, files, seconds, check: { kind: "icarus", file: "tb.sv" } })
 			: undefined;
@@ -152,22 +192,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 			debug.note = "a one-shot rewrite did not pass: "+out.split(/\r?\n/).slice(0,4).join(" ").slice(0,300);
 			return {ok:true,text:debug.note};
 		};
-		const handle = createWorkflowRun("debug",debugFlow,prompt,{
-			workspace,exec:realExec,checkProblem:check,runAgent:(step,task,signal)=>agent(task,signal,step),
-		});
-		await new Promise<void>((resolve,reject)=>{
-			let recorded = false;
-			handle.subscribe(event=>{
-				if(event.type !== "state") return;
-				if(!["done","failed","stopped"].includes(event.state.status) || recorded) return;
-				recorded = true;
-				const state: WorkflowRunState = event.state;
-				usage.workflowStatus = state.status;
-				if (state.verification) usage.verification = state.verification;
-				void writeFile(path.join(path.dirname(workspace),"workflow-state.json"),JSON.stringify(state,null,"\t")+"\n").then(()=>resolve(),reject);
-			});
-			handle.start();
-		});
+		await runHarnessWorkflow("debug", debugFlow);
 		return;
 	}
 	if (mode === "raw") { await raw(); return; }
@@ -219,13 +244,14 @@ if (values.verilog) {
 if (!ids.length) throw Error("No tasks selected.");
 const tsv = path.join(run,"results.tsv");
 const setup = useRoss ? `${mode}+ross` : mode;
-const columns = ["suite","level","task","server","model","mode","attempt","verdict","modelCalls","seconds","tokens","toolCalls","setup"] as const;
+const workflowLabel = selectedWorkflow ? selectedWorkflow.id : "built-in";
+const columns = ["suite","level","task","server","model","mode","attempt","verdict","modelCalls","seconds","tokens","toolCalls","setup","workflow"] as const;
 await writeFile(tsv,columns.join("\t")+"\n");
 for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt++) {
 	const folder = values.verilog
 		? path.join(run,repeats===1?id:id+"-"+attempt)
 		: path.join(run,project,repeats===1?id:id+"-"+attempt);
-	const usage: EvalUsage = {modelCalls:0,toolCalls:0,tokens:0};
+	const usage: EvalUsage = {modelCalls:0,toolCalls:0,tokens:0,agents:[]};
 	let result;
 	if (values.verilog) {
 		const workspace = path.join(folder,"work");
@@ -243,9 +269,10 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		if (values.seconds !== undefined && (!Number.isInteger(Number(values.seconds)) || Number(values.seconds) < 1 || Number(values.seconds) > 3600)) throw Error("--seconds must be an integer between 1 and 3600.");
 		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
 			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage,task.project));
-		if (mode === "harness" && (project === "rtl-debug" || project === "pyrpl")) {
+		if (mode === "harness" && !result.verdict.startsWith("skipped:") && (selectedWorkflow || project === "rtl-debug" || project === "pyrpl")) {
 			const privateVerdict = result.verdict;
-			const claim = workflowClaim(debugWorkflowForTask({project,files:[],seconds:0,check:{kind:"icarus",file:"tb.sv"}})?.vars ?? {},usage.workflowStatus,privateVerdict);
+			const vars = selectedWorkflow ? (selectedWorkflow.vars ?? {}) : (debugWorkflowForTask({project:project as "rtl-debug"|"pyrpl",files:[],seconds:0,check:{kind:"icarus",file:"tb.sv"}})?.vars ?? {});
+			const claim = workflowClaim(vars,usage.workflowStatus,privateVerdict);
 			result = {...result,privateVerdict,claim:claim.claim,falseSuccess:claim.falseSuccess,verdict:gatedWorkflowVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
 		}
 		if (mode === "opencode") {
@@ -268,7 +295,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 			...(!skipped && result.verdict !== "PASS" && firstLine ? { firstFailure: firstLine } : {}),
 		}]);
 	}
-	const row = {suite,level,task:id,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup,agent:chosenAgent,attempt,...usage,...result,pass:result.verdict==="PASS"};
+	const row = {suite,level,task:id,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup,workflow:workflowLabel,agent:chosenAgent,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
 	await appendFile(tsv,columns.map(k=>row[k]).join("\t")+"\n");
 	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s"+("claim" in row ? " claim="+row.claim+(row.falseSuccess ? " FALSE-SUCCESS" : "") : ""));
