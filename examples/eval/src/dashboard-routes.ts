@@ -85,7 +85,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (suite === "cvdp" && requestData.repeats !== undefined && requestData.repeats > 1) throw new HttpError(400, "CVDP supports one repeat per job.");
 			if (suite === "cvdp" && requestData.seconds !== undefined) throw new HttpError(400, "CVDP uses its runner timeout and does not accept a seconds limit.");
 			if (suite === "cvdp") requestData.limit ??= 1;
-			if (suite === "project" && (!requestData.pyrplSource && !requestData.zcu208Source)) throw new HttpError(400, "Provide a PyRPL or ZCU208 source folder.");
+			if (suite === "project" && (!requestData.pyrplSource && !requestData.zcu208Source)) throw new HttpError(400, "Provide a PyRPL or private target RFSoC source folder.");
 			if (requestData.dataset && !existsSync(path.resolve(requestData.dataset))) throw new HttpError(400, "Dataset file does not exist.");
 			if (suite === "cvdp" && requestData.dataset && /_commercial(?:_|\.)/i.test(path.basename(requestData.dataset)) && !/_no_commercial/i.test(path.basename(requestData.dataset))) throw new HttpError(400, "Commercial CVDP datasets are not supported.");
 			if (suite === "project") for (const source of [requestData.pyrplSource, requestData.zcu208Source]) if (source && !existsSync(path.resolve(source))) throw new HttpError(400, "Project source folder does not exist.");

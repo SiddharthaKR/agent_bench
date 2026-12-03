@@ -34,8 +34,9 @@ if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count
 const sources = new Map<string,string>();
 sources.set("rtl-debug", path.join(evalRoot,"fixtures","rtl-debug"));
 sources.set("timing", path.join(evalRoot,"fixtures","timing"));
+sources.set("hls", path.join(evalRoot,"fixtures","hls"));
 for (const item of values.source ?? []) {
-	const match = /^(pyrpl|zcu208|rtl-debug|timing)=(.+)$/.exec(item);
+	const match = /^(pyrpl|zcu208|rtl-debug|timing|hls)=(.+)$/.exec(item);
 	if (!match) throw Error("Expected --source project=path.");
 	sources.set(match[1]!,path.resolve(match[2]!));
 }
