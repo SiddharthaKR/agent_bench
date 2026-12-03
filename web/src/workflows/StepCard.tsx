@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { AgentInfo, AgentStep, CommandStep, CsvPlotStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
+import type { AgentInfo, AgentStep, CommandStep, CsvPlotStep, ResearchStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
 import type { NetResult } from "../../../src/shared/net.ts";
 import { PlotChart } from "../work/PlotChart.tsx";
 import { NetResultCard } from "../work/NetResultCard.tsx";
@@ -66,7 +66,7 @@ export function StepCard(props: Props) {
 			{props.open && <fieldset id={editorId} className="wf-editor" disabled={props.busy} aria-label={`Edit step ${index + 1}`}>
 				<label>Step name<input className="input" value={step.name} onChange={(event) => change({ ...step, name: event.target.value })} /></label>
 				<label className="check"><input type="checkbox" checked={step.enabled !== false} onChange={event => change(setStepSwitch(step, "enabled", event.target.checked))} />Step enabled</label>
-				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option><option value="csv_plot">CSV plot, no model</option>{(getEvalPlugin() !== null || step.type === "raw" || step.type === "judge") && <><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></>}</select></label>
+				<label>Type<select className="input" value={step.type} onChange={(event) => change(changeStepType(step, event.target.value as WorkflowStep["type"], props.agents[0]?.id ?? ""))}><option value="agent">Agent step, uses the model</option><option value="command">Command step, no model</option><option value="csv_plot">CSV plot, no model</option><option value="research">Research (read-only)</option>{(getEvalPlugin() !== null || step.type === "raw" || step.type === "judge") && <><option value="raw">Raw model, VerilogEval only</option><option value="judge">VerilogEval judge, no model</option></>}</select></label>
 				{step.type === "agent" ? (() => { const agentStep = step as AgentStep; return <>
 					<label>Agent<select className="input" value={agentStep.agent} onChange={(event) => change(setStepTools({ ...agentStep, agent: event.target.value }, []))}>
 						{!props.agents.some((agent) => agent.id === agentStep.agent) && <option value={agentStep.agent}>{agentStep.agent || "Choose an agent"}</option>}
@@ -102,7 +102,20 @@ export function StepCard(props: Props) {
 						</div>;
 					})()}
 					<label className="wf-wide">Task<textarea className="input" rows={3} value={agentStep.task} onChange={(event) => change({ ...agentStep, task: event.target.value })} /></label>
-				</>; })() : step.type === "judge" ? (() => { const judgeStep = step as SpecialStep; return <>
+					<label>Knowledge lookup<select className="input" value={agentStep.research?.policy ?? "off"} onChange={(event) => {
+						const policy = event.target.value === "when_needed" ? "when_needed" : "off";
+						if (policy === "off") { const { research: _, ...rest } = agentStep; change(rest); }
+						else change({ ...agentStep, research: { policy: "when_needed", tools: agentStep.research?.tools ?? ["read_file", "repo_map"] } });
+					}}><option value="off">Off (default)</option><option value="when_needed">When needed (read-only)</option></select></label>
+				</>; })() : step.type === "research" ? (() => {
+					const rStep = step as ResearchStep;
+					const allowed = ["read_file", "repo_map", "search_web", "ip_search", "ip_pins", "ip_params", "mcp_search"];
+					const active = rStep.tools ?? [];
+					return <>
+						<label className="wf-wide">Research query<input className="input" placeholder="What should the read-only researcher check?" value={rStep.query} onChange={(event) => change({ ...rStep, query: event.target.value })} /></label>
+						<div className="wf-wide"><span className="label">Read-only search tools</span><div className="wf-row">{allowed.map((tool) => <label className="check" key={tool}><input type="checkbox" checked={active.includes(tool)} onChange={(event) => change({ ...rStep, tools: event.target.checked ? [...active, tool] : active.filter((t) => t !== tool) })} /><span className="mono small">{tool}</span></label>)}</div></div>
+					</>;
+				})() : step.type === "judge" ? (() => { const judgeStep = step as SpecialStep; return <>
 					<label>File to judge<input className="input mono" placeholder="{design}" value={judgeStep.file ?? ""} onChange={(event) => { const { file: _, ...rest } = judgeStep; change(event.target.value ? { ...rest, file: event.target.value } : rest); }} /></label>
 					<label>Server<select className="input" value={judgeStep.server ?? ""} onChange={(event) => { const { server: _, ...rest } = judgeStep; change(event.target.value ? { ...rest, server: event.target.value } : rest); }}>
 						<option value="">(run's server)</option>
@@ -152,6 +165,11 @@ export function StepCard(props: Props) {
 					{step.adapter && <span className="pill warn">Adapter</span>}
 					{(step.inputs ?? []).map((port) => <span key={`in:${port.name}`} className="pill mono small">In: {port.name} ({port.kind}){port.stageAs ? ` → ${port.stageAs}` : ""}</span>)}
 					{(step.outputs ?? []).map((port) => <span key={`out:${port.name}`} className="pill mono small">Out: {port.name} ({port.kind}){port.path ? ` = ${port.path}` : ""}</span>)}
+				</div>}
+				{props.result?.research && <div className="wf-wide small muted">
+					<strong>Research: {props.result.research.status}</strong> — {props.result.research.reason}
+					{props.result.research.sourcesSearched.length > 0 && <> · Sources: <span className="mono">{props.result.research.sourcesSearched.join(", ")}</span></>}
+					{props.result.research.references.length > 0 && <> · Refs: <span className="mono">{props.result.research.references.join(", ")}</span></>}
 				</div>}
 				<label className="check wf-wide"><input type="checkbox" checked={step.pause ?? false} onChange={(event) => change({ ...step, pause: event.target.checked })} />Pause for me after this step</label>
 				<label className="check wf-wide"><input type="checkbox" checked={step.once ?? false} onChange={(event) => change({ ...step, once: event.target.checked })} />Run only once, keep the result in later rounds</label>

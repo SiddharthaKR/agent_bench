@@ -256,6 +256,12 @@ export function preflightWorkflowGraph(
 				}
 			}
 		}
+		if (step.type === "research") {
+			if (!step.query.trim()) add(`Enter a research query for “${name}”.`, step.id);
+			for (const key of findMissingVars(step.query, vars)) {
+				add(`“${name}” uses undefined variable {${key}}.`, step.id);
+			}
+		}
 		for (const dep of step.dependsOn ?? []) {
 			if (dep === step.id) add(`“${name}” cannot depend on itself.`, step.id);
 			else if (!steps.some((s) => s.id === dep)) add(`“${name}” depends on missing step “${dep}”.`, step.id);

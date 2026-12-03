@@ -1,6 +1,7 @@
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { AgentStep, CommandStep, CsvPlotStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import { runWorkflowResearch } from "./research/workflow-research.ts";
 import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
 import "./workflow-settings.ts";
@@ -54,6 +55,8 @@ export interface WorkflowDeps {
 	errorLibrary?: LibraryContext;
 	/** Optional hook for special step types handled by a plug-in (for example "judge" or "raw"). Without it those steps fail. */
 	runSpecial?(step: SpecialStep, vars: Record<string, string>, signal: AbortSignal): Promise<{ ok: boolean; text: string }>;
+	/** Optional read-only research connector for ResearchStep or AgentStep with research.policy === "when_needed". */
+	runResearch?(step: ResearchStep | AgentStep, query: string, tools: string[], signal: AbortSignal): Promise<ResearchEvidencePacket>;
 	knownServers?: readonly string[] | ReadonlySet<string>;
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
@@ -144,6 +147,9 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 		} else if (step.type === "csv_plot") {
 			const csvStep = step as CsvPlotStep;
 			if (!csvStep.path || !csvStep.path.trim()) problems.push(`Step "${step.id}" needs a CSV path.`);
+		} else if (step.type === "research") {
+			const rStep = step as ResearchStep;
+			if (!rStep.query || !rStep.query.trim()) problems.push(`Step "${step.id}" needs a research query.`);
 		} else {
 			problems.push(`Step "${(step as { id: string }).id}" has an unknown type.`);
 		}
@@ -380,7 +386,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	};
 
-	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData }; special: boolean }> {
+	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData; research?: ResearchEvidencePacket }; special: boolean }> {
 		const previousRound = passed.get(step.id);
 		// A run-once step is kept in later rounds, and on a resume unless the user resumed from that very step.
 		if (step.once && previousRound !== undefined && (previousRound < state.round || stepIndex !== first)) {
@@ -396,7 +402,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		const started = Date.now();
 		let waited = 0;
-		let outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData };
+		let outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData; research?: ResearchEvidencePacket };
 		try {
 			if (step.type === "agent") {
 				const count = agentRuns.get(step.id) ?? 0;
@@ -479,6 +485,18 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					for (const s of plotData.series) summaryLines.push(`  ${s.name}: ${s.points.length} points`);
 					outcome = { ok: true, text: summaryLines.join("\n"), plotData };
 				}
+			} else if (step.type === "research") {
+				const rStep = step as ResearchStep;
+				const query = fillPlaceholders(rStep.query, vars);
+				const tools = rStep.tools ?? [];
+				const packet = deps.runResearch
+					? await deps.runResearch(rStep, query, tools, owner.signal)
+					: await runWorkflowResearch({ policy: "explicit", query, tools });
+				outcome = {
+					ok: true,
+					text: `[${packet.status}] ${packet.reason}${packet.findings.length ? `\n${packet.findings.join("\n")}` : ""}`,
+					research: packet,
+				};
 			} else {
 				outcome = deps.runSpecial ? await deps.runSpecial(step as SpecialStep, vars, owner.signal) : { ok: false, text: "This step type needs the eval example." };
 			}
@@ -496,6 +514,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			...(outcome.model ? { model: outcome.model } : {}),
 			...(outcome.netResults ? { netResults: outcome.netResults } : {}),
 			...(outcome.plotData ? { plotData: outcome.plotData } : {}),
+			...(outcome.research ? { research: outcome.research } : {}),
 		} as StepRun;
 		if (outcome.ok) {
 			passed.set(step.id, state.round);
@@ -503,7 +522,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			if (failure?.name === step.name) failure = undefined;
 		}
 		emitState();
-		const special = step.type !== "agent" && step.type !== "command" && step.type !== "csv_plot" && deps.runSpecial !== undefined;
+		const special = step.type !== "agent" && step.type !== "command" && step.type !== "csv_plot" && step.type !== "research" && deps.runSpecial !== undefined;
 		return { kept: false, outcome, special };
 	}
 

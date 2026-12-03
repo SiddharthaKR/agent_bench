@@ -227,6 +227,8 @@ export interface AgentStep extends StepBase {
 	escalate?: string[];
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
+	/** Optional read-only knowledge lookup policy (default: off). */
+	research?: AgentResearchConfig;
 }
 
 /** A program runs; no model. Passes on exit code 0 with no failure line in its output. */
@@ -282,6 +284,33 @@ export interface CsvPlotStep extends StepBase {
 	grid?: boolean;
 }
 
+export type ResearchPolicy = "off" | "when_needed";
+export type ResearchStatus = "found" | "empty" | "unavailable" | "skipped";
+
+export interface ResearchEvidencePacket {
+	status: ResearchStatus;
+	reason: string;
+	sourcesSearched: string[];
+	findings: string[];
+	references: string[];
+	unresolved: string[];
+}
+
+export interface AgentResearchConfig {
+	policy: ResearchPolicy;
+	tools?: string[];
+	query?: string;
+}
+
+/** A read-only research node that gathers evidence without modifying project files. */
+export interface ResearchStep extends StepBase {
+	type: "research";
+	query: string;
+	tools?: string[];
+	server?: string;
+	model?: string;
+	maxSeconds?: number;
+}
 /** A step handled by an optional plug-in (for example "judge" or "raw" in the eval example). */
 export interface SpecialStep extends StepBase {
 	type: "judge" | "raw";
@@ -291,7 +320,7 @@ export interface SpecialStep extends StepBase {
 	maxSeconds?: number;
 }
 
-export type WorkflowStep = AgentStep | CommandStep | CsvPlotStep | SpecialStep;
+export type WorkflowStep = AgentStep | CommandStep | CsvPlotStep | ResearchStep | SpecialStep;
 
 export type WorkflowGroup = "yours" | "starters" | "examples" | "evaluation";
 
@@ -332,6 +361,7 @@ export interface StepRun {
 	server?: string;
 	model?: string;
 	plotData?: CsvPlotData;
+	research?: ResearchEvidencePacket;
 }
 
 export type VerificationKind = "compile" | "lint" | "simulation" | "synthesis" | "implementation" | "timing" | "command";

@@ -110,7 +110,7 @@ export function runStatus(state: WorkflowRunState | undefined, steps: readonly {
 
 /** Short word for a step's kind, for cards and the graph. */
 export function stepKind(step: WorkflowStep): string {
-	return { agent: "Agent", command: "Command", judge: "VerilogEval judge", raw: "Raw model", csv_plot: "CSV plot" }[step.type] ?? "Special";
+	return { agent: "Agent", command: "Command", judge: "VerilogEval judge", raw: "Raw model", csv_plot: "CSV plot", research: "Research" }[step.type] ?? "Special";
 }
 
 /** The second line under a step's name. */
@@ -122,6 +122,7 @@ export function stepDetail(step: WorkflowStep): string {
 		return cmd.command?.[0] ? commandToText(cmd.command) : "No command";
 	}
 	if (step.type === "csv_plot") return (step as CsvPlotStep).path || "No CSV file";
+	if (step.type === "research") return (step as import("../../../src/shared/api.ts").ResearchStep).query || "No query";
 	return (step as SpecialStep).file ?? "{design}";
 }
 
@@ -133,6 +134,7 @@ export function changeStepType(step: WorkflowStep, type: WorkflowStep["type"], a
 	if (type === "command") return { ...base, type, command: [], timeoutSec: 60 };
 	if (type === "raw") return { ...base, type };
 	if (type === "csv_plot") return { ...base, type, path: "", columns: [] };
+	if (type === "research") return { ...base, type, query: "", tools: [] };
 	if (type === "judge") return { id, name, pause, once, afterFailure, enabled, type };
 	return { id, name, pause, once, afterFailure, enabled, type };
 }

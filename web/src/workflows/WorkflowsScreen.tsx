@@ -480,12 +480,14 @@ export function WorkflowsScreen(props: ScreenProps) {
 		setGraphSelection({ workflowId: workflow.id, stepId: id });
 		setOpen((previous) => ({ ...previous, [`${selected}/${id}`]: true }));
 	}
-	function addStep(type: "agent" | "command") {
+	function addStep(type: "agent" | "command" | "research") {
 		if (!workflow || busy || running || paused) return;
 		const id = nextId("step", workflow.steps.map((step) => step.id));
 		const step: WorkflowStep = type === "command"
 			? { id, name: "New command", type, command: [] }
-			: { id, name: "New step", type, agent: props.agent || props.config.agents[0]?.id || "", task: "" };
+			: type === "research"
+				? { id, name: "New research", type, query: "", tools: ["read_file", "repo_map"] }
+				: { id, name: "New step", type, agent: props.agent || props.config.agents[0]?.id || "", task: "" };
 		edit({ ...workflow, steps: [...workflow.steps, step] });
 		setOpen((previous) => ({ ...previous, [`${selected}/${id}`]: true }));
 	}
@@ -633,6 +635,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 						{workflowView === "graph" && <>
 							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("agent")}>Add agent</button>
 							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("command")}>Add command</button>
+							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("research")}>Add research</button>
 							<label>Connect <select className="input" disabled={!canEditGraph} value={connectionMode} onChange={(event) => {
 								setConnectionMode(event.target.value === "parallel" ? "parallel" : "sequence");
 								setGraphFeedback(undefined);
