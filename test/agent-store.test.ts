@@ -232,3 +232,26 @@ it("defaults compileAfterEdit to false and saves the switch to agent.json", asyn
 	expect(detail.compileAfterEdit).toBe(true);
 	expect(JSON.parse(await readFile(path.join(dir, "fpga", "agent.json"), "utf8")).compileAfterEdit).toBe(true);
 });
+
+it("accepts and saves an inline url-only MCP server and passes library url through use entries", async () => {
+	await createAgent(dir, "one", "One");
+	const library = [{ name: "doc_search", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true }];
+	const inline = { name: "parts", command: "", args: [], url: "https://parts.local/mcp", enabled: true };
+	const saved = await saveAgent(dir, "one", {
+		...update(),
+		mcp: [
+			inline,
+			{ name: "doc_search", use: "doc_search", command: "", args: [], enabled: true },
+		],
+	}, undefined, { mcpLibrary: library });
+	expect(saved.mcp).toEqual([
+		inline,
+		{ name: "doc_search", use: "doc_search", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true },
+	]);
+	const raw = JSON.parse(await readFile(path.join(dir, "one", "agent.json"), "utf8"));
+	expect(raw.mcp).toEqual([
+		inline,
+		{ use: "doc_search", enabled: true },
+	]);
+	await expect(saveAgent(dir, "one", { ...update(), mcp: [{ name: "bad", command: "", args: [], url: "ftp://bad/mcp", enabled: true }] })).rejects.toThrow(/http:\/\//);
+});

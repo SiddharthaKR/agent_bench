@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import path from "node:path";
-import type { McpServer } from "./mcp.ts";
+import { isHttpMcpUrl, type McpServer } from "./mcp.ts";
 import type { McpLibraryInfo } from "./shared/agents.ts";
 import type { ServerConfig } from "./model.ts";
 import type { CommandConfig } from "./types.ts";
@@ -59,6 +59,7 @@ export interface McpLibraryServer {
 	name: string;
 	command: string;
 	args?: string[];
+	url?: string;
 	env?: Record<string, string>;
 	envKeys?: string[];
 	enabled?: boolean;
@@ -168,6 +169,7 @@ function mergeMcpServers(
 ): McpLibraryServer[] {
 	const merged: McpLibraryServer[] = shared.map((entry) => ({
 		...entry,
+		command: entry.command ?? "",
 		args: entry.args ?? [],
 		enabled: entry.enabled ?? true,
 	}));
@@ -181,6 +183,7 @@ function mergeMcpServers(
 			merged[index] = {
 				...prev,
 				...item,
+				command: item.command ?? prev.command ?? "",
 				args: item.args ?? prev.args ?? [],
 				...(env ? { env } : {}),
 				...(envKeys ? { envKeys } : {}),
@@ -189,6 +192,7 @@ function mergeMcpServers(
 		} else {
 			merged.push({
 				...item,
+				command: item.command ?? "",
 				args: item.args ?? [],
 				enabled: item.enabled ?? true,
 			} as McpLibraryServer);
@@ -202,8 +206,9 @@ export function sanitizeMcpLibrary(servers: readonly McpLibraryServer[] = []): M
 		const keys = [...new Set([...(server.envKeys ?? []), ...Object.keys(server.env ?? {})])];
 		return {
 			name: server.name,
-			command: server.command,
+			command: server.command ?? "",
 			args: server.args ?? [],
+			...(server.url ? { url: server.url } : {}),
 			enabled: server.enabled ?? true,
 			...(keys.length > 0 ? { envKeys: keys } : {}),
 		};
@@ -367,14 +372,18 @@ export async function saveMcpLibraryServer(configLocalPath: string, server: McpL
 	if (typeof server.name !== "string" || !/^[a-z0-9][a-z0-9_]{0,23}$/.test(server.name)) {
 		throw new Error("MCP server names must be 1 to 24 lowercase letters, digits or underscores, starting with a letter or digit.");
 	}
-	if (typeof server.command !== "string" || !server.command.trim()) {
+	const url = typeof server.url === "string" ? server.url.trim() : "";
+	if (url) {
+		if (!isHttpMcpUrl(url)) throw new Error("MCP server address must start with http:// or https://.");
+	} else if (typeof server.command !== "string" || !server.command.trim()) {
 		throw new Error("MCP server command must not be empty.");
 	}
 	const args = Array.isArray(server.args) ? server.args.filter((a): a is string => typeof a === "string") : [];
 	const entry: McpLibraryServer = {
 		name: server.name,
-		command: server.command.trim(),
+		command: url ? (typeof server.command === "string" ? server.command.trim() : "") : server.command.trim(),
 		args,
+		...(url ? { url } : {}),
 		...(server.env && Object.keys(server.env).length > 0 ? { env: server.env } : {}),
 		...(server.envKeys && server.envKeys.length > 0 ? { envKeys: server.envKeys } : {}),
 		enabled: server.enabled ?? true,
@@ -425,8 +434,9 @@ export function resolveAgentMcpEntries(
 			}
 			servers.push({
 				name: lib.name,
-				command: lib.command,
+				command: lib.command ?? "",
 				args: lib.args ?? [],
+				...(lib.url ? { url: lib.url } : {}),
 				...(lib.env ? { env: lib.env } : {}),
 				...(lib.envKeys ? { envKeys: lib.envKeys } : {}),
 				enabled: (entry.enabled ?? true) && (lib.enabled ?? true),
@@ -436,6 +446,7 @@ export function resolveAgentMcpEntries(
 			const inline = entry as McpServer;
 			servers.push({
 				...inline,
+				command: inline.command ?? "",
 				args: inline.args ?? [],
 				enabled: inline.enabled ?? true,
 			});

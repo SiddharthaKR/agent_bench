@@ -118,13 +118,14 @@ describe("Phase 3 server routes", () => {
 				mcpServers: {
 					docs: { command: process.execPath, args: [path.resolve("test/fixtures/mcp-echo-server.mjs")], env: { SECRET: "val" } },
 					http_srv: { url: "https://example.com" },
+					sse_srv: { type: "sse", url: "https://example.com/sse" },
 				},
 			}),
 		});
 		expect(parseRes.status).toBe(200);
 		const parsed = await parseRes.json() as { servers: unknown[]; rejected: { name: string; reason: string }[] };
-		expect(parsed.servers).toHaveLength(1);
-		expect(parsed.rejected).toEqual([{ name: "http_srv", reason: "not supported yet" }]);
+		expect(parsed.servers).toHaveLength(2);
+		expect(parsed.rejected).toEqual([{ name: "sse_srv", reason: "SSE is not supported; use the server's HTTP address" }]);
 
 		const saveRes = await call("/api/agents/one", "PUT", {
 			name: "One",

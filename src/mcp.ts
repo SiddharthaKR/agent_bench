@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
 import { CallToolResultSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { ArgSpec, ToolSpec } from "./types.ts";
@@ -8,10 +9,24 @@ export interface McpServer {
 	name: string;
 	command: string;
 	args: string[];
+	url?: string;
 	env?: Record<string, string>;
 	envKeys?: string[];
 	tools?: string[];
 	enabled: boolean;
+}
+
+export function isHttpMcpUrl(url: string): boolean {
+	return url.startsWith("http://") || url.startsWith("https://");
+}
+
+function stringMap(raw: unknown): Record<string, string> | undefined {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+	const clean: Record<string, string> = {};
+	for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+		if (typeof v === "string") clean[k] = v;
+	}
+	return Object.keys(clean).length ? clean : undefined;
 }
 
 export interface ParsedMcpResult {
@@ -49,8 +64,32 @@ export function parseMcpJson(raw: string): ParsedMcpResult {
 	for (const [rawName, val] of Object.entries(entries)) {
 		if (!val || typeof val !== "object" || Array.isArray(val)) continue;
 		const item = val as Record<string, unknown>;
-		if (typeof item.url === "string" || item.type === "http" || item.type === "sse") {
-			rejected.push({ name: rawName, reason: "not supported yet" });
+		if (item.type === "sse") {
+			rejected.push({ name: rawName, reason: "SSE is not supported; use the server's HTTP address" });
+			continue;
+		}
+		const httpType = item.type === undefined || item.type === "http" || item.type === "streamable-http";
+		if (typeof item.url === "string" && httpType) {
+			const url = item.url.trim();
+			if (!isHttpMcpUrl(url)) {
+				rejected.push({ name: rawName, reason: "address must start with http:// or https://" });
+				continue;
+			}
+			const name = cleanServerName(rawName);
+			if (seen.has(name)) {
+				rejected.push({ name: rawName, reason: "duplicate server name" });
+				continue;
+			}
+			seen.add(name);
+			const headers = { ...stringMap(item.env), ...stringMap(item.headers) };
+			servers.push({
+				name,
+				command: "",
+				args: [],
+				url,
+				...(Object.keys(headers).length ? { env: headers } : {}),
+				enabled: true,
+			});
 			continue;
 		}
 		if (typeof item.command !== "string" || !item.command.trim()) {
@@ -64,14 +103,7 @@ export function parseMcpJson(raw: string): ParsedMcpResult {
 		}
 		seen.add(name);
 		const args = Array.isArray(item.args) ? item.args.filter((a): a is string => typeof a === "string") : [];
-		let env: Record<string, string> | undefined;
-		if (item.env && typeof item.env === "object" && !Array.isArray(item.env)) {
-			const cleanEnv: Record<string, string> = {};
-			for (const [k, v] of Object.entries(item.env as Record<string, unknown>)) {
-				if (typeof v === "string") cleanEnv[k] = v;
-			}
-			if (Object.keys(cleanEnv).length) env = cleanEnv;
-		}
+		const env = stringMap(item.env);
 		servers.push({
 			name,
 			command: item.command.trim(),
@@ -83,9 +115,20 @@ export function parseMcpJson(raw: string): ParsedMcpResult {
 	return { servers, rejected };
 }
 
-interface Connection { client: Client; transport: StdioClientTransport; }
+type McpTransport = StdioClientTransport | StreamableHTTPClientTransport;
+interface Connection { client: Client; transport: McpTransport; }
 const persistent = new Set<Connection>();
 let watchingExit = false;
+
+function makeTransport(server: McpServer, cwd?: string): McpTransport {
+	const url = server.url?.trim();
+	if (url) {
+		if (!isHttpMcpUrl(url)) throw new Error("MCP server address must start with http:// or https://.");
+		const headers = server.env && Object.keys(server.env).length > 0 ? server.env : undefined;
+		return new StreamableHTTPClientTransport(new URL(url), headers ? { requestInit: { headers } } : undefined);
+	}
+	return new StdioClientTransport({ command: server.command, args: server.args, env: server.env, cwd, stderr: "ignore" });
+}
 
 function keepUntilExit(connection: Connection): void {
 	persistent.add(connection);
@@ -94,7 +137,7 @@ function keepUntilExit(connection: Connection): void {
 	process.once("exit", () => {
 		// Exit handlers cannot await the SDK's asynchronous close.
 		for (const { transport } of persistent) {
-			if (transport.pid !== null) try { process.kill(transport.pid); } catch { /* Already exited. */ }
+			if ("pid" in transport && transport.pid !== null) try { process.kill(transport.pid); } catch { /* Already exited. */ }
 		}
 	});
 	for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
@@ -152,13 +195,15 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 	for (const server of servers) {
 		if (!server.enabled) continue;
 		const client = new Client({ name: "agent-bench", version: "1" });
-		const transport = new StdioClientTransport({ command: server.command, args: server.args, env: server.env, cwd: options.cwd, stderr: "ignore" });
+		let transport: McpTransport | undefined;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
 			if (!/^[a-z0-9][a-z0-9_]{0,23}$/.test(server.name)) throw new Error("Invalid server name.");
+			transport = makeTransport(server, options.cwd);
+			const activeTransport = transport;
 			const listed = await Promise.race([
 				(async () => {
-					await client.connect(transport, { timeout: 10_000 });
+					await client.connect(activeTransport, { timeout: 10_000 });
 					const all: Tool[] = [];
 					let cursor: string | undefined;
 					do {
@@ -186,7 +231,7 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 		} catch (error) {
 			problems.push(`MCP server "${server.name}" could not start: ${reason(error)}`);
 			await client.close().catch(() => {});
-			await transport.close().catch(() => {});
+			await transport?.close().catch(() => {});
 		} finally { clearTimeout(timer); }
 	}
 	return {
@@ -210,15 +255,9 @@ export async function testMcpConnection(
 ): Promise<{ tools: { name: string; description: string }[] }> {
 	const timeoutMs = options.timeoutMs ?? 20_000;
 	if (!/^[a-z0-9][a-z0-9_]{0,23}$/.test(server.name)) throw new Error("Invalid server name.");
-	if (!server.command.trim()) throw new Error("MCP server command must not be empty.");
+	if (!server.url?.trim() && !server.command.trim()) throw new Error("MCP server command must not be empty.");
 	const client = new Client({ name: "agent-bench-test", version: "1" });
-	const transport = new StdioClientTransport({
-		command: server.command,
-		args: server.args,
-		env: server.env,
-		cwd: options.cwd,
-		stderr: "ignore",
-	});
+	const transport = makeTransport(server, options.cwd);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
 		const listed = await Promise.race([

@@ -6,6 +6,7 @@ import { connectMcp, parseMcpJson, testMcpConnection } from "../src/mcp.ts";
 import { loadConfig, readAgentMcpEnv, resolveAgentMcpEntries, resolveMcpServersEnv, sanitizeMcpLibrary, saveMcpEnv, saveMcpLibraryServer } from "../src/config.ts";
 import { createAppServer } from "../src/server/http.ts";
 import type { Engine } from "../src/shared/engine.ts";
+import { start as startHttpFixture } from "./fixtures/mcp-http-server.mjs";
 
 let tmpDir: string;
 const fixture = path.resolve("test/fixtures/mcp-echo-server.mjs");
@@ -19,32 +20,42 @@ afterEach(async () => {
 });
 
 describe("parseMcpJson", () => {
-	it("parses Claude mcpServers and VS Code servers with multiple entries and refuses URL servers", () => {
+	it("parses stdio and http URL servers, copies headers into env, and rejects SSE or non-http URLs", () => {
 		const claude = JSON.stringify({
 			mcpServers: {
 				docs: { command: "node", args: ["docs.js"], env: { API_KEY: "secret1" } },
 				"my-lint": { command: "python", args: ["-m", "lint"] },
-				remote: { url: "https://example.com/mcp" },
+				remote: { url: "https://example.com/mcp", headers: { Authorization: "Bearer tok" } },
+				old_sse: { type: "sse", url: "http://localhost:9000/sse" },
 			},
 		});
 		const cRes = parseMcpJson(claude);
 		expect(cRes.servers).toEqual([
 			{ name: "docs", command: "node", args: ["docs.js"], env: { API_KEY: "secret1" }, enabled: true },
 			{ name: "my_lint", command: "python", args: ["-m", "lint"], enabled: true },
+			{ name: "remote", command: "", args: [], url: "https://example.com/mcp", env: { Authorization: "Bearer tok" }, enabled: true },
 		]);
-		expect(cRes.rejected).toEqual([{ name: "remote", reason: "not supported yet" }]);
+		expect(cRes.rejected).toEqual([
+			{ name: "old_sse", reason: "SSE is not supported; use the server's HTTP address" },
+		]);
 
 		const vscode = JSON.stringify({
 			servers: {
 				sim: { type: "stdio", command: "iverilog-mcp", args: ["--stdio"], env: { TOKEN: "abc" } },
-				web: { type: "http", url: "http://localhost:8080/mcp" },
+				web: { type: "http", url: "http://127.0.0.1:8080/mcp" },
+				stream: { type: "streamable-http", url: "http://127.0.0.1:8081/mcp" },
+				bad_scheme: { url: "ftp://example.com/mcp" },
 			},
 		});
 		const vRes = parseMcpJson(vscode);
 		expect(vRes.servers).toEqual([
 			{ name: "sim", command: "iverilog-mcp", args: ["--stdio"], env: { TOKEN: "abc" }, enabled: true },
+			{ name: "web", command: "", args: [], url: "http://127.0.0.1:8080/mcp", enabled: true },
+			{ name: "stream", command: "", args: [], url: "http://127.0.0.1:8081/mcp", enabled: true },
 		]);
-		expect(vRes.rejected).toEqual([{ name: "web", reason: "not supported yet" }]);
+		expect(vRes.rejected).toEqual([
+			{ name: "bad_scheme", reason: "address must start with http:// or https://" },
+		]);
 	});
 });
 
@@ -228,5 +239,75 @@ describe("shared mcpServers library", () => {
 			{ name: "inline", command: "python", args: ["srv.py"], enabled: true },
 		]);
 		expect(resolved.problems).toEqual(['MCP server "missing_srv" is not in the library.']);
+	});
+
+	it("keeps url through mergeMcpServers, sanitizeMcpLibrary, saveMcpLibraryServer, HTTP API, and resolveAgentMcpEntries", async () => {
+		const root = path.join(tmpDir, "url-lib");
+		await mkdir(root, { recursive: true });
+		await writeFile(path.join(root, "config.json"), JSON.stringify({
+			servers: {},
+			commands: {},
+			mcpServers: [
+				{ name: "doc_search", command: "", url: "http://127.0.0.1:8080/mcp/doc-search", env: { Authorization: "Bearer shared" } },
+			],
+		}));
+		const localPath = path.join(root, "config.local.json");
+		await writeFile(localPath, JSON.stringify({
+			mcpServers: [
+				{ name: "doc_search", env: { Authorization: "Bearer local-secret" } },
+			],
+		}));
+
+		const cfg = await loadConfig(root);
+		expect(cfg.mcpServers).toEqual([
+			{ name: "doc_search", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", env: { Authorization: "Bearer local-secret" }, enabled: true },
+		]);
+		const sanitized = sanitizeMcpLibrary(cfg.mcpServers);
+		expect(sanitized).toEqual([
+			{ name: "doc_search", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true, envKeys: ["Authorization"] },
+		]);
+		expect(JSON.stringify(sanitized)).not.toContain("local-secret");
+
+		await expect(saveMcpLibraryServer(localPath, { name: "empty", command: "", args: [] })).rejects.toThrow("MCP server command must not be empty.");
+		await expect(saveMcpLibraryServer(localPath, { name: "bad_url", command: "", args: [], url: "ftp://example.com/mcp" })).rejects.toThrow("MCP server address must start with http:// or https://.");
+
+		const saved = await saveMcpLibraryServer(localPath, { name: "parts", command: "", args: [], url: "https://parts.local/mcp" });
+		expect(saved).toEqual({ name: "parts", command: "", args: [], url: "https://parts.local/mcp", enabled: true });
+
+		const resolved = resolveAgentMcpEntries([{ use: "doc_search", enabled: true }], cfg.mcpServers);
+		expect(resolved.problems).toEqual([]);
+		expect(resolved.servers).toEqual([
+			{ name: "doc_search", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", env: { Authorization: "Bearer local-secret" }, enabled: true },
+		]);
+
+		const srv = await startHttpFixture();
+		await saveMcpLibraryServer(localPath, { name: "web_api", command: "", args: [], url: srv.url, env: { Authorization: "Bearer route-lib" } });
+		const agentsDir = path.join(root, "agents");
+		await mkdir(path.join(agentsDir, "one"), { recursive: true });
+		const app = createAppServer({} as Engine, { root, configLocalPath: localPath, agentsDir });
+		await new Promise<void>((resolve) => app.listen(0, "127.0.0.1", resolve));
+		try {
+			const addr = app.address();
+			if (!addr || typeof addr === "string") throw new Error("Missing address");
+			const postRes = await fetch(`http://127.0.0.1:${addr.port}/api/mcp-servers`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "web_api2", url: "http://127.0.0.1:9000/mcp" }),
+			});
+			expect(postRes.status).toBe(200);
+			expect(await postRes.json()).toEqual({ name: "web_api2", command: "", args: [], url: "http://127.0.0.1:9000/mcp", enabled: true });
+
+			const testRes = await fetch(`http://127.0.0.1:${addr.port}/api/agents/one/mcp/test`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ name: "web_api", url: srv.url }),
+			});
+			expect(testRes.status).toBe(200);
+			expect(await testRes.json()).toEqual({ tools: [{ name: "lookup_part", description: "Look up part stock." }] });
+			expect(srv.seenAuth).toContain("Bearer route-lib");
+		} finally {
+			await new Promise<void>((resolve) => { app.close(() => resolve()); app.closeAllConnections(); });
+			await srv.close();
+		}
 	});
 });

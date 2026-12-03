@@ -2,10 +2,11 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { connectMcp } from "../src/mcp.ts";
+import { connectMcp, testMcpConnection } from "../src/mcp.ts";
 import { loadAgent } from "../src/agent.ts";
 import { mkdir, writeFile } from "node:fs/promises";
 import type { ToolContext } from "../src/types.ts";
+import { start as startHttpFixture } from "./fixtures/mcp-http-server.mjs";
 
 const fixture = path.resolve("test/fixtures/mcp-echo-server.mjs");
 const config = { name: "docs", command: process.execPath, args: [fixture], enabled: true };
@@ -105,3 +106,34 @@ it("times out tool discovery and ends the stalled server", async () => {
 		expect(() => process.kill(pid, 0)).toThrow();
 	} finally { await rm(dir, { recursive: true, force: true }); }
 }, processTimeout);
+
+it("tests and connects to a Streamable HTTP MCP server and sends env as headers", async () => {
+	const srv = await startHttpFixture();
+	try {
+		const listed = await testMcpConnection({ name: "parts", command: "", args: [], url: srv.url, enabled: true });
+		expect(listed.tools.map((tool) => tool.name)).toEqual(["lookup_part"]);
+
+		const conn = await connectMcp([
+			{ name: "parts", command: "", args: [], url: srv.url, env: { Authorization: "Bearer test" }, enabled: true },
+		], { closeOnExit: true });
+		connections.push(conn);
+		expect(conn.problems).toEqual([]);
+		expect(conn.tools.map((tool) => tool.name)).toEqual(["parts_lookup_part"]);
+
+		const res = await conn.tools[0]!.run({ part: "PX-4471" }, ctx);
+		expect(res).toEqual({ ok: true, text: "PX-4471: 16-bit FIFO, depth 512, stock 37" });
+		expect(srv.seenAuth).toContain("Bearer test");
+
+		await conn.close();
+	} finally {
+		await srv.close();
+	}
+}, processTimeout);
+
+it("rejects empty command without url and non-http(s) urls", async () => {
+	await expect(testMcpConnection({ name: "parts", command: "", args: [], enabled: true })).rejects.toThrow("MCP server command must not be empty.");
+	await expect(testMcpConnection({ name: "parts", command: "", args: [], url: "ftp://127.0.0.1/mcp", enabled: true })).rejects.toThrow("MCP server address must start with http:// or https://.");
+	const conn = await connectMcp([{ name: "parts", command: "", args: [], url: "ftp://127.0.0.1/mcp", enabled: true }]);
+	expect(conn.tools).toEqual([]);
+	expect(conn.problems).toEqual(['MCP server "parts" could not start: MCP server address must start with http:// or https://.']);
+});

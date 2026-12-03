@@ -3,6 +3,7 @@ import path from "node:path";
 import { cloudToolInfo } from "./cloud/tool.ts";
 import { loadAgent } from "./agent.ts";
 import { saveMcpEnv, type ConnectorsConfig, type McpLibraryServer } from "./config.ts";
+import { isHttpMcpUrl, type McpServer } from "./mcp.ts";
 import { isValidSkillName } from "./skill-import.ts";
 import { agentSkillEnabled, globalSkillDirsForAgents, loadAgentSkillCatalog, loadSkills } from "./skills.ts";
 import { ALL_TOOLS } from "./tools/index.ts";
@@ -97,15 +98,17 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 				use: entry.use,
 				command: lib?.command ?? "",
 				args: lib?.args ?? [],
+				...(lib?.url ? { url: lib.url } : {}),
 				enabled: entry.enabled ?? true,
 				...(entry.tools !== undefined ? { tools: entry.tools } : {}),
 				...(envKeys.length > 0 ? { envKeys } : {}),
 				...(!lib ? { missing: true } : {}),
 			};
 		}
-		const { name, command, args, enabled, tools, envKeys } = entry as import("./mcp.ts").McpServer;
+		const { name, command, args, url, enabled, tools, envKeys } = entry as McpServer;
 		return {
-			name, command, args: args ?? [], enabled,
+			name, command: command ?? "", args: args ?? [], enabled,
+			...(url ? { url } : {}),
 			...(tools !== undefined ? { tools } : {}),
 			...(envKeys !== undefined ? { envKeys } : {}),
 		};
@@ -172,8 +175,16 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 			if (names.has(refName)) invalid("MCP server names must be unique.");
 			names.add(refName);
 			if (server.use === undefined) {
-				if (typeof server.command !== "string" || !server.command.trim()) invalid("MCP server command must not be empty.");
-				strings(server.args, "MCP server arguments");
+				if (server.url !== undefined && typeof server.url !== "string") invalid("MCP server address must start with http:// or https://.");
+				const url = typeof server.url === "string" ? server.url.trim() : "";
+				if (url) {
+					if (!isHttpMcpUrl(url)) invalid("MCP server address must start with http:// or https://.");
+					if (server.command !== undefined && typeof server.command !== "string") invalid("MCP server command must be text.");
+					if (server.args !== undefined) strings(server.args, "MCP server arguments");
+				} else {
+					if (typeof server.command !== "string" || !server.command.trim()) invalid("MCP server command must not be empty.");
+					strings(server.args, "MCP server arguments");
+				}
 			}
 			if (server.tools !== undefined) strings(server.tools, "MCP server tools");
 			if (server.envKeys !== undefined) strings(server.envKeys, "MCP server env keys");
@@ -221,10 +232,12 @@ export async function saveAgent(agentsDirs: AgentDirs, id: string, update: Agent
 				await saveMcpEnv(configLocalPath, id, server.name, server.env);
 				envKeys = Object.keys(server.env);
 			}
+			const url = typeof server.url === "string" && server.url.trim() ? server.url.trim() : undefined;
 			const entry: Record<string, unknown> = {
 				name: server.name,
-				command: server.command,
-				args: server.args,
+				command: url ? (server.command ?? "") : server.command,
+				args: server.args ?? [],
+				...(url ? { url } : {}),
 				enabled: server.enabled,
 				...(server.tools !== undefined ? { tools: server.tools } : {}),
 				...(envKeys?.length ? { envKeys } : {}),

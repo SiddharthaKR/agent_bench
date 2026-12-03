@@ -444,7 +444,9 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const agentsDirs = options.agentsDirs ?? (options.agentsDir ? [options.agentsDir] : undefined);
 			if (!agentsDirs?.length) throw new HttpError(500, "Agents folder is not configured.");
 			const name = stringField(body.name, "Name");
-			const command = stringField(body.command, "Command");
+			const url = typeof body.url === "string" && body.url.trim() ? body.url.trim() : undefined;
+			if (body.url !== undefined && typeof body.url !== "string") throw new HttpError(400, "MCP server address must start with http:// or https://.");
+			const command = url ? (typeof body.command === "string" ? body.command : "") : stringField(body.command, "Command");
 			const args = Array.isArray(body.args) ? body.args.filter((a): a is string => typeof a === "string") : [];
 			const libEnv = (await loadMcpLibrary(options.root, options.configLocalPath)).find((s) => s.name === name)?.env;
 			const localEnv = options.configLocalPath ? (await readAgentMcpEnv(options.configLocalPath, agentId!))[name] : undefined;
@@ -454,6 +456,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					name,
 					command,
 					args,
+					...(url ? { url } : {}),
 					env: { ...libEnv, ...localEnv, ...bodyEnv },
 					enabled: true,
 				}));
@@ -487,7 +490,9 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (!options.configLocalPath) throw new HttpError(500, "config.local.json path is not configured.");
 			const body = record(await readJson(request));
 			const name = stringField(body.name, "Name");
-			const command = stringField(body.command, "Command");
+			const url = typeof body.url === "string" && body.url.trim() ? body.url.trim() : undefined;
+			if (body.url !== undefined && typeof body.url !== "string") throw new HttpError(400, "MCP server address must start with http:// or https://.");
+			const command = url ? (typeof body.command === "string" ? body.command : "") : stringField(body.command, "Command");
 			const args = Array.isArray(body.args) ? body.args.filter((a): a is string => typeof a === "string") : [];
 			const env = body.env && typeof body.env === "object" && !Array.isArray(body.env)
 				? Object.fromEntries(Object.entries(body.env as Record<string, unknown>).filter((pair): pair is [string, string] => typeof pair[1] === "string"))
@@ -495,7 +500,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const envKeys = Array.isArray(body.envKeys) ? body.envKeys.filter((k): k is string => typeof k === "string") : undefined;
 			const enabled = typeof body.enabled === "boolean" ? body.enabled : true;
 			try {
-				const saved = await saveMcpLibraryServer(options.configLocalPath, { name, command, args, env, envKeys, enabled });
+				const saved = await saveMcpLibraryServer(options.configLocalPath, { name, command, args, ...(url ? { url } : {}), env, envKeys, enabled });
 				return sendJson(response, sanitizeMcpLibrary([saved])[0]);
 			} catch (error) {
 				throw new HttpError(400, error instanceof Error ? error.message : String(error));

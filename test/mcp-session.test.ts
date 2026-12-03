@@ -6,6 +6,7 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { createSession } from "../src/session.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
+import { start as startHttpFixture } from "./fixtures/mcp-http-server.mjs";
 
 // Allow the output deadline, process-exit polling and cleanup to finish.
 it.each([
@@ -81,6 +82,49 @@ it("resolves use entries from the MCP library at session start and emits a one-l
 		expect(notes.some((n) => n.text.includes("unknown_lib") && n.tone === "bad" && !n.text.includes("\n"))).toBe(true);
 	} finally {
 		session.close();
+		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	}
+}, 20_000);
+
+it("calls a Streamable HTTP MCP server tool inside a session", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "mcp-http-session-"));
+	const srv = await startHttpFixture();
+	await mkdir(path.join(root, "agent"));
+	await mkdir(path.join(root, "runs"));
+	await writeFile(path.join(root, "agent", "agent.json"), JSON.stringify({
+		name: "Test",
+		tools: [],
+		mcp: [{ name: "parts", command: "", args: [], url: srv.url, enabled: true }],
+	}));
+	await writeFile(path.join(root, "agent", "prompt.md"), "Look up parts.");
+
+	const requests: { messages: { content: string }[] }[] = [];
+	const session = await createSession({
+		id: "test-http-mcp",
+		agentDir: path.join(root, "agent"),
+		workspace: root,
+		server: { baseUrl: "http://127.0.0.1:1/v1", model: "test" },
+		commands: { compile: [], simulate: [] },
+		runsDir: path.join(root, "runs"),
+		askFirst: false,
+		fetchFn: async (_url, init) => {
+			requests.push(JSON.parse(String(init?.body)));
+			const content = requests.length === 1 ? "@tool parts_lookup_part\npart: PX-4471\n@end" : "Done.";
+			return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }), { headers: { "content-type": "application/json" } });
+		},
+	});
+	try {
+		await new Promise<void>((resolve) => {
+			const off = session.subscribe((event) => {
+				if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+			});
+			session.send("Check PX-4471.");
+		});
+		expect(requests).toHaveLength(2);
+		expect(requests[1]!.messages.at(-1)!.content).toContain("PX-4471: 16-bit FIFO, depth 512, stock 37");
+	} finally {
+		session.close();
+		await srv.close();
 		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	}
 }, 20_000);
