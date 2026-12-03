@@ -59,9 +59,15 @@ export const agentExtraApi = {
 		callJson<{ tools: { name: string; description: string }[] }>(
 			"POST",
 			`/api/agents/${encodeURIComponent(agentId)}/mcp/test`,
-			{ name: server.name, command: server.command, args: server.args, ...(server.env ? { env: server.env } : {}) },
+			{
+				name: server.name,
+				command: server.command,
+				args: server.args,
+				...(server.url ? { url: server.url } : {}),
+				...(server.env ? { env: server.env } : {}),
+			},
 		),
 	listMcpLibrary: () => callJson<McpLibraryInfo[]>("GET", "/api/mcp-servers"),
-	addMcpLibraryServer: (server: { name: string; command: string; args: string[] }) =>
+	addMcpLibraryServer: (server: { name: string; command?: string; args?: string[]; url?: string }) =>
 		callJson<McpLibraryInfo>("POST", "/api/mcp-servers", server),
 };

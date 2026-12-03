@@ -83,14 +83,15 @@ For LM Studio endpoints (normally port 1234), one configured server can expose m
 ## Add an MCP server
 
 1. Open the **Agents** screen, select an agent, and add an MCP server from the form or paste a Claude (`mcpServers`) / VS Code (`servers`) JSON block (parsed by `parseMcpJson` in [`src/mcp.ts`](../src/mcp.ts)).
-2. Click **Test** (`testMcpConnection` in [`src/mcp.ts`](../src/mcp.ts)) to verify the stdio command and inspect its tools.
-3. Enable only the tools the agent needs so local models stay fast.
-4. Put any secret environment variables (`envKeys`) in `config.local.json` rather than `agent.json`.
-5. **Test:** Add config or session cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).
+2. An MCP server can also be a web address (`"url": "http://…"`, MCP Streamable HTTP; for example AMD Ross's offline document search); for a web server `env` values are sent as HTTP headers (put secrets in `config.local.json`). SSE-only servers are not supported.
+3. Click **Test** (`testMcpConnection` in [`src/mcp.ts`](../src/mcp.ts)) to verify the command or web address and inspect its tools.
+4. Enable only the tools the agent needs so local models stay fast.
+5. Put any secret environment variables (`envKeys`) in `config.local.json` rather than `agent.json`.
+6. **Test:** Add config or session cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).
 
 ## Add an MCP server to the library
 
-1. Add an entry to `"mcpServers"` in `config.local.json` (or `config.json` for shared defaults) with `name`, `command`, `args`, optional `env` / `envKeys`, and optional `enabled` (`true` by default). Alternatively, click **New MCP server…** in the **Agents** screen to save it to `config.local.json` and attach it in one step.
+1. Add an entry to `"mcpServers"` in `config.local.json` (or `config.json` for shared defaults) with `name`, `command` and `args` (or `"url": "http://…"` for an MCP Streamable HTTP web server; `env` values become HTTP headers and SSE-only servers are not supported), optional `env` / `envKeys`, and optional `enabled` (`true` by default). Alternatively, click **New MCP server…** in the **Agents** screen to save it to `config.local.json` and attach it in one step.
 2. Attach a library server to an agent from the **Agents** screen using **+ Add MCP**, or add `{ "use": "<name>", "enabled": true }` under `"mcp"` in `agents/<id>/agent.json`.
 3. Secret values in `env` stay in `config.local.json` and are never sent to the browser (`sanitizeMcpLibrary` in [`src/config.ts`](../src/config.ts)).
 4. **Test:** Add library merge, sanitization, or `{ "use": "..." }` resolution cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).

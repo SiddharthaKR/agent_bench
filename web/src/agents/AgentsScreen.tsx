@@ -96,8 +96,10 @@ export function McpCard({
 	const [library, setLibrary] = useState<McpLibraryInfo[]>(initialLibrary);
 	const [libraryLoading, setLibraryLoading] = useState(false);
 	const [name, setName] = useState("");
+	const [transport, setTransport] = useState<"command" | "url">("command");
 	const [command, setCommand] = useState("");
 	const [args, setArgs] = useState("");
+	const [url, setUrl] = useState("");
 	const [jsonText, setJsonText] = useState("");
 	const [rejected, setRejected] = useState<{ name: string; reason: string }[]>([]);
 	const [error, setError] = useState("");
@@ -157,24 +159,27 @@ export function McpCard({
 		setBusy(true);
 		try {
 			if (servers.some((server) => server.name === name)) throw new Error("MCP server names must be unique.");
-			const created = await agentExtraApi.addMcpLibraryServer({
-				name,
-				command: command.trim(),
-				args: parseMcpArguments(args),
-			});
+			const created = await agentExtraApi.addMcpLibraryServer(
+				transport === "url"
+					? { name, url: url.trim() }
+					: { name, command: command.trim(), args: parseMcpArguments(args) },
+			);
 			setLibrary((old) => [...old.filter((s) => s.name !== created.name), created]);
 			onChange([...servers, {
 				name: created.name,
 				use: created.name,
 				command: created.command,
 				args: created.args,
+				...(created.url ? { url: created.url } : {}),
 				enabled: true,
 				...(created.envKeys ? { envKeys: created.envKeys } : {}),
 			}]);
 			setMode("closed");
 			setName("");
+			setTransport("command");
 			setCommand("");
 			setArgs("");
+			setUrl("");
 		} catch (failure) {
 			setError(sentence(failure));
 		} finally {
@@ -189,7 +194,7 @@ export function McpCard({
 			const showAllWarn = (tools ? allMcpToolsEnabled(server.tools, allNames) : server.tools === undefined) && (tools ? tools.length > 1 : true);
 			return <div key={server.name} className="agents-mcp-item">
 				<div className="agents-mcp-row">
-					<label className="agents-check"><input type="checkbox" checked={server.enabled} onChange={(event) => onChange(servers.map((item, i) => i === index ? { ...item, enabled: event.target.checked } : item))} /><span>{server.name} <span className="pill">{server.use ? "from library" : "only this agent"}</span><span className="mono small muted agents-description">{server.missing ? "(missing from library)" : formatMcpArguments([server.command, ...server.args])}</span></span></label>
+					<label className="agents-check"><input type="checkbox" checked={server.enabled} onChange={(event) => onChange(servers.map((item, i) => i === index ? { ...item, enabled: event.target.checked } : item))} /><span>{server.name} <span className="pill">{server.use ? "from library" : "only this agent"}</span><span className="mono small muted agents-description">{server.missing ? "(missing from library)" : server.url ?? formatMcpArguments([server.command, ...server.args])}</span></span></label>
 					<div className="agents-row">
 						<button type="button" className="btn" disabled={testing === server.name || server.missing} onClick={() => void runTest(server)}>{testing === server.name ? "Testing…" : "Test connection"}</button>
 						<button type="button" className="btn" aria-label={`Remove MCP server ${server.name}`} onClick={() => onChange(servers.filter((_, i) => i !== index))}>Remove</button>
@@ -220,13 +225,14 @@ export function McpCard({
 						const attached = servers.some((s) => s.name === lib.name);
 						const knownCount = discovered[lib.name]?.length;
 						return <div key={lib.name} className="agents-mcp-row">
-							<span><span className="mono">{lib.name}</span>{knownCount !== undefined ? <span className="small muted"> · {knownCount} {knownCount === 1 ? "tool" : "tools"}</span> : null}<span className="mono small muted agents-description">{formatMcpArguments([lib.command, ...lib.args])}</span></span>
+							<span><span className="mono">{lib.name}</span>{knownCount !== undefined ? <span className="small muted"> · {knownCount} {knownCount === 1 ? "tool" : "tools"}</span> : null}<span className="mono small muted agents-description">{lib.url ?? formatMcpArguments([lib.command, ...lib.args])}</span></span>
 							<button type="button" className="btn" disabled={attached} onClick={() => {
 								onChange([...servers, {
 									name: lib.name,
 									use: lib.name,
 									command: lib.command,
 									args: lib.args,
+									...(lib.url ? { url: lib.url } : {}),
 									enabled: true,
 									...(lib.envKeys ? { envKeys: lib.envKeys } : {}),
 								}]);
@@ -239,8 +245,16 @@ export function McpCard({
 		</div>}
 		{mode === "form" && <form className="agents-form" onSubmit={(event) => void createAndAttach(event)}>
 			<label className="field">Name<input className="input" required pattern="[a-z0-9][a-z0-9_]{0,23}" maxLength={24} title="Lowercase letters, digits and underscores" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} /></label>
-			<label className="field">Command<input className="input mono" required pattern=".*\S.*" value={command} disabled={busy} onChange={(event) => setCommand(event.target.value)} /></label>
-			<label className="field">Arguments<input className="input mono" value={args} disabled={busy} onChange={(event) => setArgs(event.target.value)} /><span className="small muted">Space-separated, double quotes for an argument with spaces.</span></label>
+			<div className="agents-row">
+				<label className="check"><input type="radio" name="mcp-transport" checked={transport === "command"} disabled={busy} onChange={() => setTransport("command")} />Local command</label>
+				<label className="check"><input type="radio" name="mcp-transport" checked={transport === "url"} disabled={busy} onChange={() => setTransport("url")} />Web address (URL)</label>
+			</div>
+			{transport === "url"
+				? <label className="field">Address<input className="input mono" required type="url" placeholder="http://127.0.0.1:8080/mcp/doc-search" value={url} disabled={busy} onChange={(event) => setUrl(event.target.value)} /></label>
+				: <>
+					<label className="field">Command<input className="input mono" required pattern=".*\S.*" value={command} disabled={busy} onChange={(event) => setCommand(event.target.value)} /></label>
+					<label className="field">Arguments<input className="input mono" value={args} disabled={busy} onChange={(event) => setArgs(event.target.value)} /><span className="small muted">Space-separated, double quotes for an argument with spaces.</span></label>
+				</>}
 			{error && <div className="tone-bad" role="alert">{error}</div>}
 			<div className="agents-row"><button className="btn" type="submit" disabled={busy}>Save &amp; attach</button><button type="button" className="btn" disabled={busy} onClick={() => setMode("closed")}>Cancel</button></div>
 		</form>}

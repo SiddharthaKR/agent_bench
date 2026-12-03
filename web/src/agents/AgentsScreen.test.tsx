@@ -70,4 +70,24 @@ describe("McpCard", () => {
 		expect(html).toContain("lint");
 		expect(html).toContain("python -m lint");
 	});
+
+	it("renders server url instead of command/args and offers command or url transport in the form", () => {
+		const library: McpLibraryInfo[] = [
+			{ name: "ross_docs", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true },
+		];
+		const html = renderToStaticMarkup(
+			<McpCard
+				agentId="fpga"
+				servers={[
+					{ name: "ross_docs", use: "ross_docs", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search", enabled: true },
+				]}
+				onChange={() => {}}
+				initialLibrary={library}
+				initialMode="form"
+			/>,
+		);
+		expect(html).toContain("http://127.0.0.1:8080/mcp/doc-search");
+		expect(html).toContain("Local command");
+		expect(html).toContain("Web address (URL)");
+	});
 });
