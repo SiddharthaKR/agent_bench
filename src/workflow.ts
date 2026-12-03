@@ -549,7 +549,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		};
 		if (startIndex > 0) invalidateDownstream(workflow.steps[startIndex]!.id);
 		const first = nextEnabled(0);
-		const inFlight = new Map<string, Promise<{ idx: number; ok: boolean; text: string }>>();
+		const inFlight = new Map<string, Promise<{ idx: number; ok: boolean; kept: boolean; text: string }>>();
 		const finishedStatus = (id: string) => {
 			const idx = indexById.get(id);
 			return idx === undefined ? undefined : state.steps[idx]?.status;
@@ -603,6 +603,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const p = runOneStep(step, i, first, owner).then((res) => ({
 					idx: i,
 					ok: res.kept || res.outcome.ok || res.special,
+					kept: res.kept,
 					text: res.kept ? "" : res.outcome.text,
 				}));
 				inFlight.set(step.id, p);
@@ -621,16 +622,35 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					state.log.push(`Round ${state.round}: step ${settled.idx + 1}, ${settledStep.name}, failed. Going back to ${workflow.steps[targetIdx]!.name}.`);
 					failure = { name: settledStep.name, text: settled.text, round: state.round };
 					state.round++;
-					invalidateDownstream(workflow.steps[targetIdx]!.id);
+					// Like the linear loop: rerun the target and every step after it (and what depends on them),
+					// so the failed check runs again even when nothing links it to the target.
+					for (let j = targetIdx; j <= range.toIndex; j++) if (isDagStep(j)) invalidateDownstream(workflow.steps[j]!.id);
 					emitState();
 					unhandledFailure = undefined;
 					continue;
 				}
 				unhandledFailure = { idx: settled.idx, text: settled.text };
+			} else if (settledStep.pause && !settled.kept) {
+				// "Pause for me after this step": let running lanes finish, then pause before the next waiting step.
+				await Promise.allSettled(inFlight.values());
+				inFlight.clear();
+				if (!active(owner)) return;
+				const nextIdx = state.steps.findIndex((s, j) => isDagStep(j) && s.status === "waiting");
+				if (nextIdx >= 0) {
+					state.status = "paused";
+					state.current = workflow.steps[nextIdx]!.id;
+					state.log.push(`Paused after step ${settled.idx + 1}, ${settledStep.name}.`);
+					emitState();
+					return;
+				}
 			}
 		}
 		if (!active(owner)) return;
-		const failedIdx = unhandledFailure?.idx;
+		// A failed step left in the state (for example one that finished while the run paused) also fails the run.
+		const failedIdx = unhandledFailure?.idx ?? (() => {
+			const idx = state.steps.findIndex((s, j) => isDagStep(j) && s.status === "failed");
+			return idx >= 0 ? idx : undefined;
+		})();
 		const hasOnFailConsumer = failedIdx !== undefined && workflow.steps.some((s, i) => isDagStep(i) && s.condition === "on_fail" && (s.dependsOn ?? []).includes(workflow.steps[failedIdx]!.id) && state.steps[i]?.status === "passed");
 		if (failedIdx !== undefined && !hasOnFailConsumer) {
 			state.status = "failed";
