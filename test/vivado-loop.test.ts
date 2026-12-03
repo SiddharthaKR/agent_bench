@@ -38,7 +38,39 @@ describe("report parsers", () => {
 		expect(path0.start).toBe("r7_reg[2]/C");
 		expect(path0.logicDelay).toBeCloseTo(1.049);
 		expect(path0.routeDelay).toBeCloseTo(0.909);
-		expect(path0.maxFanout).toBeGreaterThanOrEqual(3);
+		expect(path0.maxFanout).toBeLessThan(10); // the unset clock net (fo=148) is not a data fanout
+	});
+
+	it("reads a failing implementation: negative WNS and a deep LUT path classified as logic depth", async () => {
+		const timing = parseDesignTiming(await fixture("depth-timing.rpt"))!;
+		expect(timing).toMatchObject({ wns: -0.216, tns: -0.216 });
+		const worst = parseWorstPath(await fixture("depth-path.rpt"))!;
+		expect(worst).toMatchObject({ slack: -0.216, start: "d1_reg[86]/C", end: "out_gt_reg/D", logicLevels: 7 });
+		expect(worst.maxFanout).toBeLessThan(10);
+		const evidence: FlowEvidence = { state: "complete", stage: "impl", logIssues: [], timing, path: worst, clocks: parseClockPeriods(await fixture("depth-clocks.rpt")) };
+		expect(classifyFailure(evidence, 2)).toMatchObject({ failure: "logic-depth" });
+	});
+
+	it("reads a failing implementation with a 2048-load control net and classifies it as fanout", async () => {
+		const timing = parseDesignTiming(await fixture("fanout-timing.rpt"))!;
+		const worst = parseWorstPath(await fixture("fanout-path.rpt"))!;
+		expect(timing).toMatchObject({ wns: -0.113 });
+		expect(worst).toMatchObject({ slack: -0.113, start: "en_q_reg/C", end: "bank_reg[105]/CE", maxFanout: 2048, logicLevels: 1 });
+		const evidence: FlowEvidence = { state: "complete", stage: "impl", logIssues: [], timing, path: worst, clocks: parseClockPeriods(await fixture("fanout-clocks.rpt")), resources: parseUtilization(await fixture("fanout-util.rpt")) };
+		expect(classifyFailure(evidence, 1.1)).toMatchObject({ failure: "fanout" });
+		expect(evidence.resources).toMatchObject({ ff: 2179, dsp: 0 });
+	});
+
+	it("classifies a mistyped clock port as a constraint problem from the real check_timing report", async () => {
+		const checkTiming = parseCheckTiming(await fixture("noclock-check-timing.rpt"));
+		expect(parseDesignTiming(await fixture("noclock-timing.rpt"))).toBeUndefined(); // "NA" everywhere
+		expect(checkTiming).toMatchObject({ no_clock: 66, unconstrained_internal_endpoints: 130 });
+		const evidence: FlowEvidence = {
+			state: "complete", stage: "impl", timing: { wns: 0, tns: 0, whs: 0, ths: 0 }, checkTiming, clocks: parseClockPeriods(await fixture("noclock-clocks.rpt")),
+			logIssues: ["CRITICAL WARNING: [Vivado 12-4739] create_clock:No valid object(s) found for '-objects [get_ports clock]'."],
+		};
+		expect(classifyFailure(evidence, 2.5)).toMatchObject({ failure: "constraint" });
+		expect(decide(undefined, measure(evidence), policy).accepted).toBe(false);
 	});
 
 	it("counts DRC errors by severity, utilization, clocks and check_timing sections", async () => {

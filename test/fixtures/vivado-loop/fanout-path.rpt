@@ -1,0 +1,68 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+--------------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version      : Vivado v.2025.2 (win64) Build 6299465 Fri Nov 14 19:35:11 GMT 2025
+| Date              : Thu Dec  3 08:42:02 2026
+| Host              : siddhartha running 64-bit major release  (build 9200)
+| Command           : report_timing -sort_by slack -max_paths 1 -nworst 1 -file paths.rpt
+| Design            : shift_bank
+| Device            : xcku3p-ffva676
+| Speed File        : -1  PRODUCTION 1.29 05-01-2022
+| Design State      : Routed
+| Temperature Grade : E
+--------------------------------------------------------------------------------------------------------------------------------------------------
+
+Timing Report
+
+Slack (VIOLATED) :        -0.113ns  (required time - arrival time)
+  Source:                 en_q_reg/C
+                            (rising edge-triggered cell FDRE clocked by clk  {rise@0.000ns fall@0.550ns period=1.100ns})
+  Destination:            bank_reg[105]/CE
+                            (rising edge-triggered cell FDRE clocked by clk  {rise@0.000ns fall@0.550ns period=1.100ns})
+  Path Group:             clk
+  Path Type:              Setup (Max at Slow Process Corner)
+  Requirement:            1.100ns  (clk rise@1.100ns - clk rise@0.000ns)
+  Data Path Delay:        1.123ns  (logic 0.262ns (23.331%)  route 0.861ns (76.669%))
+  Logic Levels:           1  (LUT2=1)
+  Clock Path Skew:        -0.011ns (DCD - SCD + CPR)
+    Destination Clock Delay (DCD):    0.026ns = ( 1.126 - 1.100 ) 
+    Source Clock Delay      (SCD):    0.037ns
+    Clock Pessimism Removal (CPR):    0.000ns
+  Clock Uncertainty:      0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
+    Total System Jitter     (TSJ):    0.071ns
+    Total Input Jitter      (TIJ):    0.000ns
+    Discrete Jitter          (DJ):    0.000ns
+    Phase Error              (PE):    0.000ns
+
+    Location             Delay type                Incr(ns)  Path(ns)    Netlist Resource(s)
+  -------------------------------------------------------------------    -------------------
+                         (clock clk rise edge)        0.000     0.000 r  
+                                                      0.000     0.000 r  clk (IN)
+                         net (fo=2178, unset)         0.037     0.037    clk
+    SLICE_X42Y138        FDRE                                         r  en_q_reg/C
+  -------------------------------------------------------------------    -------------------
+    SLICE_X42Y138        FDRE (Prop_CFF_SLICEM_C_Q)
+                                                      0.095     0.132 r  en_q_reg/Q
+                         net (fo=1, routed)           0.128     0.260    en_q
+    SLICE_X42Y135        LUT2 (Prop_H5LUT_SLICEM_I0_O)
+                                                      0.167     0.427 r  load_inferred_i_1/O
+                         net (fo=2048, routed)        0.733     1.160    load
+    SLICE_X44Y136        FDRE                                         r  bank_reg[105]/CE
+  -------------------------------------------------------------------    -------------------
+
+                         (clock clk rise edge)        1.100     1.100 r  
+                                                      0.000     1.100 r  clk (IN)
+                         net (fo=2178, unset)         0.026     1.126    clk
+    SLICE_X44Y136        FDRE                                         r  bank_reg[105]/C
+                         clock pessimism              0.000     1.126    
+                         clock uncertainty           -0.035     1.091    
+    SLICE_X44Y136        FDRE (Setup_EFF_SLICEM_C_CE)
+                                                     -0.044     1.047    bank_reg[105]
+  -------------------------------------------------------------------
+                         required time                          1.047    
+                         arrival time                          -1.160    
+  -------------------------------------------------------------------
+                         slack                                 -0.113    
+
+
+
+

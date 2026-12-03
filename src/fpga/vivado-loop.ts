@@ -49,7 +49,7 @@ export function parseWorstPath(text: string): PathEvidence | undefined {
 	const levels = /Logic Levels:\s+(\d+)/.exec(text);
 	const delay = /Data Path Delay:\s+[\d.]+ns\s+\(logic (-?[\d.]+)ns \([^)]*\)\s+route (-?[\d.]+)ns/.exec(text);
 	const firstPath = text.slice(slack.index, text.indexOf("Slack (", slack.index + 1) < 0 ? undefined : text.indexOf("Slack (", slack.index + 1));
-	const fanouts = [...firstPath.matchAll(/net \(fo=(\d+)/g)].map((m) => Number(m[1]));
+	const fanouts = [...firstPath.matchAll(/net \(fo=(\d+), routed\)/g)].map((m) => Number(m[1]));
 	return {
 		slack: Number(slack[1]),
 		start,
@@ -376,10 +376,12 @@ export async function runVivadoFlow(options: FlowOptions): Promise<FlowEvidence>
 	if (!vivado) return { state: "failed", stage, logIssues: ["Vivado was not found; set VIVADO_BIN or add it to PATH"], logPath };
 	await writeFile(path.join(options.dir, "flow.tcl"), flowTcl(options));
 	const started = Date.now();
+	const args = ["-mode", "batch", "-nojournal", "-log", logPath, "-source", "flow.tcl"];
+	// .bat/.cmd launchers need a shell on Windows; hand it one quoted command line instead of an args array.
 	const shell = process.platform === "win32" && /\.(?:bat|cmd)$/i.test(vivado);
-	const child = spawn(shell ? `"${vivado}"` : vivado, ["-mode", "batch", "-nojournal", "-log", logPath, "-source", "flow.tcl"], {
-		cwd: options.dir, windowsHide: true, shell, stdio: "ignore", detached: process.platform !== "win32",
-	});
+	const child = shell
+		? spawn([`"${vivado}"`, ...args.map((a) => `"${a}"`)].join(" "), { cwd: options.dir, windowsHide: true, shell: true, stdio: "ignore" })
+		: spawn(vivado, args, { cwd: options.dir, windowsHide: true, stdio: "ignore", detached: process.platform !== "win32" });
 	let state: FlowState = "complete";
 	const done = new Promise<number | null>((resolve) => {
 		child.on("error", () => { state = "failed"; resolve(null); });
