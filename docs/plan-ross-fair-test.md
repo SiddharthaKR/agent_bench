@@ -16,8 +16,8 @@ All four cells use the same model, tasks, time limit, isolated workspace, privat
 - **Missing:**
   - OpenCode with **LM Studio** (the Mac);
   - OpenCode **with Ross** (MCP servers plus guides);
-  - Agent Bench with a **chosen agent** (e.g. `fpga-ross`) instead of the hard-coded `fpga`;
-  - OpenCode mode and a Ross switch in the **Evals screen**;
+  - Agent Bench running a **chosen workflow** (`--workflow`) instead of only the built-in debug workflow;
+  - OpenCode mode, a Ross switch (for OpenCode), and a Workflow dropdown (for Harness) in the **Evals screen**;
   - one command that runs **all 4 cells**.
 
 **Existing pieces this builds on:**
@@ -27,13 +27,14 @@ All four cells use the same model, tasks, time limit, isolated workspace, privat
 - `debugWorkflowForTask` (`examples/eval/src/debug-workflow.ts`), whose agent steps use `agent: "fpga"`.
 - The Project-tasks job route, `examples/eval/src/dashboard-routes.ts:52`.
 
-## One Ross setup, shared by both harnesses (fairness)
-Ross is described once and both harnesses read the same description.
-- **MCP library** (`config.local.json` → `mcpServers`, which the Agents screen already edits). Two entries with fixed names:
-  - `ross_vivado`: local command with `--stdio-bridge`, `tools` limited to `vivado_execute`, `vivado_status`, `vivado_log_messages`;
-  - `ross_docs`: `url` `http://127.0.0.1:8080/mcp/doc-search`.
-- **Guides:** a new optional `"ross": { "skillsDir": "<path to the cloned Ross repo's skills>" }` in `config.local.json`. Only the guide folders named in `"ross.skills"` are used (default list: vivado-rtl-lint, vivado-simulate-rtl, vivado-timing-methodology-checks, vivado-ip-configurator, hls-optimize, hls-run-flow).
-- Missing pieces are reported once at the start of a run ("ross_docs not configured") and the run stops. It never silently runs "with Ross" without Ross.
+## Simplified design
+
+Simplified 2026-12-03 at the user's request: the workflow → step → agent hierarchy already chooses Ross.
+
+Agent Bench gets Ross through the user's own agent (e.g. `fpga-ross` with Ross MCP servers and guides attached on the **Agents** screen) and a copy of their workflow whose steps use that agent. The eval runner does **not** modify or synthesize Agent Bench agents:
+- **Agent Bench (`--mode harness`):** the runner only picks the workflow (`--workflow <id or path>`), and each step uses its own `step.agent`.
+- **OpenCode (`--mode opencode`):** OpenCode has no Agent Bench agents, so `--ross` is **OpenCode only**. Both harnesses still share the same `config.local.json` MCP library entries (`ross_vivado`, `ross_docs`), and OpenCode reads `"ross": { "skillsDir", "skills" }` from `config.local.json`.
+- Missing pieces in `config.local.json` or missing workflow/agent folders are reported once before any task runs.
 
 ## Changes (each its own commit: what, why, decision, how checked)
 
@@ -44,20 +45,18 @@ Ross is described once and both harnesses read the same description.
      - the guides: the chosen SKILL.md folders copied to OpenCode's skills folder in the workspace, if OpenCode 2.1.4 reads one; otherwise their text added to the workspace `AGENTS.md`.
    - agy must confirm the exact config keys and the skills folder against installed `opencode v2.1.4` (its `--help` and the config schema) and say which it used. Nothing guessed.
    - LM Studio is detected the same way as elsewhere (`isLmStudioServer` in `src/speculative.ts`). The OpenCode model id comes from the server's model unless `--opencodeModel` is given.
-2. **Agent choice for Agent Bench:** `examples/eval/scripts/project_tasks.ts`.
-   - New `--agent <id>` (default `fpga`) used for plain agent runs and for every `agent: "fpga"` step of the debug workflow (`debugWorkflowForTask`).
-   - New `--ross` flag:
-     - mode `opencode`: pass the shared Ross setup to `runOpenCodeTask`;
-     - mode `harness`: run with a temporary copy of the chosen agent that has the Ross MCP entries and guides added. The copy goes into the run folder, so the user's agents are never changed.
-   - The results row's `setup` names the cell (`opencode`, `opencode+ross`, `harness`, `harness+ross`), so the Results tab keeps them apart.
-3. **One command for the whole grid:** `examples/eval/scripts/ross_grid.sh`.
-   - Usage: `bash examples/eval/scripts/ross_grid.sh -s mac-qwen [-m <model>] [-t 600] [-r 2] [--task …]`.
-   - Runs cells A, B, C, D one after another (one model server, one job at a time) with identical options.
-   - Prints a 4-line pass table plus the per-task differences A↔B and C↔D.
-4. **Evals screen:** `examples/eval/web/EvalsScreen.tsx`, `examples/eval/src/dashboard-routes.ts`, `dashboard-types.ts`, `dashboard-api.ts`.
-   - Project tasks get the mode **OpenCode** next to Raw / Harness / Cheap, plus a **Use AMD Ross** checkbox (shown only when the Ross setup is complete).
-   - The route passes `--mode opencode` and `--ross`.
-5. **Docs:** `docs/HOWTO.md` "Use AMD Ross" gets a step 8, "Fair test (2×2)", with the grid command and the config entries. `docs/plan-amd-ross.md` Step 3 points to it.
+2. **Workflow choice for Agent Bench (`--workflow`); `--ross` is OpenCode only:** `examples/eval/scripts/project_tasks.ts`.
+   - `--ross` works only with `--mode opencode` (refused for any other mode).
+   - New `--workflow <id or path to .json>` for `--mode harness` (refused for other modes): looks up the workflow in `<data dir>/workflows`, `<root>/workflows`, `<root>/examples/eval/workflows`, and built-in starters, validates it with `validateWorkflow`, and checks that every enabled agent step's folder exists under `<data dir>/agents/` or `<root>/agents/`. Without `--workflow`, keeps the built-in debug workflow for `rtl-debug`/`pyrpl` and plain `--agent` otherwise.
+   - The results row adds `workflow` (`built-in` or the workflow id) and `agents` (the distinct agent ids used), with `workflow` appended as the last TSV column; `setup` is `opencode`, `opencode+ross`, `harness`, `raw`, or `cheap`.
+3. **One command for the whole grid:** `examples/eval/scripts/ross_grid.sh` and `examples/eval/scripts/ross_grid_report.ts`.
+   - Usage: `bash examples/eval/scripts/ross_grid.sh -s mac-qwen [-m <model>] [-t 600] [-r 2] [--task …] --workflow <id> --workflow-ross <id>`.
+   - Checks `loadRossSetup` and both workflows before running, then runs cells A (`opencode`), B (`opencode --ross`), C (`harness --workflow`), and D (`harness --workflow-ross`) one after another with identical options.
+   - Prints a table (`cell`, `setup`, `workflow`, `agents`, `passed/total`), task differences B vs A and D vs C, and one warning line if workflows C and D differ in anything besides their agents.
+4. **Evals screen:** `examples/eval/web/EvalsScreen.tsx`, `examples/eval/src/dashboard-routes.ts`, `dashboard-types.ts`, `dashboard-api.ts`, `dashboard-catalog.ts`.
+   - Project tasks get the mode **opencode** next to raw / harness / cheap. Mode **harness** shows a **Workflow** dropdown (Built-in plus `/api/workflows`) and a hint to pick a workflow whose agent has Ross attached; mode **opencode** shows a **Use AMD Ross** checkbox when Ross is ready (or the setup issue when not).
+   - Built-in `rtl-debug`, `timing`, and `hls` tasks run without PyRPL or private target RFSoC source folders.
+5. **Docs:** `docs/HOWTO.md` "Use AMD Ross in Agent Bench" step 7 ("Fair test (2×2)") and `docs/plan-amd-ross.md` Step 3.
 
 ## How the work is done
 - **agy implements** from a brief per change, in order 1 → 4 plus docs. agy does not commit.

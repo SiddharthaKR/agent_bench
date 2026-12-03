@@ -106,7 +106,27 @@ AMD Ross (`github.com/Xilinx/ross-ai-assistant`, MIT licence) adds Vivado and Vi
 4. **Connect the Ross Vivado server:** On the **Agents** screen for `fpga`, click **New MCP server…** and choose **Local command**. Enter the command from Ross's install guide plus `--stdio-bridge`. Click **Test connection** to check the tools, then turn on only `vivado_execute`, `vivado_status`, and `vivado_log_messages` to start with (Agent Bench uses at most 12 tools per server, and fewer tools keep models on track).
 5. **Set up offline document search:** Start Ross's **local knowledge base** in Docker on the Linux server as Ross's local KB guide explains (CPU only, no network use at run time; uses the 3–4 GB package from your AMD account and takes about 10 minutes on first start to import documents). Then click **New MCP server…** on `fpga`, choose **Web address**, and enter `http://127.0.0.1:8080/mcp/doc-search` (port 8080 by default). Click **Test connection**; it should list `vivado_doc_search`. **Warning: do not use AMD's cloud search for questions about the private target RFSoC board** (cloud search sends question text to AMD); use only the local knowledge base.
 6. **Use Ross in a workflow:** After the simulate step, add an `agent` step whose task names the guide, for example: `"Use the vivado-rtl-lint skill on {design}, fix what it reports, then stop."` Name the guide in the task because small models often skip skills and search tools and answer from memory otherwise.
-7. **Check that Ross helps:** Run the same practice debug tasks (`examples/eval/tasks/rtl-debug/dev-*`) with the `fpga` agent with Ross turned on and turned off, 2 runs each. Keep Ross only if more tasks pass, and write the result in `docs/rounds/`.
+7. **Fair test (2×2):** Compare OpenCode and your Agent Bench workflow, each with and without Ross, changing one thing at a time (same model, tasks, time limit, isolated workspace, private checker, and repeats).
+   - Set Ross up once in `config.local.json` (OpenCode reads Ross from here, and Agent Bench shares the same MCP library entries):
+     ```json
+     {
+       "mcpServers": [
+         { "name": "ross_vivado", "command": "node", "args": ["/path/to/ross-vivado.mjs", "--stdio-bridge"] },
+         { "name": "ross_docs", "command": "", "args": [], "url": "http://127.0.0.1:8080/mcp/doc-search" }
+       ],
+       "ross": {
+         "skillsDir": "/path/to/ross-ai-assistant/skills",
+         "skills": ["vivado-rtl-lint", "vivado-simulate-rtl"]
+       }
+     }
+     ```
+   - In Agent Bench: open **Agents**, copy `fpga` as `fpga-ross`, click **+ Add MCP** to attach `ross_vivado` and `ross_docs` from the library, and import the guides. Then open **Workflows** and save a copy of your workflow whose steps use `fpga-ross`.
+   - Run all four cells one after another:
+     ```bash
+     bash examples/eval/scripts/ross_grid.sh -s mac-qwen -t 600 -r 2 --workflow my-flow --workflow-ross my-flow-ross
+     ```
+   - Read the table: **B vs A** shows whether Ross helps OpenCode; **D vs C** shows whether Ross helps your workflow. Keep Ross only if more tasks pass, and write the result in `docs/rounds/`.
+   - Known differences: OpenCode gets all Ross Vivado tools while your Agent Bench agent gets the ones you switch on; OpenCode has no workflows.
 
 ## Add a workflow, and a new workflow step type through the plug-in hook
 

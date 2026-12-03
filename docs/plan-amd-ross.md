@@ -52,6 +52,7 @@ New section in `docs/HOWTO.md`, "Use AMD Ross". Download Ross (MIT licence) from
    - Write the skill name in the task, because small models skip tools otherwise.
 
 ## Step 3: Fair test, with Ross vs without (on the server, Qwen 3.7 on the Mac)
+- See `docs/HOWTO.md` ("Use AMD Ross in Agent Bench", step 7: **Fair test (2×2)**) and [docs/plan-ross-fair-test.md](plan-ross-fair-test.md) for the 2×2 OpenCode vs Agent Bench comparison using `examples/eval/scripts/ross_grid.sh`.
 - Same 8 practice debug tasks (`examples/eval/tasks/rtl-debug/dev-*`), 2 runs each, with `examples/eval/scripts/project_tasks.ts`.
 - Two setups:
   - fpga agent without Ross;
