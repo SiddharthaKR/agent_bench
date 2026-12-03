@@ -157,6 +157,21 @@ export interface OnFail {
 	maxRounds: number;
 }
 
+export type ArtifactKind = "hdl_source" | "hdl_testbench" | "sim_log" | "report" | "csv" | "binary" | "file";
+
+export interface ArtifactPort {
+	name: string;
+	kind: ArtifactKind;
+	path?: string;
+	pattern?: string;
+	required?: boolean;
+	/** Explicit staging destination inside the workspace before this step runs. */
+	stageAs?: string;
+	/** Optional expected HDL module name and port names for interface contract checks. */
+	expectedModule?: string;
+	expectedPorts?: string[];
+}
+
 interface StepBase {
 	id: string;
 	name: string;
@@ -170,6 +185,13 @@ interface StepBase {
 	afterFailure?: boolean;
 	/** Consecutive steps with the same group run at the same time. */
 	parallel?: string;
+	/** Typed artifact ports consumed and produced by this step. */
+	inputs?: ArtifactPort[];
+	outputs?: ArtifactPort[];
+	/** True when this step is an explicit interface adapter between incompatible ports. */
+	adapter?: boolean;
+	/** Optional list of check step IDs that must all pass to satisfy a multi-check goal. */
+	goalChecks?: string[];
 }
 
 /** The model works on a task with a fresh context. */
@@ -356,6 +378,8 @@ export interface WorkflowRunState {
 	log: string[];
 	/** Structured tool evidence derived from command steps; missing checks remain NOT RUN. */
 	verification?: VerificationSummary;
+	/** Latest round where all required check/goal steps passed, preserved if a later attempt fails. */
+	verifiedCandidate?: { round: number; checkStepIds: string[] };
 }
 
 export type WorkflowEvent =

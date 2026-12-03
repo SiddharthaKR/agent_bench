@@ -1,5 +1,5 @@
-import { mkdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentStep, CommandStep, CsvPlotStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
 import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
@@ -173,7 +173,32 @@ function isFailureLine(line: string): boolean {
 	return FAILURE_WORD.test(line.replace(ZERO_SUMMARY, ""));
 }
 
+async function stageStepInputs(step: WorkflowStep, vars: Record<string, string>, workspace: string): Promise<string | undefined> {
+	const root = resolve(workspace);
+	for (const input of step.inputs ?? []) {
+		if (!input.path?.trim() || !input.stageAs?.trim()) continue;
+		const srcRel = fillPlaceholders(input.path.trim(), vars);
+		const dstRel = fillPlaceholders(input.stageAs.trim(), vars);
+		const src = resolve(root, srcRel);
+		const dst = resolve(root, dstRel);
+		const inside = (target: string) => {
+			const rel = relative(root, target);
+			return rel !== "" && rel !== ".." && !rel.startsWith("..") && !isAbsolute(rel);
+		};
+		if (!inside(src) || !inside(dst)) return `Staging path escapes workspace: ${srcRel} -> ${dstRel}`;
+		try {
+			await mkdir(dirname(dst), { recursive: true });
+			await copyFile(src, dst);
+		} catch (error) {
+			return `Failed to stage ${srcRel} -> ${dstRel}: ${(error as Error).message}`;
+		}
+	}
+	return undefined;
+}
+
 async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal): Promise<{ ok: boolean; text: string }> {
+	const stageError = await stageStepInputs(step, vars, deps.workspace);
+	if (stageError) return { ok: false, text: stageError };
 	if (!step.projectCommand && step.command?.length === 1) {
 		if (step.command[0] === "problem-check") {
 			if (deps.checkProblem) return deps.checkProblem();
@@ -335,6 +360,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	};
 	const emitState = (): void => {
 		state.verification = buildWorkflowVerification(workflow, state.steps, vars);
+		if (state.verification.overall === "pass") {
+			state.verifiedCandidate = {
+				round: state.round,
+				checkStepIds: state.verification.checks.filter((check) => check.status === "pass").map((check) => check.stepId),
+			};
+		}
 		if (state.status === "done" || state.status === "failed" || state.status === "stopped") {
 			cleanupHosts();
 		}

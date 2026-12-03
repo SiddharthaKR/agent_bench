@@ -148,6 +148,11 @@ export function StepCard(props: Props) {
 					else { const { onFail: _, ...rest } = step; change(rest); }
 				}}><option value="">Stop and ask me</option>{steps.slice(0, index + 1).map((item, n) => <option key={item.id} value={item.id}>Go back to step {n + 1}: {item.name}</option>)}</select></label>}
 				{step.onFail && <label>Most rounds<select className="input" value={step.onFail.maxRounds} onChange={(event) => change({ ...step, onFail: { goTo: step.onFail!.goTo, maxRounds: Number(event.target.value) } })}>{[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
+				{(step.adapter || step.inputs?.length || step.outputs?.length) && <div className="wf-wide wf-row">
+					{step.adapter && <span className="pill warn">Adapter</span>}
+					{(step.inputs ?? []).map((port) => <span key={`in:${port.name}`} className="pill mono small">In: {port.name} ({port.kind}){port.stageAs ? ` → ${port.stageAs}` : ""}</span>)}
+					{(step.outputs ?? []).map((port) => <span key={`out:${port.name}`} className="pill mono small">Out: {port.name} ({port.kind}){port.path ? ` = ${port.path}` : ""}</span>)}
+				</div>}
 				<label className="check wf-wide"><input type="checkbox" checked={step.pause ?? false} onChange={(event) => change({ ...step, pause: event.target.checked })} />Pause for me after this step</label>
 				<label className="check wf-wide"><input type="checkbox" checked={step.once ?? false} onChange={(event) => change({ ...step, once: event.target.checked })} />Run only once, keep the result in later rounds</label>
 				<label className="check wf-wide"><input type="checkbox" checked={step.afterFailure ?? false} onChange={(event) => change({ ...step, afterFailure: event.target.checked })} />Run only after a check fails</label>

@@ -102,4 +102,52 @@ describe("workflow graph preflight", () => {
 			canRun: true, issues: [{ stepId: "sim", severity: "warning", message: expect.stringContaining(".build/missing.out") }],
 		});
 	});
+
+	it("checks typed artifact ports, stageAs collisions, stale evidence, and module interface mismatches", () => {
+		const mismatch = workflow(
+			command("gen", { outputs: [{ name: "artifact", kind: "sim_log", path: "sim/out.log" }] }),
+			command("use", { inputs: [{ name: "artifact", kind: "hdl_source" }] }),
+		);
+		expect(preflightWorkflowGraph(mismatch)).toMatchObject({
+			canRun: false, issues: expect.arrayContaining([expect.objectContaining({ stepId: "use", message: expect.stringContaining("hdl_source") })]),
+		});
+
+		const unbound = workflow(command("use", { inputs: [{ name: "missing_in", kind: "hdl_source" }] }));
+		expect(preflightWorkflowGraph(unbound)).toMatchObject({
+			canRun: false, issues: [{ stepId: "use", message: expect.stringContaining("missing_in") }],
+		});
+
+		const stageOverlap = workflow(
+			command("s1", { parallel: "p", inputs: [{ name: "a", kind: "hdl_source", path: "rtl/a.sv", stageAs: "rtl/top.sv" }] }),
+			command("s2", { parallel: "p", inputs: [{ name: "b", kind: "hdl_source", path: "rtl/b.sv", stageAs: "rtl/top.sv" }] }),
+		);
+		expect(preflightWorkflowGraph(stageOverlap)).toMatchObject({
+			canRun: false, issues: [{ stepId: "s2", message: expect.stringContaining("rtl/top.sv") }],
+		});
+
+		const staleAndIface = workflow(
+			command("rtl", { outputs: [{ name: "design", kind: "hdl_source", path: "rtl/capture.sv" }] }),
+			command("sim", {
+				inputs: [{ name: "design", kind: "hdl_source", expectedModule: "top", expectedPorts: ["clk", "valid"] }],
+				outputs: [{ name: "log", kind: "sim_log", path: "sim/run.log" }],
+			}),
+		);
+		const result = preflightWorkflowGraph(staleAndIface, {
+			artifacts: { "rtl/capture.sv": { mtimeMs: 200 }, "sim/run.log": { mtimeMs: 100 } },
+			moduleInterfaces: { "rtl/capture.sv": { moduleName: "capture", ports: ["clk"] } },
+		});
+		expect(result.canRun).toBe(false);
+		expect(result.issues.map((i) => i.message)).toEqual(expect.arrayContaining([
+			expect.stringContaining("expects module “top”"),
+			expect.stringContaining("expects ports [valid]"),
+		]));
+
+		const staleOnly = workflow(
+			command("rtl", { outputs: [{ name: "design", kind: "hdl_source", path: "rtl/capture.sv" }] }),
+			command("report", { inputs: [{ name: "design", kind: "hdl_source", path: "rtl/capture.sv" }] }),
+		);
+		expect(preflightWorkflowGraph(staleOnly, {
+			artifacts: { "rtl/capture.sv": { mtimeMs: 500 } },
+		}).canRun).toBe(true);
+	});
 });

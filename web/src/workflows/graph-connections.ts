@@ -1,10 +1,14 @@
-import type { Workflow, WorkflowStep } from "../../../src/shared/api.ts";
+import type { ArtifactKind, ArtifactPort, Workflow, WorkflowStep } from "../../../src/shared/api.ts";
 
 export interface WorkflowGraphOptions {
 	serverIds?: readonly string[];
 	defaultServer?: string;
 	projectCommandNames?: readonly string[];
 	task?: string;
+	/** Optional file timestamps for stale-evidence detection. */
+	artifacts?: Record<string, { exists?: boolean; mtimeMs?: number }>;
+	/** Optional parsed HDL module interfaces keyed by project-relative path. */
+	moduleInterfaces?: Record<string, { moduleName?: string; ports?: readonly string[] }>;
 }
 
 export interface WorkflowGraphIssue {
@@ -140,13 +144,35 @@ function commandOutputTarget(parts: readonly string[], vars: Record<string, stri
 	return idx >= 0 && resolved[idx + 1] ? resolved[idx + 1] : undefined;
 }
 
+const ARTIFACT_EXTENSIONS: Partial<Record<ArtifactKind, readonly string[]>> = {
+	hdl_source: [".sv", ".v", ".vhdl", ".vhd", ".svh", ".vh"],
+	hdl_testbench: [".sv", ".v", ".vhdl", ".vhd"],
+	csv: [".csv"],
+	sim_log: [".log", ".txt", ".vcd"],
+	report: [".rpt", ".txt", ".json", ".md"],
+};
+
+function matchesArtifactKind(kind: ArtifactKind, filePath: string): boolean {
+	const allowed = ARTIFACT_EXTENSIONS[kind];
+	if (!allowed || /\{[^{}]+\}/.test(filePath)) return true;
+	const lower = filePath.toLowerCase();
+	return allowed.some((ext) => lower.endsWith(ext));
+}
+
 function stepWriteTargets(step: WorkflowStep, vars: Record<string, string>): string[] {
-	if (step.type === "raw" && step.file?.trim()) return [substituteVars(step.file.trim(), vars)];
+	const targets: string[] = [];
+	if (step.type === "raw" && step.file?.trim()) targets.push(substituteVars(step.file.trim(), vars));
 	if (step.type === "command" && step.command?.length) {
 		const out = commandOutputTarget(step.command, vars);
-		return out ? [out] : [];
+		if (out) targets.push(out);
 	}
-	return [];
+	for (const output of step.outputs ?? []) {
+		if (output.path?.trim()) targets.push(substituteVars(output.path.trim(), vars));
+	}
+	for (const input of step.inputs ?? []) {
+		if (input.stageAs?.trim()) targets.push(substituteVars(input.stageAs.trim(), vars));
+	}
+	return targets;
 }
 
 /** Editor checks for sequence, parallel groups, and selected run resources. */
@@ -227,8 +253,9 @@ export function preflightWorkflowGraph(
 		}
 	}
 
-	// Track compiled outputs so downstream simulation commands flag missing producers.
+	// Track compiled outputs and declared artifact ports across stages.
 	const producedOutputs = new Set<string>();
+	const producedPorts = new Map<string, { stepId: string; port: ArtifactPort; resolvedPath?: string }>();
 	for (const stage of executionStages(steps)) {
 		const active = stage.filter((step) => step.enabled !== false);
 		const first = stage[0]!;
@@ -249,13 +276,58 @@ export function preflightWorkflowGraph(
 			}
 		}
 		for (const step of active) {
+			const stepName = step.name.trim() || step.id;
+			for (const input of step.inputs ?? []) {
+				const resolved = input.path?.trim() ? substituteVars(input.path.trim(), vars) : undefined;
+				const upstream = producedPorts.get(input.name);
+				if (upstream && upstream.port.kind !== input.kind) {
+					add(`“${stepName}” input “${input.name}” expects ${input.kind}, but “${upstream.stepId}” produces ${upstream.port.kind}.`, step.id);
+				} else if (!resolved && !upstream && input.required !== false) {
+					add(`“${stepName}” input “${input.name}” has no bound path or upstream output.`, step.id);
+				}
+				const effectivePath = resolved ?? upstream?.resolvedPath;
+				if (effectivePath) {
+					if (!matchesArtifactKind(input.kind, effectivePath)) {
+						add(`“${stepName}” input “${input.name}” (${input.kind}) does not match file “${effectivePath}”.`, step.id);
+					}
+					const iface = options.moduleInterfaces?.[effectivePath];
+					if (iface) {
+						if (input.expectedModule && iface.moduleName && iface.moduleName !== input.expectedModule) {
+							add(`“${stepName}” expects module “${input.expectedModule}” in “${effectivePath}”, found “${iface.moduleName}”.`, step.id);
+						}
+						const missingPorts = (input.expectedPorts ?? []).filter((p) => !(iface.ports ?? []).includes(p));
+						if (missingPorts.length > 0) {
+							add(`“${stepName}” expects ports [${missingPorts.join(", ")}] in “${effectivePath}”.`, step.id);
+						}
+					}
+					if (options.artifacts && upstream?.resolvedPath) {
+						const upTime = options.artifacts[upstream.resolvedPath]?.mtimeMs;
+						const downTime = options.artifacts[effectivePath]?.mtimeMs;
+						if (upTime !== undefined && downTime !== undefined && upTime > downTime) {
+							add(`“${stepName}” artifact “${effectivePath}” is stale relative to “${upstream.resolvedPath}”.`, step.id, "warning");
+						}
+					}
+				}
+			}
+			for (const output of step.outputs ?? []) {
+				const resolved = output.path?.trim() ? substituteVars(output.path.trim(), vars) : undefined;
+				if (resolved && !matchesArtifactKind(output.kind, resolved)) {
+					add(`“${stepName}” output “${output.name}” (${output.kind}) does not match file “${resolved}”.`, step.id);
+				}
+			}
 			if (step.type === "command" && step.command?.length) {
 				const resolved = step.command.map((p) => substituteVars(p, vars));
 				if (resolved[0] === "vvp" && resolved[1] && !producedOutputs.has(resolved[1])) {
-					add(`“${step.name.trim() || step.id}” simulates “${resolved[1]}” before an earlier compile step produces it.`, step.id, "warning");
+					add(`“${stepName}” simulates “${resolved[1]}” before an earlier compile step produces it.`, step.id, "warning");
 				}
 			}
+		}
+		for (const step of active) {
 			for (const target of stepWriteTargets(step, vars)) producedOutputs.add(target);
+			for (const output of step.outputs ?? []) {
+				const resolvedPath = output.path?.trim() ? substituteVars(output.path.trim(), vars) : undefined;
+				producedPorts.set(output.name, { stepId: step.id, port: output, resolvedPath });
+			}
 		}
 	}
 	return { issues, canRun: !issues.some(({ severity }) => severity === "error") };
