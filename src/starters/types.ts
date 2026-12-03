@@ -17,7 +17,7 @@ export interface BoardPreset {
 }
 
 export const BOARD_PRESETS: readonly BoardPreset[] = [
-	{ part: "xczu48dr-fsvg1517-2-e", label: "ZCU208 (xczu48dr-fsvg1517-2-e)" },
+	{ part: "xczu48dr-fsvg1517-2-e", label: "Private target RFSoC (the private RFSoC device)" },
 	{ part: "xczu9eg-ffvb1156-2-e", label: "ZCU102 (xczu9eg-ffvb1156-2-e)" },
 	{ part: "xc7z020clg400-1", label: "Zybo Z7-20 / Red Pitaya-20 (xc7z020clg400-1)" },
 	{ part: "xc7a100tcsg324-1", label: "Arty A7-100T (xc7a100tcsg324-1)" },

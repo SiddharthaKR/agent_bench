@@ -1,9 +1,9 @@
 ---
 name: zcu208-base-design
-description: ZCU208 RFSoC-PYNQ base design structure, IPs, AXI address map, and safe ways to add IP or ports.
+description: Private target RFSoC (RFSoC-PYNQ) base design structure, IPs, AXI address map, and safe ways to add IP or ports.
 always: false
 ---
-The ZCU208 base design (`xczu48dr-fsvg1517-2-e`, board `xilinx.com:zcu208:part0:2.0`, Vivado 2025.2) is built from `base.tcl`, `build_bitstream.tcl`, `check_timing.tcl`, and `handoff.tcl`.
+The private target RFSoC base design (Vivado 2025.2; the exact device and board part are set in `base.tcl`, so read them from there instead of guessing) is built from `base.tcl`, `build_bitstream.tcl`, `check_timing.tcl`, and `handoff.tcl`.
 
 ## Structure and Flow
 - `base.tcl`: creates project `base` and block design `base` (top wrapper `base_wrapper.v`).
@@ -13,6 +13,6 @@ The ZCU208 base design (`xczu48dr-fsvg1517-2-e`, board `xilinx.com:zcu208:part0:
 - `handoff.tcl`: runs `write_hw_platform -fixed -include_bit -force -file ./base.xsa`, `validate_hw_platform`, and copies `base.bit` and `base.hwh`.
 
 ## Adding IP or Ports Safely
-- PL AXI-Lite peripherals map into `0x80000000`–`0x8FFFFFFF` under `zynq_ultra_ps_e_0/Data`.
+- PL AXI-Lite peripherals map into `0x80000000`â€“`0x8FFFFFFF` under `zynq_ultra_ps_e_0/Data`.
 - Connect new AXI-Lite slaves to an AXI interconnect/SmartConnect master port, assign a non-overlapping 64K address with `assign_bd_address`, and run `validate_bd_design`.
 - For PYNQ (`Overlay("base.bit")`), always copy the newly generated `base.bit` and `base.hwh` pair together to the board.

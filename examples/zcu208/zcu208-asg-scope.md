@@ -1,6 +1,6 @@
 ---
 name: zcu208-asg-scope
-description: Register map, capture timing, RFDC clocks and software handoff for the ZCU208 asg_scope_pyrpl design.
+description: Register map, capture timing, RFDC clocks and software handoff for the private target RFSoC asg_scope_pyrpl design.
 always: false
 ---
 ## Software interface

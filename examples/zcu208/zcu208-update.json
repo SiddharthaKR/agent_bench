@@ -1,8 +1,8 @@
 {
 	"id": "zcu208-update",
-	"name": "ZCU208 base design update",
-	"description": "Edit the ZCU208 block design Tcl and HDL, validate the BD, build the bitstream, check timing, export XSA/.bit/.hwh, and export the BD SVG.",
-	"task": "Describe the IP, port, or HDL change to make in the ZCU208 base design.",
+	"name": "Private target RFSoC base design update",
+	"description": "Edit the private target RFSoC block design Tcl and HDL, validate the BD, build the bitstream, check timing, export XSA/.bit/.hwh, and export the BD SVG.",
+	"task": "Describe the IP, port, or HDL change to make in the private target RFSoC base design.",
 	"vars": {},
 	"steps": [
 		{
