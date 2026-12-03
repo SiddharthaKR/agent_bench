@@ -15,7 +15,11 @@ describe("OpenCode evaluation adapter", () => {
 		try {
 			const result = await runOpenCodeTask({workspace,prompt:"Repair RTL",model:"ollama/gemma4",seconds:300,runCommand,providerBaseUrl:"http://localhost:11434/v1"});
 			expect(result).toMatchObject({ok:true,status:"done",modelCalls:1,toolCalls:1,outputTokens:17});
-			expect(runCommand).toHaveBeenCalledWith(expect.stringContaining("--model ollama/gemma4"),expect.objectContaining({cwd:workspace,timeoutMs:300000}));
+			expect(runCommand).toHaveBeenCalledWith(expect.stringContaining("--model ollama/gemma4"),expect.objectContaining({cwd:workspace}));
+			// The time left is measured after setup, so a millisecond or two may already be spent.
+			const timeoutMs = (runCommand.mock.calls[0] as unknown as [string, { timeoutMs: number }])[1].timeoutMs;
+			expect(timeoutMs).toBeGreaterThan(299_000);
+			expect(timeoutMs).toBeLessThanOrEqual(300_000);
 			expect(JSON.parse(await readFile(path.join(workspace,"opencode.json"),"utf8"))).toMatchObject({providers:{ollama:{settings:{baseURL:"http://localhost:11434/v1"}}}});
 			expect(await readFile(path.join(workspace,".agentbench-opencode-task.md"),"utf8")).toBe("Repair RTL\n");
 		} finally { await rm(workspace,{recursive:true,force:true}); }
