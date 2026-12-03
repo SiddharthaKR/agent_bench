@@ -7,7 +7,7 @@
 import type { StreamFn } from "@earendil-works/pi-agent-core";
 import type { Api, AssistantMessage, Message, Model, TextContent, ThinkingContent, ToolCall, Usage } from "@earendil-works/pi-ai";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
-import { recoverHarmonyCall } from "./harmony.ts";
+import { recoverNativeCall } from "./native-calls.ts";
 import { longFetch } from "./long-fetch.ts";
 import { INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
 import { probeSpeculativeDecoding } from "./speculative.ts";
@@ -392,8 +392,9 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			}
 			const ended = Date.now();
 
-			// gpt-oss (Harmony) may write its call as a native function call or only in its reasoning.
-			const recovered = recoverHarmonyCall(reply.text, reply.reasoning);
+			// Qwen, Mistral, Llama, DeepSeek and gpt-oss may fall back to their own native call format,
+			// or (with an empty reply) write the call only in their reasoning.
+			const recovered = recoverNativeCall(reply.text, reply.reasoning);
 			if (recovered.source) reply.text = recovered.text;
 			const text = reply.text;
 			const reasoning = reply.reasoning;
