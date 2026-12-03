@@ -629,3 +629,17 @@ it("appends Compile: PASS to write_file in fpga session when compileAfterEdit is
 	expect(compilesDefault).toBe(0);
 	expect(modelDefault.requests[1]!.messages.at(-1)!.content).not.toContain("Compile:");
 });
+
+describe("kept session events", () => {
+	it("does not let a reused tool call id overwrite an earlier turn's step", async () => {
+		const { keepEvent } = await import("../src/session.ts");
+		const step = (status: "running" | "ok") => ({ type: "step", id: "call_0", tool: "compile", target: "a.v", status, thinking: "", call: "", result: "" }) as never;
+		const events: never[] = [];
+		keepEvent(events, step("ok"), 0);
+		events.push({ type: "user", id: "u2", text: "next" } as never);
+		const turnStart = events.length - 1;
+		keepEvent(events, step("running"), turnStart);
+		keepEvent(events, step("ok"), turnStart);
+		expect(events.map((e: { type: string }) => e.type)).toEqual(["step", "user", "step"]);
+	});
+});

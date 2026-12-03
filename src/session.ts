@@ -173,6 +173,16 @@ function keyOf(event: SessionEvent): string | null {
 	return null;
 }
 
+/** Add an event, or replace the earlier version of it. Tool-call ids are reused by some servers every turn, so steps and proposals only replace within the current turn. */
+export function keepEvent(events: SessionEvent[], event: SessionEvent, turnStart: number): void {
+	const key = keyOf(event);
+	const from = event.type === "step" || event.type === "proposal" ? turnStart : 0;
+	let same = -1;
+	if (key !== null) for (let i = from; i < events.length; i++) if (keyOf(events[i]!) === key) { same = i; break; }
+	if (same >= 0) events[same] = event;
+	else events.push(event);
+}
+
 function targetOf(args: Record<string, unknown>): string {
 	return String(args.path ?? args.files ?? args.agent ?? "");
 }
@@ -394,6 +404,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		/** True while restore() feeds saved events back: they already happened and are not traced again. */
 		let replaying = false;
+		let currentTurnStart = 0;
 		const emit = (event: SessionEvent) => {
 			// Approvals are kept in the trace too, small: no diff.
 			if (event.type === "proposal" && !replaying) trace.write({ type: "proposal", id: event.id, kind: event.kind ?? "edit", path: event.path, ...(event.label ? { label: event.label } : {}), ...(event.command ? { command: event.command.slice(0, 500) } : {}), state: event.state, isNew: event.isNew });
@@ -401,10 +412,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			if (event.type !== "stream") {
 				// An update replaces the earlier event with the same key and keeps its place,
 				// so the kept list is the current picture, not the whole history.
-				const key = keyOf(event);
-				const same = key === null ? -1 : events.findIndex((e) => keyOf(e) === key);
-				if (same >= 0) events[same] = event;
-				else events.push(event);
+				if (event.type === "user") currentTurnStart = events.length;
+				keepEvent(events, event, currentTurnStart);
 			}
 			for (const listener of [...listeners]) {
 				try {
@@ -798,6 +807,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 			const turnEventStart = Math.max(0, events.length - 1);
+			currentTurnStart = turnEventStart;
 			const turnModelStart = modelCalls;
 			const turnOutputStart = outputTokens;
 			const turnStartMs = Date.now();

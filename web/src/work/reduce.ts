@@ -29,7 +29,10 @@ export function reduce(state: WorkState, event: SessionEvent | { type: "reset" }
 		case "speculative": return { ...state, speculativeActive: event.active };
 		default: {
 			// A proposal shares its id with the step it belongs to, so the type is part of the identity.
-			const index = state.items.findIndex((item) => item.id === event.id && item.type === event.type);
+			// Some servers reuse tool-call ids every turn: steps and proposals only update within the current turn.
+			const from = event.type === "step" || event.type === "proposal" ? Math.max(0, state.items.map((item) => item.type).lastIndexOf("user")) : 0;
+			const found = state.items.slice(from).findIndex((item) => item.id === event.id && item.type === event.type);
+			const index = found < 0 ? -1 : found + from;
 			const items = [...state.items];
 			if (index < 0) items.push(event);
 			else items[index] = event;

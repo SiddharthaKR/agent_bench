@@ -7,6 +7,8 @@ function detail(check: VerificationCheck): string[] {
 	if (check.toolVersion) parts.push(check.toolVersion);
 	if (check.timing) parts.push(`WNS ${check.timing.worstSlackNs} ns${check.timing.targetClockNs !== undefined ? ` @ ${check.timing.targetClockNs} ns clock` : ""}`);
 	if (check.resources) parts.push(Object.entries(check.resources).map(([k, v]) => `${k.toUpperCase()} ${v}`).join(" "));
+	if (check.hls && (check.hls.ii !== undefined || check.hls.latencyCycles !== undefined)) parts.push(`II ${num(check.hls.ii)}, latency ${num(check.hls.latencyCycles, " cycles")}`);
+	if (check.hls?.diagnostics?.length) parts.push(`why: ${check.hls.diagnostics.join("; ")}`);
 	if (check.firstFailure) parts.push(`first failure: ${check.firstFailure}`);
 	if (check.artifacts?.length) parts.push(`artifacts: ${check.artifacts.join(", ")}`);
 	return parts;
@@ -20,7 +22,7 @@ export function VerificationCard({ verification, compact = false }: { verificati
 	const deltas = verification.deltas && Object.entries(verification.deltas).map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" · ");
 	const content = (
 		<>
-			<div className="wf-row"><strong>Verification</strong><span className={`pill ${tone}`}>{verification.overall.toUpperCase()}</span>{verification.completion && <span className={`pill ${verification.completion === "verified" ? "ok" : "warn"}`}>{verification.completion === "verified" ? "VERIFIED" : "NOT VERIFIED"}</span>}</div>
+			<div className="wf-row"><strong>Verification</strong>{!verification.completion && <span className={`pill ${tone}`}>{verification.overall.toUpperCase()}</span>}{verification.completion && <span className={`pill ${verification.completion === "verified" ? "ok" : "warn"}`}>{verification.completion === "verified" ? "VERIFIED" : "NOT VERIFIED"}</span>}</div>
 			<div className="small mono">{checks || "No command checks recorded."}</div>
 			{details.map((line) => <div className="small mono" key={line}>{line}</div>)}
 			{deltas && <div className="small mono">vs baseline: {deltas}</div>}

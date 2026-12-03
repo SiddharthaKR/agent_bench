@@ -200,7 +200,7 @@ export function Feed({
 				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}{item.model ? ` · ${item.model}` : ""}
 				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
-			<div className={`small ${verificationTone}`}><strong>{verificationLabel}</strong></div>
+			{!item.evidence && <div className={`small ${verificationTone}`}><strong>{verificationLabel}</strong></div>}
 			{item.evidence && <VerificationCard verification={item.evidence} compact />}
 			{item.files.length > 0 && <div className="work-walkthrough-files">
 				{item.files.map((f) => <div key={f.path} className="work-walkthrough-row">

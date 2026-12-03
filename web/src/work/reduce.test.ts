@@ -77,3 +77,17 @@ it("keeps a question and its answer in the work feed", () => {
 		state = reduce(state, { ...state.items[1]!, state: "accepted" } as never);
 		expect(pendingCommandFor(state.items, "c1")).toBeUndefined();
 	});
+
+describe("tool call ids reused across turns", () => {
+	it("keeps a later turn's step apart from an earlier turn's step with the same id", () => {
+		const step = { type: "step", id: "call_0", tool: "compile", target: "a.v", status: "ok", thinking: "", call: "", result: "" } as const;
+		let state = reduce(initialState(), { type: "user", id: "u1", text: "one" });
+		state = reduce(state, step);
+		state = reduce(state, { type: "user", id: "u2", text: "two" });
+		state = reduce(state, { ...step, status: "running" });
+		state = reduce(state, { ...step, status: "ok", result: "second" });
+		expect(state.items.map((item) => item.type)).toEqual(["user", "step", "user", "step"]);
+		expect(state.items[3]).toMatchObject({ result: "second" });
+		expect(state.items[1]).toMatchObject({ result: "" });
+	});
+});

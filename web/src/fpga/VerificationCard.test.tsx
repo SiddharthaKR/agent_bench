@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { VerificationCheck } from "../../../src/shared/api.ts";
 import { buildToolVerification } from "../../../src/fpga/evidence.ts";
 import { VerificationCard } from "./VerificationCard.tsx";
 
@@ -15,5 +16,20 @@ describe("VerificationCard", () => {
 		expect(html).toContain("repro: iverilog rtl/a.sv");
 		expect(html).toContain("checkpoint turn 1");
 		expect(html).not.toContain("latency");
+	});
+});
+
+describe("VerificationCard HLS and verdict", () => {
+	const hlsCheck: VerificationCheck = { stepId: "csynth", name: "csynth", kind: "synthesis", status: "fail", command: "v++", expectation: "success", ms: 0, firstFailure: "II 2 exceeds target 1", hls: { ii: 2, latencyCycles: 130, diagnostics: ["memory ports on array 'a' limit II to 2"] } };
+	it("shows II, latency and the bottleneck explanation", () => {
+		const html = renderToStaticMarkup(createElement(VerificationCard, { verification: { overall: "fail", checks: [hlsCheck], unverified: [] } }));
+		expect(html).toContain("II 2, latency 130 cycles");
+		expect(html).toContain("memory ports on array");
+		expect(html).toContain("first failure: II 2 exceeds target 1");
+	});
+	it("shows one verdict pill when a completion state exists", () => {
+		const html = renderToStaticMarkup(createElement(VerificationCard, { verification: { overall: "pass", checks: [], unverified: [], completion: "unverified" } }));
+		expect(html).toContain("NOT VERIFIED");
+		expect(html).not.toContain(">PASS<");
 	});
 });
