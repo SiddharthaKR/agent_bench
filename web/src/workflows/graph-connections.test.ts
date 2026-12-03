@@ -150,4 +150,36 @@ describe("workflow graph preflight", () => {
 			artifacts: { "rtl/capture.sv": { mtimeMs: 500 } },
 		}).canRun).toBe(true);
 	});
+
+	it("validates dependsOn cycles and bring-your-own rebinding when moved to another folder", () => {
+		const cycle = workflow(
+			command("a", { dependsOn: ["b"] }),
+			command("b", { dependsOn: ["a"] }),
+		);
+		expect(preflightWorkflowGraph(cycle)).toMatchObject({
+			canRun: false, issues: [{ message: expect.stringContaining("Dependency cycle") }],
+		});
+
+		const byo: Workflow = {
+			id: "byo",
+			name: "BYO Loopback",
+			task: "",
+			vars: { design: "rtl/loopback.sv" },
+			steps: [
+				{ id: "edit", name: "Custom Agent", type: "agent", agent: "my-fpga-agent", task: "Update {design}", inputs: [{ name: "rtl", kind: "hdl_source", path: "{design}" }] },
+				{ id: "sim", name: "Run Sim", type: "command", command: [], projectCommand: "sim_loopback", dependsOn: ["edit"] },
+			],
+		};
+		const moved = preflightWorkflowGraph(byo, {
+			agentIds: ["fpga"],
+			projectCommandNames: [],
+			existingFiles: ["README.md"],
+		});
+		expect(moved.canRun).toBe(false);
+		expect(moved.issues.map((i) => i.message)).toEqual(expect.arrayContaining([
+			expect.stringContaining("my-fpga-agent"),
+			expect.stringContaining("sim_loopback"),
+			expect.stringContaining("rtl/loopback.sv"),
+		]));
+	});
 });

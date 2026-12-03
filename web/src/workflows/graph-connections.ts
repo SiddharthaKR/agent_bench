@@ -4,6 +4,8 @@ export interface WorkflowGraphOptions {
 	serverIds?: readonly string[];
 	defaultServer?: string;
 	projectCommandNames?: readonly string[];
+	agentIds?: readonly string[];
+	existingFiles?: readonly string[];
 	task?: string;
 	/** Optional file timestamps for stale-evidence detection. */
 	artifacts?: Record<string, { exists?: boolean; mtimeMs?: number }>;
@@ -187,6 +189,8 @@ export function preflightWorkflowGraph(
 	const { steps } = workflow;
 	const servers = options.serverIds && new Set(options.serverIds);
 	const commands = options.projectCommandNames && new Set(options.projectCommandNames);
+	const agents = options.agentIds && new Set(options.agentIds);
+	const files = options.existingFiles && new Set(options.existingFiles);
 	const vars: Record<string, string> = { ...workflow.vars, task: options.task ?? workflow.task };
 	const seen = new Set<string>();
 	if (steps.every((step) => step.enabled === false)) add("Add an enabled step before running this workflow.");
@@ -217,6 +221,7 @@ export function preflightWorkflowGraph(
 			}
 			if (step.type === "agent") {
 				if (!step.agent.trim()) add(`Choose an agent for “${name}”.`, step.id);
+				else if (agents && !agents.has(step.agent)) add(`“${name}” references a missing agent “${step.agent}”.`, step.id);
 				if (!step.task.trim()) add(`Enter a task for “${name}”.`, step.id);
 				for (const server of step.escalate ?? []) {
 					if (!server.trim() || (servers && !servers.has(server))) {
@@ -250,6 +255,32 @@ export function preflightWorkflowGraph(
 					add(`“${name}” expects a .csv file, got “${resolved}”.`, step.id);
 				}
 			}
+		}
+		for (const dep of step.dependsOn ?? []) {
+			if (dep === step.id) add(`“${name}” cannot depend on itself.`, step.id);
+			else if (!steps.some((s) => s.id === dep)) add(`“${name}” depends on missing step “${dep}”.`, step.id);
+		}
+	}
+
+	// Detect cycles in explicit dependsOn graph.
+	const depMap = new Map(steps.map((s) => [s.id, s.dependsOn ?? []]));
+	const visiting = new Set<string>();
+	const visited = new Set<string>();
+	const hasCycle = (id: string): boolean => {
+		if (visiting.has(id)) return true;
+		if (visited.has(id)) return false;
+		visiting.add(id);
+		for (const dep of depMap.get(id) ?? []) {
+			if (depMap.has(dep) && hasCycle(dep)) return true;
+		}
+		visiting.delete(id);
+		visited.add(id);
+		return false;
+	};
+	for (const step of steps) {
+		if (hasCycle(step.id)) {
+			add(`Dependency cycle detected involving “${step.name.trim() || step.id}”.`, step.id);
+			break;
 		}
 	}
 
@@ -287,6 +318,9 @@ export function preflightWorkflowGraph(
 				}
 				const effectivePath = resolved ?? upstream?.resolvedPath;
 				if (effectivePath) {
+					if (files && !upstream && !files.has(effectivePath)) {
+						add(`“${stepName}” input “${input.name}” points to missing file “${effectivePath}” — rebind for this folder.`, step.id, "warning");
+					}
 					if (!matchesArtifactKind(input.kind, effectivePath)) {
 						add(`“${stepName}” input “${input.name}” (${input.kind}) does not match file “${effectivePath}”.`, step.id);
 					}

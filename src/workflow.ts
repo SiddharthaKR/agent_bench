@@ -507,7 +507,131 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		return { kept: false, outcome, special };
 	}
 
+	async function runDag(startIndex: number, owner: AbortController): Promise<void> {
+		const isDagStep = (i: number) => i <= range.toIndex && workflow.steps[i]!.enabled !== false;
+		const indexById = new Map(workflow.steps.map((s, i) => [s.id, i]));
+		const invalidateDownstream = (rootId: string) => {
+			const queue = [rootId];
+			const seen = new Set<string>(queue);
+			while (queue.length > 0) {
+				const cur = queue.shift()!;
+				const idx = indexById.get(cur);
+				if (idx !== undefined && isDagStep(idx)) {
+					passed.delete(cur);
+					state.steps[idx] = { stepId: cur, status: "waiting", round: state.round, text: "", ms: 0 };
+				}
+				for (const s of workflow.steps) {
+					if ((s.dependsOn ?? []).includes(cur) && !seen.has(s.id)) {
+						seen.add(s.id);
+						queue.push(s.id);
+					}
+				}
+			}
+		};
+		if (startIndex > 0) invalidateDownstream(workflow.steps[startIndex]!.id);
+		const first = nextEnabled(0);
+		const inFlight = new Map<string, Promise<{ idx: number; ok: boolean; text: string }>>();
+		const finishedStatus = (id: string) => {
+			const idx = indexById.get(id);
+			return idx === undefined ? undefined : state.steps[idx]?.status;
+		};
+		const depsDone = (step: WorkflowStep) => (step.dependsOn ?? []).every((depId) => {
+			const idx = indexById.get(depId);
+			if (idx === undefined || !isDagStep(idx)) return true;
+			const st = finishedStatus(depId);
+			return !inFlight.has(depId) && st !== undefined && ["passed", "failed", "kept", "skipped"].includes(st);
+		});
+		const condMet = (step: WorkflowStep) => {
+			const depsList = (step.dependsOn ?? []).filter((depId) => {
+				const idx = indexById.get(depId);
+				return idx !== undefined && isDagStep(idx);
+			});
+			const anyFailed = depsList.some((depId) => {
+				const idx = indexById.get(depId)!;
+				const run = state.steps[idx];
+				return run?.status === "failed" || (run?.status === "skipped" && run.text.includes("upstream"));
+			});
+			const cond = step.condition ?? "on_pass";
+			if (cond === "always") return true;
+			if (cond === "on_fail") return depsList.some((depId) => state.steps[indexById.get(depId)!]?.status === "failed");
+			return !anyFailed;
+		};
+		let unhandledFailure: { idx: number; text: string } | undefined;
+		while (active(owner)) {
+			let skippedAny = false;
+			for (let i = 0; i <= range.toIndex; i++) {
+				if (!isDagStep(i)) continue;
+				const step = workflow.steps[i]!;
+				if (state.steps[i]?.status !== "waiting" || inFlight.has(step.id)) continue;
+				if (depsDone(step) && !condMet(step)) {
+					state.steps[i] = { stepId: step.id, status: "skipped", round: state.round, text: "Skipped (upstream dependency failed or condition not met).", ms: 0 };
+					skippedAny = true;
+				}
+			}
+			if (skippedAny) emitState();
+			const ready: number[] = [];
+			for (let i = 0; i <= range.toIndex; i++) {
+				if (!isDagStep(i)) continue;
+				const step = workflow.steps[i]!;
+				if (state.steps[i]?.status === "waiting" && !inFlight.has(step.id) && depsDone(step) && condMet(step)) {
+					ready.push(i);
+				}
+			}
+			for (const i of ready) {
+				const step = workflow.steps[i]!;
+				state.current = step.id;
+				state.steps[i] = { stepId: step.id, status: "running", round: state.round, text: "", ms: 0 };
+				const p = runOneStep(step, i, first, owner).then((res) => ({
+					idx: i,
+					ok: res.kept || res.outcome.ok || res.special,
+					text: res.kept ? "" : res.outcome.text,
+				}));
+				inFlight.set(step.id, p);
+			}
+			if (ready.length > 0) emitState();
+			if (inFlight.size === 0) break;
+			const settled = await Promise.race(inFlight.values());
+			if (!active(owner)) return;
+			const settledStep = workflow.steps[settled.idx]!;
+			inFlight.delete(settledStep.id);
+			if (!settled.ok) {
+				const targetIdx = settledStep.onFail ? workflow.steps.findIndex((c) => c.id === settledStep.onFail?.goTo) : -1;
+				if (settledStep.onFail && targetIdx >= 0 && state.round < settledStep.onFail.maxRounds) {
+					await Promise.allSettled(inFlight.values());
+					inFlight.clear();
+					state.log.push(`Round ${state.round}: step ${settled.idx + 1}, ${settledStep.name}, failed. Going back to ${workflow.steps[targetIdx]!.name}.`);
+					failure = { name: settledStep.name, text: settled.text, round: state.round };
+					state.round++;
+					invalidateDownstream(workflow.steps[targetIdx]!.id);
+					emitState();
+					unhandledFailure = undefined;
+					continue;
+				}
+				unhandledFailure = { idx: settled.idx, text: settled.text };
+			}
+		}
+		if (!active(owner)) return;
+		const failedIdx = unhandledFailure?.idx;
+		const hasOnFailConsumer = failedIdx !== undefined && workflow.steps.some((s, i) => isDagStep(i) && s.condition === "on_fail" && (s.dependsOn ?? []).includes(workflow.steps[failedIdx]!.id) && state.steps[i]?.status === "passed");
+		if (failedIdx !== undefined && !hasOnFailConsumer) {
+			state.status = "failed";
+			state.current = workflow.steps[failedIdx]!.id;
+			state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${workflow.steps[failedIdx]!.name}, failed. Stopped and waiting for you.`);
+			emitState();
+			return;
+		}
+		state.status = range.partialEnd ? "stopped" : "done";
+		if (range.partialEnd) state.stoppedAtStep = range.toIndex + 1;
+		state.current = null;
+		state.log.push(range.partialEnd ? `Stopped at step ${range.toIndex + 1}.` : `Round ${state.round}: all steps passed.`);
+		emitState();
+	}
+
 	async function loop(index: number, owner: AbortController): Promise<void> {
+		if (workflow.steps.some((s) => (s.dependsOn?.length ?? 0) > 0 || s.condition !== undefined)) {
+			await runDag(index, owner);
+			return;
+		}
 		const first = nextEnabled(index);
 		while (index <= range.toIndex && index < workflow.steps.length && active(owner)) {
 			index = nextEnabled(index);

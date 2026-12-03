@@ -185,6 +185,10 @@ interface StepBase {
 	afterFailure?: boolean;
 	/** Consecutive steps with the same group run at the same time. */
 	parallel?: string;
+	/** Explicit predecessor step IDs for partial joins; when set, runs as soon as dependencies finish. */
+	dependsOn?: string[];
+	/** Conditional execution relative to dependsOn outcomes (default: "on_pass"). */
+	condition?: "always" | "on_pass" | "on_fail";
 	/** Typed artifact ports consumed and produced by this step. */
 	inputs?: ArtifactPort[];
 	outputs?: ArtifactPort[];

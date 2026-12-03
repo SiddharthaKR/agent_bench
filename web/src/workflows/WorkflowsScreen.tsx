@@ -512,6 +512,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			const result = preflightWorkflowGraph(current, {
 				serverIds: props.config.servers.map((item) => item.id),
 				defaultServer: server || undefined,
+				agentIds: props.config.agents.map((item) => item.id),
 				projectCommandNames: project.error ? undefined : project.commands.map((item) => item.name),
 			});
 			if (project.error) result.issues.push({ severity: "warning", message: project.error });
