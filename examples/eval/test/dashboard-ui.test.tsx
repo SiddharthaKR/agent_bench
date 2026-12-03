@@ -7,15 +7,20 @@ it("exposes all evaluation tabs including Results", () => {
 	expect(Object.values(suiteLabels)).toEqual(["Model and hardware", "Model quality", "RTLLM", "CVDP", "Project tasks"]);
 });
 
-it("limits cheap mode to project tasks", () => {
-	expect(modesForSuite("project")).toContain("cheap");
+it("limits cheap and opencode modes to project tasks", () => {
+	expect(modesForSuite("project")).toEqual(["raw", "harness", "cheap", "opencode"]);
 	expect(modesForSuite("rtllm")).not.toContain("cheap");
+	expect(modesForSuite("rtllm")).not.toContain("opencode");
 	expect(modesForSuite("cvdp")).not.toContain("cheap");
+	expect(modesForSuite("cvdp")).not.toContain("opencode");
 });
 
-it("scopes optional job fields to the selected suite", () => {
-	const request = scopeJobRequest({ suite: "rtllm", server: "local", mode: "cheap", task: "stale", dataset: "stale", pyrplSource: "stale", root: "bench", repeats: 2 });
+it("scopes optional job fields including workflow and ross to the matching suite and mode", () => {
+	const request = scopeJobRequest({ suite: "rtllm", server: "local", mode: "cheap", workflow: "my-flow", ross: true, task: "stale", dataset: "stale", pyrplSource: "stale", root: "bench", repeats: 2 });
 	expect(request).toEqual({ suite: "rtllm", server: "local", mode: "raw", root: "bench", repeats: 2 });
+	expect(scopeJobRequest({ suite: "project", server: "local", mode: "harness", workflow: "my-flow", ross: true })).toEqual({ suite: "project", server: "local", mode: "harness", workflow: "my-flow" });
+	expect(scopeJobRequest({ suite: "project", server: "local", mode: "opencode", workflow: "my-flow", ross: true })).toEqual({ suite: "project", server: "local", mode: "opencode", ross: true });
+	expect(scopeJobRequest({ suite: "project", server: "local", mode: "opencode", ross: false })).toEqual({ suite: "project", server: "local", mode: "opencode" });
 });
 
 it("keeps supported RTLLM repeats and strips unsupported CVDP options", () => {

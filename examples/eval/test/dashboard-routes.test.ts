@@ -114,4 +114,49 @@ describe("evaluation dashboard routes", () => {
 		const detail = harness(route, "GET", `/api/evals/runs/${post.result().id}`); await detail.call(); expect(detail.result().status).toBe("stopped");
 		rmSync(temp, { recursive: true, force: true });
 	});
+	it("supports project opencode + ross, harness + workflow, and built-in tasks without external folders", async () => {
+		const temp = mkdtempSync(path.join(os.tmpdir(), "eval-dashboard-"));
+		const spawned = child();
+		const spawnFn = vi.fn((_command: string, _args: string[], _options: { env?: NodeJS.ProcessEnv }) => spawned);
+		const projectCatalog = async () => ({
+			suites: [{
+				id: "project",
+				ready: true,
+				issues: [],
+				tasks: [
+					{ id: "rtl-debug/dev-crc8-shift", name: "rtl-debug/dev-crc8-shift", set: "dev" },
+					{ id: "pyrpl/clip", name: "pyrpl/clip", set: "pyrpl" },
+					{ id: "zcu208/dma", name: "zcu208/dma", set: "zcu208" },
+				],
+			}],
+			ross: { ready: true },
+		});
+		const route = createEvalDashboardRoutes({
+			root: process.cwd(),
+			dataDir: temp,
+			getEngine: () => ({ config: async () => ({ servers: [{ id: "local" }] }) }),
+			spawnFn: spawnFn as never,
+			catalogFn: projectCatalog as never,
+		});
+		try {
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "rtllm", server: "local", mode: "opencode" }).call()).rejects.toThrow(/project tasks/i);
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "opencode", workflow: "my-flow" }).call()).rejects.toThrow(/harness mode/i);
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", ross: true }).call()).rejects.toThrow(/OpenCode mode/i);
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", task: "pyrpl/clip" }).call()).rejects.toThrow(/PyRPL source/i);
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", task: "zcu208/dma" }).call()).rejects.toThrow(/private target RFSoC source/i);
+
+			const openPost = harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "opencode", ross: true, task: "rtl-debug/dev-crc8-shift" });
+			await openPost.call();
+			expect(spawnFn.mock.calls[0]?.[1]).toEqual(expect.arrayContaining(["--mode", "opencode", "--ross", "--task", "rtl-debug/dev-crc8-shift"]));
+			spawned.emit("close", 0);
+
+			const wfPost = harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", workflow: "my-flow-ross", task: "rtl-debug/dev-crc8-shift" });
+			await wfPost.call();
+			expect(spawnFn.mock.calls[1]?.[1]).toEqual(expect.arrayContaining(["--mode", "harness", "--workflow", "my-flow-ross", "--task", "rtl-debug/dev-crc8-shift"]));
+			spawned.emit("close", 0);
+		} finally {
+			await route.close();
+			rmSync(temp, { recursive: true, force: true });
+		}
+	});
 });

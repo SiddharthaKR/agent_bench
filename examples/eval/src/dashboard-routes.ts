@@ -30,7 +30,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (!fileStat?.isFile() || fileStat.isSymbolicLink() || fileStat.size > LIMIT * 6 + 64_000) return [];
 			const job = readJsonSafe<EvalJob>(file);
 			const artifact = safeStoreDir(dir, "artifact");
-			if (!job || job.id !== id || !job.request || !["performance", "rtllm", "cvdp", "project"].includes(job.request.suite) || typeof job.request.server !== "string" || !["raw", "harness", "cheap"].includes(job.request.mode) || typeof job.startedAt !== "string" || !Number.isFinite(Date.parse(job.startedAt)) || typeof job.output !== "string" || job.output.length > LIMIT || !["running", "done", "failed", "stopped", "interrupted"].includes(job.status) || typeof job.artifactFolder !== "string" || !artifact || path.resolve(job.artifactFolder) !== artifact || !within(path.resolve(job.artifactFolder), dir)) return [];
+			if (!job || job.id !== id || !job.request || !["performance", "rtllm", "cvdp", "project"].includes(job.request.suite) || typeof job.request.server !== "string" || !["raw", "harness", "cheap", "opencode"].includes(job.request.mode) || typeof job.startedAt !== "string" || !Number.isFinite(Date.parse(job.startedAt)) || typeof job.output !== "string" || job.output.length > LIMIT || !["running", "done", "failed", "stopped", "interrupted"].includes(job.status) || typeof job.artifactFolder !== "string" || !artifact || path.resolve(job.artifactFolder) !== artifact || !within(path.resolve(job.artifactFolder), dir)) return [];
 			return [job];
 		}).sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 100);
 	}
@@ -49,7 +49,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } };
 		}
 		if (suite === "rtllm") { args.push(path.join(EVAL, "scripts", "bench", "rtllm.ts"), "--server", request.server, "--mode", request.mode, "--results", path.join(store, id, "results.tsv"), "--output", path.join(store, id, "artifact")); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); if (request.task) args.push("--task", request.task); if (request.root) args.push("--root", request.root); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
-		if (suite === "project") { args.push(path.join(EVAL, "scripts", "project_tasks.ts"), "--server", request.server, "--mode", request.mode, "--output", path.join(store, id, "artifact")); if (request.pyrplSource) args.push("--source", `pyrpl=${request.pyrplSource}`); if (request.zcu208Source) args.push("--source", `zcu208=${request.zcu208Source}`); for (const task of (request.task ?? "").split(",").filter(Boolean)) args.push("--task", task); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
+		if (suite === "project") { args.push(path.join(EVAL, "scripts", "project_tasks.ts"), "--server", request.server, "--mode", request.mode, "--output", path.join(store, id, "artifact")); if (request.workflow) args.push("--workflow", request.workflow); if (request.ross) args.push("--ross"); if (request.pyrplSource) args.push("--source", `pyrpl=${request.pyrplSource}`); if (request.zcu208Source) args.push("--source", `zcu208=${request.zcu208Source}`); for (const task of (request.task ?? "").split(",").filter(Boolean)) args.push("--task", task); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
 		const script = path.join(EVAL, "scripts", "bench", "cvdp.sh");
 		const bash = findBash();
 		if (!bash) throw new HttpError(400, "Git Bash is required to run CVDP.");
@@ -58,13 +58,13 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 	}
 	const handler: RouteHandler = async (ctx) => {
 		const { request, response, pathname, query, sendJson, readJson, method, record } = ctx;
-		if (pathname === "/api/evals/catalog") { method(request, "GET"); sendJson(response, await (options.catalogFn ?? readEvalCatalog)(options.root, query)); return true; }
+		if (pathname === "/api/evals/catalog") { method(request, "GET"); sendJson(response, await (options.catalogFn ?? readEvalCatalog)(options.root, query, { configLocalPath: path.join(options.dataDir, "config.local.json") })); return true; }
 		if (pathname === "/api/evals/runs") {
 			if (request.method === "GET") { sendJson(response, load().map((j) => ({ ...(live.get(j.id)?.job ?? j), output: "" }))); return true; }
 			method(request, "POST"); const body = record(await readJson(request));
 			if (!["performance", "rtllm", "cvdp", "project"].includes(String(body.suite))) throw new HttpError(400, "Unknown evaluation suite.");
 			const suite = body.suite as EvalJobRequest["suite"];
-			if (typeof body.server !== "string" || !body.server || !["raw", "harness", "cheap"].includes(String(body.mode))) throw new HttpError(400, "Choose a configured server and supported mode.");
+			if (typeof body.server !== "string" || !body.server || !["raw", "harness", "cheap", "opencode"].includes(String(body.mode))) throw new HttpError(400, "Choose a configured server and supported mode.");
 			const config = await options.getEngine().config(); if (!config.servers.some((s) => s.id === body.server)) throw new HttpError(400, "Unknown model server.");
 			const requestData: EvalJobRequest = { suite, server: body.server, mode: body.mode as EvalJobRequest["mode"] };
 			if (body.model !== undefined) {
@@ -82,10 +82,22 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			requestData.repeats ??= 1; requestData.limit ??= 1;
 			if (suite === "cvdp" && requestData.mode === "cheap") throw new HttpError(400, "CVDP supports raw and harness modes.");
 			if (suite === "rtllm" && requestData.mode === "cheap") throw new HttpError(400, "RTLLM supports raw and harness modes.");
+			if (suite !== "project" && requestData.mode === "opencode") throw new HttpError(400, "OpenCode mode is only available for project tasks.");
+			if (body.workflow !== undefined) {
+				if (typeof body.workflow !== "string" || !body.workflow.trim() || body.workflow.length > 500) throw new HttpError(400, "Choose a valid workflow.");
+				if (suite !== "project" || requestData.mode !== "harness") throw new HttpError(400, "Workflow selection is only available for project tasks in harness mode.");
+				requestData.workflow = body.workflow.trim();
+			}
+			if (body.ross !== undefined) {
+				if (typeof body.ross !== "boolean") throw new HttpError(400, "Invalid ross flag.");
+				if (suite !== "project" || requestData.mode !== "opencode") throw new HttpError(400, "AMD Ross is only available for project tasks in OpenCode mode.");
+				if (body.ross) requestData.ross = true;
+			}
 			if (suite === "cvdp" && requestData.repeats !== undefined && requestData.repeats > 1) throw new HttpError(400, "CVDP supports one repeat per job.");
 			if (suite === "cvdp" && requestData.seconds !== undefined) throw new HttpError(400, "CVDP uses its runner timeout and does not accept a seconds limit.");
 			if (suite === "cvdp") requestData.limit ??= 1;
-			if (suite === "project" && (!requestData.pyrplSource && !requestData.zcu208Source)) throw new HttpError(400, "Provide a PyRPL or private target RFSoC source folder.");
+			if (suite === "project" && requestData.task?.startsWith("pyrpl/") && !requestData.pyrplSource) throw new HttpError(400, "Provide a PyRPL source folder for PyRPL tasks.");
+			if (suite === "project" && requestData.task?.startsWith("zcu208/") && !requestData.zcu208Source) throw new HttpError(400, "Provide a private target RFSoC source folder for private target RFSoC tasks.");
 			if (requestData.dataset && !existsSync(path.resolve(requestData.dataset))) throw new HttpError(400, "Dataset file does not exist.");
 			if (suite === "cvdp" && requestData.dataset && /_commercial(?:_|\.)/i.test(path.basename(requestData.dataset)) && !/_no_commercial/i.test(path.basename(requestData.dataset))) throw new HttpError(400, "Commercial CVDP datasets are not supported.");
 			if (suite === "project") for (const source of [requestData.pyrplSource, requestData.zcu208Source]) if (source && !existsSync(path.resolve(source))) throw new HttpError(400, "Project source folder does not exist.");
@@ -97,7 +109,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (requestData.zcu208Source) catalogQuery.set("zcu208Source", requestData.zcu208Source);
 			if (requestData.dataset) catalogQuery.set("cvdpDataset", requestData.dataset);
 			if (suite === "cvdp") catalogQuery.set("cvdpMode", requestData.mode);
-			const catalog = await (options.catalogFn ?? readEvalCatalog)(options.root, catalogQuery); const suiteInfo = catalog.suites.find((entry) => entry.id === suite);
+			const catalog = await (options.catalogFn ?? readEvalCatalog)(options.root, catalogQuery, { configLocalPath: path.join(options.dataDir, "config.local.json") }); const suiteInfo = catalog.suites.find((entry) => entry.id === suite);
 			if (!suiteInfo?.ready) throw new HttpError(400, suiteInfo?.issues.join(" ") || "Suite prerequisites are not ready.");
 			if (requestData.task && !suiteInfo.tasks.some((task) => task.id === requestData.task)) throw new HttpError(400, "Task is not available for this suite.");
 			if (suite === "project" && !requestData.task) requestData.task = suiteInfo.tasks.slice(0, requestData.limit).map((task) => task.id).join(",");

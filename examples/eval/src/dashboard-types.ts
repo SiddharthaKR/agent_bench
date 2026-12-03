@@ -7,14 +7,16 @@ export interface EvalSuiteInfo {
 	issues: string[];
 	tasks: { id: string; name: string; set?: string }[];
 }
-export interface EvalCatalog { suites: EvalSuiteInfo[] }
+export interface EvalCatalog { suites: EvalSuiteInfo[]; ross?: { ready: boolean; issue?: string } }
 export interface EvalJobRequest {
 	suite: Exclude<EvalSuiteId, "verilog-eval">;
 	server: string;
 	/** Exact live model chosen from this server endpoint. */
 	model?: string;
 	servers?: string[];
-	mode: "raw" | "harness" | "cheap";
+	mode: "raw" | "harness" | "cheap" | "opencode";
+	workflow?: string;
+	ross?: boolean;
 	repeats?: number;
 	limit?: number;
 	seconds?: number;

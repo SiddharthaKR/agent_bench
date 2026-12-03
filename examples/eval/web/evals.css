@@ -6,7 +6,7 @@
 .evals-config, .evals-jobs, .evals-detail { display: grid; gap: .8rem; padding: 1rem; min-width: 0; box-sizing: border-box; }
 .evals-screen .wf-eval { padding: 1rem; }
 .evals-config h2, .evals-jobs h2, .evals-detail h2 { margin: 0; }
-.evals-config label { display: grid; gap: .35rem; width: min(24rem, 100%); min-width: 0; }
+.evals-config label:not(.check) { display: grid; gap: .35rem; width: min(24rem, 100%); min-width: 0; }
 .evals-config input, .evals-config select { box-sizing: border-box; max-width: 100%; }
 .evals-fields label { display: grid; gap: .35rem; width: min(12rem, 100%); min-width: 10rem; }
 .evals-config > .btn { justify-self: start; width: max-content; max-width: 100%; }

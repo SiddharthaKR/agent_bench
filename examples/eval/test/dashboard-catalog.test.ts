@@ -72,3 +72,25 @@ it("only offers repository tasks whose declared source files are available", asy
 	expect(suite.ready).toBe(true);
 	expect(suite.tasks.map(t => t.id)).toEqual(["pyrpl/demo"]);
 });
+
+it("reports AMD Ross readiness and setup issues in the catalog", async () => {
+	const { root, evalRoot } = await fixture();
+	const opts = { evalRoot, probe: async () => true, verilogProblems: noProblems, bash: "/fake/bash" };
+	const missing = await readEvalCatalog(root, new URLSearchParams(), opts);
+	expect(missing.ross?.ready).toBe(false);
+	expect(missing.ross?.issue).toMatch(/ross_vivado/);
+
+	const skillsDir = path.join(root, "ross-skills");
+	await mkdir(path.join(skillsDir, "vivado-rtl-lint"), { recursive: true });
+	await writeFile(path.join(skillsDir, "vivado-rtl-lint", "SKILL.md"), "---\nname: vivado-rtl-lint\ndescription: lint\n---\nbody\n");
+	const configLocalPath = path.join(root, "config.local.json");
+	await writeFile(configLocalPath, JSON.stringify({
+		mcpServers: [
+			{ name: "ross_vivado", command: "node", args: ["bridge.mjs"] },
+			{ name: "ross_docs", command: "", args: [], url: "http://127.0.0.1:8080/mcp/doc-search" },
+		],
+		ross: { skillsDir, skills: ["vivado-rtl-lint"] },
+	}));
+	const ready = await readEvalCatalog(root, new URLSearchParams(), { ...opts, configLocalPath });
+	expect(ready.ross).toEqual({ ready: true });
+});

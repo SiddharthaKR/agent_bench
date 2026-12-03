@@ -29,8 +29,10 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 	const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof dashboardApi.catalog>>>();
 	const [paths, setPaths] = useState<CatalogPaths>(emptyPaths);
 	const [jobs, setJobs] = useState<EvalJob[]>([]);
-	const [workflows, setWorkflows] = useState<Workflow[]>([]);
+	const [allWorkflows, setAllWorkflows] = useState<Workflow[]>([]);
 	const [workflowId, setWorkflowId] = useState("");
+	const [projectWorkflowId, setProjectWorkflowId] = useState("");
+	const [useRoss, setUseRoss] = useState(false);
 	const [modes, setModes] = useState<Record<EvalSuiteId, EvalJobRequest["mode"]>>({ performance: "raw", "verilog-eval": "raw", rtllm: "raw", cvdp: "raw", project: "raw" });
 	const [catalogLoading, setCatalogLoading] = useState(true);
 	const [repeats, setRepeats] = useState(1);
@@ -69,7 +71,7 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 			if (!active) return;
 			if (catalogRequest.current === requestId) { setCatalog(nextCatalog); setCatalogLoading(false); }
 			const qualityWorkflows = nextWorkflows.filter(item => item.steps.some(step => step.type === "judge"));
-			setWorkflows(qualityWorkflows); setJobs(nextJobs);
+			setAllWorkflows(nextWorkflows); setJobs(nextJobs);
 			if (!workflowId && qualityWorkflows.length) setWorkflowId((qualityWorkflows.find(item => item.id === "verilog-compare") ?? qualityWorkflows[0]!).id);
 		}, (reason: unknown) => { if (active) { if (catalogRequest.current === requestId) setCatalogLoading(false); setError(reason instanceof Error ? reason.message : String(reason)); } });
 		return () => { active = false; };
@@ -84,6 +86,11 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 	const mode = tab === "verilog-eval" || tab === "results" ? "raw" : modes[tab];
 	const hasActiveRun = activeJobs.length > 0 || verilogRunning;
 	const canStart = canStartEvalRun(server && model, Boolean(suite?.ready), catalogLoading, busy, hasActiveRun);
+	const workflows = useMemo(() => allWorkflows.filter((item) => item.steps.some((step) => step.type === "judge")), [allWorkflows]);
+	const projectWorkflows = useMemo<Workflow[]>(
+		() => [{ id: "", name: "Built-in (reproduce/fix for RTL debug)", task: "", vars: {}, steps: [], group: "yours" }, ...allWorkflows],
+		[allWorkflows],
+	);
 	const workflow = workflows.find((item) => item.id === workflowId);
 	const updatePath = (key: keyof CatalogPaths, value: string) => {
 		const next = { ...paths, [key]: value };
@@ -115,7 +122,12 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 			if (task) request.task = task;
 			if (tab === "rtllm" && paths.rtllmRoot) request.root = paths.rtllmRoot;
 			if (tab === "cvdp") { if (paths.cvdpRoot) request.root = paths.cvdpRoot; if (dataset) request.dataset = dataset; }
-			if (tab === "project") { if (paths.pyrplSource) request.pyrplSource = paths.pyrplSource; if (paths.zcu208Source) request.zcu208Source = paths.zcu208Source; }
+			if (tab === "project") {
+				if (paths.pyrplSource) request.pyrplSource = paths.pyrplSource;
+				if (paths.zcu208Source) request.zcu208Source = paths.zcu208Source;
+				if (mode === "harness" && projectWorkflowId) request.workflow = projectWorkflowId;
+				if (mode === "opencode" && useRoss && catalog?.ross?.ready) request.ross = true;
+			}
 			const created = await dashboardApi.start(scopeJobRequest(request));
 			setDetail(created); detailId.current = created.id; await refresh();
 		} catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
@@ -156,6 +168,15 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 					<label>Task limit<input className="input" type="number" min={1} max={25} value={limit} onChange={(event) => setLimit(Number(event.target.value))} /></label>
 					{tab !== "cvdp" && <label>Seconds per task<input className="input" type="number" min={1} max={3600} value={seconds} onChange={(event) => setSeconds(Number(event.target.value))} /></label>}
 				</div>
+				{tab === "project" && mode === "harness" && <>
+					<label>Workflow<WorkflowSelector workflows={projectWorkflows} selectedId={projectWorkflowId} evalLoaded={true} disabled={busy || activeJobs.length > 0 || catalogLoading} onSelect={setProjectWorkflowId} /></label>
+					<p className="small muted">To test Ross here, pick a workflow whose agent has Ross attached (Agents screen).</p>
+				</>}
+				{tab === "project" && mode === "opencode" && (
+					catalog?.ross?.ready
+						? <label className="check"><input type="checkbox" checked={useRoss} onChange={(event) => setUseRoss(event.target.checked)} />Use AMD Ross</label>
+						: catalog?.ross ? <p className="small muted">{catalog.ross.issue || "AMD Ross setup is incomplete."}</p> : null
+				)}
 				<button type="button" className="btn btn-primary" disabled={!canStart} onClick={() => void start()}>{busy ? "Starting…" : catalogLoading ? "Checking setup…" : !server.trim() ? "Select a server" : hasActiveRun ? "A run is active" : "Run bounded check"}</button>
 			</section>
 		</>}

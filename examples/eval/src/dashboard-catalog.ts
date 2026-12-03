@@ -7,6 +7,7 @@ import { evalProblems } from "./eval-run.ts";
 import { findVivado } from "../../../src/fpga/vivado-loop.ts";
 import { findVitisBin } from "../../../src/fpga/hls-flow.ts";
 import { validateTask } from "./project-tasks.ts";
+import { loadRossSetup } from "./ross-setup.ts";
 import type { EvalCatalog, EvalSuiteInfo } from "./dashboard-types.ts";
 
 const EVAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -39,6 +40,8 @@ export interface CatalogOptions {
 	bash?: string;
 	/** Overrides Vitis HLS detection (tests). */
 	hasVitis?: boolean;
+	/** Optional config.local.json path for Ross readiness check. */
+	configLocalPath?: string;
 }
 
 export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, options: CatalogOptions = {}): Promise<EvalCatalog> {
@@ -104,5 +107,12 @@ export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, 
 	project.tasks.sort((a, b) => a.id.localeCompare(b.id));
 	if (!project.tasks.length) project.issues.push("Provide a repository source folder containing the task files. Matching tasks also need their simulator or Vivado on PATH.");
 	project.ready = project.tasks.length > 0 && project.issues.length === 0;
-	return { suites: [{ id: "performance", name: "Model and hardware", description: "Measure first-token latency, decode throughput, prefill and concurrency on your model servers.", ready: true, issues: [], tasks: [] }, verilog, rtllm, cvdp, project] };
+	let ross: { ready: boolean; issue?: string };
+	try {
+		await loadRossSetup(options.configLocalPath ?? process.env.AGENT_BENCH_CONFIG_LOCAL, repoRoot);
+		ross = { ready: true };
+	} catch (error) {
+		ross = { ready: false, issue: error instanceof Error ? error.message : String(error) };
+	}
+	return { suites: [{ id: "performance", name: "Model and hardware", description: "Measure first-token latency, decode throughput, prefill and concurrency on your model servers.", ready: true, issues: [], tasks: [] }, verilog, rtllm, cvdp, project], ross };
 }
