@@ -1,0 +1,3 @@
+`rtl/shift_bank.sv` keeps a 2048-bit bank made of sixteen 128-bit words. `clr` clears the bank and `en` shifts `din` in unless `hold` is set; the controls are registered once and then drive every bank flip-flop. The block must run at a 1.1 ns clock (909 MHz) on the `clk` port in Vivado out-of-context synthesis and implementation for part `xcku3p-ffva676-1-e`, but post-route worst negative slack is negative.
+
+Repair the RTL so timing is met (WNS >= 0 and WHS >= 0) while the function and the port interface stay the same. The declared latency is 2 cycles from `clr`/`en`/`hold`/`din` to `dout`; do not change it. The clock constraint is fixed and is not part of the task. Do not add timing exceptions.

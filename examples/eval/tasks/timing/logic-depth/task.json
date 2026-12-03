@@ -1,0 +1,15 @@
+{
+	"project": "timing",
+	"split": "heldout",
+	"files": ["rtl/popcount_gt.sv"],
+	"check": { "kind": "timing", "file": "tb.sv" },
+	"timing": {
+		"top": "popcount_gt",
+		"part": "xcku3p-ffva676-1-e",
+		"clock": "clk",
+		"clockNs": 2.0,
+		"latency": { "min": 3, "max": 3 },
+		"xdc": { "file": "clock.xdc", "from": "check" }
+	},
+	"seconds": 900
+}

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { discoverRtllmTasks } from "./bench/rtllm.ts";
 import { evalProblems } from "./eval-run.ts";
+import { findVivado } from "../../../src/fpga/vivado-loop.ts";
 import { validateTask } from "./project-tasks.ts";
 import type { EvalCatalog, EvalSuiteInfo } from "./dashboard-types.ts";
 
@@ -82,7 +83,7 @@ export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, 
 	cvdp.ready = cvdp.issues.length === 0;
 
 	const project: EvalSuiteInfo = { id: "project", name: "Project tasks", description: "Evaluate SystemVerilog debugging plus changes in fresh copies of PyRPL and ZCU208 repository files.", ready: false, issues: [], tasks: [] };
-	for (const [name, source] of [["rtl-debug", path.join(evalRoot, "fixtures", "rtl-debug")], ["pyrpl", query.get("pyrplSource")], ["zcu208", query.get("zcu208Source")]] as const) {
+	for (const [name, source] of [["rtl-debug", path.join(evalRoot, "fixtures", "rtl-debug")], ["timing", path.join(evalRoot, "fixtures", "timing")], ["pyrpl", query.get("pyrplSource")], ["zcu208", query.get("zcu208Source")]] as const) {
 		const taskRoot = path.join(evalRoot, "tasks", name);
 		if (!directory(taskRoot)) continue;
 		if (!source) continue;
@@ -92,7 +93,7 @@ export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, 
 			try {
 				const task = validateTask(JSON.parse(readFileSync(path.join(taskRoot, entry.name, "task.json"), "utf8")));
 				if (task.project !== name || !task.files.every(relative => file(path.join(source, relative)))) continue;
-				if ((task.check.kind === "icarus" && simulatorIssues.length) || (task.check.kind === "vivado" && !vivado)) continue;
+				if (((task.check.kind === "icarus" || task.check.kind === "timing") && simulatorIssues.length) || (task.check.kind === "vivado" && !vivado) || (task.check.kind === "timing" && !vivado && (options.probe !== undefined || findVivado() === undefined))) continue;
 				project.tasks.push({ id: `${name}/${entry.name}`, name: `${name}/${entry.name}`, set: task.split ?? name });
 			} catch { /* Invalid manifests are not runnable. */ }
 		}

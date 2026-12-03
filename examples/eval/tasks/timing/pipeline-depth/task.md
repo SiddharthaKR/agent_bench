@@ -1,0 +1,3 @@
+`rtl/adder_tree.sv` adds eight 16-bit operands in one clock cycle and returns the 19-bit sum with a matching `out_valid`. The block must run at a 1.5 ns clock (667 MHz) on the `clk` port in Vivado out-of-context synthesis and implementation for part `xcku3p-ffva676-1-e`, but post-route worst negative slack is negative.
+
+Repair the RTL so timing is met (WNS >= 0 and WHS >= 0) with the function and port interface unchanged. The input-to-output latency may be anything from 2 to 4 cycles, but `out_valid` must stay aligned with `sum` and the design must accept a new operand set every cycle. The clock constraint is fixed and is not part of the task. Do not add timing exceptions.

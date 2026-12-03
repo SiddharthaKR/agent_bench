@@ -1,0 +1,15 @@
+{
+	"project": "timing",
+	"split": "heldout",
+	"files": ["rtl/adder_tree.sv"],
+	"check": { "kind": "timing", "file": "tb.sv" },
+	"timing": {
+		"top": "adder_tree",
+		"part": "xcku3p-ffva676-1-e",
+		"clock": "clk",
+		"clockNs": 1.5,
+		"latency": { "min": 2, "max": 4 },
+		"xdc": { "file": "clock.xdc", "from": "check" }
+	},
+	"seconds": 900
+}

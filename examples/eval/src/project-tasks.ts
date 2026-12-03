@@ -1,13 +1,17 @@
 import { chmod, copyFile, cp, mkdir, readFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { findVivado } from "../../../src/fpga/vivado-loop.ts";
+import { checkTimingTask, validateTimingSpec, type TimingSpec } from "./timing-check.ts";
 
 export interface ProjectTask {
-	project: "pyrpl" | "zcu208" | "rtl-debug";
+	project: "pyrpl" | "zcu208" | "rtl-debug" | "timing";
 	split?: "dev" | "heldout";
 	files: string[];
 	seconds: number;
-	check: {kind: "icarus" | "script" | "vivado"; file: string};
+	check: {kind: "icarus" | "script" | "vivado" | "timing"; file: string};
+	/** Required for `timing` checks: Vivado flow, declared latency and resource budget. */
+	timing?: TimingSpec;
 }
 
 function safePath(value: unknown): value is string {
@@ -16,11 +20,12 @@ function safePath(value: unknown): value is string {
 
 export function validateTask(value: unknown): ProjectTask {
 	const task = value as Partial<ProjectTask> | null;
-	if (!task || !["pyrpl","zcu208","rtl-debug"].includes(String(task.project)) ||
+	if (!task || !["pyrpl","zcu208","rtl-debug","timing"].includes(String(task.project)) ||
 		(task.split !== undefined && !["dev","heldout"].includes(String(task.split))) ||
 		!Array.isArray(task.files) || !task.files.length || !task.files.every(safePath) ||
 		new Set(task.files).size !== task.files.length || !Number.isInteger(task.seconds) || Number(task.seconds) <= 0 ||
-		!task.check || !["icarus","script","vivado"].includes(task.check.kind) || !safePath(task.check.file)) {
+		!task.check || !["icarus","script","vivado","timing"].includes(task.check.kind) || !safePath(task.check.file) ||
+		(task.check.kind === "timing") !== (task.timing !== undefined) || (task.timing !== undefined && !validateTimingSpec(task.timing,safePath))) {
 		throw Error("Invalid project task manifest.");
 	}
 	return task as ProjectTask;
@@ -36,6 +41,7 @@ export async function checkProject(task: ProjectTask, workspace: string, checks:
 	await mkdir(build,{recursive:true});
 	const file = path.resolve(checks,task.check.file);
 	let result: CheckResult;
+	if (task.check.kind === "timing") return checkTimingTask(task,workspace,checks,build);
 	if (task.check.kind === "icarus") {
 		const simulation = path.resolve(build,"simulation.out");
 		const compile = command("iverilog", ["-g2012","-s","tb","-o",simulation,...task.files,file],workspace);
@@ -57,7 +63,7 @@ export async function runProjectTask(options: TaskOptions, solve: (workspace: st
 	const workspace = path.resolve(folder,"work");
 	await mkdir(path.dirname(folder),{recursive:true});
 	await mkdir(folder,{recursive:false});
-	if (task.check.kind === "vivado" && !(options.hasVivado?.() ?? command("vivado",["-version"],folder).ok)) {
+	if ((task.check.kind === "vivado" || task.check.kind === "timing") && !(options.hasVivado?.() ?? (task.check.kind === "timing" ? findVivado() !== undefined : command("vivado",["-version"],folder).ok))) {
 		return {verdict:"skipped: needs Vivado",seconds:0,text:""};
 	}
 	await mkdir(workspace);

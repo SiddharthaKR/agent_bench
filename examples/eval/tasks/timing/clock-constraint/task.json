@@ -1,0 +1,15 @@
+{
+	"project": "timing",
+	"split": "heldout",
+	"files": ["rtl/crc32_word.sv", "constraints/crc32_word.xdc"],
+	"check": { "kind": "timing", "file": "tb.sv" },
+	"timing": {
+		"top": "crc32_word",
+		"part": "xcku3p-ffva676-1-e",
+		"clock": "clk",
+		"clockNs": 2.5,
+		"latency": { "min": 2, "max": 2 },
+		"xdc": { "file": "constraints/crc32_word.xdc", "from": "workspace" }
+	},
+	"seconds": 900
+}

@@ -1,0 +1,15 @@
+{
+	"project": "timing",
+	"split": "heldout",
+	"files": ["rtl/shift_bank.sv"],
+	"check": { "kind": "timing", "file": "tb.sv" },
+	"timing": {
+		"top": "shift_bank",
+		"part": "xcku3p-ffva676-1-e",
+		"clock": "clk",
+		"clockNs": 1.1,
+		"latency": { "min": 2, "max": 2 },
+		"xdc": { "file": "clock.xdc", "from": "check" }
+	},
+	"seconds": 900
+}

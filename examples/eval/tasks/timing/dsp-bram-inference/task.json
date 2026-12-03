@@ -1,0 +1,16 @@
+{
+	"project": "timing",
+	"split": "heldout",
+	"files": ["rtl/scaled_lookup.sv"],
+	"check": { "kind": "timing", "file": "tb.sv" },
+	"timing": {
+		"top": "scaled_lookup",
+		"part": "xcku3p-ffva676-1-e",
+		"clock": "clk",
+		"clockNs": 2.2,
+		"latency": { "min": 2, "max": 6 },
+		"xdc": { "file": "clock.xdc", "from": "check" },
+		"budget": { "dsp": { "min": 1 }, "bram": { "min": 0.5 }, "lut": { "max": 120 } }
+	},
+	"seconds": 900
+}

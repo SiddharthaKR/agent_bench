@@ -1,0 +1,3 @@
+`rtl/popcount_gt.sv` compares the number of set bits in a 96-bit word with a threshold (`out_gt` is 1 when the count is strictly greater than `thr`). The block must run at a 2.0 ns clock (500 MHz) on the `clk` port in Vivado out-of-context synthesis and implementation for part `xcku3p-ffva676-1-e`, but post-route worst negative slack is negative.
+
+Repair the RTL so timing is met (WNS >= 0 and WHS >= 0) while the function and the port interface stay the same. The declared latency is 3 cycles from `in_valid`/`in_data`/`thr` to `out_valid`/`out_gt`; do not change it. The clock constraint is fixed and is not part of the task. Do not add timing exceptions.

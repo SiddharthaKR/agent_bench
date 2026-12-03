@@ -33,8 +33,9 @@ const openCodeModel = values.opencodeModel ?? `ollama/${server.model}`;
 if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count.");
 const sources = new Map<string,string>();
 sources.set("rtl-debug", path.join(evalRoot,"fixtures","rtl-debug"));
+sources.set("timing", path.join(evalRoot,"fixtures","timing"));
 for (const item of values.source ?? []) {
-	const match = /^(pyrpl|zcu208|rtl-debug)=(.+)$/.exec(item);
+	const match = /^(pyrpl|zcu208|rtl-debug|timing)=(.+)$/.exec(item);
 	if (!match) throw Error("Expected --source project=path.");
 	sources.set(match[1]!,path.resolve(match[2]!));
 }

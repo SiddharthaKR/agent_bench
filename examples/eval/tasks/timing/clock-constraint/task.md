@@ -1,0 +1,3 @@
+`rtl/crc32_word.sv` updates a CRC-32 over one 32-bit word per cycle. Its constraint file `constraints/crc32_word.xdc` is meant to define a 400 MHz (2.5 ns) clock on the `clk` port, but Vivado out-of-context synthesis and implementation for part `xcku3p-ffva676-1-e` report no usable timing for the design.
+
+Repair the constraint file so the design is timed against a 2.5 ns clock on `clk` and meets timing (WNS >= 0 and WHS >= 0). The RTL is correct; the latency is 2 cycles and must not change. Do not add timing exceptions (false paths, multicycle paths, clock groups, max-delay or disable-timing commands) and do not relax the period.

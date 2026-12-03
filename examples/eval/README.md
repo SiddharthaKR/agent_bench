@@ -166,6 +166,8 @@ npx tsx examples/eval/scripts/project_tasks.ts --server local-fast --mode openco
 
 Each mode receives a fresh isolated workspace containing only the task's listed source files. The held-out check remains private until the model or workflow has finished. `raw` is scored by that private judge. The FPGA `harness` mode passes only when the reproduce/fix workflow reaches `done` and the private judge passes. `opencode` passes only when OpenCode exits successfully and the same private judge passes.
 
+The `timing` project (fixtures and tasks bundled, no `--source` needed) holds five held-out Vivado timing repairs on the licence-free `xcku3p-ffva676-1-e` part: logic depth, fanout, DSP/BRAM inference, pipelining and a clock constraint. Each check runs the Icarus testbench first and only then Vivado synthesis and implementation out of context; it passes only when function passes, WNS and WHS are not negative, the declared latency range and resource budget hold and the target clock is active. A check takes several minutes. Set `VIVADO_BIN` if `vivado` is not on PATH, and run `RUN_SLOW_TESTS=1 npx vitest run examples/eval/test/timing-references.test.ts` to prove every start design fails and every reference repair passes.
+
 Inspect each task folder for the audit evidence:
 
 - `result.json` records the mode, model, verdict, timing, usage fields and verification summary;
