@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { filterResearchTools, runWorkflowResearch } from "../src/research/workflow-research.ts";
+import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "../src/research/workflow-research.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
 import type { Workflow } from "../src/shared/api.ts";
 import type { Exec } from "../src/types.ts";
@@ -60,8 +60,11 @@ describe("Phase 4 optional read-only research", () => {
 		const empty = await runWorkflowResearch({ policy: "explicit", query: "known_missing param", tools: ["search_web"], search: fixtureSearch });
 		expect(empty.status).toBe("empty");
 
-		// 5. Unavailable connector / write tools stripped
+		// 5. Unavailable connector / write tools stripped + agent routing
 		expect(filterResearchTools(["write_file", "replace_lines", "run_shell", "ip_search"])).toEqual(["ip_search"]);
+		expect(selectResearchAgent(["web_search", "web_fetch"])).toBe("web-research");
+		expect(selectResearchAgent(["knowledge_search", "read_file"])).toBe("office-research");
+		expect(selectResearchAgent(["ip_pins"])).toBe("fpga");
 		const unavail = await runWorkflowResearch({ policy: "explicit", query: "IP pins", tools: ["write_file"] });
 		expect(unavail.status).toBe("unavailable");
 	});

@@ -18,7 +18,7 @@ import type { Engine, WorkflowRun } from "./shared/engine.ts";
 import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
-import { filterResearchTools, runWorkflowResearch } from "./research/workflow-research.ts";
+import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
@@ -406,7 +406,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						tools: allowed,
 						search: !baseServer ? undefined : async (q, searchTools) => {
 							const config = await readConfig();
-							const agentId = step.type === "agent" ? step.agent : "fpga";
+							const agentId = selectResearchAgent(searchTools);
 							const result = await runAgent({
 								globalSkillDirs,
 								workspace,

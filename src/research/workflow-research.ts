@@ -2,6 +2,9 @@ import type { ResearchEvidencePacket, ResearchPolicy } from "../shared/api.ts";
 
 /** Only read-only search and inspection tools are permitted for research lookups. */
 export const ALLOWED_RESEARCH_TOOLS = new Set([
+	"web_search",
+	"web_fetch",
+	"knowledge_search",
 	"read_file",
 	"repo_map",
 	"search_web",
@@ -11,6 +14,13 @@ export const ALLOWED_RESEARCH_TOOLS = new Set([
 	"mcp_search",
 	"doc_search",
 ]);
+
+export function selectResearchAgent(tools: readonly string[] = []): "web-research" | "office-research" | "fpga" {
+	const set = new Set(tools);
+	if (set.has("web_search") || set.has("web_fetch") || set.has("search_web")) return "web-research";
+	if (set.has("knowledge_search") || set.has("doc_search") || set.has("mcp_search")) return "office-research";
+	return "fpga";
+}
 
 export function filterResearchTools(tools: readonly string[] = []): string[] {
 	return [...new Set(tools.map((t) => t.trim()).filter((t) => ALLOWED_RESEARCH_TOOLS.has(t)))];

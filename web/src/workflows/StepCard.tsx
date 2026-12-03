@@ -113,7 +113,7 @@ export function StepCard(props: Props) {
 					</details>
 				</>; })() : step.type === "research" ? (() => {
 					const rStep = step as ResearchStep;
-					const allowed = ["read_file", "repo_map", "search_web", "ip_search", "ip_pins", "ip_params", "mcp_search"];
+					const allowed = ["web_search", "web_fetch", "knowledge_search", "read_file", "repo_map", "ip_search", "ip_pins", "ip_params"];
 					const active = rStep.tools ?? [];
 					return <>
 						<label className="wf-wide">Research query<input className="input" placeholder="What should the read-only researcher check?" value={rStep.query} onChange={(event) => change({ ...rStep, query: event.target.value })} /></label>
