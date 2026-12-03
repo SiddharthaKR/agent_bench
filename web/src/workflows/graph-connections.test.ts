@@ -77,4 +77,29 @@ describe("workflow graph preflight", () => {
 			canRun: true, issues: [{ stepId: "a", severity: "warning" }],
 		});
 	});
+
+	it("detects undefined variables, wrong artifact types, concurrent writes, and missing simulation producers", () => {
+		const badVars = workflow({ id: "a", name: "Agent", type: "agent", agent: "fpga", task: "Edit {missing_var}" });
+		expect(preflightWorkflowGraph(badVars)).toMatchObject({
+			canRun: false, issues: [{ stepId: "a", message: expect.stringContaining("{missing_var}") }],
+		});
+
+		const wrongType = workflow({ id: "p", name: "Plot", type: "csv_plot", path: "wave.vcd", columns: ["a"] });
+		expect(preflightWorkflowGraph(wrongType)).toMatchObject({
+			canRun: false, issues: [{ stepId: "p", message: expect.stringContaining(".csv") }],
+		});
+
+		const concurrent = workflow(
+			command("c1", { parallel: "build", command: ["iverilog", "-o", ".build/sim.out", "a.sv"] }),
+			command("c2", { parallel: "build", command: ["iverilog", "-o", ".build/sim.out", "b.sv"] }),
+		);
+		expect(preflightWorkflowGraph(concurrent)).toMatchObject({
+			canRun: false, issues: [{ stepId: "c2", message: expect.stringContaining(".build/sim.out") }],
+		});
+
+		const missingSim = workflow(command("sim", { command: ["vvp", ".build/missing.out"] }));
+		expect(preflightWorkflowGraph(missingSim)).toMatchObject({
+			canRun: true, issues: [{ stepId: "sim", severity: "warning", message: expect.stringContaining(".build/missing.out") }],
+		});
+	});
 });

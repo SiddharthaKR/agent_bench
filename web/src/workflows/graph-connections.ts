@@ -121,6 +121,34 @@ export function connectWorkflowSteps(
 	return { ok: true, workflow: { ...workflow, steps } };
 }
 
+function substituteVars(text: string, vars: Record<string, string>): string {
+	return text.replace(/\{([^{}]+)\}/g, (match, key: string) => Object.hasOwn(vars, key) ? vars[key]! : match);
+}
+
+function findMissingVars(text: string, vars: Record<string, string>): string[] {
+	const missing: string[] = [];
+	for (const match of text.matchAll(/\{([A-Za-z_][\w.-]*)\}/g)) {
+		const key = match[1]!;
+		if (!Object.hasOwn(vars, key) && !missing.includes(key)) missing.push(key);
+	}
+	return missing;
+}
+
+function commandOutputTarget(parts: readonly string[], vars: Record<string, string>): string | undefined {
+	const resolved = parts.map((p) => substituteVars(p, vars));
+	const idx = resolved.indexOf("-o");
+	return idx >= 0 && resolved[idx + 1] ? resolved[idx + 1] : undefined;
+}
+
+function stepWriteTargets(step: WorkflowStep, vars: Record<string, string>): string[] {
+	if (step.type === "raw" && step.file?.trim()) return [substituteVars(step.file.trim(), vars)];
+	if (step.type === "command" && step.command?.length) {
+		const out = commandOutputTarget(step.command, vars);
+		return out ? [out] : [];
+	}
+	return [];
+}
+
 /** Editor checks for sequence, parallel groups, and selected run resources. */
 export function preflightWorkflowGraph(
 	workflow: Workflow,
@@ -176,21 +204,58 @@ export function preflightWorkflowGraph(
 			const project = step.projectCommand?.trim();
 			if (inline === Boolean(project)) add(`Choose either an inline command or a project command for “${name}”.`, step.id);
 			if (commands && project && step.enabled !== false) {
-				const command = project.replace(/\{([^{}]+)\}/g, (match, key: string) => Object.hasOwn(vars, key) ? vars[key]! : match).trim();
+				const command = substituteVars(project, vars).trim();
 				if (!commands.has(command)) add(`“${name}” references a missing project command “${command}”.`, step.id);
 			}
+			for (const key of findMissingVars([project ?? "", ...(step.command ?? [])].join(" "), vars)) {
+				add(`“${name}” uses undefined variable {${key}}.`, step.id);
+			}
 		}
-		if (step.type === "csv_plot" && !step.path?.trim()) add(`Enter a CSV path for “${name}”.`, step.id);
+		if (step.type === "agent") {
+			for (const key of findMissingVars(step.task, vars)) {
+				add(`“${name}” uses undefined variable {${key}}.`, step.id);
+			}
+		}
+		if (step.type === "csv_plot") {
+			if (!step.path?.trim()) add(`Enter a CSV path for “${name}”.`, step.id);
+			else {
+				const resolved = substituteVars(step.path.trim(), vars);
+				if (!resolved.toLowerCase().endsWith(".csv") && !/\{[^{}]+\}/.test(resolved)) {
+					add(`“${name}” expects a .csv file, got “${resolved}”.`, step.id);
+				}
+			}
+		}
 	}
 
+	// Track compiled outputs so downstream simulation commands flag missing producers.
+	const producedOutputs = new Set<string>();
 	for (const stage of executionStages(steps)) {
+		const active = stage.filter((step) => step.enabled !== false);
 		const first = stage[0]!;
 		const group = first.parallel?.trim();
-		if (!group) continue;
-		const conflict = parallelServerConflict(stage, options.defaultServer);
-		if (conflict) add(`Assign different model servers to the agent steps in parallel group “${group}”.`, conflict.id);
-		if (stage.filter((step) => step.enabled !== false).length === 1) {
-			add(`Only one enabled step is in parallel group “${group}”.`, first.id, "warning");
+		if (group) {
+			const conflict = parallelServerConflict(stage, options.defaultServer);
+			if (conflict) add(`Assign different model servers to the agent steps in parallel group “${group}”.`, conflict.id);
+			if (active.length === 1) {
+				add(`Only one enabled step is in parallel group “${group}”.`, first.id, "warning");
+			}
+			const writers = new Map<string, string>();
+			for (const step of active) {
+				for (const target of stepWriteTargets(step, vars)) {
+					const prior = writers.get(target);
+					if (prior) add(`Parallel group “${group}” has concurrent steps targeting “${target}”.`, step.id);
+					else writers.set(target, step.id);
+				}
+			}
+		}
+		for (const step of active) {
+			if (step.type === "command" && step.command?.length) {
+				const resolved = step.command.map((p) => substituteVars(p, vars));
+				if (resolved[0] === "vvp" && resolved[1] && !producedOutputs.has(resolved[1])) {
+					add(`“${step.name.trim() || step.id}” simulates “${resolved[1]}” before an earlier compile step produces it.`, step.id, "warning");
+				}
+			}
+			for (const target of stepWriteTargets(step, vars)) producedOutputs.add(target);
 		}
 	}
 	return { issues, canRun: !issues.some(({ severity }) => severity === "error") };
