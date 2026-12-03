@@ -92,6 +92,12 @@ export function parseReply(text: string): ParsedReply {
 		if (t === "") continue;
 		const colon = line.indexOf(":");
 		if (colon === -1) {
+			// Small models often drop the colon on a one-word value ("path sim/tb.sv").
+			const pair = /^(\w+)[ \t]+(\S+)$/.exec(t);
+			if (pair) {
+				args[pair[1]!] = pair[2]!;
+				continue;
+			}
 			return { kind: "malformed", notes, problem: `Line "${t}" is not "key: value".` };
 		}
 		const key = line.slice(0, colon).trim();

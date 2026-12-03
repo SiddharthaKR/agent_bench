@@ -138,6 +138,14 @@ describe("parseReply", () => {
 		expect(parseReply("@tool read-file\n@end").kind).toBe("malformed");
 	});
 
+	it("accepts a colonless one-word argument line", () => {
+		expect(parseReply("@tool tb_skeleton\ndesign rtl/a.sv\npath sim/tb.sv\n@end")).toEqual({
+			kind: "call",
+			notes: "",
+			call: { name: "tb_skeleton", args: { design: "rtl/a.sv", path: "sim/tb.sv" } },
+		});
+	});
+
 	it("is malformed when a header line has no colon", () => {
 		expect(parseReply("@tool read_file\nnot a pair\n@end")).toEqual({
 			kind: "malformed",
