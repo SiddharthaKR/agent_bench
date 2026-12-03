@@ -8,7 +8,8 @@ import { realExec } from "../../../src/tools/index.ts";
 import type { AgentStep, VerificationSummary, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
 import { summarizeChecks } from "../../../src/fpga/evidence.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
-import { debugWorkflowForTask, gatedWorkflowVerdict } from "../src/debug-workflow.ts";
+import { spawnSync } from "node:child_process";
+import { debugWorkflowForTask, gatedWorkflowVerdict, workflowClaim, failureLines, portsChanged, parseFileEdits, oneShotMessages } from "../src/debug-workflow.ts";
 import { runOpenCodeTask } from "../src/opencode.ts";
 import { requestReply, extractCode } from "./verilog_eval_raw.mjs";
 import { root, dataset, task as evalPrompt, judge, problemNames, ensureSplits } from "./verilog_eval_report.mjs";
@@ -53,7 +54,15 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 	await mkdir(traces,{recursive:true});
 	const deadline = Date.now()+1000*seconds;
 	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
+	// Debug-workflow state: pre-repair design, one-shot outcome and first-failure evidence.
+	const debug = {hook:undefined as ((step:AgentStep)=>Promise<{ok:boolean;text:string}>)|undefined,original:undefined as string|undefined,oneShotPassed:false,failures:"",note:""};
 	const agent = async (task:string,signal?:AbortSignal,step?:AgentStep) => {
+		if (step && debug.hook && (step.id === "oneshot" || step.id === "ports")) return debug.hook(step);
+		if (step?.id === "repair") {
+			if (debug.oneShotPassed) { debug.oneShotPassed = false; return {ok:true,text:"The one-shot repair already passes the reproducer; the tool loop is skipped."}; }
+			if (debug.failures) task += "\n\nFirst failure evidence from the reproducer on the original design:\n"+debug.failures;
+			if (debug.note) task += "\n\nEarlier attempt: "+debug.note;
+		}
 		const agentId = step?.agent ?? "fpga";
 		if (!/^[\w-]+$/.test(agentId)) throw new Error(`Invalid workflow agent id: ${agentId}`);
 		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:path.join(root,"agents",agentId),runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
@@ -91,6 +100,40 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 			? debugWorkflowForTask({ project, files, seconds, check: { kind: "icarus", file: "tb.sv" } })
 			: undefined;
 		if (!debugFlow) { await agent(prompt); return; }
+		const sh = (cmd:string,args:string[]) => spawnSync(cmd,args,{cwd:workspace,encoding:"utf8",timeout:60000});
+		const vars = debugFlow.vars as Record<string,string>;
+		debug.hook = async (step) => {
+			const design = path.join(workspace,vars.design!);
+			debug.original ??= await readFile(design,"utf8");
+			if (step.id === "ports") {
+				const change = portsChanged(debug.original,await readFile(design,"utf8"));
+				if (!change) return {ok:true,text:"Module interface unchanged."};
+				await writeFile(design,debug.original);
+				debug.note = "your edit was reverted. "+change;
+				return {ok:true,text:"Reverted: "+change};
+			}
+			if (step.id !== "oneshot") return {ok:true,text:"Nothing to do."};
+			const before = sh("vvp",[".build/debug-reproducer.out"]);
+			debug.failures = failureLines((before.stdout??"")+(before.stderr??"")).join("\n");
+			const messages = oneShotMessages(vars.design!,debug.original,prompt,debug.failures,vars.reproducer!);
+			usage.modelCalls++;
+			const reply = await requestReply(server!,messages[1]!.content,Math.min(remaining(),step.maxSeconds ?? 90),traces,messages);
+			usage.tokens += reply.reply?.usage?.completion_tokens ?? 0;
+			if (reply.error) return {ok:true,text:reply.error};
+			const edits = parseFileEdits(reply.reply.text,[vars.design!]);
+			if (typeof edits === "string") return {ok:true,text:edits};
+			const next = edits[vars.design!]!;
+			const change = portsChanged(debug.original,next);
+			if (change) { debug.note = "the one-shot rewrite was rejected. "+change; return {ok:true,text:change}; }
+			await writeFile(design,next);
+			const built = sh("iverilog",["-g2012","-o",".build/debug-oneshot.out",vars.design!,vars.reproducer!]);
+			const ran = built.status === 0 ? sh("vvp",[".build/debug-oneshot.out"]) : undefined;
+			const out = ran ? (ran.stdout??"")+(ran.stderr??"") : (built.stderr??"");
+			if (ran?.status === 0 && !/^\s*FAIL\b/m.test(out) && !/\bTESTS? FAILED\b/.test(out)) { debug.oneShotPassed = true; return {ok:true,text:"The one-shot repair passes the reproducer."}; }
+			await writeFile(design,debug.original);
+			debug.note = "a one-shot rewrite did not pass: "+out.split(/\r?\n/).slice(0,4).join(" ").slice(0,300);
+			return {ok:true,text:debug.note};
+		};
 		const handle = createWorkflowRun("debug",debugFlow,prompt,{
 			workspace,exec:realExec,checkProblem:check,runAgent:(step,task,signal)=>agent(task,signal,step),
 		});
@@ -183,7 +226,8 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage,task.project));
 		if (mode === "harness" && (project === "rtl-debug" || project === "pyrpl")) {
 			const privateVerdict = result.verdict;
-			result = {...result,privateVerdict,verdict:gatedWorkflowVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
+			const claim = workflowClaim(debugWorkflowForTask({project,files:[],seconds:0,check:{kind:"icarus",file:"tb.sv"}})?.vars ?? {},usage.workflowStatus,privateVerdict);
+			result = {...result,privateVerdict,claim:claim.claim,falseSuccess:claim.falseSuccess,verdict:gatedWorkflowVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
 		}
 		if (mode === "opencode") {
 			const privateVerdict = result.verdict;
@@ -208,6 +252,6 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 	const row = {suite,level,task:id,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup:mode,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
 	await appendFile(tsv,columns.map(k=>row[k]).join("\t")+"\n");
-	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s");
+	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s"+("claim" in row ? " claim="+row.claim+(row.falseSuccess ? " FALSE-SUCCESS" : "") : ""));
 }
 console.log(run);
