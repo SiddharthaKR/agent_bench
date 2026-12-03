@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createAppServer } from "../src/server/http.ts";
 import { createEngine } from "../src/engine.ts";
-import { createThrottledSaver, writeJsonAtomic } from "../src/run-store.ts";
+import { createThrottledSaver, writeJsonAtomic, type SavedWorkflowRun } from "../src/run-store.ts";
 import type { Workflow } from "../src/shared/api.ts";
 
 let root: string;
@@ -120,6 +120,10 @@ it("saves and loads a workflow run round-trip with all fields", async () => {
 	expect(saved.toStep).toBe("s2");
 	expect(typeof saved.startedAt).toBe("string");
 	expect(typeof saved.endedAt).toBe("string");
+	expect(saved.stepAttempts).toMatchObject({
+		s1: [{ result: { stepId: "s1", status: "passed", round: 1, text: "ok" } }],
+		s2: [{ result: { stepId: "s2", status: "passed", round: 1, text: "ok" } }],
+	});
 
 	const listRes = await call("/api/runs");
 	expect(listRes.status).toBe(200);
@@ -169,7 +173,7 @@ it("keeps previous run.json intact if crash happens between write and rename", a
 	expect(intact).toEqual({ version: 1, status: "running" });
 });
 
-it("marks a running workflow run as interrupted after restart and resumes from its current step", async () => {
+it.each([false, true])("preserves attempts across a restart and resume (legacy snapshot: %s)", async (legacy) => {
 	await closeServer();
 	let releaseStep2!: () => void;
 	const step2Gate = new Promise<void>((resolve) => { releaseStep2 = resolve; });
@@ -212,6 +216,12 @@ it("marks a running workflow run as interrupted after restart and resumes from i
 	}, { timeout: 5000, interval: 150 }).toBe("s2");
 	await closeServer();
 	releaseStep2();
+	if (legacy) {
+		const file = path.join(root, "runs", "workflow-runs", id, "run.json");
+		const saved = JSON.parse(await readFile(file, "utf8")) as SavedWorkflowRun;
+		delete saved.stepAttempts;
+		await writeFile(file, JSON.stringify(saved));
+	}
 
 	// Restart server with normal fast exec
 	const resumedExecuted: string[] = [];
@@ -240,6 +250,12 @@ it("marks a running workflow run as interrupted after restart and resumes from i
 	}).toBe("done");
 
 	expect(resumedExecuted).toEqual(["step2", "step3"]);
+	const resumed = await (await call(`/api/runs/${id}`)).json() as SavedWorkflowRun;
+	expect(resumed.stepAttempts).toMatchObject({
+		s1: [{ result: { status: "passed", text: "ran step1" } }],
+		s2: [{ result: { status: "running", round: 1 }, interrupted: true }, { result: { status: "passed", round: 1, text: "ran step2" } }],
+		s3: [{ result: { status: "passed", text: "ran step3" } }],
+	});
 });
 
 it("skips damaged workflow-runs folders and refuses to delete a running run", async () => {

@@ -15,7 +15,7 @@ import { WorkflowGraph } from "./WorkflowGraph.tsx";
 import { WorkflowCanvas } from "./WorkflowCanvas.tsx";
 import { connectWorkflowSteps, preflightWorkflowGraph } from "./graph-connections.ts";
 import { GraphAttemptPanel } from "./GraphAttemptPanel.tsx";
-import { applyGraphEvidence, graphEvidenceFromSnapshot, type GraphEvidence } from "./graph-evidence.ts";
+import { applyGraphEvidence, graphEvidenceFromSaved, graphEvidenceFromSnapshot, type GraphEvidence } from "./graph-evidence.ts";
 import { VerificationCard } from "../fpga/VerificationCard.tsx";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
@@ -695,7 +695,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				<WorkflowCanvas key={openedPastRun.id} steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={setPastGraphStep} />
 				{pastGraphStep && <section aria-label="Saved step evidence">
 					<strong>{openedPastRun.workflow.steps.find((step) => step.id === pastGraphStep)?.name}</strong>
-					<GraphAttemptPanel key={`${openedPastRun.id}/${pastGraphStep}`} attempts={graphEvidenceFromSnapshot(openedPastRun.state).get(pastGraphStep) ?? []} />
+					<GraphAttemptPanel key={`${openedPastRun.id}/${pastGraphStep}`} attempts={graphEvidenceFromSaved(openedPastRun.state, openedPastRun.stepAttempts).get(pastGraphStep) ?? []} />
 				</section>}
 				<div className="wf-columns">
 					<div className="wf-steps">

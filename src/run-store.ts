@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, wr
 import path from "node:path";
 import type { RunStatus, Workflow, WorkflowRunState } from "./shared/api.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
+import { applyGraphEvidence, graphEvidenceFromSaved, saveStepAttempts, type SavedStepAttempts } from "./shared/workflow-attempts.ts";
 
 export type SavedRunStatus = RunStatus | "interrupted";
 
@@ -16,6 +17,7 @@ export interface SavedWorkflowRun {
 	fromStep?: string | number;
 	toStep?: string | number;
 	state: Omit<WorkflowRunState, "status"> & { status: SavedRunStatus };
+	stepAttempts?: SavedStepAttempts;
 	startedAt: string;
 	endedAt?: string;
 }
@@ -168,7 +170,10 @@ export function attachWorkflowRunSaver(
 	run: WorkflowRun,
 ): { startedAt: string; getEndedAt: () => string | undefined; flush: () => void; unsubscribe: () => void } {
 	const startedAt = meta.startedAt ?? new Date().toISOString();
-	let endedAt: string | undefined;
+	const previous = meta.startedAt ? readSavedWorkflowRun(runsDir, run.id) : null;
+	const restored = previous?.startedAt === startedAt ? previous : undefined;
+	let endedAt = restored?.endedAt;
+	let evidence = graphEvidenceFromSaved(restored?.state ?? run.state, restored?.stepAttempts);
 	const file = path.join(runsDir, "workflow-runs", run.id, "run.json");
 	const writeNow = () => {
 		const record: SavedWorkflowRun = {
@@ -181,6 +186,7 @@ export function attachWorkflowRunSaver(
 			...(meta.fromStep !== undefined ? { fromStep: meta.fromStep } : {}),
 			...(meta.toStep !== undefined ? { toStep: meta.toStep } : {}),
 			state: run.state,
+			...(evidence.size ? { stepAttempts: saveStepAttempts(evidence) } : {}),
 			startedAt,
 			...(endedAt !== undefined ? { endedAt } : {}),
 		};
@@ -189,7 +195,12 @@ export function attachWorkflowRunSaver(
 	const saver = createThrottledSaver({ write: writeNow });
 	saver.schedule();
 	const off = run.subscribe((event) => {
-		if (event.type !== "state") return;
+		if (event.type === "question") return;
+		evidence = applyGraphEvidence(evidence, event);
+		if (event.type === "line") {
+			saver.schedule();
+			return;
+		}
 		if (event.state.status === "done" || event.state.status === "failed" || event.state.status === "stopped") {
 			endedAt ??= new Date().toISOString();
 			saver.flush();

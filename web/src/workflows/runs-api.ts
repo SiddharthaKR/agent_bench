@@ -1,4 +1,5 @@
 import type { RunStatus, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
+import type { SavedStepAttempts } from "../../../src/shared/workflow-attempts.ts";
 
 export interface SavedRunSummary {
 	id: string;
@@ -22,6 +23,7 @@ export interface SavedRunDetail {
 	fromStep?: string | number;
 	toStep?: string | number;
 	state: Omit<WorkflowRunState, "status"> & { status: RunStatus | "interrupted" };
+	stepAttempts?: SavedStepAttempts;
 	startedAt: string;
 	endedAt?: string;
 	live: boolean;
