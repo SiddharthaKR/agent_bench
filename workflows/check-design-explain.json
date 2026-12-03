@@ -22,7 +22,7 @@
 			"protect": [
 				"./"
 			],
-			"task": "Do not change any file. A check failed (its output is below). Read the output and the design, then report: what failed, the most likely cause with file and line, and the smallest fix you suggest. Keep it short."
+			"task": "Do not change any file. A check failed (its output is below). First call repo_map to find the design files in this project, then read_file the RTL (and constraints) the failure points at. Then report: what failed, the most likely cause with file and line, and the smallest fix you suggest. Keep it short."
 		},
 		{
 			"id": "sim",

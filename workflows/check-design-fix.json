@@ -18,7 +18,7 @@
 				"{tb}",
 				"{constraints}"
 			],
-			"task": "The design is written by the user. Do not rewrite it. Make the smallest change that fixes the failed check below, keep the module ports and the testbench unchanged, then stop."
+			"task": "The design is written by the user. Do not rewrite it. First call repo_map to find the design files in this project, then read_file the RTL (and constraints) the failure points at. Make the smallest change that fixes the failed check below, keep the module ports and the testbench unchanged, then stop."
 		},
 		{
 			"id": "sim",
