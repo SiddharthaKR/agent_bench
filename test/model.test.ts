@@ -173,6 +173,24 @@ describe("createStreamFn speculative decoding", () => {
 		for await (const _ of await stream) { /* drain */ }
 	}
 
+	it("turns a gpt-oss Harmony call (native markup or reasoning-only) into a real tool call", async () => {
+		const tools = [{ name: "read_file", summary: "Read a file.", args: [{ name: "path", type: "string", required: true, help: "file path" }] }] as unknown as import("../src/types.ts").ToolHelp[];
+		const server = { baseUrl: "http://localhost:1234/v1", model: "openai/gpt-oss-120b" };
+		const replies = [
+			sse([delta({ content: "<|channel|>commentary to=functions.read_file <|constrain|>json<|message|>{\"path\":\"rtl/a.sv\"}<|call|>" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]),
+			sse([delta({ reasoning: "Read it first.\n@tool read_file\npath: rtl/b.sv\n@end" }), delta({ content: "" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]),
+		];
+		for (const [i, response] of replies.entries()) {
+			const fetchFn = vi.fn(async () => response) as unknown as typeof fetch;
+			const streamFn = createStreamFn({ server, serverId: "oss", speculativeDecoding: false, tools, trace, fetchFn });
+			const messages: unknown[] = [];
+			for await (const event of await streamFn(makeModel(server), ctx)) messages.push((event as { message?: unknown; partial?: unknown }).message ?? (event as { partial?: unknown }).partial);
+			const last = messages.filter(Boolean).at(-1) as { content: { type: string; name?: string; arguments?: Record<string, unknown> }[] };
+			const call = last.content.find((c) => c.type === "toolCall");
+			expect(call).toMatchObject({ name: "read_file", arguments: { path: i === 0 ? "rtl/a.sv" : "rtl/b.sv" } });
+		}
+	});
+
 	it("never probes and never sends draft_model when speculativeDecoding is off", async () => {
 		clearSpeculativeCache();
 		const bodies: Record<string, unknown>[] = [];

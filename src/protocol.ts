@@ -149,7 +149,10 @@ export function renderToolHelp(tools: ToolHelp[]): string {
 	];
 	const plain = tools.find((tool) => !tool.body);
 	const withText = tools.find((tool) => tool.body);
-	const out = ["To use a tool, reply with one block like the examples, then stop and wait for the result. One tool per reply."];
+	const out = [
+		"To use a tool, reply with one block like the examples, then stop and wait for the result. One tool per reply.",
+		"Write the block in your reply itself: not only in your reasoning, and not as a native function call.",
+	];
 	if (plain) out.push("", ...example(plain), "@end");
 	if (withText) {
 		out.push("", "Only a tool that takes text has a --- line, with the text after it:");
