@@ -96,6 +96,18 @@ For LM Studio endpoints (normally port 1234), one configured server can expose m
 3. Secret values in `env` stay in `config.local.json` and are never sent to the browser (`sanitizeMcpLibrary` in [`src/config.ts`](../src/config.ts)).
 4. **Test:** Add library merge, sanitization, or `{ "use": "..." }` resolution cases in [`test/mcp-config.test.ts`](../test/mcp-config.test.ts) or [`test/mcp-session.test.ts`](../test/mcp-session.test.ts).
 
+## Use AMD Ross in Agent Bench
+
+AMD Ross (`github.com/Xilinx/ross-ai-assistant`, MIT licence) adds Vivado and Vitis how-to guides, a Vivado connection, and AMD document search to Agent Bench. It brings no AI model of its own.
+
+1. **Where things run:** Your Mac runs only the AI models (LM Studio). The Linux server runs Agent Bench, Vivado (2020.2 or newer), and Ross.
+2. **Get Ross on the Linux server:** Clone the repository on the Linux server: `git clone https://github.com/Xilinx/ross-ai-assistant`.
+3. **Import the how-to guides:** Open the **Agents** screen, select `fpga`, click **Import skill**, and paste the cloned folder path or `https://github.com/Xilinx/ross-ai-assistant` ([`src/skill-import.ts`](../src/skill-import.ts)). Pick the guides you want, such as `vivado-rtl-lint`, `vivado-simulate-rtl`, `vivado-timing-methodology-checks`, `vivado-ip-configurator`, `hls-optimize`, and `hls-run-flow`.
+4. **Connect the Ross Vivado server:** On the **Agents** screen for `fpga`, click **New MCP server…** and choose **Local command**. Enter the command from Ross's install guide plus `--stdio-bridge`. Click **Test connection** to check the tools, then turn on only `vivado_execute`, `vivado_status`, and `vivado_log_messages` to start with (Agent Bench uses at most 12 tools per server, and fewer tools keep models on track).
+5. **Set up offline document search:** Start Ross's **local knowledge base** in Docker on the Linux server as Ross's local KB guide explains (CPU only, no network use at run time; uses the 3–4 GB package from your AMD account and takes about 10 minutes on first start to import documents). Then click **New MCP server…** on `fpga`, choose **Web address**, and enter `http://127.0.0.1:8080/mcp/doc-search` (port 8080 by default). Click **Test connection**; it should list `vivado_doc_search`. **Warning: do not use AMD's cloud search for questions about the private target RFSoC board** (cloud search sends question text to AMD); use only the local knowledge base.
+6. **Use Ross in a workflow:** After the simulate step, add an `agent` step whose task names the guide, for example: `"Use the vivado-rtl-lint skill on {design}, fix what it reports, then stop."` Name the guide in the task because small models often skip skills and search tools and answer from memory otherwise.
+7. **Check that Ross helps:** Run the same practice debug tasks (`examples/eval/tasks/rtl-debug/dev-*`) with the `fpga` agent with Ross turned on and turned off, 2 runs each. Keep Ross only if more tasks pass, and write the result in `docs/rounds/`.
+
 ## Add a workflow, and a new workflow step type through the plug-in hook
 
 ### Add a workflow
