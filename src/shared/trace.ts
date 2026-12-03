@@ -33,6 +33,8 @@ export interface TraceRow {
 	genTokPerSec?: number;
 	stopReason?: string;
 	runaway?: boolean;
+	/** Set when the call came in a model's native format (or only in its reasoning) and was converted. */
+	nativeCall?: string;
 }
 
 export interface TraceDetail {

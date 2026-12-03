@@ -473,6 +473,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				...(genTokPerSec !== undefined ? { genTokPerSec } : {}),
 				...(stopReason !== undefined ? { stopReason } : {}),
 				...(runaway ? { runaway: true } : {}),
+				...(recovered.source ? { nativeCall: recovered.source } : {}),
 			});
 
 			stream.push({ type: "start", partial: { ...base } });
