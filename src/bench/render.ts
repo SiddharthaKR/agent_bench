@@ -90,7 +90,9 @@ export function renderEvent(event: SessionEvent, state: RenderState, style: Styl
 	return [];
 }
 
-export function proposalPrompt(event: { path: string; isNew: boolean }): string {
+export function proposalPrompt(event: { path: string; isNew: boolean; kind?: "edit" | "command"; label?: string; command?: string }): string {
+	// A command (shell, host, another agent) is not a file edit: name what will run.
+	if (event.kind === "command") return `${event.label ?? "Run command"}: ${event.command ?? event.path}   [y]es / [n]o / [d]iff`;
 	return `Edit ${event.isNew ? "new file " : ""}${event.path}   [y]es / [n]o / [d]iff`;
 }
 

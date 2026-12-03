@@ -64,6 +64,9 @@ describe("other events", () => {
 		expect(renderEvent(pending, fresh(), plain).join("\n")).toContain("[y]es / [n]o / [d]iff");
 		expect(renderEvent({ ...pending, state: "accepted" } as SessionEvent, fresh(), plain)).toEqual([]);
 		expect(proposalPrompt({ path: "n.v", isNew: true })).toContain("new file n.v");
+		const shell = proposalPrompt({ path: "run_shell: echo hi", isNew: true, kind: "command", label: "Run command", command: "echo hi" });
+		expect(shell).toMatch(/^Run command: echo hi /);
+		expect(shell).not.toContain("Edit");
 		expect(diffLines(diff, plain)).toEqual(["- 2: b", "+ 2: c"]);
 		expect(diffLines(Array.from({ length: 5 }, (_, i) => ({ kind: "add" as const, text: "x", line: i })), plain, 2)).toHaveLength(3);
 	});
