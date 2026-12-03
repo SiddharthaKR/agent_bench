@@ -1,5 +1,12 @@
 # Handoff: where the work stands and what comes next
 
+## 2026-12-03 round: read this first
+
+- **What landed:** work across all six FPGA milestones, see [`docs/rounds/2026-12-03-fpga-milestones.md`](docs/rounds/2026-12-03-fpga-milestones.md). In short: 20 held-out + 8 dev RTL debug defects, 4 PyRPL consistency tasks, the shared evidence card with a verified-complete gate, the Vivado timing loop with 5 held-out timing tasks, timing goals and noise flagging, a block-design checker/diff/freshness, a Vitis HLS flow with 3 held-out tasks, the supported-tool matrix, and neutral wording for the private board in user-visible text.
+- **Milestone 1 is not met:** on Gemma 4 E4B the debug workflow scores 4/20 held-out against raw ~12/20 and OpenCode 13/20. `69c0dfc` (one-shot repair first, port gate, claim recording) is unit-tested but unmeasured; measure it on the `dev-*` tasks before any held-out re-run. Gemma numbers are development baselines only; acceptance is on Qwen 3.7-class server models.
+- **Owner actions:** restart the local Ollama service (it stopped answering under evaluation load on 2026-12-03); renew the private RFSoC device licence; build and run the Linux desktop app on the target machines (the Linux app, not the web build, is the reference product); decide whether gpt-oss Harmony-style tool calls should be recognised (see the round report discussion in the session; not implemented).
+- **Way of working:** agy (Antigravity CLI) and Sonnet subagents build; the main session briefs and verifies. agy runs headless with `--mode accept-edits --settings .agy-briefs/settings.json` (a narrow command allowlist; `.agy-briefs/` is excluded locally).
+
 ## FPGA-first direction, 2026-12-02: read this before the older plan
 
 - **Product focus:** Agent Bench is now focused on local-first AMD/Xilinx FPGA engineering: verified RTL, Vivado, Vitis HLS, AXI, fixed-point and DSP pipelines. GPU, DPU/AI accelerator, SmartNIC/networking, separate DSP and quantum work are deferred and maintenance-only for now.

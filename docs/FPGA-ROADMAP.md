@@ -198,7 +198,7 @@ Track success, first-try success, repaired success, false-success rate, regressi
 2. **Done, 2026-12-02:** add the first four held-out defect families: always-zero, one-cycle shift, signed/fixed-point and stuck FSM. Implemented by `1bda049`.
 3. **Done for the first debug starter, 2026-12-02:** implement reproduce-before-edit and original-test-plus-regression gating. The fail-first semantic gate and ordered post-repair checks are in `c2732a7` and `59ff68f`; initial `local12` `rtl-debug` and `pyrpl` baselines are recorded in `docs/rounds/2026-12-02-fpga-baseline.md` (`e45dbd7`).
 4. **Mostly done, 2026-12-03:** unified evidence schema, parsers (`src/fpga/tool-output.ts`), verified-complete gate and the shared `VerificationCard` in Work, Workflows, Trace and Evals. Remaining: feed real Vivado/Icarus runs through `checkFromOutput` and pass the project required-check list to `buildToolVerification`.
-5. Measure raw, OpenCode and Agent Bench on the same local model.
-6. Only then begin the licensed Vivado loop and its evaluation fixtures.
+5. **Done for the development model, 2026-12-03:** raw ~12/20, OpenCode 13/20, Agent Bench 4/20 on the 20 held-out defects with Gemma 4 E4B; see [`docs/rounds/2026-12-03-fpga-milestones.md`](rounds/2026-12-03-fpga-milestones.md). Milestone 1 is **not** met. Next: measure `69c0dfc` on the dev split, re-run held-out once, then rerun all three on Qwen 3.7-class server models.
+6. **Started, 2026-12-03:** Vivado loop, five held-out timing tasks (licence-free part), timing goals and noise flagging, block-design checker, Vitis HLS flow and tasks. The private board flow is blocked on an expired device licence.
 
 Do not begin a later milestone merely because an earlier one has code. Advance when its acceptance evidence is recorded in `docs/rounds/`.
