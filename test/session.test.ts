@@ -242,6 +242,15 @@ describe("session", () => {
 		expect(model.requests).toHaveLength(2);
 		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toContain("localparam X = -8192;");
 	});
+	it("tells the model which folder is open", async () => {
+		const model = fakeModel(["Hello."]);
+		const session = await open(model, false);
+		const done = idleAfterWork(session);
+		session.send("Where are we?");
+		await done;
+		const system = String(model.requests[0]!.messages[0]!.content);
+		expect(system).toContain(`The user has this folder open: ${path.resolve(workspace)}`);
+	});
 	it("approves a write in a later turn, and closes a card that nothing waits on", async () => {
 		const model = fakeModel(["@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end", "Done.", "@tool write_file\npath: b.v\n---\nmodule b; endmodule\n@end", "Done."]);
 		const session = await open(model, true);

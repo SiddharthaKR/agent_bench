@@ -317,6 +317,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...projectTools]));
 			specs.push(...projectTools);
 		}
+		// Which folder is open, so "this project", "here" and "the folder" mean something to the model.
+		const folderPath = path.resolve(options.workspace);
+		systemPrompt += `\n\n## Open folder\nThe user has this folder open: ${folderPath} (named "${path.basename(folderPath)}"). File tools and commands work inside it; use paths relative to it.`;
 		const projectInstructions = await readMemoryFile(path.join(options.workspace, "AGENTS.md"));
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
 		// The desktop UI opts in by default, while API/CLI callers that omit this
