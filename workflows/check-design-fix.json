@@ -1,0 +1,57 @@
+{
+	"id": "check-design-fix",
+	"name": "Check my design — AI fixes a failure",
+	"description": "Run simulation, synthesis, and timing from project.json. If a check fails, the FPGA agent makes the smallest fix while keeping your testbench and constraints locked, then reruns the checks. Tick \"Pause for me after this step\" on Fix the failure to review each change before the checks rerun.",
+	"task": "",
+	"vars": {
+		"tb": "tb/",
+		"constraints": "constraints/"
+	},
+	"steps": [
+		{
+			"id": "fix",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Fix the failure",
+			"afterFailure": true,
+			"protect": [
+				"{tb}",
+				"{constraints}"
+			],
+			"task": "The design is written by the user. Do not rewrite it. Make the smallest change that fixes the failed check below, keep the module ports and the testbench unchanged, then stop."
+		},
+		{
+			"id": "sim",
+			"type": "command",
+			"name": "Simulate (project.json sim)",
+			"projectCommand": "sim",
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "fix",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "synth",
+			"type": "command",
+			"name": "Synthesize (project.json synth)",
+			"projectCommand": "synth",
+			"timeoutSec": 3600,
+			"onFail": {
+				"goTo": "fix",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "timing",
+			"type": "command",
+			"name": "Check timing (project.json timing)",
+			"projectCommand": "timing",
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "fix",
+				"maxRounds": 2
+			}
+		}
+	]
+}

@@ -1,0 +1,30 @@
+{
+	"id": "check-design",
+	"name": "Check my design — tell me if it fails",
+	"description": "Run simulation, synthesis, and timing from project.json on your design. Stops on the first failure and shows the output without calling AI.",
+	"task": "",
+	"vars": {},
+	"steps": [
+		{
+			"id": "sim",
+			"type": "command",
+			"name": "Simulate (project.json sim)",
+			"projectCommand": "sim",
+			"timeoutSec": 600
+		},
+		{
+			"id": "synth",
+			"type": "command",
+			"name": "Synthesize (project.json synth)",
+			"projectCommand": "synth",
+			"timeoutSec": 3600
+		},
+		{
+			"id": "timing",
+			"type": "command",
+			"name": "Check timing (project.json timing)",
+			"projectCommand": "timing",
+			"timeoutSec": 600
+		}
+	]
+}

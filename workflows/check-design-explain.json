@@ -1,0 +1,61 @@
+{
+	"id": "check-design-explain",
+	"name": "Check my design — AI explains a failure",
+	"description": "Run simulation, synthesis, and timing from project.json. If a check fails, the FPGA agent reads the output and your design with every file locked, explains the cause and suggests a fix, then pauses for you.",
+	"task": "",
+	"vars": {},
+	"steps": [
+		{
+			"id": "explain",
+			"type": "agent",
+			"agent": "fpga",
+			"name": "Explain the failure",
+			"afterFailure": true,
+			"pause": true,
+			"tools": [
+				"read_file",
+				"repo_map",
+				"trace_drivers",
+				"ip_params",
+				"ip_pins"
+			],
+			"protect": [
+				"./"
+			],
+			"task": "Do not change any file. A check failed (its output is below). Read the output and the design, then report: what failed, the most likely cause with file and line, and the smallest fix you suggest. Keep it short."
+		},
+		{
+			"id": "sim",
+			"type": "command",
+			"name": "Simulate (project.json sim)",
+			"projectCommand": "sim",
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "explain",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "synth",
+			"type": "command",
+			"name": "Synthesize (project.json synth)",
+			"projectCommand": "synth",
+			"timeoutSec": 3600,
+			"onFail": {
+				"goTo": "explain",
+				"maxRounds": 2
+			}
+		},
+		{
+			"id": "timing",
+			"type": "command",
+			"name": "Check timing (project.json timing)",
+			"projectCommand": "timing",
+			"timeoutSec": 600,
+			"onFail": {
+				"goTo": "explain",
+				"maxRounds": 2
+			}
+		}
+	]
+}
