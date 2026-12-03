@@ -22,6 +22,8 @@ export function classifyCheckText(text: string): VerificationKind {
 	return "command";
 }
 
+const TOOL_KINDS: Record<string, VerificationKind> = { compile: "compile", lint: "lint", synth: "synthesis", run_sim: "simulation" };
+
 export function classifyVerificationKind(step: CommandStep): VerificationKind {
 	return classifyCheckText(`${step.id} ${step.name} ${step.projectCommand ?? ""} ${(step.command ?? []).join(" ")}`);
 }
@@ -102,7 +104,8 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 		seen.add(key);
 		const name = item.target ? `${item.tool} ${item.target}` : item.tool;
 		const firstLine = item.error?.split(/\r?\n/).find((line) => line.trim())?.trim();
-		const kind = classifyCheckText(`${item.tool} ${item.target}`);
+		// The tool name decides first: a target path such as sim/tb.sv must not turn a compile into a simulation.
+		const kind = TOOL_KINDS[item.tool] ?? classifyCheckText(`${item.tool} ${item.target}`);
 		const parsed = item.output ? checkFromOutput({ kind, name, command: item.command ?? name, output: item.output, exitCode: item.passed ? 0 : 1 }) : undefined;
 		out.unshift({
 			...parsed,

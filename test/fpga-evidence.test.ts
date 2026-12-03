@@ -38,6 +38,13 @@ describe("FPGA workflow evidence", () => {
 	});
 
 	it("summarizes interactive tool checks and marks stale or missing post-edit checks NOT RUN", () => {
+		const byTool = buildToolVerification(true, [
+			{ tool: "compile", target: "rtl/top.sv sim/tb.sv", passed: true },
+			{ tool: "run_sim", target: "rtl/top.sv sim/tb.sv", passed: true },
+		], ["compile", "simulation"]);
+		expect(byTool.checks.map((c) => c.kind)).toEqual(["compile", "simulation"]);
+		expect(byTool.completion).toBe("verified");
+
 		const missing = buildToolVerification(true, []);
 		expect(missing.overall).toBe("incomplete");
 		expect(missing.unverified).toEqual(["Verification after last edit: NOT RUN"]);
