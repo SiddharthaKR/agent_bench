@@ -97,6 +97,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const changesPanel = usePanel("changes");
 	const repoMapPanel = usePanel("repoMap");
 	const { open: shown, setOpen: setShown, folded, toggleFold } = usePanelsOpen();
+	// The file tree absorbs height changes above the lower panels while it is visible.
+	const hasFileTree = shown.files && !folded.files;
 	const [bottomOpen, setBottomOpen] = useState(true);
 	const [bottomTab, setBottomTab] = useState<BottomTab>("Terminal");
 	const [filesOpen, setFilesOpen] = useState(false);
@@ -651,7 +653,12 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	return <div className="work-screen" ref={root}>
 		{guidesEnabled && tutorialKind && <ContextualTutorial key={tutorialKind} kind={tutorialKind} rootRef={root} onClose={() => setTutorialKind(null)} onOpenFile={openTutorialFile} onPrepareExample={prepareRtlExample} />}
 		<div className="work-narrow-bar">
-			<button type="button" className="btn btn-ghost" aria-label="Toggle project files" aria-expanded={filesOpen} onClick={() => setFilesOpen((v) => !v)}>
+			<button type="button" className="btn btn-ghost" aria-label="Toggle project files" aria-expanded={filesOpen && treePanel.width > 0} onClick={() => {
+				if (treePanel.width === 0) {
+					treePanel.resize(null);
+					setFilesOpen(true);
+				} else setFilesOpen((v) => !v);
+			}}>
 				<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
 					<path d="M2 3.5h4.5l1.5 1.5H14v7.5H2z" />
 				</svg>
@@ -660,7 +667,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		</div>
 		<ReopenBar closed={closedPanels(shown)} onOpen={(panel) => setShown(panel, true)} />
 		<div className="work-panels">
-			<section className={`card work-files ${filesOpen ? "work-files-open" : ""}`} style={{ "--panel-width": treePanel.width + "px" } as React.CSSProperties} aria-label="Project files">
+			<section id="work-files-sidebar" className={`card work-files ${filesOpen ? "work-files-open" : ""}${hasFileTree ? "" : " work-files-stacked"}`} hidden={treePanel.width === 0} style={{ "--panel-width": treePanel.width + "px" } as React.CSSProperties} aria-label="Project files">
 				{shown.folder && <Closable panel="folder" onClose={() => setShown("folder", false)}><form className="work-folder-form" onSubmit={(event) => {
 					event.preventDefault();
 					const next = folderInput.trim();
@@ -761,11 +768,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				</Closable>}
 				{shown.files && <SectionHeader panel="files" folded={!!folded.files} onToggle={() => toggleFold("files")} onClose={() => setShown("files", false)} />}
-				{shown.files && !folded.files && <div className="work-tree" data-contextual-target="network-files">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : <FileMenu folder={props.folder} refresh={loadTree} report={report}
+				{hasFileTree && <div className="work-tree" data-contextual-target="network-files">{treeError ? <p className="tone-bad">{treeError}</p> : loadingTree && !tree.length ? <p className="muted">Loading…</p> : <FileMenu folder={props.folder} refresh={loadTree} report={report}
 					onCreated={(path) => { void file.open(path); }} beforeChange={file.flush} onMoved={moveTabs}>
 					{!tree.length ? <p className="muted">This folder has no files yet. Right-click to add one.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} />}
 				</FileMenu>}</div>}
-				{gitStatus?.repo && shown.changes && <>{!folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
+				{gitStatus?.repo && shown.changes && <>{hasFileTree && !folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
 					<SectionHeader panel="changes" folded={!!folded.changes} onToggle={() => toggleFold("changes")} onClose={() => setShown("changes", false)}
 						actions={<><span className="pill">{gitStatus.branch}</span><button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button></>} />
 					{folded.changes ? null : gitStatus.files.length === 0
@@ -779,8 +786,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 								</button>
 							))}
 						</div>}
-				</div></>}
-				{shown.repoMap && <>{!folded.repoMap && <Separator {...repoMapPanel} />}<div className={`work-repo-map${folded.repoMap ? " folded" : ""}`} aria-label="Repo map" style={folded.repoMap ? undefined : { height: repoMapPanel.width }}>
+				</div>{!hasFileTree && !folded.changes && <Separator {...changesPanel} followsPanel />}</>}
+				{shown.repoMap && <>{hasFileTree && !folded.repoMap && <Separator {...repoMapPanel} />}<div className={`work-repo-map${folded.repoMap ? " folded" : ""}`} aria-label="Repo map" style={folded.repoMap ? undefined : { height: repoMapPanel.width }}>
 					<SectionHeader panel="repoMap" folded={!!folded.repoMap} onToggle={() => toggleFold("repoMap")} onClose={() => setShown("repoMap", false)}
 						actions={<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? "Refresh" : "Build"}</button>} />
 					{!folded.repoMap && repoMapError && <p className="small tone-bad">{repoMapError}</p>}
@@ -788,10 +795,10 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 						<RepoMapTree entries={repoMap.entries} open={(path) => { void file.open(path); }} />
 						{repoMap.totalFiles > repoMap.shownFiles && <div className="muted">… {repoMap.totalFiles - repoMap.shownFiles} more files</div>}
 					</div>}
-				</div></>}
+				</div>{!hasFileTree && !folded.repoMap && <Separator {...repoMapPanel} followsPanel />}</>}
 				<div className="small muted work-padding">M marks files the agent changed.</div>
 			</section>
-			<div className="work-tree-sep"><Separator {...treePanel} /></div>
+			<div className="work-tree-sep"><Separator {...treePanel} controls="work-files-sidebar" /></div>
 			<section className="card work-code" aria-label="Code and results">
 				{(file.tabs.length > 0 || newFileProposals.length > 0) && <div className="work-tabs" role="tablist" aria-label="Open files">
 					{file.tabs.map((tabDoc) => {
@@ -903,8 +910,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					onError={report}
 				/>}
 			</section>
-			{shown.chat && <Separator {...chatPanel} />}
-			{shown.chat && <section className="card work-conversation" aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
+			{shown.chat && <Separator {...chatPanel} controls="work-chat-sidebar" />}
+			{shown.chat && <section id="work-chat-sidebar" className="card work-conversation" hidden={chatPanel.width === 0} aria-label="Conversation" style={{ "--panel-width": chatPanel.width + "px" } as React.CSSProperties}>
 				<div className="section-header work-conversation-head">
 					<span className="section-title">Agent chat</span>
 					{guidesEnabled && <select className="input work-tutorial-picker" aria-label="Tutorials" value="" onChange={(event) => {
