@@ -31,7 +31,7 @@ Real changes in the owner's own projects, each with a hidden check, so project w
   - `check/`: the hidden check (a testbench and expected values, or a Python/Node script). **It is copied in only after the agent finishes**, so the agent never sees it.
 - **Project sources are not copied into this repo.** `task.json` names the files, and the runner copies them from a source folder given on the command line, so the owner's code stays where it is. The paths on this laptop:
   - **PyRPL:** `C:/Users/siddh/Documents/Personal/DUMP/fpga_agent_ws/pyrpl/pyrpl/fpga` (Verilog under `rtl/`)
-  - **ZCU208 base:** `C:/Users/siddh/Documents/Personal/Study/ZCU208/RFSoC-PYNQ/boards/ZCU208/base` (`base.tcl`, `build_bitstream.tcl`, `check_timing.tcl`; there is no HDL)
+  - **RFSoC board base:** `<RFSoC folder>/RFSoC-PYNQ/base` (`base.tcl`, `build_bitstream.tcl`, `check_timing.tcl`; there is no HDL)
   - Read those folders to write the tasks. Do not modify them.
 - **Write 8 PyRPL tasks**, checked with Icarus, with a testbench in `check/` that exercises the change and prints PASS or FAIL. They should be the kind of change the owner would really make, for example:
   - add a saturation flag output to the PID block
@@ -44,14 +44,14 @@ Real changes in the owner's own projects, each with a hidden check, so project w
   - a trigger hysteresis option
 
   Check that each task's starting files compile with Icarus (`-g2012`), and that **a reference solution you write** passes the check. Keep that solution in `check/reference/`; the agent never sees it.
-- **Write 4 ZCU208 tasks**, checked by `script` (a Node script that parses the edited Tcl), for example:
+- **Write 4 RFSoC board tasks**, checked by `script` (a Node script that parses the edited Tcl), for example:
   - add a GPIO/AXI peripheral at a free address in `base.tcl` without overlapping the existing address map
   - set a clock frequency in the block design
   - make `check_timing.tcl` print WNS/TNS per clock to a file
   - add an option to `build_bitstream.tcl`
 
   Mark any task that truly needs Vivado as `"kind": "vivado"`. Those are skipped on a machine without `vivado` on PATH, with a clear "skipped: needs Vivado" message.
-- **Runner:** `scripts/project_tasks.ts --source pyrpl=<path> --source zcu208=<path> --server <name> --mode raw|harness|cheap [--task id] [--repeats n]`
+- **Runner:** `scripts/project_tasks.ts --source pyrpl=<path> --source rfsoc=<path> --server <name> --mode raw|harness|cheap [--task id] [--repeats n]`
   1. It copies the task's files into a fresh `runs/project-tasks/<run>/<task>/` folder.
   2. It runs the chosen mode on `task.md`, using the same engine pieces the app uses: the fpga agent, or the cheap-first workflow.
   3. It then copies `check/` in, runs it, and records pass/fail, model calls, seconds and tokens to `results.tsv` with `suite: project`.

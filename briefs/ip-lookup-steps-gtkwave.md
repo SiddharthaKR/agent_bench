@@ -6,14 +6,14 @@ TDD: write each test first, see it fail, then code. No new packages. Never touch
 
 ## Part 1: Vivado IP lookup and IP pins
 
-Port the approach of `C:/Users/siddh/Documents/Personal/Study/ZCU208/engineering-knowledge/engkb/catalog.py` (read it; read-only) to TypeScript in `src/tools/ip/`. It reads `component.xml` (IP-XACT) under `<vivado root>/Vivado/data/ip/xilinx/<name>_v*/` (the install root may also hold Vivado directly; handle both layouts). It never starts Vivado.
+Port the approach of `<RFSoC folder>/engineering-knowledge/engkb/catalog.py` (read it; read-only) to TypeScript in `src/tools/ip/`. It reads `component.xml` (IP-XACT) under `<vivado root>/Vivado/data/ip/xilinx/<name>_v*/` (the install root may also hold Vivado directly; handle both layouts). It never starts Vivado.
 
 1. **Finding Vivado** (approved: config + auto): a `vivado.root` setting in `config.json` / `config.local.json`. If unset, try in order: `XILINX_VIVADO` env, the `vivado` executable on PATH (its install root), then the newest of `C:/AMDDesignTools/<ver>`, `C:/Xilinx/<ver>`, `/tools/Xilinx/<ver>`, `/opt/Xilinx/<ver>`. When nothing is found, the tools return one plain line saying so and how to set `vivado.root`. Cache the found root and the parsed IP list for the process.
 2. **Tools for the fpga agent:**
    - `ip_search(query)`: installed IP matching a name or words in the display name/description; up to 15 lines of `name  vlnv  display name`.
    - `ip_pins(name, version?)`: bus interfaces (name, type, mode, associated bus, "only if <condition>") and other pins (name, direction, condition), as in `ip_reference` there. Note when ports are generated at configuration time (`_decl` interfaces). Cap the output (about 40 lines, with a "more" line).
    - `ip_params(name, filter?)`: parameters with defaults, paged (as `inspect_ip`).
-3. **Pins up front** (approved): when the fpga agent starts a task, find the IP named in the task text and in the project's block-design Tcl (the files the project uses; look at how `examples/zcu208/zcu208-update.json` and the starters name it, else `*.tcl` containing `create_bd_cell`). Add a compact "IP reference" block to the first message, trimmed as in `ip_reference`: IP already in the design lists only the interfaces/pins the task names. Cap about 9000 chars. Nothing is added when no IP is found or Vivado is not found.
+3. **Pins up front** (approved): when the fpga agent starts a task, find the IP named in the task text and in the project's block-design Tcl (the files the project uses; look at how `examples/rfsoc/rfsoc-update.json` and the starters name it, else `*.tcl` containing `create_bd_cell`). Add a compact "IP reference" block to the first message, trimmed as in `ip_reference`: IP already in the design lists only the interfaces/pins the task names. Cap about 9000 chars. Nothing is added when no IP is found or Vivado is not found.
 4. **Switches** (approved: can switch off, on by default):
    - per agent: an "IP pins up front" on/off on the Agents screen, saved in the agent's `agent.json` (default on for `fpga`, off for others); the three tools follow the agent's normal tool on/off list.
    - per workflow agent step: an optional `ipPins: false` that turns the up-front block off for that step.

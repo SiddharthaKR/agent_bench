@@ -2,11 +2,11 @@
 
 Read `briefs/common.md` and `docs/plan-network-test.md` (section N4) first. The plan is approved. Build on N1–N3 (host tools in `src/tools/hosts/`, measurement tools in `src/tools/net/`, results card). Work in this worktree on its branch. Do not run git commands. TDD where there is code. No new packages. Unclear points go under "Decisions to confirm" with the smallest choice taken.
 
-This phase adds **only example files** (deletable, like `examples/zcu208` and `examples/pyrpl`). Do not change `src/` loaders or the workflow selector (another builder is changing workflow grouping right now). If the example cannot be loaded without a loader change, stop and write that in the notes.
+This phase adds **only example files** (deletable, like `examples/rfsoc` and `examples/pyrpl`). Do not change `src/` loaders or the workflow selector (another builder is changing workflow grouping right now). If the example cannot be loaded without a loader change, stop and write that in the notes.
 
 ## Add `examples/network/`
 
-1. `doca-flow-test.json` — a workflow in the same format as `examples/zcu208/zcu208-asg-scope.json`:
+1. `doca-flow-test.json` — a workflow in the same format as `examples/rfsoc/rfsoc-asg-scope.json`:
    - variables: `sender` (host name), `receiver`, `dpu`, `iface`, `app_cmd` (command that starts the DOCA app), `app_ready` (its ready text), `seconds` (default 10), `expect` (rules for `net_expect`, e.g. `throughput >= 90 Gbit/s; loss < 0.1 %`);
    - steps: counters start on sender and receiver → start capture on the receiver (short, capped) → start the DOCA app on the DPU (`host_start` with `ready`) → `net_iperf` sender → receiver for `seconds` → stop app and capture → counters stop → capture digest → `net_expect` → on failure, an agent step (agent `dpu`) that reads the results and fixes the app, then back to "start the DOCA app", at most 2 rounds;
    - every started process is stopped at the end, also on failure.
@@ -18,7 +18,7 @@ This phase adds **only example files** (deletable, like `examples/zcu208` and `e
 
 ## Tests
 
-A test that both workflows load and pass `validateWorkflow`, like `test/zcu208-asg-scope.test.ts`.
+A test that both workflows load and pass `validateWorkflow`, like `test/rfsoc-asg-scope.test.ts`.
 
 ## Checks
 

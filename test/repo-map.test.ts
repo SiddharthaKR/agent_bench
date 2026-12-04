@@ -62,7 +62,7 @@ describe("buildRepoMap", () => {
 	it("extracts Tcl first comment line and procs, plus C/C++ and Python", async () => {
 		const dir = await makeTempDir("rm-tcl-");
 		await writeFile(path.join(dir, "build.tcl"), [
-			"# Build the ZCU208 bitstream",
+			"# Build the RFSoC board bitstream",
 			"proc setup_bd {name} {",
 			"\tputs $name",
 			"}",
@@ -75,7 +75,7 @@ describe("buildRepoMap", () => {
 
 		const map = await buildRepoMap(dir);
 		expect(map.text).toContain("build.tcl");
-		expect(map.text).toContain("Build the ZCU208 bitstream");
+		expect(map.text).toContain("Build the RFSoC board bitstream");
 		expect(map.text).toContain("setup_bd");
 		expect(map.text).toContain("run_synth");
 		expect(map.text).toContain("conv.cpp");

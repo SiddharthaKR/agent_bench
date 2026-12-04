@@ -1,5 +1,5 @@
 {
-	"id": "zcu208-update",
+	"id": "rfsoc-update",
 	"name": "Private target RFSoC base design update",
 	"description": "Edit the private target RFSoC block design Tcl and HDL, validate the BD, build the bitstream, check timing, export XSA/.bit/.hwh, and export the BD SVG.",
 	"task": "Describe the IP, port, or HDL change to make in the private target RFSoC base design.",
@@ -10,7 +10,7 @@
 			"type": "agent",
 			"agent": "fpga",
 			"name": "Edit BD Tcl and HDL",
-			"skills": ["zcu208-base-design", "vivado-batch"],
+			"skills": ["rfsoc-base-design", "vivado-batch"],
 			"task": "{task}\n\nUpdate base.tcl and any HDL sources safely while keeping the AXI address map non-overlapping.",
 			"maxSeconds": 300
 		},

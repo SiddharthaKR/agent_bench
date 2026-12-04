@@ -24,7 +24,7 @@ export interface EvalJobRequest {
 	root?: string;
 	dataset?: string;
 	pyrplSource?: string;
-	zcu208Source?: string;
+	rfsocSource?: string;
 }
 export interface EvalJob {
 	id: string;

@@ -3,7 +3,7 @@
 	"title": "Multi-tile synchronization does not align",
 	"check": "symptom",
 	"tool": "rfdc",
-	"language": "RFDC/ZCU208",
+	"language": "RFDC/RFSoC",
 	"pattern": {
 		"symptom": "rfdc-mts-misaligned"
 	},

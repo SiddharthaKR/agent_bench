@@ -19,7 +19,7 @@ Problem — The timing retry in `workflows/vivado-feature.json` reports negative
 Change — Have the local Vivado timing step emit setup and hold slack, startpoint, endpoint and clock pair for the worst paths. Compare against a selected run for the same part, constraints and implementation stage. Keep new paths and unconstrained paths visible separately.
 
 **F2. Review address changes before a bitstream build** · Effort M · Value high  
-Problem — `workflows/bd-update.json` goes from BD validation to a build. A Tcl edit can produce a valid address map while moving a peripheral that existing ZCU208 software still addresses at its old offset.  
+Problem — `workflows/bd-update.json` goes from BD validation to a build. A Tcl edit can produce a valid address map while moving a peripheral that existing RFSoC board software still addresses at its old offset.  
 Change — After recreating the BD from Tcl, have Vivado list address space, segment, base and range in stable order. Diff it against the project's accepted map before the build, showing additions, moves and removals with old and new addresses.
 
 **F3. Check achieved HLS initiation interval before co-simulation** · Effort M · Value high  

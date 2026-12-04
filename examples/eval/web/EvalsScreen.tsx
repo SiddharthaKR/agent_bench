@@ -22,7 +22,7 @@ Deliverables:
 Do not invent interfaces, files, dependencies, or test results. If the specification is ambiguous, state the assumption before writing code.`;
 
 const suites: EvalSuiteId[] = ["performance", "verilog-eval", "rtllm", "cvdp", "project"];
-const emptyPaths: CatalogPaths = { rtllmRoot: "", cvdpRoot: "", pyrplSource: "", zcu208Source: "" };
+const emptyPaths: CatalogPaths = { rtllmRoot: "", cvdpRoot: "", pyrplSource: "", rfsocSource: "" };
 
 export function EvalsScreen({ server, model }: { server: string; model: string }) {
 	const [tab, setTab] = useState<EvalSuiteId | "results">("performance");
@@ -124,7 +124,7 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 			if (tab === "cvdp") { if (paths.cvdpRoot) request.root = paths.cvdpRoot; if (dataset) request.dataset = dataset; }
 			if (tab === "project") {
 				if (paths.pyrplSource) request.pyrplSource = paths.pyrplSource;
-				if (paths.zcu208Source) request.zcu208Source = paths.zcu208Source;
+				if (paths.rfsocSource) request.rfsocSource = paths.rfsocSource;
 				if (mode === "harness" && projectWorkflowId) request.workflow = projectWorkflowId;
 				if (mode === "opencode" && useRoss && catalog?.ross?.ready) request.ross = true;
 			}
@@ -161,7 +161,7 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 				<button className="btn btn-ghost" type="button" disabled={catalogLoading} onClick={refreshPrerequisites}>Refresh prerequisites</button>
 				{tab === "rtllm" && <PathField label="RTLLM benchmark root" value={paths.rtllmRoot} onChange={(value) => updatePath("rtllmRoot", value)} />}
 				{tab === "cvdp" && <><PathField label="CVDP benchmark root" value={paths.cvdpRoot} onChange={(value) => updatePath("cvdpRoot", value)} /><PathField label="Dataset path (optional)" value={dataset} onChange={updateDataset} /><p className="small muted">CVDP runs one batch with the runner timeout. Task limit controls the batch size; repeats and custom seconds are not available.</p></>}
-					{tab === "project" && <><PathField label="PyRPL source folder" value={paths.pyrplSource} onChange={(value) => updatePath("pyrplSource", value)} /><PathField label="Private target RFSoC source folder" value={paths.zcu208Source} onChange={(value) => updatePath("zcu208Source", value)} />
+					{tab === "project" && <><PathField label="PyRPL source folder" value={paths.pyrplSource} onChange={(value) => updatePath("pyrplSource", value)} /><PathField label="Private target RFSoC source folder" value={paths.rfsocSource} onChange={(value) => updatePath("rfsocSource", value)} />
 					<label>Task<select className="input" value={task} onChange={(event) => setTask(event.target.value)}><option value="">All available tasks</option>{suite?.tasks.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></>}
 				<div className="evals-fields"><label>Mode<select className="input" value={mode} onChange={(event) => updateMode(tab, event.target.value as EvalJobRequest["mode"])}>{modesForSuite(tab).map((value) => <option key={value}>{value}</option>)}</select></label>
 					{tab !== "cvdp" && <label>Repeats<input className="input" type="number" min={1} max={10} value={repeats} onChange={(event) => setRepeats(Number(event.target.value))} /></label>}

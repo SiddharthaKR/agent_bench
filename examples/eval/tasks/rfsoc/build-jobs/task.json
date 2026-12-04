@@ -1,7 +1,7 @@
 {
-	"project": "zcu208",
+	"project": "rfsoc",
 	"files": [
-		"base.tcl"
+		"build_bitstream.tcl"
 	],
 	"check": {
 		"kind": "script",

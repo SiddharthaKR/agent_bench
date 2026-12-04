@@ -7,7 +7,7 @@ import { checkHlsTask } from "./hls-check.ts";
 import { checkTimingTask, validateTimingSpec, type TimingSpec } from "./timing-check.ts";
 
 export interface ProjectTask {
-	project: "pyrpl" | "zcu208" | "rtl-debug" | "timing" | "hls";
+	project: "pyrpl" | "rfsoc" | "rtl-debug" | "timing" | "hls";
 	split?: "dev" | "heldout";
 	files: string[];
 	seconds: number;
@@ -22,7 +22,7 @@ function safePath(value: unknown): value is string {
 
 export function validateTask(value: unknown): ProjectTask {
 	const task = value as Partial<ProjectTask> | null;
-	if (!task || !["pyrpl","zcu208","rtl-debug","timing","hls"].includes(String(task.project)) ||
+	if (!task || !["pyrpl","rfsoc","rtl-debug","timing","hls"].includes(String(task.project)) ||
 		(task.split !== undefined && !["dev","heldout"].includes(String(task.split))) ||
 		!Array.isArray(task.files) || !task.files.length || !task.files.every(safePath) ||
 		new Set(task.files).size !== task.files.length || !Number.isInteger(task.seconds) || Number(task.seconds) <= 0 ||

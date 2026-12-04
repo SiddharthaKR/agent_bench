@@ -37,7 +37,7 @@ it("requires a configured server and ready, idle suite before enabling Run", () 
 it("refreshes readiness using the selected benchmark and source paths", async () => {
 	const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ suites: [] }) });
 	vi.stubGlobal("fetch", fetchMock);
-	await dashboardApi.catalog({ rtllmRoot: "", cvdpRoot: "D:/cvdp", pyrplSource: "", zcu208Source: "", cvdpDataset: "D:/data.jsonl", cvdpMode: "harness" });
+	await dashboardApi.catalog({ rtllmRoot: "", cvdpRoot: "D:/cvdp", pyrplSource: "", rfsocSource: "", cvdpDataset: "D:/data.jsonl", cvdpMode: "harness" });
 	expect(fetchMock).toHaveBeenCalledWith("/api/evals/catalog?cvdpRoot=D%3A%2Fcvdp&cvdpDataset=D%3A%2Fdata.jsonl&cvdpMode=harness", expect.objectContaining({ method: "GET" }));
 });
 

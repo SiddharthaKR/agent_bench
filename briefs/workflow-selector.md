@@ -7,7 +7,7 @@ Owner's decision (approved): on the Workflows screen (`web/src/workflows/Workflo
 1. **One selector** showing the selected workflow's name. Opening it shows a search box at the top (filters by name and description as you type, keyboard: arrows, Enter, Esc) and the workflows in groups:
    - **Your workflows** — user-created or edited (writable `workflows/` folder),
    - **Daily starters** — the bundled daily-work starters,
-   - **Examples** — workflows from `examples/` samples (ZCU208, PyRPL, ...),
+   - **Examples** — workflows from `examples/` samples (RFSoC board, PyRPL, ...),
    - **Evaluation** — workflows from the eval plug-in (only when it is loaded).
    Work out each workflow's group from where it comes from (read the code that loads them; don't guess). An empty group is not shown.
 2. **"+ New workflow"** as a small button next to the selector (same behaviour as today's "New workflow" button).

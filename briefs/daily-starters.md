@@ -1,13 +1,13 @@
-# Daily-work starters: ZCU208 reference updates, new/updated Vivado and Vitis projects, PyRPL
+# Daily-work starters: RFSoC board reference updates, new/updated Vivado and Vitis projects, PyRPL
 
 You work alone; nobody can answer questions. Read `briefs/common.md` (TDD section), `docs/plan-big-models.md` (Phases 4 and 4c), `src/project.ts`, `src/command-presets.ts`, `src/tbgen.ts`, `agents/fpga/` (agent.json and skills/), `workflows/` (the JSON format) and `src/workflow.ts`. Read the owner's real projects to write accurate content, **read-only**:
-- ZCU208 base design: `C:/Users/siddh/Documents/Personal/Study/ZCU208/RFSoC-PYNQ/boards/ZCU208/base` (`base.tcl`, `build_bitstream.tcl`, `check_timing.tcl`, `makefile`)
+- RFSoC board base design: `<RFSoC folder>/RFSoC-PYNQ/base` (`base.tcl`, `build_bitstream.tcl`, `check_timing.tcl`, `makefile`)
 - PyRPL FPGA: `C:/Users/siddh/Documents/Personal/DUMP/fpga_agent_ws/pyrpl/pyrpl/fpga` (`rtl/`, and the Python side in `../` for the register access)
 
 Notes go in `docs/rounds/2026-11-28-starters.md`. Do not commit. Do not touch `config.local.json` or `workflows/workflow-1.json`.
 
 **What this is:** the owner's daily work is:
-1. updating a reference ZCU208 project
+1. updating a reference RFSoC board project
 2. creating a new project
 3. working on the PyRPL GitHub repo
 4. Vitis projects, new or updated
@@ -24,7 +24,7 @@ These starters are **core** features, not evaluation.
 
 A starter writes files into a folder, **never overwriting an existing file**. It lists what it would write, and the user confirms. Starters:
 
-- **`vivado-new`:** asks for a name, a part or board preset, a top module and the language (Verilog/SV/VHDL). Presets: ZCU208 = `xczu48dr-ffvg1517-2-e` (check the part in `base.tcl`), plus "custom part". It writes:
+- **`vivado-new`:** asks for a name, a part or board preset, a top module and the language (Verilog/SV/VHDL). Presets: RFSoC board = `xczu48dr-ffvg1517-2-e` (check the part in `base.tcl`), plus "custom part". It writes:
   - `src/<top>.sv`: a skeleton with clk/rst
   - `tb/tb_<top>.sv`: from `src/tbgen.ts`, with the VCD dump
   - `constraints/<top>.xdc`: a clock constraint with a TODO
@@ -38,7 +38,7 @@ A starter writes files into a folder, **never overwriting an existing file**. It
   - `scripts/export_bd.tcl`, which writes `write_bd_tcl` for every BD, so the BD lives as text in git
   - `AGENTS.md`, filled from what it found: part, top, BDs, IP list (parsed from the `.xpr` XML or the Tcl)
   - `.gitignore`
-- **`zcu208-ref`:** for the RFSoC-PYNQ ZCU208 base design, or a copy of it. It writes:
+- **`rfsoc-ref`:** for the RFSoC-PYNQ RFSoC board base design, or a copy of it. It writes:
   - `project.json` with the real flow found in `makefile`, `build_bitstream.tcl` and `check_timing.tcl` (for example `vivado -mode batch -source build_bitstream.tcl`, the timing check, the XSA/hwh export, and the bd picture through the `bd_image` preset)
   - `AGENTS.md` describing this design: the block design in `base.tcl`, the main IPs (RFDC, DMA, interrupt controller, clocking), the address map, where to add a new IP (a free address range found from `base.tcl`), and that the bitstream/hwh pair goes to the board for PYNQ
 - **`vitis-hls-new`:** name, top function, part (presets as above), clock period. It writes:
@@ -57,14 +57,14 @@ A starter writes files into a folder, **never overwriting an existing file**. It
   - `project.json`: `sim` (Icarus over the chosen module and its testbench) and `lint` (Icarus `-g2012 -Wall` over `rtl/*.v`); the full FPGA build stays a button-only command that runs the repo's own build script if found
   - `AGENTS.md`: the PyRPL FPGA structure (`red_pitaya_*` modules, the sys-bus/register map and how the Python side in `pyrpl/` reads registers), and the rule that a new register needs the RTL, the address map and the Python attribute changed together
 - **UI:**
-  - In the file-tree column, **"Set up this project"** appears when a folder has no `project.json`. It suggests the starter that fits what it detects (`.xpr` → vivado-existing; `base.tcl` with an RFDC → zcu208-ref; `pyrpl/fpga` → pyrpl; `*.cpp` with `#pragma HLS` → vitis-hls), and the others are one click away.
+  - In the file-tree column, **"Set up this project"** appears when a folder has no `project.json`. It suggests the starter that fits what it detects (`.xpr` → vivado-existing; `base.tcl` with an RFDC → rfsoc-ref; `pyrpl/fpga` → pyrpl; `*.cpp` with `#pragma HLS` → vitis-hls), and the others are one click away.
   - **"New project"** on the start screen asks for the folder and the starter.
 - Routes: `GET /api/starters?folder=` returns the detected suggestion and the list. `POST /api/starters/apply` with `{ folder, starter, answers, dryRun }` returns the file list; without `dryRun` it writes.
 
 ## 2. Skills (core, for the FPGA agent): `agents/fpga/skills/`
 
 Short, factual and correct; read the real files to check every claim:
-- `zcu208-base-design.md`: the base design's structure and safe ways to add IP or ports and keep the address map consistent.
+- `rfsoc-base-design.md`: the base design's structure and safe ways to add IP or ports and keep the address map consistent.
 - `vivado-batch.md`: running Vivado non-project/project mode from Tcl; `write_bd_tcl`, `validate_bd_design`, `report_*` to files; reading timing (WNS/TNS).
 - `vitis-hls.md`: interface pragmas, `PIPELINE`/`UNROLL`/`ARRAY_PARTITION`, reading the csynth report (latency, II, resources), cosim pass/fail.
 - `vitis-app.md`: the platform from an XSA, `xparameters.h`, `Xil_In32`/`Xil_Out32`, the unified Python API vs xsct.
@@ -76,7 +76,7 @@ They are loaded on demand (`always: false`), with descriptions that make the age
 
 All use project commands (`project.json`), so they work in the starter-made projects:
 - `vivado-feature.json`: agent writes or changes RTL → agent writes or updates the testbench → `sim` (onFail → back to RTL with the sim text) → `synth` → `timing` (a negative WNS → back to RTL with the timing report).
-- `zcu208-update.json`: agent edits the BD Tcl and HDL → `validate_bd` → `build` → `timing` → `xsa` → `bd_image`.
+- `rfsoc-update.json`: agent edits the BD Tcl and HDL → `validate_bd` → `build` → `timing` → `xsa` → `bd_image`.
 - `hls-kernel.json`: agent writes or changes the kernel → `csim` (onFail → kernel) → `csynth` → `cosim` → `export`.
 - `pyrpl-change.json`: agent changes RTL plus the register map plus the Python attribute → `lint` → `sim` (onFail → agent) → a git step that shows the diff (no commit; the user commits).
 - `vitis-app.json`: agent writes or changes `main.c` → `build` (onFail → agent).
@@ -90,7 +90,7 @@ Long Vivado/Vitis steps keep their own `seconds` (up to 7200). Each workflow has
 - Every generated `project.json` passes `parseProjectConfig`; every new workflow passes `validateWorkflow`.
 - **Detection:**
   - a fixture `.xpr` → vivado-existing, and the part, top and BD names are parsed from it
-  - a copy of the ZCU208 `base.tcl` header lines → zcu208-ref, with a free address range found
+  - a copy of the RFSoC board `base.tcl` header lines → rfsoc-ref, with a free address range found
   - a fixture `pyrpl/fpga/rtl` → pyrpl
   - `#pragma HLS` → vitis-hls
 - The skills load (front matter is valid) and the FPGA agent can see them.
@@ -104,4 +104,4 @@ Long Vivado/Vitis steps keep their own `seconds` (up to 7200). Each workflow has
 - `npm.cmd run web:build`.
 - **Real use on this PC:**
   - apply `vivado-new` in a temp folder, then run its `sim_icarus` command
-  - run detection on the real ZCU208 base folder and the real PyRPL folder, **dry run only**, and paste the suggestion and the file list
+  - run detection on the real RFSoC board base folder and the real PyRPL folder, **dry run only**, and paste the suggestion and the file list

@@ -3,7 +3,7 @@
 	"title": "XRFdc_LookupConfig returns NULL",
 	"check": "command",
 	"tool": "rfdc",
-	"language": "RFDC/ZCU208",
+	"language": "RFDC/RFSoC",
 	"pattern": {
 		"text": "XRFdc_LookupConfig"
 	},

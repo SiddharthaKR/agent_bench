@@ -1,5 +1,5 @@
 ---
-name: zcu208-base-design
+name: rfsoc-base-design
 description: Private target RFSoC (RFSoC-PYNQ) base design structure, IPs, AXI address map, and safe ways to add IP or ports.
 always: false
 ---

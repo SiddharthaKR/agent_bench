@@ -14,10 +14,10 @@ describe("RTL debug evaluation workflow", () => {
 		expect(workflow.steps.find((step) => step.id === "regression")?.type).toBe("command");
 	});
 
-	it("uses the same gated repair flow for PyRPL and leaves ZCU208 on its licensed path", () => {
+	it("uses the same gated repair flow for PyRPL and leaves RFSoC board on its licensed path", () => {
 		const pyrpl = debugWorkflowForTask({ project: "pyrpl", files: ["rtl/red_pitaya_saturate.v"], seconds: 600, check: { kind: "icarus", file: "tb.sv" } });
 		expect(pyrpl?.vars).toMatchObject({ design: "rtl/red_pitaya_saturate.v", reproducer: "sim/tb_debug.sv" });
-		expect(debugWorkflowForTask({ project: "zcu208", files: ["rtl/top.sv"], seconds: 300, check: { kind: "vivado", file: "build.tcl" } })).toBeUndefined();
+		expect(debugWorkflowForTask({ project: "rfsoc", files: ["rtl/top.sv"], seconds: 300, check: { kind: "vivado", file: "build.tcl" } })).toBeUndefined();
 	});
 
 	it("requires completed workflow gates as well as a passing private judge", () => {

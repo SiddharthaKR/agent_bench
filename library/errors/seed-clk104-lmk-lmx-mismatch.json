@@ -3,7 +3,7 @@
 	"title": "CLK104 LMK/LMX frequency or SYSREF mismatch",
 	"check": "symptom",
 	"tool": "rfdc",
-	"language": "RFDC/ZCU208",
+	"language": "RFDC/RFSoC",
 	"pattern": {
 		"symptom": "clk104-not-locked"
 	},

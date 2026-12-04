@@ -2,15 +2,15 @@
 
 This folder is a **sample** of the owner's private target RFSoC (RFSoC-PYNQ) work, not part of the core harness.
 
-- `zcu208-base-design.md`: optional FPGA agent skill covering the private target RFSoC (RFSoC-PYNQ) base design (`base.tcl`, RFDC/DMA/INTC IPs, `0x80000000`–`0x8FFFFFFF` PL AXI-Lite map, and `.bit`/`.hwh` PYNQ handoff).
-- `zcu208-update.json`: optional workflow tailored to that base design.
+- `rfsoc-base-design.md`: optional FPGA agent skill covering the private target RFSoC (RFSoC-PYNQ) base design (`base.tcl`, RFDC/DMA/INTC IPs, `0x80000000`–`0x8FFFFFFF` PL AXI-Lite map, and `.bit`/`.hwh` PYNQ handoff).
+- `rfsoc-update.json`: optional workflow tailored to that base design.
 
-Deleting `examples/zcu208/` does not break the app, its build, or its tests.
+Deleting `examples/rfsoc/` does not break the app, its build, or its tests.
 The core general equivalents are `vivado-bd-ref` (starter), `block-design-address-map` (skill), and `workflows/bd-update.json` (workflow).
 
 ## ASG and oscilloscope example
 
-Install `zcu208-asg-scope.json` and its matching skill using the [example setup instructions](../README.md#restore-a-deleted-example-or-workflow). In Workflows, select **Private target RFSoC ASG and scope update** and set the project folder to your own design, for example `designs/asg_scope_pyrpl`. That folder supplies the RTL, benches, constraints and block design.
+Install `rfsoc-asg-scope.json` and its matching skill using the [example setup instructions](../README.md#restore-a-deleted-example-or-workflow). In Workflows, select **Private target RFSoC ASG and scope update** and set the project folder to your own design, for example `designs/asg_scope_pyrpl`. That folder supplies the RTL, benches, constraints and block design.
 
 Merge these entries into the project's existing `project.json`. Keep its `part`, `top`, `rtl`, `testbenches`, `constraints` and `bd_script` fields. The default top is `scope`. Set it to `asg` to check playback timing.
 

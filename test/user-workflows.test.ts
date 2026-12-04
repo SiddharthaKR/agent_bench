@@ -26,7 +26,7 @@ it("saves an override in user data and reveals the shipped workflow after deleti
 it("assigns group from workflow source folder, ignores group in JSON, and omits group when saving", async () => {
 	const dataDir = path.join(root, "user");
 	const starterDir = path.join(root, "workflows");
-	const exampleDir = path.join(root, "examples", "zcu208");
+	const exampleDir = path.join(root, "examples", "rfsoc");
 	const evalDir = path.join(root, "examples", "eval", "workflows");
 	const userDir = path.join(dataDir, "workflows");
 	mkdirSync(starterDir, { recursive: true });

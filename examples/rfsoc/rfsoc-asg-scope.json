@@ -1,5 +1,5 @@
 {
-	"id": "zcu208-asg-scope",
+	"id": "rfsoc-asg-scope",
 	"name": "Private target RFSoC ASG and scope update",
 	"description": "Edit the design, simulate playback and capture, validate the block design, and check 250 MHz OOC synthesis timing.",
 	"task": "Describe the playback, capture, or block design change.",
@@ -11,7 +11,7 @@
 			"agent": "fpga",
 			"name": "Edit ASG and scope",
 			"skills": [
-				"zcu208-asg-scope",
+				"rfsoc-asg-scope",
 				"vivado-batch"
 			],
 			"task": "{task}\n\nRead SPEC.md and project.json. Preserve the register and buffer contracts. On retry, use the failed check output to correct the design.",

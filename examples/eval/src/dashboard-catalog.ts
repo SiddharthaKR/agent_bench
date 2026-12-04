@@ -89,11 +89,11 @@ export async function readEvalCatalog(repoRoot: string, query: URLSearchParams, 
 	cvdp.ready = cvdp.issues.length === 0;
 
 	const project: EvalSuiteInfo = { id: "project", name: "Project tasks", description: "Evaluate SystemVerilog debugging, timing and HLS repairs plus changes in fresh copies of PyRPL and private target RFSoC repository files.", ready: false, issues: [], tasks: [] };
-	for (const [name, source] of [["rtl-debug", path.join(evalRoot, "fixtures", "rtl-debug")], ["timing", path.join(evalRoot, "fixtures", "timing")], ["hls", path.join(evalRoot, "fixtures", "hls")], ["pyrpl", query.get("pyrplSource")], ["zcu208", query.get("zcu208Source")]] as const) {
+	for (const [name, source] of [["rtl-debug", path.join(evalRoot, "fixtures", "rtl-debug")], ["timing", path.join(evalRoot, "fixtures", "timing")], ["hls", path.join(evalRoot, "fixtures", "hls")], ["pyrpl", query.get("pyrplSource")], ["rfsoc", query.get("rfsocSource")]] as const) {
 		const taskRoot = path.join(evalRoot, "tasks", name);
 		if (!directory(taskRoot)) continue;
 		if (!source) continue;
-		if (!directory(source)) { project.issues.push(`${name === "zcu208" ? "private target RFSoC" : name} source folder does not exist.`); continue; }
+		if (!directory(source)) { project.issues.push(`${name === "rfsoc" ? "private target RFSoC" : name} source folder does not exist.`); continue; }
 		for (const entry of readdirSync(taskRoot, { withFileTypes: true })) {
 			if (!entry.isDirectory()) continue;
 			try {

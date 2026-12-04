@@ -1,5 +1,5 @@
 ---
-name: zcu208-asg-scope
+name: rfsoc-asg-scope
 description: Register map, capture timing, RFDC clocks and software handoff for the private target RFSoC asg_scope_pyrpl design.
 always: false
 ---

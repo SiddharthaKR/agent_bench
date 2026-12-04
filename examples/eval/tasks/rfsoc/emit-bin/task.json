@@ -1,5 +1,5 @@
 {
-	"project": "zcu208",
+	"project": "rfsoc",
 	"files": [
 		"build_bitstream.tcl"
 	],

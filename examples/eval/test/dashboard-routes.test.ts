@@ -126,7 +126,7 @@ describe("evaluation dashboard routes", () => {
 				tasks: [
 					{ id: "rtl-debug/dev-crc8-shift", name: "rtl-debug/dev-crc8-shift", set: "dev" },
 					{ id: "pyrpl/clip", name: "pyrpl/clip", set: "pyrpl" },
-					{ id: "zcu208/dma", name: "zcu208/dma", set: "zcu208" },
+					{ id: "rfsoc/dma", name: "rfsoc/dma", set: "rfsoc" },
 				],
 			}],
 			ross: { ready: true },
@@ -143,7 +143,7 @@ describe("evaluation dashboard routes", () => {
 			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "opencode", workflow: "my-flow" }).call()).rejects.toThrow(/harness mode/i);
 			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", ross: true }).call()).rejects.toThrow(/OpenCode mode/i);
 			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", task: "pyrpl/clip" }).call()).rejects.toThrow(/PyRPL source/i);
-			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", task: "zcu208/dma" }).call()).rejects.toThrow(/private target RFSoC source/i);
+			await expect(harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "harness", task: "rfsoc/dma" }).call()).rejects.toThrow(/private target RFSoC source/i);
 
 			const openPost = harness(route, "POST", "/api/evals/runs", { suite: "project", server: "local", mode: "opencode", ross: true, task: "rtl-debug/dev-crc8-shift" });
 			await openPost.call();

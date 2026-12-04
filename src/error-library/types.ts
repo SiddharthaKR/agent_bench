@@ -43,7 +43,7 @@ export interface LibraryEntry {
 	check: CheckKind | "any";
 	/** Tool the message comes from: icarus, verilator, xilinx, vitis-hls, rfdc, pyrpl, dsp, or "any". */
 	tool: string;
-	/** Language or domain: Verilog/SystemVerilog, Vivado, Vitis, RFDC/ZCU208, PyRPL/DSP. */
+	/** Language or domain: Verilog/SystemVerilog, Vivado, Vitis, RFDC/RFSoC, PyRPL/DSP. */
 	language: string;
 	pattern: EntryPattern;
 	cause: string;

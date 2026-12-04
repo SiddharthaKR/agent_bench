@@ -49,7 +49,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } };
 		}
 		if (suite === "rtllm") { args.push(path.join(EVAL, "scripts", "bench", "rtllm.ts"), "--server", request.server, "--mode", request.mode, "--results", path.join(store, id, "results.tsv"), "--output", path.join(store, id, "artifact")); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); if (request.task) args.push("--task", request.task); if (request.root) args.push("--root", request.root); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
-		if (suite === "project") { args.push(path.join(EVAL, "scripts", "project_tasks.ts"), "--server", request.server, "--mode", request.mode, "--output", path.join(store, id, "artifact")); if (request.workflow) args.push("--workflow", request.workflow); if (request.ross) args.push("--ross"); if (request.pyrplSource) args.push("--source", `pyrpl=${request.pyrplSource}`); if (request.zcu208Source) args.push("--source", `zcu208=${request.zcu208Source}`); for (const task of (request.task ?? "").split(",").filter(Boolean)) args.push("--task", task); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
+		if (suite === "project") { args.push(path.join(EVAL, "scripts", "project_tasks.ts"), "--server", request.server, "--mode", request.mode, "--output", path.join(store, id, "artifact")); if (request.workflow) args.push("--workflow", request.workflow); if (request.ross) args.push("--ross"); if (request.pyrplSource) args.push("--source", `pyrpl=${request.pyrplSource}`); if (request.rfsocSource) args.push("--source", `rfsoc=${request.rfsocSource}`); for (const task of (request.task ?? "").split(",").filter(Boolean)) args.push("--task", task); if (request.repeats) args.push("--repeats", String(request.repeats)); if (request.limit) args.push("--limit", String(request.limit)); if (request.seconds) args.push("--seconds", String(request.seconds)); return { command: process.execPath, args, cwd: options.root, env: { ...env, ELECTRON_RUN_AS_NODE: "1" } }; }
 		const script = path.join(EVAL, "scripts", "bench", "cvdp.sh");
 		const bash = findBash();
 		if (!bash) throw new HttpError(400, "Git Bash is required to run CVDP.");
@@ -78,7 +78,7 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 				requestData.servers = [...new Set(servers as string[])];
 			}
 			for (const key of ["repeats", "limit", "seconds"] as const) if (body[key] !== undefined) { const max = key === "seconds" ? 3600 : key === "repeats" ? 10 : 25; if (!Number.isInteger(body[key]) || Number(body[key]) < 1 || Number(body[key]) > max) throw new HttpError(400, `${key} must be an integer between 1 and ${max}.`); requestData[key] = Number(body[key]); }
-			for (const key of ["task", "dataset", "root", "pyrplSource", "zcu208Source"] as const) if (body[key] !== undefined) { if (typeof body[key] !== "string" || !body[key]) throw new HttpError(400, `Invalid ${key}.`); requestData[key] = body[key] as never; }
+			for (const key of ["task", "dataset", "root", "pyrplSource", "rfsocSource"] as const) if (body[key] !== undefined) { if (typeof body[key] !== "string" || !body[key]) throw new HttpError(400, `Invalid ${key}.`); requestData[key] = body[key] as never; }
 			requestData.repeats ??= 1; requestData.limit ??= 1;
 			if (suite === "cvdp" && requestData.mode === "cheap") throw new HttpError(400, "CVDP supports raw and harness modes.");
 			if (suite === "rtllm" && requestData.mode === "cheap") throw new HttpError(400, "RTLLM supports raw and harness modes.");
@@ -97,16 +97,16 @@ export function createEvalDashboardRoutes(options: { root: string; dataDir: stri
 			if (suite === "cvdp" && requestData.seconds !== undefined) throw new HttpError(400, "CVDP uses its runner timeout and does not accept a seconds limit.");
 			if (suite === "cvdp") requestData.limit ??= 1;
 			if (suite === "project" && requestData.task?.startsWith("pyrpl/") && !requestData.pyrplSource) throw new HttpError(400, "Provide a PyRPL source folder for PyRPL tasks.");
-			if (suite === "project" && requestData.task?.startsWith("zcu208/") && !requestData.zcu208Source) throw new HttpError(400, "Provide a private target RFSoC source folder for private target RFSoC tasks.");
+			if (suite === "project" && requestData.task?.startsWith("rfsoc/") && !requestData.rfsocSource) throw new HttpError(400, "Provide a private target RFSoC source folder for private target RFSoC tasks.");
 			if (requestData.dataset && !existsSync(path.resolve(requestData.dataset))) throw new HttpError(400, "Dataset file does not exist.");
 			if (suite === "cvdp" && requestData.dataset && /_commercial(?:_|\.)/i.test(path.basename(requestData.dataset)) && !/_no_commercial/i.test(path.basename(requestData.dataset))) throw new HttpError(400, "Commercial CVDP datasets are not supported.");
-			if (suite === "project") for (const source of [requestData.pyrplSource, requestData.zcu208Source]) if (source && !existsSync(path.resolve(source))) throw new HttpError(400, "Project source folder does not exist.");
+			if (suite === "project") for (const source of [requestData.pyrplSource, requestData.rfsocSource]) if (source && !existsSync(path.resolve(source))) throw new HttpError(400, "Project source folder does not exist.");
 			if (suite === "rtllm" && requestData.root && !existsSync(path.resolve(requestData.root))) throw new HttpError(400, "RTLLM root does not exist.");
 			const catalogQuery = new URLSearchParams();
 			if (suite === "rtllm" && requestData.root) catalogQuery.set("rtllmRoot", requestData.root);
 			if (suite === "cvdp" && requestData.root) catalogQuery.set("cvdpRoot", requestData.root);
 			if (requestData.pyrplSource) catalogQuery.set("pyrplSource", requestData.pyrplSource);
-			if (requestData.zcu208Source) catalogQuery.set("zcu208Source", requestData.zcu208Source);
+			if (requestData.rfsocSource) catalogQuery.set("rfsocSource", requestData.rfsocSource);
 			if (requestData.dataset) catalogQuery.set("cvdpDataset", requestData.dataset);
 			if (suite === "cvdp") catalogQuery.set("cvdpMode", requestData.mode);
 			const catalog = await (options.catalogFn ?? readEvalCatalog)(options.root, catalogQuery, { configLocalPath: path.join(options.dataDir, "config.local.json") }); const suiteInfo = catalog.suites.find((entry) => entry.id === suite);

@@ -6,7 +6,7 @@ import { WorkflowSelector } from "./WorkflowSelector.tsx";
 const workflows: Workflow[] = [
 	{ id: "workflow-1", name: "My flow", group: "yours", description: "Custom steps", task: "", vars: {}, steps: [] },
 	{ id: "vivado-feature", name: "Vivado feature", group: "starters", description: "RTL, sim, synth", task: "", vars: {}, steps: [] },
-	{ id: "zcu208-update", name: "ZCU208 base design update", group: "examples", description: "ZCU208 BD Tcl", task: "", vars: {}, steps: [] },
+	{ id: "rfsoc-update", name: "RFSoC board base design update", group: "examples", description: "RFSoC board BD Tcl", task: "", vars: {}, steps: [] },
 	{ id: "verilog-compare", name: "VerilogEval: harness against raw", group: "evaluation", task: "", vars: {}, steps: [] },
 ];
 const starters: WorkflowStarter[] = [{ id: "debug", name: "Debug: reproduce, then fix", description: "Prove failure before repair", workflow: workflows[0]! }];

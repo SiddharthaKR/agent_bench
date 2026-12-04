@@ -17,7 +17,7 @@ I worked from disposable Windows copies with Node 24.21.0, npm 11.19.0, the inst
 | --- | --- |
 | `test/quality.test.ts:107` | The test expects the executable names `verilator` and `yosys` even when the laptop overrides their commands. **Confirmed by control:** the same assertion passed with only the shared configuration. The test should use an isolated config fixture. |
 | `test/eval-isolation.test.ts:78` | The nested web build without the eval example stopped at the same esbuild directory-access error as the standalone build. |
-| `test/starters.test.ts:328` | The nested web build without the ZCU208 and PyRPL samples stopped at the same esbuild error. |
+| `test/starters.test.ts:328` | The nested web build without the RFSoC board and PyRPL samples stopped at the same esbuild error. |
 | `test/project-tools.test.ts:90` | A project command with a one-second deadline and a child process exceeded the test's own 15-second limit. Cleanup also reported `EBUSY` on its temporary directory. |
 | `test/server-panels.test.ts:167` | Stopping a ten-second command took another 8,607 ms to produce its exit event. The assertion requires less than 5,000 ms. |
 

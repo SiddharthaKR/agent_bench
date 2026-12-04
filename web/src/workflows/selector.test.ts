@@ -11,7 +11,7 @@ describe("workflowGroup", () => {
 		expect(workflowGroup(wf("workflow-1", "My flow"))).toBe("yours");
 		expect(workflowGroup(wf("custom-rtl", "Custom RTL", "yours"))).toBe("yours");
 		expect(workflowGroup(wf("vivado-feature", "Vivado feature", "starters"))).toBe("starters");
-		expect(workflowGroup(wf("zcu208-update", "ZCU208 base", "examples"))).toBe("examples");
+		expect(workflowGroup(wf("rfsoc-update", "RFSoC board base", "examples"))).toBe("examples");
 		expect(workflowGroup(wf("verilog-compare", "VerilogEval", "evaluation"))).toBe("evaluation");
 	});
 });
@@ -19,7 +19,7 @@ describe("workflowGroup", () => {
 describe("groupWorkflows", () => {
 	const sample: Workflow[] = [
 		wf("vivado-feature", "Vivado feature: RTL, testbench, sim, synth, timing", "starters", "Write or update Vivado RTL and check timing."),
-		wf("zcu208-update", "ZCU208 base design update", "examples", "Edit the ZCU208 block design Tcl and HDL."),
+		wf("rfsoc-update", "RFSoC board base design update", "examples", "Edit the RFSoC board block design Tcl and HDL."),
 		wf("workflow-1", "My AXI checker", "yours", "Verify AXI-Lite handshake."),
 		wf("unclassified", "No group yet"),
 		wf("verilog-compare", "VerilogEval: harness against raw", "evaluation"),
@@ -35,10 +35,10 @@ describe("groupWorkflows", () => {
 	});
 
 	it("filters by name and description case-insensitively", () => {
-		const byName = groupWorkflows(sample, "zcu208", true);
+		const byName = groupWorkflows(sample, "rfsoc", true);
 		expect(byName).toHaveLength(1);
 		expect(byName[0]!.label).toBe("Examples");
-		expect(byName[0]!.items.map((w) => w.id)).toEqual(["zcu208-update"]);
+		expect(byName[0]!.items.map((w) => w.id)).toEqual(["rfsoc-update"]);
 
 		const byDesc = groupWorkflows(sample, "handshake", true);
 		expect(byDesc).toHaveLength(1);

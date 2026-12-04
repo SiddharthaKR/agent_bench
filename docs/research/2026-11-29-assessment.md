@@ -19,7 +19,7 @@ Sources: this repo's measured runs (`HANDOFF.md`, `docs/rounds/2026-11-15-*`, `-
 2. **The failures left are wrong logic that compiles.** Mostly state machines and clocked logic. Plus time-outs: 10 of 117 on held-out, nearly all hard FSMs. Literature agrees that FSMs are a weak spot for every model (LLM-FSM).
 3. **All time is model time.** About 6 replies per problem at about 10 s each, with 0.4 s of tools. Speed comes from fewer replies, not faster tools.
 4. **Built but not scored:** Z2 (waveform table) and F2 (fast start). Z2 is the idea with the best evidence (MAGE debug window, VerilogCoder tracing +11.5).
-5. **The benchmark isn't your job.** VerilogEval is small spec-to-module puzzles, possibly in training data. Your daily work is ZCU208 reference updates, Vivado and Vitis projects, and PyRPL. The only industry-style task (old harness easy) scored 0 of 30 with E4B and has not been rerun on 12B or larger.
+5. **The benchmark isn't your job.** VerilogEval is small spec-to-module puzzles, possibly in training data. Your daily work is RFSoC board reference updates, Vivado and Vitis projects, and PyRPL. The only industry-style task (old harness easy) scored 0 of 30 with E4B and has not been rerun on 12B or larger.
 6. **Breadth over depth since 2026-11-28.** Editor, terminal, sessions, Markdown, MCP library and research connectors are useful, but none of them moves correctness, which is goal 1 in your own words.
 
 ## 3. What actually helps local models (evidence, ranked for your setup)
@@ -49,7 +49,7 @@ The theme: **the local model writes and repairs, and tools and a stronger agent 
 
 1. **Run the big models on the servers** (owner). The commands are in `docs/server.md` and `docs/verilog-eval.md`. Then rerun V (drafts and voting) with parallel slots there.
 2. **Score Z2 and F2** (already built): `bash scripts/ar_run.sh ...`, with the commands in `docs/rounds/2026-11-23-autoresearch.md`.
-3. **An office track for scoring:** 8 to 10 tasks taken from real ZCU208 and Vitis work, with a reference check and the Vivado gate. Tune on it alongside VerilogEval.
+3. **An office track for scoring:** 8 to 10 tasks taken from real RFSoC board and Vitis work, with a reference check and the Vivado gate. Tune on it alongside VerilogEval.
 4. **A `vivado_check` tool:** out-of-context synthesis plus a parsed digest (critical warnings, latches, multi-driven nets, WNS) in a few lines, in the fpga agent's loop and in the quality gate.
 5. **An escalation step in workflows:** after N failed checks, a `cloud` step, off by default.
 6. **A verified skill notes file:** after a passing run, the fix pattern is written to a skill only when the same check passes again. It builds on the memory feature.
@@ -71,7 +71,7 @@ The theme: **the local model writes and repairs, and tools and a stronger agent 
 - little-coder: https://github.com/itayinbarr/little-coder
 - Earlier notes: `docs/research/2026-11-22-rtl-agents.md` (VRank, MAGE, VerilogCoder)
 
-## 6. What to take from the earlier ZCU208 harness (`Study/ZCU208/engineering-knowledge`, Oct to Nov 2026)
+## 6. What to take from the earlier RFSoC board harness (`Study/RFSoC board/engineering-knowledge`, Oct to Nov 2026)
 
 Measured or built there, missing or partial in Agent Bench:
 
@@ -83,9 +83,9 @@ Measured or built there, missing or partial in Agent Bench:
 | "Model only writes code, orchestrator does the rest" | E4B: tool-using session failed, one-shot spec passed (`meas_counter`, n=1) | a one-shot design step for small models in workflows |
 | Held-out task `asg_scope_rf` (reference 1.0, testbench mutation score 35/38, base 0.029) | grader private, leak checks | the first office-track task, scored without reading its traces |
 | PyRPL-style `asg_scope_pyrpl` design (tb 11/11 and 12/12, OOC 250 MHz met) | your own reference | a not-held-out office task to tune on |
-| `packs/zcu208.json`: SDT Device ID, bare-metal ELF build, RFDC clocking topics | authored | a personal ZCU208 skill |
+| `packs/rfsoc.json`: SDT Device ID, bare-metal ELF build, RFDC clocking topics | authored | a personal RFSoC board skill |
 | `tools/rfdc_explore`: RFDC clocking rules | authored | a command tool or a skill |
-| `checks/`: `bd_validate.tcl`, `vitis_elf.py`, `project_vitis.py` | used by the coordinator | project.json commands for the ZCU208 workflow |
+| `checks/`: `bd_validate.tcl`, `vitis_elf.py`, `project_vitis.py` | used by the coordinator | project.json commands for the RFSoC board workflow |
 | One Vivado job at a time (grade lock) | fixed hung grades in the aborted asg_scope_rf run | a lock around Vivado command tools |
 | Experience library: candidate → probe → held-out → confirmed or rejected | in use | the rule for the verified skill notes in section 5 |
 | PLAN_V5 S1 to S8 gates (only S1 has gate results) | most not run | S3 (best-of-N), S4 (failure summary), S6 (waveform slice) match Agent Bench's open ideas; don't build them twice |

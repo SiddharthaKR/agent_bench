@@ -4,7 +4,7 @@ export interface CatalogPaths {
 	rtllmRoot: string;
 	cvdpRoot: string;
 	pyrplSource: string;
-	zcu208Source: string;
+	rfsocSource: string;
 	cvdpDataset?: string;
 	cvdpMode?: string;
 }
@@ -46,7 +46,7 @@ export function modesForSuite(suite: Exclude<EvalSuiteId, "verilog-eval">): Eval
 
 export function scopeJobRequest(request: EvalJobRequest): EvalJobRequest {
 	const scoped = { ...request };
-	if (request.suite !== "project") { delete scoped.task; delete scoped.pyrplSource; delete scoped.zcu208Source; }
+	if (request.suite !== "project") { delete scoped.task; delete scoped.pyrplSource; delete scoped.rfsocSource; }
 	if (request.suite !== "project" || request.mode !== "harness" || !request.workflow) delete scoped.workflow;
 	if (request.suite !== "project" || request.mode !== "opencode" || !request.ross) delete scoped.ross;
 	if (request.suite !== "cvdp") delete scoped.dataset;

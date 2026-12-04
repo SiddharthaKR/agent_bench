@@ -3,7 +3,7 @@
 	"title": "AXI4-Stream clock does not match the converter data rate",
 	"check": "symptom",
 	"tool": "rfdc",
-	"language": "RFDC/ZCU208",
+	"language": "RFDC/RFSoC",
 	"pattern": {
 		"symptom": "rfdc-stream-rate-mismatch"
 	},

@@ -3,7 +3,7 @@
 	"title": "ADC or DAC tile or block disabled, or data path not running",
 	"check": "symptom",
 	"tool": "rfdc",
-	"language": "RFDC/ZCU208",
+	"language": "RFDC/RFSoC",
 	"pattern": {
 		"symptom": "rfdc-block-disabled"
 	},

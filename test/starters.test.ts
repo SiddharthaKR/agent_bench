@@ -265,7 +265,7 @@ describe("FPGA skills, workflows, and examples", () => {
 		for (const name of expected) {
 			expect(agentJson.skills).toContain(name);
 		}
-		expect(agentJson.skills).not.toContain("zcu208-base-design");
+		expect(agentJson.skills).not.toContain("rfsoc-base-design");
 		expect(agentJson.skills).not.toContain("pyrpl-fpga");
 
 		const loaded = await loadSkills(agentDir, agentJson.skills);
@@ -292,17 +292,17 @@ describe("FPGA skills, workflows, and examples", () => {
 	});
 
 	if (!process.env.STARTERS_ISOLATION_CHILD) {
-		it("app builds and core tests pass with examples/zcu208 and examples/pyrpl deleted in a temporary copy", async () => {
+		it("app builds and core tests pass with examples/rfsoc and examples/pyrpl deleted in a temporary copy", async () => {
 			const copyDir = await makeTempDir("starters-no-examples-");
 			const root = process.cwd();
 			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "library", "test", "examples", "scripts", "desktop"];
-			const zcu208Ex = path.join(root, "examples", "zcu208");
+			const rfsocEx = path.join(root, "examples", "rfsoc");
 			const pyrplEx = path.join(root, "examples", "pyrpl");
 			for (const entry of copyTargets) {
 				await cp(path.join(root, entry), path.join(copyDir, entry), {
 					recursive: true,
 					filter: (src) => {
-						if (src === zcu208Ex || src.startsWith(zcu208Ex + path.sep)) return false;
+						if (src === rfsocEx || src.startsWith(rfsocEx + path.sep)) return false;
 						if (src === pyrplEx || src.startsWith(pyrplEx + path.sep)) return false;
 						if (src.includes(`${path.sep}node_modules`) || src.endsWith(`${path.sep}dist`)) return false;
 						return true;
@@ -318,7 +318,7 @@ describe("FPGA skills, workflows, and examples", () => {
 				// web uses root node_modules if web/node_modules does not exist
 			}
 
-			await expect(stat(path.join(copyDir, "examples/zcu208"))).rejects.toThrow();
+			await expect(stat(path.join(copyDir, "examples/rfsoc"))).rejects.toThrow();
 			await expect(stat(path.join(copyDir, "examples/pyrpl"))).rejects.toThrow();
 
 			const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
@@ -331,7 +331,7 @@ describe("FPGA skills, workflows, and examples", () => {
 				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "test/starters.test.ts", "web/src/starters/starters.test.ts", "test/skills.test.ts", "test/workflow.test.ts"],
 				{ cwd: copyDir, env },
 			);
-		}, 60_000);
+		}, 180_000); // copies the repo, then typecheck, web build and core tests: about 20 s alone, slower under the full suite
 	}
 });
 

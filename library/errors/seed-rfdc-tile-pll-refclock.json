@@ -3,7 +3,7 @@
 	"title": "RFDC tile sample rate or reference clock invalid, PLL not locked",
 	"check": "symptom",
 	"tool": "rfdc",
-	"language": "RFDC/ZCU208",
+	"language": "RFDC/RFSoC",
 	"pattern": {
 		"symptom": "rfdc-tile-not-locked"
 	},
