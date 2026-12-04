@@ -220,8 +220,15 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const root = useRef<HTMLDivElement>(null);
 	const searchInput = useRef<HTMLInputElement>(null);
 	const pinned = useRef(true);
+	const currentFolder = useRef(props.folder);
+	currentFolder.current = props.folder;
+	const folderNote = useRef<string | null>(null);
 	const report = useCallback((error: unknown) => {
-		dispatch({ type: "note", id: `local-${crypto.randomUUID()}`, text: error instanceof Error ? error.message : String(error), tone: "bad" });
+		const text = error instanceof Error ? error.message : String(error);
+		// A late answer about a folder the app has already left (the missing-folder fallback below).
+		const missing = /^The folder (.+) does not exist\./.exec(text);
+		if (missing && missing[1] !== currentFolder.current) return;
+		dispatch({ type: "note", id: `local-${crypto.randomUUID()}`, text, tone: "bad" });
 	}, []);
 	const file = useFile(props.folder, report);
 	useEffect(() => {
@@ -262,9 +269,20 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			const nodes = await api.tree(props.folder);
 			if (version === treeRequest.current) { setTree(nodes); setTreeError(""); }
 		} catch (error) {
-			if (version === treeRequest.current) { setTreeError(error instanceof Error ? error.message : String(error)); report(error); }
+			if (version !== treeRequest.current) return;
+			const message = error instanceof Error ? error.message : String(error);
+			// A remembered folder that was deleted or renamed (or came from another machine): go back to the
+			// app's default folder instead of failing every request for it.
+			const fallback = props.config.defaultFolder;
+			if (/does not exist/.test(message) && fallback && fallback !== props.folder) {
+				folderNote.current = `${props.folder} no longer exists, so the app opened ${fallback} instead.`;
+				props.setFolder(fallback);
+				return;
+			}
+			setTreeError(message);
+			report(error);
 		} finally { if (version === treeRequest.current) setLoadingTree(false); }
-	}, [props.folder, report]);
+	}, [props.folder, props.config.defaultFolder, props.setFolder, report]);
 
 	/** After a rename or delete in the tree: close the tabs it moved, and reopen the active one at its new path. */
 	const moveTabs = useCallback((from: string, to?: string) => {
@@ -444,6 +462,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		previous.current = { folder: props.folder, agent: props.agent, server: props.server, model: props.model };
 		reset();
 		setChoices([]);
+		// Said after the reset, which clears the chat: why the app moved to another folder.
+		if (folderNote.current) {
+			dispatch({ type: "note", id: `local-${crypto.randomUUID()}`, text: folderNote.current, tone: "bad" });
+			folderNote.current = null;
+		}
 		const version = generation.current;
 		const remembered = changedSettings ? lastSession(props.folder, "") : lastSession(props.folder);
 		setOpening(true);

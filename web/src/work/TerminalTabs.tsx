@@ -79,7 +79,12 @@ export function TerminalTabs(props: TerminalTabsProps) {
 		else snapshots.current.delete(paneId);
 	}, []);
 
-	const openNewShell = useCallback(async (mode: { kind: "tab" } | { kind: "split"; tabId: string; paneId: string; direction: SplitDirection }) => {
+	// The folder whose automatic shell failed. Without this, a failure (a folder that no longer exists, no
+	// shell) cleared `busy`, which re-ran the auto-open effect: it retried many times a second and filled
+	// the chat with the same error. After one failure the user opens a shell with + instead.
+	const autoOpenFailed = useRef<string | null>(null);
+
+	const openNewShell = useCallback(async (mode: { kind: "tab" } | { kind: "split"; tabId: string; paneId: string; direction: SplitDirection }, auto = false) => {
 		setBusy(true);
 		try {
 			const { id } = await createPty(props.folder, 80, 24);
@@ -110,6 +115,7 @@ export function TerminalTabs(props: TerminalTabsProps) {
 				});
 			}
 		} catch (error) {
+			if (auto) autoOpenFailed.current = props.folder;
 			if (error instanceof PtyUnavailableError) onUnavailableRef.current(error.message);
 			else onErrorRef.current(error);
 		} finally {
@@ -144,7 +150,7 @@ export function TerminalTabs(props: TerminalTabsProps) {
 	}, [props.folder, layout]);
 
 	useEffect(() => {
-		if (!props.visible || layout.tabs.length > 0 || busy) return;
+		if (!props.visible || layout.tabs.length > 0 || busy || autoOpenFailed.current === props.folder) return;
 		let cancelled = false;
 		const saved = loadSavedLayout(props.folder);
 		void listPtys().then((list) => {
@@ -152,10 +158,10 @@ export function TerminalTabs(props: TerminalTabsProps) {
 			const existingIds = new Set(list.map((s) => s.id));
 			const pruned = reduceTerminalLayout(saved, { type: "pruneDeadShells", liveShellIds: existingIds });
 			if (pruned.tabs.length === 0) {
-				void openNewShell({ kind: "tab" });
+				void openNewShell({ kind: "tab" }, true);
 			}
 		}).catch(() => {
-			if (!cancelled) void openNewShell({ kind: "tab" });
+			if (!cancelled) void openNewShell({ kind: "tab" }, true);
 		});
 		return () => { cancelled = true; };
 	}, [props.visible, layout.tabs.length, busy, props.folder, openNewShell]);

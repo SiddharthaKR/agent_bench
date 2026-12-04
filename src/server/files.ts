@@ -16,7 +16,7 @@ export async function projectFolder(value: unknown): Promise<string> {
 	} catch (error) {
 		if (!isMissing(error)) throw error;
 	}
-	throw new HttpError(400, "Folder must be an existing folder.");
+	throw new HttpError(400, `The folder ${folder} does not exist. Choose another folder in the Files panel.`);
 }
 
 export function isMissing(error: unknown): boolean {
