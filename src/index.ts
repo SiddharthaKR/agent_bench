@@ -72,13 +72,14 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 		workspace,
 		exec,
 		knownServers: Object.keys(config.servers),
-		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {
+		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
 			if (!/^[A-Za-z0-9_-]+$/.test(step.agent)) throw new Error("Invalid agent name.");
 			const stepServerId = step.server ?? serverId;
 			const baseServer = step.server ? config.servers[step.server] : server;
 			if (!baseServer) throw new Error(`No model server named "${stepServerId}" in config.json.`);
 			const resolvedModel = step.model ?? (step.server ? baseServer.model : options.model ?? baseServer.model);
 			const result = await runAgent({
+				captureEdits,
 				cloud: config.cloud,
 				hosts: config.hosts,
 				questionBudget,
@@ -98,7 +99,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");
-			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? resolvedModel };
+			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? resolvedModel, repairEdits: result.repairEdits };
 		},
 	});
 	return { workflow, run };

@@ -18,7 +18,7 @@
 				"{tb}",
 				"{constraints}"
 			],
-			"task": "The design is written by the user. Do not rewrite it. First call repo_map to find the design files in this project, then read_file the RTL (and constraints) the failure points at. Make the smallest change that fixes the failed check below, keep the module ports and the testbench unchanged, then stop."
+			"task": "The design is written by the user. Start with the reported failure and nearby lines. Read the implicated RTL with read_file and use repo_map if you need to locate the design. If the location is a failing testbench assertion, trace the observed mismatch to the RTL that drives it. Make the smallest RTL change that fixes the check. Keep module ports, checks, testbench, and timing constraints unchanged. Report the change and let the workflow rerun the checks."
 		},
 		{
 			"id": "sim",

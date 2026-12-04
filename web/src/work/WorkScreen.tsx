@@ -209,7 +209,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const [resolving, setResolving] = useState(false);
 	const [compacting, setCompacting] = useState(false);
 	const [confirmClose, setConfirmClose] = useState<string | null>(null);
-	const [jump, setJump] = useState<{ line: number; key: number } | null>(null);
+	const [jump, setJump] = useState<{ path: string; line: number; key: number } | null>(null);
+	const [sourceTarget, setSourceTarget] = useState<{ folder: string; path: string; line: number } | null>(null);
 	const session = useRef<string | null>(null);
 	const creating = useRef<Promise<string | null> | null>(null);
 	const close = useRef<(() => void) | null>(null);
@@ -597,9 +598,27 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const openAtLine = useCallback((targetPath: string, line?: number) => {
 		const rel = relativeToFolder(props.folder, targetPath);
 		void fileRef.current.open(rel).then(() => {
-			if (line !== undefined) setJump((prev) => ({ line, key: (prev?.key ?? 0) + 1 }));
+			if (line !== undefined) setJump((prev) => ({ path: rel, line, key: (prev?.key ?? 0) + 1 }));
 		});
 	}, [props.folder]);
+	const { folder, setFolder } = props;
+	useEffect(() => {
+		const onOpenSource = (event: Event) => {
+			const target = (event as CustomEvent<NonNullable<typeof sourceTarget>>).detail;
+			if (target.folder === folder) setSourceTarget(target);
+			else void file.flush().then(() => {
+				setSourceTarget(target);
+				setFolder(target.folder);
+			}).catch(report);
+		};
+		window.addEventListener("agent-bench:open-source", onOpenSource);
+		return () => window.removeEventListener("agent-bench:open-source", onOpenSource);
+	}, [file.flush, folder, setFolder, report]);
+	useEffect(() => {
+		if (sourceTarget?.folder !== folder) return;
+		setSourceTarget(null);
+		openAtLine(sourceTarget.path, sourceTarget.line);
+	}, [sourceTarget, folder, openAtLine]);
 	const requestCloseTab = (path: string) => {
 		const target = file.tabs.find((t) => t.path === path);
 		if (!target) return;
@@ -888,7 +907,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 						}}>Ask about selection</button></div>
 					{file.document.conflict && <div className="work-notice">The agent changed this file.<button className="btn" type="button" onClick={() => void file.reload()}>Reload</button></div>}
 					{preview ? <Markdown className="work-markdown-preview" text={file.document.text} /> :
-					<Editor path={file.document.path} text={file.document.text} jump={jump} onChange={file.edit} onSave={() => void file.save().catch(report)} onSelectionChange={setSelection} />}</> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
+					<Editor path={file.document.path} text={file.document.text} jump={jump?.path === file.document.path ? jump : null} onChange={file.edit} onSave={() => void file.save().catch(report)} onSelectionChange={setSelection} />}</> : <div className="work-padding work-actions"><p className="muted">Open a file from the list.</p><button type="button" className="btn small" onClick={() => setStarterMode("new-project")}>New project</button></div>}
 				</div>
 				{shown.terminal && bottomOpen && <Separator {...bottomPanel} />}
 				{shown.terminal && <BottomPanel

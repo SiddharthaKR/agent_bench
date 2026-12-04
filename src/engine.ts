@@ -450,7 +450,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					});
 				},
 				// Each agent step is a fresh run: its own context, its own trace.
-				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget) => {
+				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
 					const serverId = step.server ?? defaultServerId;
 					const baseServer = step.server ? servers[step.server] : defaultServer;
 					if (!baseServer) throw new Error(`No model server named "${serverId}" in config.json.`);
@@ -463,6 +463,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					};
 					const config = await readConfig();
 					const result = await runAgent({
+						captureEdits,
 						globalSkillDirs,
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
 						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),
@@ -516,6 +517,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							...(step.referenceContext ? { reference: { kind: step.referenceContext.kind, source: step.referenceContext.source } } : {}),
 						},
 						...(result.netResults ? { netResults: result.netResults } : {}),
+						...(result.repairEdits ? { repairEdits: result.repairEdits } : {}),
 					};
 				},
 			}, runOptions);

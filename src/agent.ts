@@ -43,7 +43,8 @@ import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
-import type { AgentContextEvidence } from "./shared/api.ts";
+import type { AgentContextEvidence, WorkflowRepairEdit } from "./shared/api.ts";
+import { trackRepairEdits } from "./workflow-evidence.ts";
 
 export interface AgentFile {
 	ipPins?: boolean;
@@ -62,6 +63,7 @@ export interface AgentFile {
 }
 
 export interface RunOptions {
+	captureEdits?: boolean;
 	cloud?: CloudConfig;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
@@ -131,6 +133,7 @@ export interface LoadAgentOptions {
 export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time";
 
 export interface RunResult {
+	repairEdits?: WorkflowRepairEdit[];
 	questions?: number;
 	unanswered?: number;
 	reason: EndReason;
@@ -310,6 +313,7 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 }
 
 export async function runAgent(options: RunOptions): Promise<RunResult> {
+	const repairEdits = options.captureEdits ? trackRepairEdits(options.workspace) : undefined;
 	const started = Date.now();
 	let runSubagent: SubagentRunner;
 	const loadedSkills = new Set<string>();
@@ -454,7 +458,11 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 					if (ctx.noTestbench && (toolCall.name === "tb_skeleton" || toolCall.name === "tb_checks")) return { block: true, reason: NO_TESTBENCH };
 					if (ctx.noTestbench && toolCall.name === "ask_agent" && /tests?bench|^tb/i.test(String((args as Record<string, unknown> | undefined)?.agent ?? ""))) return { block: true, reason: NO_TESTBENCH };
 					const refusal = protectedRefusal(toolCall.name, (args ?? {}) as Record<string, unknown>, ctx) ?? await smallFileRefusal(toolCall.name, (args ?? {}) as Record<string, unknown>, ctx.workspace, agentFile.smallFileLines);
-					return refusal ? { block: true, reason: refusal } : undefined;
+					if (refusal) return { block: true, reason: refusal };
+					if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
+						await repairEdits?.beforeWrite((args as Record<string, unknown> | undefined)?.path);
+					}
+					return undefined;
 				}
 				trace.write({ type: "guard", tool: toolCall.name, reason: verdict.reason, stop: verdict.stop });
 				say(`     guard: ${verdict.reason}`);
@@ -571,7 +579,9 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		else if (stoppedBy) reason = stoppedBy;
 
 		const netResults = (ctx as { netResults?: Map<string, NetResult> }).netResults;
+		const edits = await repairEdits?.result();
 		const result: RunResult = {
+			...(edits?.length ? { repairEdits: edits } : {}),
 			...questions.counts(),
 			reason,
 			server: currentServerName,

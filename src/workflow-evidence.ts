@@ -6,7 +6,7 @@ import { resolveInWorkspace } from "./tools/paths.ts";
 
 const MAX_FILE_BYTES = 512 * 1024;
 const HDL_FILE = String.raw`[^\[\]<>|"'\r\n]+?\.(?:sv|svh|v|vh|vhd|vhdl|xdc|sdc|tcl)`;
-const prefix = new RegExp(String.raw`^(?:%\w+(?:-[\w-]+)?:\s*)?["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?:\s*(.*)$`, "i");
+const prefix = new RegExp(String.raw`^(?:(?:%\w+(?:-[\w-]+)?|fatal|error):\s*)?["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?:\s*(.*)$`, "i");
 const bracket = new RegExp(String.raw`\[["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?\]`, "i");
 const continuation = new RegExp(String.raw`^(?:Time:\s+.*?\s+)?File:\s*["']?(${HDL_FILE})["']?\s+Line:\s*(\d+)\b`, "i");
 
@@ -55,7 +55,8 @@ export function trackRepairEdits(workspace: string) {
 		async beforeWrite(rawPath: unknown) {
 			if (typeof rawPath !== "string") return;
 			const file = resolveInWorkspace(workspace, rawPath);
-			if (!file.ok || originals.has(file.rel)) return;
+			if (!file.ok) return;
+			if (originals.has(file.rel)) { await originals.get(file.rel); return; }
 			const before = readSnapshot(file.abs);
 			originals.set(file.rel, before);
 			await before;
@@ -67,7 +68,7 @@ export function trackRepairEdits(workspace: string) {
 				const before = await snapshot;
 				const after = file.ok ? await readSnapshot(file.abs) : undefined;
 				if (before === undefined || after === undefined || before === after) continue;
-				// Bound the work for broad rewrites. Large files with a small changed span already use a small table in lineDiff.
+				// Bound the cost of computing a preview for broad rewrites.
 				if ((before.match(/\n/g)?.length ?? 0) + (after.match(/\n/g)?.length ?? 0) > 4000) {
 					edits.push({ path, lines: [], previewLimited: true });
 					continue;

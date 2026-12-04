@@ -8,6 +8,7 @@ import type { WorkflowDeps } from "../src/workflow.ts";
 import type { Workflow, WorkflowStep } from "../src/shared/api.ts";
 import type { WorkflowRun } from "../src/shared/engine.ts";
 import type { ExecResult } from "../src/types.ts";
+import { commandFailureEvidence } from "../src/workflow-evidence.ts";
 
 const agent: WorkflowStep = { id: "write", name: "Write", type: "agent", agent: "fpga", task: "{task}: {design}" };
 const command: WorkflowStep = { id: "check", name: "Check", type: "command", command: ["tool", "{design}"] };
@@ -277,7 +278,8 @@ describe("workflow", () => {
 		await settle(run, () => run.start());
 		expect(run.state.status).toBe("failed");
 		expect(run.state.round).toBe(3);
-		expect(tasks[1]).toBe("Build: rtl.v\n\nThe check \"Check\" failed in round 1:\nFAIL wrong\n\nEarlier attempts:\n- round 1: Attempt 1 -> Check failed\nFix the problem.");
+		expect(tasks[1]).toContain("Build: rtl.v\n\nThe check \"Check\" failed in round 1:\nFAIL wrong\n\nEarlier attempts:\n- round 1: Attempt 1 -> Check failed");
+		expect(tasks[1]).toContain("make the smallest change");
 		expect(tasks[2]).toContain("- round 1: Attempt 1 -> Check failed\n- round 2: Attempt 2 -> Check failed");
 	});
 
@@ -392,6 +394,24 @@ describe("workflow", () => {
 		const shipped = JSON.parse(await readFile(new URL("../workflows/fpga-block.json", import.meta.url), "utf8")) as Workflow;
 		expect(validateWorkflow(shipped)).toEqual([]);
 	});
+});
+
+it("uses reported Vivado and XSim locations and leaves finish lines and external files unlinked", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "workflow-location-"));
+	try {
+		await writeFile(join(dir, "test bench.sv"), "module tb;\ninitial $finish;\nendmodule\n");
+		const synthesis = `ERROR: [Synth 8-1] Invalid code [${join(dir, "test bench.sv")}:2]`;
+		expect(await commandFailureEvidence(dir, [synthesis], synthesis)).toMatchObject({ source: { path: "test bench.sv", line: 2 } });
+		const assertion = "Failure: expected 1 got 0";
+		const location = "Time: 5 ns  Iteration: 0  Process: /tb  File: test bench.sv  Line: 2";
+		expect(await commandFailureEvidence(dir, [assertion, location], assertion)).toMatchObject({ source: { path: "test bench.sv", line: 2 } });
+		const mismatch = "FAIL beat 4: got last=0 exp last=1";
+		expect(await commandFailureEvidence(dir, [mismatch, "$finish called at time : 10 ns : File test bench.sv Line 2"], mismatch)).toEqual({ message: mismatch });
+		const external = "../outside.sv:2: syntax error";
+		expect(await commandFailureEvidence(dir, [external], external)).toEqual({ message: external });
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
 });
 
 it.each(["answer", "stop"])("handles workflow questions and excludes waiting time: %s", async (action) => {

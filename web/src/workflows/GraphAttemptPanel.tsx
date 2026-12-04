@@ -1,12 +1,13 @@
 import { useState } from "react";
 import type { GraphAttempt } from "./graph-evidence.ts";
 import { stepStatus } from "./logic.ts";
+import { WorkflowStepEvidence } from "./WorkflowStepEvidence.tsx";
 
 function attemptStatus(attempt: GraphAttempt) {
 	return attempt.interrupted ? { text: "Interrupted", tone: "tone-warn" } : stepStatus(attempt.result.status);
 }
 
-export function GraphAttemptPanel({ attempts }: { attempts: readonly GraphAttempt[] }) {
+export function GraphAttemptPanel({ attempts, folder }: { attempts: readonly GraphAttempt[]; folder?: string }) {
 	const [selected, setSelected] = useState<number>();
 	const attempt = (selected === undefined ? undefined : attempts[selected]) ?? attempts.at(-1);
 	if (!attempt) return <p className="small muted">No attempt evidence recorded for this step.</p>;
@@ -26,7 +27,7 @@ export function GraphAttemptPanel({ attempts }: { attempts: readonly GraphAttemp
 			{finished && <span className="muted">{result.ms < 1000 ? `${result.ms} ms` : `${(result.ms / 1000).toFixed(2)} s`}</span>}
 		</div>
 		{(result.server || result.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
-		{result.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
+		<WorkflowStepEvidence result={result} folder={folder} />
 		{lastLine && <div className="small muted wf-live">Last progress · {lastLine}</div>}
 	</div>;
 }

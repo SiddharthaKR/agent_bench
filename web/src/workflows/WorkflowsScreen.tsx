@@ -700,7 +700,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			{workflowView === "steps" && workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
 			{(() => {
 				const renderStepCard = (step: WorkflowStep, index: number, isOpen: boolean, toggle: () => void) => (
-					<StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={isOpen} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={toggle} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
+					<StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} showResult={workflowView === "steps"} folder={run?.folder ?? props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={isOpen} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={toggle} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
 						const steps = [...workflow.steps];
 						const other = steps[index + direction];
 						if (!other) return;
@@ -737,7 +737,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 										edit({ ...workflow, steps });
 									}} /></label>
 									{renderStepCard(graphStep, workflow.steps.findIndex((s) => s.id === graphStep.id), true, () => setGraphSelection(undefined))}
-									<GraphAttemptPanel key={`${run?.id ?? workflow.id}/${graphStep.id}`} attempts={(graphEvidence?.runId === run?.id ? graphEvidence?.value : graphEvidenceFromSnapshot(state))?.get(graphStep.id) ?? []} />
+									<GraphAttemptPanel key={`${run?.id ?? workflow.id}/${graphStep.id}`} folder={run?.folder ?? props.folder} attempts={(graphEvidence?.runId === run?.id ? graphEvidence?.value : graphEvidenceFromSnapshot(state))?.get(graphStep.id) ?? []} />
 								</section>
 							) : (
 								<p className="muted">Select a node in the graph to view or edit its settings.</p>
@@ -800,7 +800,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				<WorkflowCanvas key={openedPastRun.id} steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={setPastGraphStep} />
 				{pastGraphStep && <section aria-label="Saved step evidence">
 					<strong>{openedPastRun.workflow.steps.find((step) => step.id === pastGraphStep)?.name}</strong>
-					<GraphAttemptPanel key={`${openedPastRun.id}/${pastGraphStep}`} attempts={graphEvidenceFromSaved(openedPastRun.state, openedPastRun.stepAttempts).get(pastGraphStep) ?? []} />
+					<GraphAttemptPanel key={`${openedPastRun.id}/${pastGraphStep}`} folder={openedPastRun.folder} attempts={graphEvidenceFromSaved(openedPastRun.state, openedPastRun.stepAttempts).get(pastGraphStep) ?? []} />
 				</section>}
 				<div className="wf-columns">
 					<div className="wf-steps">

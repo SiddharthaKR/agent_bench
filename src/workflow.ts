@@ -2,6 +2,7 @@ import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
 import { runWorkflowResearch } from "./research/workflow-research.ts";
+import { commandFailureEvidence, failureContext } from "./workflow-evidence.ts";
 import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
 import "./workflow-settings.ts";
@@ -53,6 +54,8 @@ interface StepOutcome {
 	plotData?: import("./shared/api.ts").CsvPlotData;
 	research?: ResearchEvidencePacket;
 	agentContext?: AgentContextEvidence;
+	failureEvidence?: StepRun["failureEvidence"];
+	repairEdits?: StepRun["repairEdits"];
 }
 
 export interface WorkflowDeps {
@@ -72,7 +75,7 @@ export interface WorkflowDeps {
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
 	hostManager?: HostManager;
-	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<StepOutcome & { limit?: "time" | "turns" }>;
+	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean): Promise<StepOutcome & { limit?: "time" | "turns" }>;
 }
 
 export function fillPlaceholders(text: string, vars: Record<string, string>): string {
@@ -287,7 +290,9 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	if (!normalOk && !step.expectFailure) text = [text, ...simHints(failures), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
 	observeCheck(deps.errorLibrary, { check: "command", key: `command ${step.id}`, ok, lines: ok ? [] : errorLines });
 	if (ok && !text) text = "Finished with no output.";
-	return { ok, text };
+	const firstFailure = !normalOk ? lines.find((line) => /^(?:%?fatal|assertion)\b/i.test(line) || isFailureLine(line)) : undefined;
+	const failureEvidence = firstFailure ? await commandFailureEvidence(deps.workspace, lines, firstFailure) : undefined;
+	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}) };
 }
 
 export interface WorkflowRunOptions {
@@ -355,7 +360,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const lastAgent = new Map<number, string>();
 	const attempts: string[] = [];
 	const agentRuns = new Map<string, number>();
-	let failure: { name: string; text: string; round: number } | undefined;
+	let failure: { stepId: string; name: string; text: string; round: number } | undefined;
+	const rememberFailure = (step: WorkflowStep, outcome: Pick<StepOutcome, "text" | "failureEvidence">) => {
+		const evidence = outcome.failureEvidence;
+		const report = evidence ? failureContext(evidence) : outcome.text;
+		const text = evidence && evidence.message !== outcome.text ? `${report}\n\nCheck output:\n${outcome.text.slice(0, 1600)}` : report;
+		failure = { stepId: step.id, name: step.name, text, round: state.round };
+	};
 	let controller = new AbortController();
 	let buildCreated = false;
 	const questionBudget = { used: 0 };
@@ -425,7 +436,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					settings = { ...settings, protect: [...(workflow.protect ?? []), ...(settings.protect ?? [])].map(entry => fillPlaceholders(entry, vars)) };
 				}
 				let taskText = fillPlaceholders(settings.task, vars);
-				if (failure) taskText += `\n\nThe check "${failure.name}" failed in round ${failure.round}:\n${failure.text}\n\nEarlier attempts:\n${attempts.join("\n")}\nFix the problem.`;
+				const recovering = failure !== undefined;
+				if (failure) taskText += `\n\nThe check "${failure.name}" failed in round ${failure.round}:\n${failure.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
 				};
@@ -453,9 +465,11 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						if (owner === controller && !owner.signal.aborted) { state.status = "running"; emitState(); }
 					}
 				} : undefined;
-				const result = await (onQuestion
-					? deps.runAgent(settings, taskText, owner.signal, onLine, onQuestion, questionBudget)
-					: deps.runAgent(settings, taskText, owner.signal, onLine));
+				const result = await (recovering
+					? deps.runAgent(settings, taskText, owner.signal, onLine, onQuestion, onQuestion ? questionBudget : undefined, true)
+					: onQuestion
+						? deps.runAgent(settings, taskText, owner.signal, onLine, onQuestion, questionBudget)
+						: deps.runAgent(settings, taskText, owner.signal, onLine));
 				if (!active(owner)) return { kept: false, outcome: { ok: false, text: "Stopped." }, special: false };
 				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
 				if (checksDecide) {
@@ -529,11 +543,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			...(outcome.plotData ? { plotData: outcome.plotData } : {}),
 			...(outcome.research ? { research: outcome.research } : {}),
 			...(outcome.agentContext ? { agentContext: outcome.agentContext } : {}),
+			...(outcome.failureEvidence ? { failureEvidence: outcome.failureEvidence } : {}),
+			...(outcome.repairEdits?.length ? { repairEdits: outcome.repairEdits } : {}),
 		} as StepRun;
 		if (outcome.ok) {
 			passed.set(step.id, state.round);
 			// Once the failed check passes, later agent steps no longer need its report.
-			if (failure?.name === step.name) failure = undefined;
+			if (failure?.stepId === step.id) failure = undefined;
 		}
 		emitState();
 		const special = step.type !== "agent" && step.type !== "command" && step.type !== "csv_plot" && step.type !== "research" && deps.runSpecial !== undefined;
@@ -619,6 +635,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					ok: res.kept || res.outcome.ok || res.special,
 					kept: res.kept,
 					text: res.kept ? "" : res.outcome.text,
+					failureEvidence: res.kept ? undefined : res.outcome.failureEvidence,
 				}));
 				inFlight.set(step.id, p);
 			}
@@ -634,7 +651,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					await Promise.allSettled(inFlight.values());
 					inFlight.clear();
 					state.log.push(`Round ${state.round}: step ${settled.idx + 1}, ${settledStep.name}, failed. Going back to ${workflow.steps[targetIdx]!.name}.`);
-					failure = { name: settledStep.name, text: settled.text, round: state.round };
+					rememberFailure(settledStep, settled);
 					state.round++;
 					// Like the linear loop: rerun the target and every step after it (and what depends on them),
 					// so the failed check runs again even when nothing links it to the target.
@@ -715,7 +732,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						if (repair.enabled !== false) state.steps[index + 1] = {stepId:repair.id,status:"skipped",round:state.round,text:"First answer passed.",ms:0};
 						index += 2;
 					} else {
-						failure = {name:step.name,text:res.outcome.text,round:state.round};
+						rememberFailure(step, res.outcome);
 						index++;
 					}
 					continue;
@@ -734,7 +751,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					const target = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo));
 					if (step.onFail && target >= 0 && target <= index && state.round < step.onFail.maxRounds) {
 						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
-						failure = { name: step.name, text: res.outcome.text, round: state.round };
+						rememberFailure(step, res.outcome);
 						attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} failed`);
 						state.round++;
 						index = target;
@@ -774,11 +791,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const failedIdx = indices[failedPos]!;
 				const failedStep = workflow.steps[failedIdx]!;
 				const failedOutcome = results[failedPos]!;
-				const failedText = failedOutcome.kept ? "" : failedOutcome.outcome.text;
 				const target = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo));
 				if (failedStep.onFail && target >= 0 && target <= failedIdx && state.round < failedStep.onFail.maxRounds) {
 					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
-					failure = { name: failedStep.name, text: failedText, round: state.round };
+					if (!failedOutcome.kept) rememberFailure(failedStep, failedOutcome.outcome);
 					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${failedStep.name} failed`);
 					state.round++;
 					index = target;

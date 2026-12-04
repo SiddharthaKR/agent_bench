@@ -4,6 +4,7 @@ import type { NetResult } from "../../../src/shared/net.ts";
 import { PlotChart } from "../work/PlotChart.tsx";
 import { NetResultCard } from "../work/NetResultCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
+import { WorkflowStepEvidence } from "./WorkflowStepEvidence.tsx";
 import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
 
 interface Props {
@@ -13,6 +14,7 @@ interface Props {
 	agents: AgentInfo[];
 	servers: ServerInfo[];
 	result?: StepRun;
+	showResult?: boolean;
 	folder?: string;
 	taskText?: string;
 	wiresharkButton?: boolean;
@@ -54,7 +56,7 @@ export function StepCard(props: Props) {
 		<div className="wf-step-body">
 			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.afterFailure ? " · runs only after a failure" : ""}{step.pause ? " · pauses for me after" : ""}</div>
 			{(result?.server || result?.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
-			{result?.text && result.text !== status.text && <pre className={`mono wf-result ${result.status === "failed" ? "wf-result-failed" : ""}`}>{result.text}</pre>}
+			{props.showResult !== false && result && (result.text !== status.text || result.failureEvidence || result.repairEdits?.length) && <WorkflowStepEvidence result={result} folder={props.folder} />}
 			{(() => {
 				const ext = result as (StepRun & { netResult?: NetResult; netResults?: NetResult[] }) | undefined;
 				const list = ext?.netResults ?? (ext?.netResult ? [ext.netResult] : []);

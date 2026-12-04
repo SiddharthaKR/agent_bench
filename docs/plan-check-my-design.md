@@ -90,3 +90,10 @@ All three use the project's own `sim`, `synth` and `timing` commands from `proje
   - **C:** `fix` is skipped at the start, runs after the timing failure, changes the RTL, and the checks run again. It either passes or stops after 2 rounds (Gemma may not manage the fix; the loop working is what is checked).
   - Screenshots of each.
 - **Not provable here:** the private target RFSoC board flow (licence expired).
+
+## Follow-up plan for failure evidence and focused repairs
+
+1. Capture the first simulator or synthesis diagnostic on the check attempt. When the tool reports a line in a project file, show **Open source** on that attempt and keep the command output available below it. A mismatch without a reported source location still shows the original message.
+2. Give the recovery agent the same diagnostic, a short excerpt around the reported line, and the last three attempt summaries. Keep the existing check authoritative. Record a bounded diff for built-in file edits and keep the failed and passing attempts available for comparison.
+
+The integration test uses Icarus to produce a real failing SystemVerilog assertion. A scripted model fixes one RTL line. The test checks the failure brief, saved diagnostic, saved repair diff, and passing simulation on rerun.

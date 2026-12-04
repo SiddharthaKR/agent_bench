@@ -37,8 +37,8 @@ export function graphEvidenceFromSaved(state?: EvidenceState, saved?: SavedStepA
 /** Historical entries retain the text evidence without duplicating plot or network payloads. */
 export function saveStepAttempts(evidence: GraphEvidence): SavedStepAttempts {
 	return Object.fromEntries(Array.from(evidence, ([stepId, attempts]) => [stepId, attempts.map(({ result, lastLine, interrupted }) => {
-		const { status, round, ms, server, model, text } = result;
-		return { result: { stepId, status, round, ms, server, model, text: text.slice(-maxOutputLength) }, lastLine: lastLine?.slice(-maxProgressLength), interrupted };
+		const { status, round, ms, server, model, text, failureEvidence, repairEdits } = result;
+		return { result: { stepId, status, round, ms, server, model, text: text.slice(-maxOutputLength), ...(failureEvidence ? { failureEvidence } : {}), ...(repairEdits ? { repairEdits } : {}) }, lastLine: lastLine?.slice(-maxProgressLength), interrupted };
 	})]));
 }
 
