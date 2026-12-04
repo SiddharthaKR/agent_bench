@@ -1125,19 +1125,43 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				throw new HttpError(/Unknown workflow starter/.test(String(error)) ? 404 : 400, error instanceof Error ? error.message : String(error));
 			}
 		}
-		if (pathname === "/api/workflows/draft") {
+		if (pathname === "/api/workflows/draft" || pathname === "/api/workflows/plan") {
 			method(request, "POST");
 			const body = record(await readJson(request));
-			const goal = stringField(body.goal, "Goal");
 			const folder = await projectFolder(body.folder);
 			const server = typeof body.server === "string" && body.server.trim() ? body.server.trim() : undefined;
 			const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
-			if (!engine.draftWorkflow) throw new HttpError(501, "Workflow drafting is not available.");
+			const target = { folder, server, model };
+			const planning = pathname.endsWith("/plan");
+			let respond: (signal: AbortSignal) => Promise<unknown>;
+			if (planning) {
+				const plan = engine.planWorkflow;
+				if (!plan) throw new HttpError(501, "Workflow planning is not available.");
+				if (!Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > 25 || body.messages.length % 2 === 0) {
+					throw new HttpError(400, "Send up to 25 alternating planning messages ending with a user message.");
+				}
+				const messages = body.messages.map((value, index) => {
+					const message = record(value);
+					const role = index % 2 === 0 ? "user" as const : "assistant" as const;
+					if (message.role !== role) throw new HttpError(400, "Planning messages must alternate between user and assistant.");
+					return { role, content: stringField(message.content, "Planning message").trim() };
+				});
+				const context = typeof body.context === "string" ? body.context : undefined;
+				if (messages.reduce((size, message) => size + message.content.length, context?.length ?? 0) > 24000) {
+					throw new HttpError(400, "The planning conversation is too long.");
+				}
+				respond = (signal) => plan({ ...target, messages, context }, signal);
+			} else {
+				const draft = engine.draftWorkflow;
+				if (!draft) throw new HttpError(501, "Workflow drafting is not available.");
+				const goal = stringField(body.goal, "Goal");
+				respond = (signal) => draft({ ...target, goal }, signal);
+			}
 			const controller = new AbortController();
 			const onClose = () => { if (!response.writableEnded) controller.abort(); };
 			response.on("close", onClose);
 			try {
-				return sendJson(response, await engine.draftWorkflow({ goal, folder, ...(server ? { server } : {}), ...(model ? { model } : {}) }, controller.signal));
+				return sendJson(response, await respond(controller.signal));
 			} catch (error) {
 				if (error instanceof HttpError) throw error;
 				const msg = error instanceof Error ? error.message : String(error);

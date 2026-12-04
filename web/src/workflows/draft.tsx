@@ -1,8 +1,13 @@
+import { useEffect, useRef } from "react";
+import { Markdown } from "../markdown.tsx";
 import type {
 	DraftNewCommand,
 	DraftWorkflowRequest,
 	DraftWorkflowResponse,
+	PlanWorkflowRequest,
+	PlanWorkflowResponse,
 	Workflow,
+	WorkflowPlanMessage,
 } from "../../../src/shared/api.ts";
 
 export interface DraftNewCommandState extends DraftNewCommand {
@@ -18,8 +23,8 @@ export interface DraftState {
 
 export const OPEN_WORKFLOW_DRAFT_EVENT = "ab:open-workflow-draft";
 
-export async function draftWorkflowApi(request: DraftWorkflowRequest, signal?: AbortSignal): Promise<DraftWorkflowResponse> {
-	const response = await fetch("/api/workflows/draft", {
+async function requestWorkflowDesign<T>(path: string, request: DraftWorkflowRequest | PlanWorkflowRequest, signal?: AbortSignal): Promise<T> {
+	const response = await fetch(path, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(request),
@@ -27,7 +32,51 @@ export async function draftWorkflowApi(request: DraftWorkflowRequest, signal?: A
 	});
 	const data = (await response.json().catch(() => ({}))) as { error?: string };
 	if (!response.ok) throw new Error(data.error ?? `The server answered ${response.status}.`);
-	return data as DraftWorkflowResponse;
+	return data as T;
+}
+
+export function draftWorkflowApi(request: DraftWorkflowRequest, signal?: AbortSignal): Promise<DraftWorkflowResponse> {
+	return requestWorkflowDesign("/api/workflows/draft", request, signal);
+}
+
+export function planWorkflowApi(request: PlanWorkflowRequest, signal?: AbortSignal): Promise<PlanWorkflowResponse> {
+	return requestWorkflowDesign("/api/workflows/plan", request, signal);
+}
+
+export const PLAN_MESSAGE_LIMIT = 6000;
+
+export function recentPlanningMessages(messages: readonly WorkflowPlanMessage[]): WorkflowPlanMessage[] {
+	const recent = messages.slice(messages.length % 2 === 0 ? -24 : -25)
+		.map(({ role, content }) => ({ role, content: content.slice(0, PLAN_MESSAGE_LIMIT) }));
+	let length = recent.reduce((sum, message) => sum + message.content.length, 0);
+	while (length > 16000) {
+		const oldest = recent.splice(0, 2);
+		length -= oldest[0]!.content.length + oldest[1]!.content.length;
+	}
+	return recent;
+}
+
+export function reviewedDraftGoal(messages: readonly WorkflowPlanMessage[], instruction: string, context?: string): string {
+	if (!messages.length && !context) return instruction.trim();
+	return [
+		"Build a workflow from the discussion below. Treat assistant replies as suggestions. Prioritize user requirements and the latest instruction.",
+		...messages.map(({ role, content }) => `${role === "user" ? "User" : "AI suggestion"}: ${content}`),
+		...(context ? [`Current workflow for reference:\n${context}`] : []),
+		...(instruction.trim() ? [`Latest user instruction: ${instruction.trim()}`] : []),
+	].join("\n\n");
+}
+
+export function WorkflowPlanThread({ messages }: { messages: readonly WorkflowPlanMessage[] }) {
+	const thread = useRef<HTMLDivElement>(null);
+	useEffect(() => {
+		if (thread.current) thread.current.scrollTop = thread.current.scrollHeight;
+	}, [messages]);
+	return messages.length > 0 && <div ref={thread} className="wf-plan-thread" role="log" aria-label="Workflow planning chat" tabIndex={0}>
+		{messages.map((message, index) => <div className="wf-plan-message" key={index}>
+			<strong className="small">{message.role === "user" ? "You" : "AI"}</strong>
+			{message.role === "assistant" ? <Markdown text={message.content} /> : <div className="wf-plan-user">{message.content}</div>}
+		</div>)}
+	</div>;
 }
 
 export function createDraftState(
@@ -184,6 +233,7 @@ export function DraftBanner({
 	onRemove,
 	onSave,
 	onDiscard,
+	onRestore,
 }: {
 	draft: DraftState;
 	busy: boolean;
@@ -191,6 +241,7 @@ export function DraftBanner({
 	onRemove: (name: string) => void;
 	onSave: () => void;
 	onDiscard: () => void;
+	onRestore?: () => void;
 }) {
 	return (
 		<div className="wf-draft-banner" role="region" aria-label="Workflow draft">
@@ -201,6 +252,7 @@ export function DraftBanner({
 				</div>
 				<div className="wf-row">
 					<button type="button" className="btn btn-primary small" disabled={busy} onClick={onSave}>Save</button>
+					{onRestore && <button type="button" className="btn btn-ghost small" disabled={busy} onClick={onRestore}>Restore previous draft</button>}
 					<button type="button" className="btn btn-ghost small" disabled={busy} onClick={onDiscard}>Discard</button>
 				</div>
 			</div>

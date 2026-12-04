@@ -13,7 +13,7 @@ import { HostManager } from "./tools/hosts/index.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
 import { createSession } from "./session.ts";
-import type { AgentInfo, RunWorkflowRequest, Workflow } from "./shared/api.ts";
+import type { AgentInfo, DraftWorkflowRequest, RunWorkflowRequest, Workflow } from "./shared/api.ts";
 import type { Engine, WorkflowRun } from "./shared/engine.ts";
 import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
@@ -23,7 +23,7 @@ import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
 import { summarizeSessionTranscript } from "./context.ts";
-import { draftWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
+import { draftWorkflow, planWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
 import { makeLibraryContext } from "./error-library/index.ts";
 import { addWorkflowStarter, listWorkflowStarters } from "./workflow-starters.ts";
 
@@ -335,37 +335,14 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async draftWorkflow(request, signal) {
-			const config = await readConfig();
-			let servers = config.servers;
-			if (request.server && request.model) {
-				const selected = config.servers[request.server];
-				if (selected) servers = { ...config.servers, [request.server]: { ...selected, model: request.model } };
-			}
-			const workspace = await checkFolder(request.folder);
-			const byId = new Map<string, DraftAgentSummary>();
-			for (const agentsDir of agentsDirs) {
-				for (const entry of await readdir(agentsDir, { withFileTypes: true }).catch(() => [])) {
-					if (!entry.isDirectory() || byId.has(entry.name)) continue;
-					try {
-						const file = JSON.parse(await readFile(path.join(agentsDir, entry.name, "agent.json"), "utf8")) as AgentFile;
-						byId.set(entry.name, { id: entry.name, name: file.name, tools: file.tools, skills: file.skills ?? [] });
-					} catch {
-						// Skip non-agent folders.
-					}
-				}
-			}
-			const agents = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
-			const examples = await engineApi.listWorkflows();
-			return draftWorkflow({
-				goal: request.goal,
-				folder: workspace,
-				servers,
-				draftServer: config.draftServer,
-				sessionServer: request.server,
-				agents,
-				examples,
-				fetchFn: options.fetchFn,
-				signal,
+			return draftWorkflow({ ...await workflowDesignContext(request, signal), goal: request.goal });
+		},
+
+		async planWorkflow(request, signal) {
+			return planWorkflow({
+				...await workflowDesignContext(request, signal),
+				messages: request.messages,
+				context: request.context,
 			});
 		},
 
@@ -381,6 +358,31 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 	};
 	return engineApi;
+
+	async function workflowDesignContext(request: Omit<DraftWorkflowRequest, "goal">, signal?: AbortSignal) {
+		const config = await readConfig();
+		let servers = config.servers;
+		if (request.server && request.model) {
+			const selected = config.servers[request.server];
+			if (selected) servers = { ...config.servers, [request.server]: { ...selected, model: request.model } };
+		}
+		const workspace = await checkFolder(request.folder);
+		const byId = new Map<string, DraftAgentSummary>();
+		for (const agentsDir of agentsDirs) {
+			for (const entry of await readdir(agentsDir, { withFileTypes: true }).catch(() => [])) {
+				if (!entry.isDirectory() || byId.has(entry.name)) continue;
+				try {
+					const file = JSON.parse(await readFile(path.join(agentsDir, entry.name, "agent.json"), "utf8")) as AgentFile;
+					byId.set(entry.name, { id: entry.name, name: file.name, tools: file.tools, skills: file.skills ?? [] });
+				} catch {
+					// Skip non-agent folders.
+				}
+			}
+		}
+		const agents = [...byId.values()].sort((a, b) => a.id.localeCompare(b.id));
+		const examples = await engineApi.listWorkflows();
+		return { folder: workspace, servers, draftServer: config.draftServer, sessionServer: request.server, agents, examples, fetchFn: options.fetchFn, signal };
+	}
 
 	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }) {
 			const hostManager = new HostManager(workspace);

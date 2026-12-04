@@ -1,15 +1,29 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { DraftNewCommand, Workflow } from "../../../src/shared/api.ts";
+import type { DraftNewCommand, Workflow, WorkflowPlanMessage } from "../../../src/shared/api.ts";
 import {
 	BYO_DRAFT_TEMPLATES,
 	DraftBanner,
 	acceptDraftCommand,
 	createDraftState,
 	discardDraftState,
+	recentPlanningMessages,
 	removeDraftCommand,
+	reviewedDraftGoal,
 	saveDraftWorkflow,
 } from "./draft.tsx";
+
+it("carries user decisions into the draft and bounds planning history by whole exchanges", () => {
+	const user: WorkflowPlanMessage = { role: "user", content: "x".repeat(6000) };
+	const assistant: WorkflowPlanMessage = { role: "assistant", content: "y".repeat(6000) };
+	const latest: WorkflowPlanMessage = { role: "user", content: "Keep lint ahead of simulation." };
+	const recent = recentPlanningMessages([user, assistant, user, assistant, latest]);
+	expect(recent).toEqual([user, assistant, latest]);
+	expect(reviewedDraftGoal([{ role: "assistant", content: "Run synthesis." }, latest], "Skip synthesis.")).toContain(
+		"AI suggestion: Run synthesis.\n\nUser: Keep lint ahead of simulation.\n\nLatest user instruction: Skip synthesis.",
+	);
+	expect(reviewedDraftGoal([], " Check RTL ")).toBe("Check RTL");
+});
 
 const sampleWorkflow: Workflow = {
 	id: "draft-lint",

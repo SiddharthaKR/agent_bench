@@ -609,6 +609,12 @@
 	width: 100%;
 	resize: vertical;
 }
+
+.wf-plan-thread { display: grid; gap: 8px; max-height: min(36vh, 280px); overflow-y: auto; }
+.wf-plan-form { display: grid; gap: 6px; }
+.wf-plan-message { padding: 7px 10px; border-left: 2px solid var(--line2); overflow-wrap: anywhere; }
+.wf-plan-message > div { margin-top: 4px; }
+.wf-plan-user { white-space: pre-wrap; }
 .wf-draft-fail {
 	display: flex;
 	flex-direction: column;

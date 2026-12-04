@@ -1,7 +1,7 @@
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
-import type { Workflow, WorkflowEvent, WorkflowStarter, WorkflowStep } from "../../../src/shared/api.ts";
+import type { Workflow, WorkflowEvent, WorkflowPlanMessage, WorkflowStarter, WorkflowStep } from "../../../src/shared/api.ts";
 import { api, listen, runEventsUrl } from "../api.ts";
 import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStatus } from "./logic.ts";
 import type { RunView } from "./logic.ts";
@@ -24,12 +24,17 @@ import {
 	DraftBanner,
 	DraftPromptHelper,
 	OPEN_WORKFLOW_DRAFT_EVENT,
+	PLAN_MESSAGE_LIMIT,
 	acceptDraftCommand,
 	createDraftState,
 	discardDraftState,
 	draftWorkflowApi,
+	planWorkflowApi,
+	recentPlanningMessages,
 	removeDraftCommand,
+	reviewedDraftGoal,
 	saveDraftWorkflow,
+	WorkflowPlanThread,
 	type DraftState,
 } from "./draft.tsx";
 import type { DraftWorkflowSuccess } from "../../../src/shared/api.ts";
@@ -78,14 +83,22 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [draftOpen, setDraftOpen] = useState(false);
 	const [draftGoal, setDraftGoal] = useState("");
 	const [drafting, setDrafting] = useState(false);
+	const [planning, setPlanning] = useState(false);
+	const [planMessages, setPlanMessages] = useState<WorkflowPlanMessage[]>([]);
+	const [planError, setPlanError] = useState("");
+	const [planReference, setPlanReference] = useState<Workflow>();
 	const [draftFail, setDraftFail] = useState<{ errors: string[]; raw: string } | undefined>();
 	const [draftNotice, setDraftNotice] = useState("");
 	const noticeShown = useRef(false);
 	const draftAbort = useRef<AbortController | undefined>(undefined);
 	const [activeDraft, setActiveDraft] = useState<DraftState | undefined>();
+	const [previousDraft, setPreviousDraft] = useState<DraftState>();
+	const latestDraft = useRef(activeDraft);
+	latestDraft.current = activeDraft;
 	const priorSelected = useRef("");
 	const isDraft = !!activeDraft;
 	const workflow = activeDraft ? activeDraft.workflow : workflows.find((item) => item.id === selected);
+	const designBusy = planning || drafting;
 	const activeId = workflow?.id ?? selected;
 	const run = runs[selected];
 	const state = run?.state;
@@ -137,11 +150,13 @@ export function WorkflowsScreen(props: ScreenProps) {
 	}
 
 	function openDraftResult(result: DraftWorkflowSuccess) {
-		if (!activeDraft) priorSelected.current = selected;
+		if (!latestDraft.current) priorSelected.current = selected;
+		setPreviousDraft(latestDraft.current);
 		const nextDraft = createDraftState(result.workflow, result.newCommands, result.server, result.notice, drafts.current.map((item) => item.id));
 		setActiveDraft(nextDraft);
 		setVariableRows((rows) => ({ ...rows, [nextDraft.workflow.id]: Object.entries(nextDraft.workflow.vars) }));
 		setDraftOpen(false);
+		setPlanReference(undefined);
 		setDraftFail(undefined);
 		if (result.notice && !noticeShown.current) {
 			noticeShown.current = true;
@@ -152,13 +167,39 @@ export function WorkflowsScreen(props: ScreenProps) {
 	function discardDraft() {
 		if (!activeDraft) return;
 		setActiveDraft(discardDraftState(activeDraft));
+		setPreviousDraft(undefined);
 		if (priorSelected.current) setSelected(priorSelected.current);
 	}
 
-	async function runDraft(goalOverride?: string) {
-		const goal = (goalOverride ?? draftGoal).trim();
-		if (!goal || drafting) return;
-		draftAbort.current?.abort();
+	function draftContext(reference = planReference ?? activeDraft?.workflow) {
+		return reference ? JSON.stringify(reference).slice(0, 6000) : undefined;
+	}
+
+	async function askPlanner() {
+		const question = draftGoal.trim();
+		if (!question || draftAbort.current) return;
+		const controller = new AbortController();
+		draftAbort.current = controller;
+		setPlanning(true);
+		setPlanError("");
+		const pending: WorkflowPlanMessage[] = [...planMessages, { role: "user", content: question }];
+		try {
+			const messages = recentPlanningMessages(pending);
+			const result = await planWorkflowApi({ messages, context: draftContext(), folder: props.folder, server: props.server, model: props.model }, controller.signal);
+			if (controller.signal.aborted || !mounted.current) return;
+			setPlanMessages([...pending, { role: "assistant", content: result.reply }]);
+			setDraftGoal("");
+		} catch (error) {
+			if (!controller.signal.aborted && mounted.current) setPlanError(sentence(error));
+		} finally {
+			if (mounted.current) setPlanning(false);
+			if (draftAbort.current === controller) draftAbort.current = undefined;
+		}
+	}
+
+	async function runDraft() {
+		if ((!planMessages.length && !draftGoal.trim()) || draftAbort.current) return;
+		const goal = reviewedDraftGoal(recentPlanningMessages(planMessages), draftGoal, draftContext());
 		const controller = new AbortController();
 		draftAbort.current = controller;
 		setDrafting(true);
@@ -185,12 +226,11 @@ export function WorkflowsScreen(props: ScreenProps) {
 	}
 
 	function requestInterfaceFix(focus: string) {
-		if (!workflow || drafting) return;
-		const summary = workflow.steps.map((s, i) => `${i + 1}. ${s.name} (${s.type}${s.parallel ? `, parallel:${s.parallel}` : ""})`).join("; ");
-		const goal = `Diagnose and fix interfaces/connections in workflow "${workflow.name}" (${summary}). Issue: ${focus}. Keep existing steps and variables (${Object.keys(workflow.vars).join(", ") || "none"}) and propose the smallest fix.`;
+		if (!workflow || draftAbort.current) return;
+		const goal = `Diagnose the workflow interfaces and propose the smallest fix. Keep existing steps and variables. Issue: ${focus}`;
+		setPlanReference(workflow);
 		setDraftGoal(goal);
 		setDraftOpen(true);
-		void runDraft(goal);
 	}
 
 	function saveDraft() {
@@ -206,6 +246,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			const rest = drafts.current.filter((item) => item.id !== savedWf.id);
 			replaceWorkflows([...rest, savedWf]);
 			setActiveDraft(undefined);
+			setPreviousDraft(undefined);
 			selectWorkflow(savedWf.id);
 		});
 	}
@@ -549,22 +590,28 @@ export function WorkflowsScreen(props: ScreenProps) {
 		{state?.verification && <VerificationCard verification={state.verification} />}
 		{state?.verifiedCandidate && state.verification?.overall !== "pass" && <div className="wf-row"><span className="pill ok">Verified prior candidate: Round {state.verifiedCandidate.round} ({state.verifiedCandidate.checkStepIds.join(", ")})</span></div>}
 		<section className="card wf-workflow">
-			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || drafting} onClick={() => setDraftOpen((v) => !v)}>Draft with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
+			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || designBusy} aria-expanded={draftOpen} onClick={() => setDraftOpen((v) => !v)}>Plan with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
 			{draftOpen && (
 				<div className="wf-draft-box">
-					<DraftPromptHelper
+					<WorkflowPlanThread messages={planMessages} />
+					{planMessages.length === 0 && <DraftPromptHelper
 						folder={props.folder}
 						agents={props.config.agents.map((a) => a.id)}
-						disabled={drafting}
+						disabled={designBusy}
 						onPick={(prompt) => setDraftGoal(prompt)}
-					/>
-					<textarea className="input wf-draft-goal" rows={3} placeholder="Describe your files, tools/scripts, agents, and flow (or pick a starter above)…" value={draftGoal} disabled={drafting} onChange={(e) => setDraftGoal(e.target.value)} />
-					<div className="wf-row">
-						{!drafting
-							? <button type="button" className="btn btn-primary small" disabled={!draftGoal.trim()} onClick={() => void runDraft()}>Draft</button>
-							: <><span className="wf-spinner" aria-hidden="true" /><span className="small muted">Drafting…</span><button type="button" className="btn btn-danger small" onClick={() => draftAbort.current?.abort()}>Stop</button></>}
-					</div>
+					/>}
+					<form className="wf-plan-form" onSubmit={(event) => { event.preventDefault(); void askPlanner(); }}>
+						<textarea className="input wf-draft-goal" rows={3} maxLength={PLAN_MESSAGE_LIMIT} aria-label="Message for workflow planner" placeholder={planMessages.length ? "Ask a follow-up or add a requirement…" : "What do you want this workflow to do?"} value={draftGoal} disabled={designBusy} onChange={(e) => setDraftGoal(e.target.value)} />
+						<div className="wf-row">
+							{!designBusy ? <>
+								<button type="submit" className={planMessages.length ? "btn small" : "btn btn-primary small"} disabled={!draftGoal.trim()}>Ask AI</button>
+								<button type="button" className={planMessages.length ? "btn btn-primary small" : "btn small"} disabled={!planMessages.length && !draftGoal.trim()} onClick={() => void runDraft()}>{activeDraft ? "Build revised draft" : "Build draft"}</button>
+								{planMessages.length > 0 && <button type="button" className="btn btn-ghost small" onClick={() => { setPlanMessages([]); setPlanReference(undefined); setDraftGoal(""); setPlanError(""); setDraftFail(undefined); }}>Clear chat</button>}
+							</> : <><span className="wf-spinner" aria-hidden="true" /><span role="status" className="small muted">{planning ? "Planning…" : "Building draft…"}</span><button type="button" className="btn btn-danger small" onClick={() => draftAbort.current?.abort()}>Stop</button></>}
+						</div>
+					</form>
+					{planError && <div role="alert" className="small tone-bad">{planError}</div>}
 					{draftFail && (
 						<div className="wf-draft-fail" role="alert">
 							<div className="small tone-bad">{draftFail.errors.join(" ")}</div>
@@ -576,11 +623,16 @@ export function WorkflowsScreen(props: ScreenProps) {
 			{activeDraft && (
 				<DraftBanner
 					draft={activeDraft}
-					busy={busy}
+					busy={busy || designBusy}
 					onAccept={(name) => setActiveDraft((d) => d ? acceptDraftCommand(d, name) : d)}
 					onRemove={(name) => setActiveDraft((d) => d ? removeDraftCommand(d, name) : d)}
 					onSave={saveDraft}
 					onDiscard={discardDraft}
+					onRestore={previousDraft ? () => {
+						setActiveDraft(previousDraft);
+						setVariableRows((rows) => ({ ...rows, [previousDraft.workflow.id]: Object.entries(previousDraft.workflow.vars) }));
+						setPreviousDraft(undefined);
+					} : undefined}
 				/>
 			)}
 			{!workflow && <p className="muted">{loading ? "Loading workflows…" : "No workflows yet."}</p>}
@@ -631,7 +683,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				{currentPreflight && <div aria-live="polite">
 					<div className="wf-row wf-between">
 						<p className={currentPreflight.canRun ? "tone-ok" : "tone-bad"}>{currentPreflight.canRun ? "No setup errors found." : "Fix the workflow setup before running."}</p>
-						{currentPreflight.issues.length > 0 && <button type="button" className="btn btn-dashed small" disabled={busy || drafting} onClick={() => requestInterfaceFix(currentPreflight.issues.map((issue) => issue.message).join(" "))}>Fix interfaces with AI</button>}
+						{currentPreflight.issues.length > 0 && <button type="button" className="btn btn-dashed small" disabled={busy || designBusy} onClick={() => requestInterfaceFix(currentPreflight.issues.map((issue) => issue.message).join(" "))}>Plan interface fix</button>}
 					</div>
 					{currentPreflight.issues.map((issue, i) => <div key={i} className={issue.severity === "error" ? "tone-bad" : "tone-warn"}>
 						{issue.stepId ? <button type="button" className="btn btn-ghost" onClick={() => showStep(issue.stepId!)}>{issue.message}</button> : issue.message}
@@ -664,7 +716,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 									<div className="wf-row wf-between">
 										<strong>{graphStep.name}</strong>
 										<div className="wf-row">
-											<button type="button" className="btn btn-dashed small" disabled={busy || drafting} onClick={() => requestInterfaceFix(`Check and fix step "${graphStep.name}" (${graphStep.id}) and its neighboring connections/interfaces.`)}>Diagnose / fix with AI</button>
+											<button type="button" className="btn btn-dashed small" disabled={busy || designBusy} onClick={() => requestInterfaceFix(`Check and fix step "${graphStep.name}" (${graphStep.id}) and its neighboring connections/interfaces.`)}>Plan fix with AI</button>
 											<button type="button" className="btn btn-ghost small" onClick={() => setGraphSelection(undefined)}>Close</button>
 										</div>
 									</div>

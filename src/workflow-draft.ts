@@ -1,6 +1,6 @@
 import { readReply, type ServerConfig } from "./model.ts";
 import { COMMAND_NAME_RE, loadProjectConfig, type ProjectCommand } from "./project.ts";
-import type { CommandStep, DraftNewCommand, DraftWorkflowResponse, Workflow } from "./shared/api.ts";
+import type { CommandStep, DraftNewCommand, DraftWorkflowResponse, PlanWorkflowResponse, Workflow, WorkflowPlanMessage } from "./shared/api.ts";
 import { validateWorkflow } from "./workflow.ts";
 
 export interface DraftAgentSummary {
@@ -93,11 +93,9 @@ export function pickExampleWorkflows(goal: string, examples: readonly Workflow[]
 	return scored.slice(0, limit).map((item) => item.wf);
 }
 
-export function buildDraftPrompt(input: {
-	goal: string;
+function projectAndAgents(input: {
 	projectCommands: readonly ProjectCommand[];
 	agents: readonly DraftAgentSummary[];
-	examples: readonly Workflow[];
 }): string {
 	const commandLines = input.projectCommands.length
 		? input.projectCommands.map((c) => `- ${c.name}: ${c.label} — \`${c.run}\``).join("\n")
@@ -109,16 +107,22 @@ export function buildDraftPrompt(input: {
 		}).join("\n")
 		: "- (none)";
 
-	const base = [
-		`Goal: ${input.goal.trim()}`,
-		"",
+	return [
 		"Project commands (project.json):",
 		commandLines,
 		"",
 		"Available agents:",
 		agentLines,
 	].join("\n");
+}
 
+export function buildDraftPrompt(input: {
+	goal: string;
+	projectCommands: readonly ProjectCommand[];
+	agents: readonly DraftAgentSummary[];
+	examples: readonly Workflow[];
+}): string {
+	const base = `Goal: ${input.goal.trim()}\n\n${projectAndAgents(input)}`;
 	const picked = pickExampleWorkflows(input.goal, input.examples, 2);
 	const exampleBlocks: string[] = [];
 	let totalLen = SYSTEM_PROMPT.length + base.length;
@@ -290,6 +294,33 @@ async function callDraftModel(
 	}
 	const reply = await readReply(response);
 	return reply.text;
+}
+
+export async function planWorkflow(input: Omit<DraftWorkflowInput, "goal"> & {
+	messages: WorkflowPlanMessage[];
+	context?: string;
+}): Promise<PlanWorkflowResponse> {
+	const picked = pickDraftServer(input.servers, input.draftServer, input.sessionServer);
+	const project = await loadProjectConfig(input.folder);
+	const available = projectAndAgents({
+		projectCommands: project.config.commands,
+		agents: input.agents,
+	});
+	const examples = pickExampleWorkflows(input.messages.map((message) => message.content).join(" "), input.examples);
+	const context = [available, ...examples.map((example) => `Existing workflow: ${example.name} (${example.id})`)].join("\n\n");
+	const reply = (await callDraftModel(picked.server, [
+		{ role: "system", content: [
+			"Help the user plan an Agent Bench workflow. Give concise advice and ask for missing decisions.",
+			"Suggest steps, existing agents and project commands, required inputs and outputs, and how to verify success.",
+			"Identify missing commands or files explicitly. Only describe the plan in prose. Do not generate workflow JSON, execute commands, edit files, or claim that a draft was built.",
+		].join("\n\n") },
+		...input.messages.map((message, index) => index === 0 ? {
+			...message,
+			content: `${context}\n\n${input.context ? `Current workflow for reference:\n${input.context}\n\n` : ""}User request:\n${message.content}`,
+		} : message),
+	], input.fetchFn ?? fetch, input.signal)).trim();
+	if (!reply) throw new Error("The planning model returned an empty reply.");
+	return { reply, server: picked.id };
 }
 
 export async function draftWorkflow(input: DraftWorkflowInput): Promise<DraftWorkflowResponse> {

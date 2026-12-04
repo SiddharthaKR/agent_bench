@@ -462,6 +462,21 @@ export interface DraftWorkflowRequest {
 	model?: string;
 }
 
+export interface WorkflowPlanMessage {
+	role: "user" | "assistant";
+	content: string;
+}
+
+export interface PlanWorkflowRequest extends Omit<DraftWorkflowRequest, "goal"> {
+	messages: WorkflowPlanMessage[];
+	context?: string;
+}
+
+export interface PlanWorkflowResponse {
+	reply: string;
+	server: string;
+}
+
 export interface DraftWorkflowSuccess {
 	ok: true;
 	workflow: Workflow;

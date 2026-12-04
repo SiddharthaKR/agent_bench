@@ -7,6 +7,8 @@ import type {
 	CreateSessionRequest,
 	DraftWorkflowRequest,
 	DraftWorkflowResponse,
+	PlanWorkflowRequest,
+	PlanWorkflowResponse,
 	RunWorkflowRequest,
 	SessionEvent,
 	Workflow,
@@ -61,6 +63,7 @@ export interface Engine {
 	draftNotes?(server: string, source: string): Promise<string>;
 	summarizeSession?(server: string, transcript: string): Promise<string>;
 	draftWorkflow?(request: DraftWorkflowRequest, signal?: AbortSignal): Promise<DraftWorkflowResponse>;
+	planWorkflow?(request: PlanWorkflowRequest, signal?: AbortSignal): Promise<PlanWorkflowResponse>;
 	suggestDraftModel?(serverId: string): Promise<{ suggestedDraft?: string }>;
 	setServerDraftModel?(serverId: string, draftModel: string): Promise<void>;
 }

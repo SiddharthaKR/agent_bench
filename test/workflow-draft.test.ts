@@ -251,7 +251,7 @@ describe("draftWorkflow", () => {
 		expect(result.workflow.steps[1]).toMatchObject({ type: "command", projectCommand: "verilator_lint" });
 	});
 
-	it("serves POST /api/workflows/draft through the engine and HTTP server", async () => {
+	it("serves planning chat without generating a workflow until an explicit draft request", async () => {
 		const root = await makeTempDir("ab-srv-");
 		const project = await makeTempDir("ab-proj-");
 		await mkdir(path.join(root, "agents", "general"), { recursive: true });
@@ -270,16 +270,37 @@ describe("draftWorkflow", () => {
 			vars: {},
 			steps: [{ id: "s1", name: "Step 1", type: "agent", agent: "general", task: "{task}" }],
 		});
-		const engine = createEngine({ root, defaultFolder: project, fetchFn: fakeFetch([reply]) });
+		await writeFile(path.join(project, "project.json"), JSON.stringify({ commands: { sim: "node simulate.js" } }));
+		const requests: Record<string, unknown>[] = [];
+		const engine = createEngine({ root, defaultFolder: project, fetchFn: fakeFetch(["Use the sim command.", "Start with lint, then use sim.", reply], requests) });
 		const server = createAppServer(engine);
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
 		const addr = server.address();
 		const port = typeof addr === "object" && addr ? addr.port : 0;
 		try {
+			const postPlan = (messages: { role: string; content: string }[]) => fetch(`http://127.0.0.1:${port}/api/workflows/plan`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ folder: project, server: "fast", messages, context: "Existing RTL draft" }),
+			});
+			const goal = { role: "user", content: "How can I check simulation?" };
+			const plan = await postPlan([goal]);
+			expect(await plan.json()).toEqual({ reply: "Use the sim command.", server: "big" });
+			const next = await postPlan([goal, { role: "assistant", content: "Use the sim command." }, { role: "user", content: "Add lint first." }]);
+			expect(await next.json()).toEqual({ reply: "Start with lint, then use sim.", server: "big" });
+			expect(requests[1]!.messages).toEqual([
+				{ role: "system", content: expect.stringContaining("Only describe the plan in prose") },
+				{ role: "user", content: expect.stringContaining("node simulate.js") },
+				{ role: "assistant", content: "Use the sim command." },
+				{ role: "user", content: "Add lint first." },
+			]);
+			expect(requests[1]?.tools).toBeUndefined();
+			expect(await engine.listWorkflows()).toEqual([]);
+			expect((await postPlan([{ role: "assistant", content: "Invalid first role" }])).status).toBe(400);
 			const res = await fetch(`http://127.0.0.1:${port}/api/workflows/draft`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ goal: "Make a workflow", folder: project, server: "fast" }),
+				body: JSON.stringify({ goal: "Start with lint, then use sim.", folder: project, server: "fast" }),
 			});
 			expect(res.status).toBe(200);
 			const data = await res.json() as { ok: boolean; workflow: Workflow; server: string };
