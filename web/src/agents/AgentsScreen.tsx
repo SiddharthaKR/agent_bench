@@ -416,7 +416,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						<label className="field">Rewrite whole file under this many lines<input className="input" type="number" min={0} max={2000} value={agent.smallFileLines} onChange={(event) => edit({ ...agent, smallFileLines: Number(event.target.value) })} /></label>
 						<label className="check"><input type="checkbox" checked={agent.trimContext} onChange={(event) => edit({ ...agent, trimContext: event.target.checked })} />Trim old tool output from the context</label>
 					</section>
-					<ToolsCard key={agent.id} tools={agent.tools} onChange={(tools) => edit({ ...agent, tools }, true)} />
+					<ToolsCard key={`tools:${agent.id}`} tools={agent.tools} onChange={(tools) => edit({ ...agent, tools }, true)} />
 					<section className="card agents-card"><div className="agents-card-head"><h2>Skills</h2>
 						<button type="button" className="btn btn-ghost small" onClick={() => { setSkillError(""); setNewSkill(true); setEditingSkill({ name: "", description: "", always: false, text: "" }); }}>+ New skill</button></div>
 						<SkillsPicker key={agent.id} skills={agent.skills} onChange={(skills) => edit({ ...agent, skills }, true)} onEdit={(name) => {
@@ -498,7 +498,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 						</div>}
 					</section>
 					<section className="card agents-card"><h2>Sub-agents</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agents.find((item) => item.id === subagent.id)?.name ?? subagent.name}</label>) : <p className="muted">No other agents yet.</p>}</section>
-					<McpCard key={agent.id} agentId={agent.id} servers={agent.mcp as McpServerWithTools[]} onChange={(mcp) => edit({ ...agent, mcp: mcp as McpServerInfo[] })} />
+					<McpCard key={`mcp:${agent.id}`} agentId={agent.id} servers={agent.mcp as McpServerWithTools[]} onChange={(mcp) => edit({ ...agent, mcp: mcp as McpServerInfo[] })} />
 				</fieldset>
 				<div className="agents-delete"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>Delete agent</button></div>
 			</>}
