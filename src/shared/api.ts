@@ -377,6 +377,19 @@ export interface StepRun {
 	plotData?: CsvPlotData;
 	research?: ResearchEvidencePacket;
 	agentContext?: AgentContextEvidence;
+	failureEvidence?: WorkflowFailureEvidence;
+	repairEdits?: WorkflowRepairEdit[];
+}
+
+export interface WorkflowFailureEvidence {
+	message: string;
+	source?: { path: string; line: number; startLine: number; lines: string[] };
+}
+
+export interface WorkflowRepairEdit {
+	path: string;
+	lines: DiffLine[];
+	previewLimited?: boolean;
 }
 
 export type VerificationKind = "compile" | "lint" | "simulation" | "synthesis" | "implementation" | "timing" | "command";

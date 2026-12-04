@@ -1,0 +1,81 @@
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
+import { lineDiff } from "./diff.ts";
+import type { WorkflowFailureEvidence, WorkflowRepairEdit } from "./shared/api.ts";
+import { resolveInWorkspace } from "./tools/paths.ts";
+
+const MAX_FILE_BYTES = 512 * 1024;
+const HDL_FILE = String.raw`[^\[\]<>|"'\r\n]+?\.(?:sv|svh|v|vh|vhd|vhdl|xdc|sdc|tcl)`;
+const prefix = new RegExp(String.raw`^(?:%\w+(?:-[\w-]+)?:\s*)?["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?:\s*(.*)$`, "i");
+const bracket = new RegExp(String.raw`\[["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?\]`, "i");
+const continuation = new RegExp(String.raw`^(?:Time:\s+.*?\s+)?File:\s*["']?(${HDL_FILE})["']?\s+Line:\s*(\d+)\b`, "i");
+
+export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string): Promise<WorkflowFailureEvidence | undefined> {
+	if (!firstFailure) return undefined;
+	const diagnostic = prefix.exec(firstFailure);
+	const following = /^\s*(?:failure|fatal|error|assertion)\b/i.test(firstFailure)
+		? lines.slice(lines.indexOf(firstFailure) + 1, lines.indexOf(firstFailure) + 3).find((line) => continuation.test(line))
+		: undefined;
+	const reported = diagnostic ?? bracket.exec(firstFailure) ?? (following && continuation.exec(following));
+	const message = firstFailure.slice(0, 600);
+	if (!reported) return { message };
+	const rawPath = reported[1]!.trim().replaceAll("\\", "/");
+	const localPath = isAbsolute(rawPath) ? relative(workspace, rawPath) : rawPath;
+	const file = resolveInWorkspace(workspace, localPath);
+	if (!file.ok) return { message };
+	const snapshot = await readSnapshot(file.abs);
+	const contents = snapshot?.split(/\r?\n/) ?? [];
+	if (contents.at(-1) === "") contents.pop();
+	const line = Number(reported[2]);
+	if (line < 1 || line > contents.length) return { message };
+	const startLine = Math.max(1, line - 3);
+	return { message, source: { path: file.rel, line, startLine, lines: contents.slice(startLine - 1, line + 3).map((text) => text.slice(0, 240)) } };
+}
+
+export function failureContext(evidence: WorkflowFailureEvidence): string {
+	const { message, source } = evidence;
+	if (!source) return message;
+	const excerpt = source.lines.map((text, index) => `${source.startLine + index}: ${text}`).join("\n");
+	return `${message}\nReported source: ${source.path}:${source.line}\nNearby code at the time of failure:\n${excerpt}`;
+}
+
+async function readSnapshot(file: string): Promise<string | undefined> {
+	try {
+		const metadata = await stat(file);
+		if (metadata.isFile() && metadata.size <= MAX_FILE_BYTES) return await readFile(file, "utf8");
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") return "";
+	}
+	return undefined;
+}
+
+export function trackRepairEdits(workspace: string) {
+	const originals = new Map<string, Promise<string | undefined>>();
+	return {
+		async beforeWrite(rawPath: unknown) {
+			if (typeof rawPath !== "string") return;
+			const file = resolveInWorkspace(workspace, rawPath);
+			if (!file.ok || originals.has(file.rel)) return;
+			const before = readSnapshot(file.abs);
+			originals.set(file.rel, before);
+			await before;
+		},
+		async result(): Promise<WorkflowRepairEdit[]> {
+			const edits: WorkflowRepairEdit[] = [];
+			for (const [path, snapshot] of originals) {
+				const file = resolveInWorkspace(workspace, path);
+				const before = await snapshot;
+				const after = file.ok ? await readSnapshot(file.abs) : undefined;
+				if (before === undefined || after === undefined || before === after) continue;
+				// Bound the work for broad rewrites. Large files with a small changed span already use a small table in lineDiff.
+				if ((before.match(/\n/g)?.length ?? 0) + (after.match(/\n/g)?.length ?? 0) > 4000) {
+					edits.push({ path, lines: [], previewLimited: true });
+					continue;
+				}
+				const diff = lineDiff(before, after, 2);
+				edits.push({ path, lines: diff.slice(0, 40).map((entry) => ({ ...entry, text: entry.text.slice(0, 240) })), previewLimited: diff.length > 40 || diff.some((entry) => entry.text.length > 240) });
+			}
+			return edits;
+		},
+	};
+}
