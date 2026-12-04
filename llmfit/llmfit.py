@@ -516,6 +516,7 @@ class HFClient:
             except Exception:
                 self.cache = {}
         self.token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+        self.errors = []  # reasons for requests that failed for network / server reasons (not 401/403/404)
 
     def save(self):
         try:
@@ -537,7 +538,18 @@ class HFClient:
             with urllib.request.urlopen(req, timeout=20) as r:
                 body = r.read().decode("utf-8", "replace")
             val = body if raw else json.loads(body)
-        except (urllib.error.URLError, ValueError, OSError):
+        except urllib.error.HTTPError as e:
+            if e.code not in (401, 403, 404):  # missing or gated repos are normal, not a connection problem
+                self.errors.append(f"HTTP {e.code} {e.reason}")
+            return hit["v"] if hit else None
+        except urllib.error.URLError as e:
+            self.errors.append(str(e.reason))
+            return hit["v"] if hit else None
+        except ValueError:
+            self.errors.append("reply was not JSON (proxy or login page?)")
+            return hit["v"] if hit else None
+        except OSError as e:
+            self.errors.append(str(e) or type(e).__name__)
             return hit["v"] if hit else None
         self.cache[url] = {"t": time.time(), "v": val}
         return val
@@ -558,6 +570,16 @@ class HFClient:
 
     def config(self, repo):
         return self.get(f"{HF}/{repo}/resolve/main/config.json")
+
+
+def hf_warning(hf):
+    """One-line warning if Hugging Face requests failed, else None."""
+    if not hf.errors:
+        return None
+    reason = max(set(hf.errors), key=hf.errors.count)
+    n = len(hf.errors)
+    return (f"Hugging Face unreachable: {n} request{'s' if n != 1 else ''} failed ({reason}). "
+            "Sizes, layers, context and KV below are estimated or missing.")
 
 
 # ----------------------------------------------------------------------------- model metadata
@@ -1280,12 +1302,14 @@ a{color:var(--acc);text-decoration:none}.tag{font-size:11px;border:1px solid var
 <input type="search" id="q" placeholder="filter…"><select id="fit"><option value="">all</option><option>FIT</option><option>TIGHT</option><option>NO</option></select>
 <label class="mut">parallel <input type="number" id="par" min="1" max="64" value="1" style="width:56px"></label>
 <button id="clr">clear</button></div>
+<div id="hfwarn" style="display:none;margin:0 24px;padding:8px 12px;border:1px solid var(--warn);border-radius:6px;color:var(--warn)"></div>
 <div class="wrap"><table><thead><tr id="hd"></tr></thead><tbody id="tb"></tbody></table>
 <p class="mut">Need = weights + KV cache (for the chosen context) + runtime overhead. FIT &lt; 85% of budget, TIGHT ≤ 100%. "~" active = computed from config (may include embedding tables). (est) = no prebuilt quant found; size estimated.</p></div>
 <script>
 const D=__DATA__;const GB=1073741824;const S=D.specs;
 const f1=x=>x==null?"–":(x/GB).toFixed(1);const fp=p=>!p?"?":(p>=1e10?(p/1e9).toFixed(0):(p/1e9).toFixed(1))+"B";
 const fc=n=>!n?"?":(n>=1024?Math.round(n/1024)+"K":n);
+if(D.hf_warning){const w=document.getElementById("hfwarn");w.textContent="⚠ "+D.hf_warning;w.style.display="block";}
 document.getElementById("sub").textContent=`Format ${D.format.toUpperCase()} · ~${D.bits}-bit · KV for ${D.ctx.toLocaleString()} tokens @ ${D.kv_bits}-bit per request · +${D.overhead} GB overhead each · generated ${D.generated}`;
 const chips=[["OS",S.os+" "+S.arch],["CPU",S.cpu||"?"],["RAM",f1(S.ram)+" GB"+(S.unified?" unified":"")],...S.gpus.map(g=>["GPU",g.name+" "+f1(g.vram)+" GB"]),["Budget",f1(S.budget)+" GB"]];
 if(S.offload_budget)chips.push(["With CPU offload",f1(S.offload_budget)+" GB"]);
@@ -1321,7 +1345,7 @@ document.getElementById("par").value=P0;document.getElementById("par").oninput=r
 </script></body></html>"""
 
 
-def write_html(path, rows, s, fmt, args):
+def write_html(path, rows, s, fmt, args, hf_warn=None):
     out = []
     for r in rows:
         r = dict(r)
@@ -1329,7 +1353,7 @@ def write_html(path, rows, s, fmt, args):
         r["fit"] = fit_label(r["need"], s)[1]
         out.append(r)
     data = {"specs": s, "format": fmt, "bits": args.bits, "ctx": args.ctx, "kv_bits": args.kv_bits,
-            "parallel": args.parallel,
+            "parallel": args.parallel, "hf_warning": hf_warn,
             "overhead": args.overhead, "generated": time.strftime("%Y-%m-%d %H:%M"), "models": out}
     blob = json.dumps(data, default=str).replace("</", "<\\/")
     Path(path).write_text(HTML_TMPL.replace("__DATA__", blob), encoding="utf-8")
@@ -1401,6 +1425,7 @@ def main():
                 f"@ {args.kv_bits}-bit x {args.parallel} parallel  |  +{args.overhead} GB runtime overhead each\n", DIM))
 
     hf = HFClient(refresh=args.refresh, offline=args.offline)
+    hf_warn = None
     rows = []
     entries = []
     if not args.local_only:
@@ -1419,7 +1444,10 @@ def main():
         with cf.ThreadPoolExecutor(max_workers=8) as ex:
             rows = list(ex.map(lambda e: resolve_entry(hf, e, fmt, args.bits, args.ctx, args.kv_bits), entries))
         hf.save()
-        trend = [r for r in rows if r["role"] == "trending"]
+        hf_warn = hf_warning(hf)
+        if hf_warn and not args.json:
+            print(c(hf_warn, YELLOW), file=sys.stderr, flush=True)
+        trend =[r for r in rows if r["role"] == "trending"]
         keep = [r for r in trend if (r.get("total") or 0) >= args.min_params * 1e9][: args.trending]
         rows = [r for r in rows if r["role"] != "trending"] + keep
     if not args.no_local or args.local_only or args.scan_dir:
@@ -1438,13 +1466,14 @@ def main():
         rows = [r for r in rows if fit_label(need(r, args.overhead), s)[1] in ("FIT", "TIGHT")]
 
     if args.html:
-        write_html(args.html, rows, s, fmt, args)
+        write_html(args.html, rows, s, fmt, args, hf_warn)
         print(c(f"Report written: {Path(args.html).resolve()}  (open it in a browser)", GREEN))
     if args.json:
         for r in rows:
             r["need"] = need(r, args.overhead)
             r["fit"] = fit_label(r["need"], s)[1]
-        print(json.dumps({"specs": s, "format": fmt, "models": rows}, indent=2, default=str))
+        print(json.dumps({"specs": s, "format": fmt, "hf_errors": {"failed": len(hf.errors), "warning": hf_warn},
+                          "models": rows}, indent=2, default=str))
         return
     if not rows:
         print("No models to show.")
