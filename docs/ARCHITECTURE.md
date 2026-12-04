@@ -137,7 +137,7 @@ The gear Settings menu has a switch for each of these (Harness group).
 Deleting `examples/eval/` never breaks the core app because it connects only through three optional seams:
 
 1. **Workflow special steps:** `WorkflowDeps.runSpecial` in `src/workflow.ts` and `CoreEngine.createSpecialWorkflowRun` in `src/engine.ts` let a plug-in execute non-core step types (`judge`, `raw`).
-2. **Server routes and workflow folders:** `src/server/main.ts` checks if `examples/eval/plugin.ts` exists and calls `registerEval(...)`, which appends to `extraWorkflowDirs` and `extraRoutes` (`RouteHandler[]` passed to `createAppServer` in `src/server/http.ts`).
+2. **Server routes and workflow folders:** `src/server/main.ts` checks if `examples/eval/plugin.ts` exists (or, in a packaged test build from `build-desktop.sh --with-evals`, the plain-JS `examples/eval/plugin.bundle.mjs`) and calls `registerEval(...)`, which appends to `extraWorkflowDirs` and `extraRoutes` (`RouteHandler[]` passed to `createAppServer` in `src/server/http.ts`).
 3. **Web UI plug-in:** `web/src/eval-plugin.ts` uses `import.meta.glob("../../examples/eval/web/plugin.tsx", { eager: true })` at build time. When `examples/eval/` is present, `examples/eval/web/plugin.tsx` calls `registerEval({ ResultsScreen, EvalPanel })`; when absent, `getEvalPlugin()` returns `null` and the build still succeeds.
 
 The eval plug-in provides the **Evals** screen (shown with Lab tools on): **Model and hardware** (warm-up, latency, decode, prefill and concurrency for one selected server, with saved CSV, JSON, Markdown and HTML reports) and **Model quality**, RTLLM, CVDP and project tasks (`examples/eval/src/dashboard-*.ts`, `examples/eval/web/`). See `examples/eval/README.md`.

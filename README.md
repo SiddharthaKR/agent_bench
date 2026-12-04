@@ -74,7 +74,7 @@ bash scripts/linux/setup.sh
 bash scripts/linux/build-desktop.sh
 bash scripts/linux/install-desktop-entry.sh
 ```
-`setup.sh --check` only reports what is missing. On a machine without a screen, use the browser version over an ssh tunnel. Steps: [docs/HOWTO.md](docs/HOWTO.md#install-on-linux-office-servers-linux-desktop) and [docs/server.md](docs/server.md). The Linux build has not been run on the office servers yet.
+`setup.sh --check` only reports what is missing. `build-desktop.sh --with-evals` makes a separate test build that also has the Evals tab (the normal build, for sharing, leaves it out). On a machine without a screen, use the browser version over an ssh tunnel. Steps: [docs/HOWTO.md](docs/HOWTO.md#install-on-linux-office-servers-linux-desktop) and [docs/server.md](docs/server.md). The Linux build has not been run on the office servers yet.
 
 The beginner guides (the first-use tour with its **Guide** button, and the **Workflow tutorial** on the Workflows screen) are on by default. To turn them off for a setup, set `AGENT_BENCH_GUIDES=off` before starting the app (also in the desktop app), for example `AGENT_BENCH_GUIDES=off npm run app` (PowerShell: `$env:AGENT_BENCH_GUIDES="off"; npm run app`).
 
