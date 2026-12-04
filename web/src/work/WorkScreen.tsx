@@ -115,7 +115,12 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const [state, dispatch] = useReducer(reduce, undefined, initialState);
 	const [metrics, setMetrics] = useState(initialFigures);
 	const [now, setNow] = useState(() => performance.now());
-	const onTraceSession = props.onTraceSession;
+	// Keep this callback's identity stable: the parent passes a new arrow each render, and reset/select
+	// (and so the effect that reopens the session) depend on it. A changing identity re-ran that effect
+	// on every parent render, which reset the chat in a loop and made it flicker.
+	const traceSessionRef = useRef(props.onTraceSession);
+	traceSessionRef.current = props.onTraceSession;
+	const onTraceSession = useCallback((id: string) => traceSessionRef.current?.(id), []);
 	useEffect(() => {
 		if (state.status !== "working" && state.status !== "waiting") return;
 		const timer = window.setInterval(() => setNow(performance.now()), 250);
