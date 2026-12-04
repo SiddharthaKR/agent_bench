@@ -3,12 +3,14 @@ import type { ServerConfig } from "../src/model.ts";
 import {
 	clearSpeculativeCache,
 	fetchLmStudioModelCatalog,
+	fetchLoadedContextTokens,
 	fetchLoadedLmStudioModels,
 	fetchLmStudioModels,
 	isLmStudioServer,
 	pickSuggestedDraftModel,
 	probeSpeculativeDecoding,
 	suggestDraftForServer,
+	withLoadedContext,
 } from "../src/speculative.ts";
 
 describe("loaded LM Studio models", () => {
@@ -16,13 +18,13 @@ describe("loaded LM Studio models", () => {
 	it("lists only the chat models LM Studio has loaded, not every downloaded one", async () => {
 		const fetchFn = vi.fn(async (url: string) => String(url).endsWith("/api/v0/models")
 			? new Response(JSON.stringify({ data: [
-				{ id: "qwen/qwen3.7-32b", type: "llm", state: "loaded" },
-				{ id: "openai/gpt-oss-120b", type: "llm", state: "not-loaded" },
+				{ id: "qwen/qwen3.7-32b", type: "llm", state: "loaded", loaded_context_length: 65536 },
+				{ id: "openai/gpt-oss-120b", type: "llm", state: "not-loaded", max_context_length: 131072 },
 				{ id: "gemma-4-12b", type: "vlm", state: "not-loaded" },
 				{ id: "text-embedding-nomic", type: "embeddings", state: "loaded" },
 			] }), { status: 200 })
 			: new Response("no", { status: 500 })) as unknown as typeof fetch;
-		await expect(fetchLoadedLmStudioModels(server, fetchFn)).resolves.toEqual({ reachable: true, models: ["qwen/qwen3.7-32b"] });
+		await expect(fetchLoadedLmStudioModels(server, fetchFn)).resolves.toEqual({ reachable: true, models: ["qwen/qwen3.7-32b"], contexts: { "qwen/qwen3.7-32b": 65536 } });
 		expect(fetchFn).toHaveBeenCalledWith("http://172.20.1.187:1234/api/v0/models", expect.objectContaining({ method: "GET" }));
 	});
 
@@ -36,6 +38,36 @@ describe("loaded LM Studio models", () => {
 			? new Response("Not found", { status: 404 })
 			: new Response(JSON.stringify({ data: [{ id: "only-one" }] }), { status: 200 })) as unknown as typeof fetch;
 		await expect(fetchLoadedLmStudioModels(server, fetchFn)).resolves.toEqual({ reachable: true, models: ["only-one"] });
+	});
+});
+
+describe("loaded LM Studio context length", () => {
+	const server: ServerConfig = { baseUrl: "http://172.20.1.187:1234/v1", model: "openai/gpt-oss-120b" };
+	const lmStudio = (models: unknown[]) => vi.fn(async () => new Response(JSON.stringify({ data: models }), { status: 200 })) as unknown as typeof fetch;
+
+	it("uses the length LM Studio loaded the model with, not the model's maximum", async () => {
+		const fetchFn = lmStudio([
+			{ id: "qwen/qwen3.7-32b", state: "loaded", loaded_context_length: 8192 },
+			{ id: "openai/gpt-oss-120b", state: "loaded", max_context_length: 131072, loaded_context_length: 65536 },
+		]);
+		await expect(fetchLoadedContextTokens(server, fetchFn)).resolves.toBe(65536);
+		await expect(withLoadedContext(server, fetchFn)).resolves.toEqual({ ...server, contextTokens: 65536 });
+	});
+
+	it("keeps contextTokens from config.json without asking LM Studio", async () => {
+		const fetchFn = lmStudio([{ id: "openai/gpt-oss-120b", state: "loaded", loaded_context_length: 65536 }]);
+		await expect(withLoadedContext({ ...server, contextTokens: 16384 }, fetchFn)).resolves.toEqual({ ...server, contextTokens: 16384 });
+		expect(fetchFn).not.toHaveBeenCalled();
+	});
+
+	it("leaves the server unchanged when the model is not loaded, the API is missing, or it is not LM Studio", async () => {
+		await expect(withLoadedContext(server, lmStudio([{ id: "openai/gpt-oss-120b", state: "not-loaded", max_context_length: 131072 }]))).resolves.toEqual(server);
+		await expect(withLoadedContext(server, vi.fn(async () => new Response("no", { status: 404 })) as unknown as typeof fetch)).resolves.toEqual(server);
+		await expect(withLoadedContext(server, vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch)).resolves.toEqual(server);
+		const ollama = { baseUrl: "http://localhost:11434/v1", model: "gemma" };
+		const fetchFn = lmStudio([]);
+		await expect(withLoadedContext(ollama, fetchFn)).resolves.toEqual(ollama);
+		expect(fetchFn).not.toHaveBeenCalled();
 	});
 });
 

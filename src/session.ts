@@ -45,6 +45,11 @@ import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { buildProjectContext, CODING_WORKFLOW_GUIDANCE } from "./project-context.ts";
 
+/** What a usage event reports about the server's limits, so the chat shows the budget actually used. */
+export function usageLimits(server: ServerConfig): { contextLimit: number; temperature?: number } {
+	return { contextLimit: server.contextTokens ?? DEFAULT_CONTEXT_TOKENS, ...(server.temperature !== undefined ? { temperature: server.temperature } : {}) };
+}
+
 export type SessionMode = "act" | "plan";
 
 export interface SessionOptions {
@@ -591,7 +596,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					agent.state.model = makeModel(currentServer);
 					trace.write({ type: "escalate", fromServer: move.fromServer, fromModel: move.fromModel, toServer: move.toServer, toModel: move.toModel, failedChecks: ESCALATE_AFTER_FAILS });
 					note(move.message);
-					emit({ type: "usage", modelCalls, contextTokens: lastContextTokens, outputTokens, server: currentServerName, model: currentServer.model });
+					emit({ type: "usage", modelCalls, contextTokens: lastContextTokens, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
 				}
 				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
@@ -717,7 +722,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				modelCalls++;
 				outputTokens += message.usage.output;
 				lastContextTokens = message.usage.input;
-				emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model });
+				emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
 				const reasoning = message.content.filter((b) => b.type === "thinking").map((b) => (b as { thinking: string }).thinking);
 				const text = message.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text);
 				const hasCall = message.content.some((b) => b.type === "toolCall");
@@ -976,7 +981,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const text = `Context compacted: ${result.beforeTokens} → ${result.afterTokens} tokens`;
 					note(text);
 					trace.write({ type: "note", text });
-					emit({ type: "usage", modelCalls, contextTokens: result.afterTokens, outputTokens });
+					emit({ type: "usage", modelCalls, contextTokens: result.afterTokens, outputTokens, ...usageLimits(options.server) });
 				} else if (result.failed) {
 					const text = "Context compaction failed.";
 					note(text, "bad");

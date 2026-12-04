@@ -42,6 +42,12 @@ export interface ServerInfo {
 	model: string;
 	draftModel?: string;
 	isLmStudio?: boolean;
+	/** The settings from config.json the top bar's model info shows. Absent means the server's own default. */
+	temperature?: number;
+	maxTokens?: number;
+	contextTokens?: number;
+	reasoningEffort?: string;
+	seconds?: number;
 }
 
 export interface AppConfig {
@@ -118,7 +124,7 @@ export type SessionEvent =
 	/** A file in the project changed (by the agent). */
 	| { type: "file"; path: string }
 	| { type: "speculative"; active: boolean; draftModel?: string; statusLine?: string }
-	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number; server?: string; model?: string };
+	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number; server?: string; model?: string; /** The context budget the session trims to. */ contextLimit?: number; /** Sampling temperature sent; absent means the server's default. */ temperature?: number };
 
 export interface CreateSessionRequest {
 	protect?: string[];

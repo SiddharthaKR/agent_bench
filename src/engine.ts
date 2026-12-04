@@ -8,7 +8,7 @@ import path from "node:path";
 import { runAgent } from "./agent.ts";
 import { globalSkillDirsForAgents } from "./skills.ts";
 import { guidesEnabled, loadConfig, setServerDraftModel as saveServerDraftModel, type HostConfig } from "./config.ts";
-import { fetchLoadedLmStudioModels, isLmStudioServer, suggestDraftForServer } from "./speculative.ts";
+import { fetchLoadedLmStudioModels, isLmStudioServer, suggestDraftForServer, withLoadedContext } from "./speculative.ts";
 import { HostManager } from "./tools/hosts/index.ts";
 import type { AgentFile } from "./agent.ts";
 import type { ServerConfig } from "./model.ts";
@@ -133,6 +133,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					model: server.model,
 					...(server.draftModel ? { draftModel: server.draftModel } : {}),
 					...(isLmStudioServer(server) ? { isLmStudio: true } : {}),
+					...(server.temperature !== undefined ? { temperature: server.temperature } : {}),
+					...(typeof (server.maxTokens ?? server.extra?.max_tokens) === "number" ? { maxTokens: (server.maxTokens ?? server.extra?.max_tokens) as number } : {}),
+					...(server.contextTokens !== undefined ? { contextTokens: server.contextTokens } : {}),
+					...(typeof server.extra?.reasoning_effort === "string" ? { reasoningEffort: server.extra.reasoning_effort } : {}),
+					...(server.seconds !== undefined ? { seconds: server.seconds } : {}),
 				})),
 				...(config.draftServer ? { draftServer: config.draftServer } : {}),
 				defaultFolder: options.defaultFolder,
@@ -147,11 +152,12 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const catalog = await fetchLoadedLmStudioModels(server, options.fetchFn);
 			// A reachable LM Studio response is authoritative, including an empty list.
 			// Keep the configured model only when the endpoint itself could not be read.
-			return { models: catalog.reachable ? [...new Set(catalog.models)] : [server.model].filter(Boolean), reachable: catalog.reachable };
+			return { models: catalog.reachable ? [...new Set(catalog.models)] : [server.model].filter(Boolean), reachable: catalog.reachable, ...(catalog.contexts ? { contexts: catalog.contexts } : {}) };
 		},
 
 		async createSession(request) {
-			const { server, servers, commands, vivadoRoot, mcpServers, cloud, hosts } = await pickServer(request.server, request.model);
+			const { server: picked, servers, commands, vivadoRoot, mcpServers, cloud, hosts } = await pickServer(request.server, request.model);
+			const server = await withLoadedContext(picked, options.fetchFn);
 			const workspace = await checkFolder(request.folder);
 			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
 			return createSession({
@@ -317,7 +323,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async createWorkflowRun(request) {
-			const { server, servers, commands, hosts } = await pickServer(request.server, request.model);
+			const { server: picked, servers, commands, hosts } = await pickServer(request.server, request.model);
+			const server = await withLoadedContext(picked, options.fetchFn);
 			const workspace = await checkFolder(request.folder);
 			const workflow = await prepareWorkflowSkills(request.workflow, request.skills, agentDirOf, globalSkillDirs);
 			const extra = request as { id?: string; restore?: import("./shared/api.ts").WorkflowRunState };

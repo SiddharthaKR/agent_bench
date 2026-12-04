@@ -8,6 +8,7 @@ import { TraceScreen } from "./trace/TraceScreen.tsx";
 import { getEvalPlugin } from "./eval-plugin.ts";
 import { pickAgent } from "./agent-choice.ts";
 import { pickModel } from "./model-choice.ts";
+import { ModelInfo } from "./ModelInfo.tsx";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
 import { HelpScreen } from "./guide/HelpScreen.tsx";
@@ -70,6 +71,7 @@ export function App() {
 	const [modelByServer, setModelByServer] = useState<Record<string, string>>({});
 	const [discoveredModels, setDiscoveredModels] = useState<string[]>([]);
 	const [discoveredServer, setDiscoveredServer] = useState("");
+	const [discoveredContexts, setDiscoveredContexts] = useState<Record<string, number>>({});
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [modelScan, setModelScan] = useState(0);
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
@@ -113,18 +115,19 @@ export function App() {
 		isLmStudio: Boolean(current?.isLmStudio),
 	});
 	useEffect(() => {
-		if (!serverId || !current?.isLmStudio) { setDiscoveredServer(serverId); setDiscoveredModels(current?.model ? [current.model] : []); setModelsLoading(false); return; }
+		if (!serverId || !current?.isLmStudio) { setDiscoveredServer(serverId); setDiscoveredContexts({}); setDiscoveredModels(current?.model ? [current.model] : []); setModelsLoading(false); return; }
 		let active = true;
 		setModelsLoading(true);
-		api.serverModels(serverId).then(({ models, reachable }) => {
+		api.serverModels(serverId).then(({ models, reachable, contexts }) => {
 			if (active) {
 				const next = reachable ? models : (current.model ? [current.model] : []);
 				setDiscoveredServer(serverId);
 				setDiscoveredModels(next);
+				setDiscoveredContexts(contexts ?? {});
 				const remembered = stored(`ab.model.${serverId}`, "");
 				if (remembered && next.includes(remembered)) setModelByServer((old) => ({ ...old, [serverId]: remembered }));
 			}
-		}, () => { if (active) { setDiscoveredServer(serverId); setDiscoveredModels(current.model ? [current.model] : []); } })
+		}, () => { if (active) { setDiscoveredServer(serverId); setDiscoveredContexts({}); setDiscoveredModels(current.model ? [current.model] : []); } })
 			.finally(() => { if (active) setModelsLoading(false); });
 		return () => { active = false; };
 	}, [serverId, current?.model, current?.isLmStudio, modelScan]);
@@ -154,6 +157,11 @@ export function App() {
 		};
 		window.addEventListener("agent-bench:open-trace", openTrace);
 		return () => window.removeEventListener("agent-bench:open-trace", openTrace);
+	}, [go]);
+	useEffect(() => {
+		const showSource = () => go("work");
+		window.addEventListener("agent-bench:open-source", showSource);
+		return () => window.removeEventListener("agent-bench:open-source", showSource);
 	}, [go]);
 
 	return (
@@ -210,6 +218,7 @@ export function App() {
 						</>}
 					</select>
 				</label>
+				<ModelInfo server={current} model={current?.isLmStudio ? selectedModel : current?.model ?? ""} loadedContext={discoveredServer === serverId ? discoveredContexts[selectedModel] : undefined} />
 				<span role="status" className={connected && (!current?.isLmStudio || Boolean(selectedModel)) ? "connection connected" : "connection"}>{error || (connected ? current?.isLmStudio && !selectedModel ? "No model loaded" : "Connected" : "Connecting…")}</span>
 				{guidesOn && <button type="button" className="btn" onClick={() => go("help")}>Help</button>}
 				{evalPlugin && <label className="check">

@@ -70,24 +70,57 @@ export async function fetchLoadedLmStudioModels(
 	server: ServerConfig,
 	fetchFn: typeof fetch = fetch,
 	timeoutMs = 5000,
-): Promise<{ reachable: boolean; models: string[] }> {
+): Promise<{ reachable: boolean; models: string[]; contexts?: Record<string, number> }> {
 	if (!isLmStudioServer(server)) return { reachable: false, models: [] };
 	const origin = server.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
 	try {
 		const res = await fetchFn(`${origin}/api/v0/models`, { method: "GET", headers: authHeaders(server), signal: AbortSignal.timeout(timeoutMs) });
 		if (res.ok) {
-			const data = (await res.json()) as { data?: Array<{ id?: unknown; state?: unknown; type?: unknown }> };
+			const data = (await res.json()) as { data?: Array<{ id?: unknown; state?: unknown; type?: unknown; loaded_context_length?: unknown }> };
 			if (Array.isArray(data?.data) && data.data.some((m) => typeof m?.state === "string")) {
-				const models = data.data
-					.filter((m) => m?.state === "loaded" && m?.type !== "embeddings" && typeof m?.id === "string")
-					.map((m) => m.id as string);
-				return { reachable: true, models };
+				const loaded = data.data.filter((m) => m?.state === "loaded" && m?.type !== "embeddings" && typeof m?.id === "string");
+				const models = loaded.map((m) => m.id as string);
+				// The context length each model was loaded with, for the top bar's model info.
+				const contexts: Record<string, number> = {};
+				for (const m of loaded) if (typeof m.loaded_context_length === "number" && m.loaded_context_length > 0) contexts[m.id as string] = m.loaded_context_length;
+				return { reachable: true, models, ...(Object.keys(contexts).length ? { contexts } : {}) };
 			}
 		}
 	} catch {
 		// No native API here: use the OpenAI list below.
 	}
 	return fetchLmStudioModelCatalog(server, fetchFn, timeoutMs);
+}
+
+/**
+ * The context length LM Studio loaded this server's model with (`loaded_context_length` in its
+ * /api/v0/models), or undefined when the model is not loaded, the API is missing, or the call fails.
+ * Only the loaded length is used: the model's maximum may be more than LM Studio allocated.
+ */
+export async function fetchLoadedContextTokens(
+	server: ServerConfig,
+	fetchFn: typeof fetch = fetch,
+	timeoutMs = 3000,
+): Promise<number | undefined> {
+	if (!isLmStudioServer(server) || !server.model) return undefined;
+	const origin = server.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
+	try {
+		const res = await fetchFn(`${origin}/api/v0/models`, { method: "GET", headers: authHeaders(server), signal: AbortSignal.timeout(timeoutMs) });
+		if (!res.ok) return undefined;
+		const data = (await res.json()) as { data?: Array<{ id?: unknown; state?: unknown; loaded_context_length?: unknown }> };
+		const entry = Array.isArray(data?.data) ? data.data.find((m) => m?.id === server.model && m?.state === "loaded") : undefined;
+		const tokens = entry?.loaded_context_length;
+		return typeof tokens === "number" && Number.isInteger(tokens) && tokens > 0 ? tokens : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** The server with `contextTokens` read from LM Studio when config.json does not set it. */
+export async function withLoadedContext(server: ServerConfig, fetchFn?: typeof fetch): Promise<ServerConfig> {
+	if (server.contextTokens !== undefined) return server;
+	const contextTokens = await fetchLoadedContextTokens(server, fetchFn);
+	return contextTokens === undefined ? server : { ...server, contextTokens };
 }
 
 function parseModelFamilyAndSize(id: string): { family: string; sizeB?: number } {

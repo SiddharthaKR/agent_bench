@@ -128,7 +128,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	}, [state.status]);
 	const figures = readFigures(metrics, now);
 	const server = props.config.servers.find((candidate) => candidate.id === (active?.server ?? props.server));
-	const limit = server && "contextTokens" in server && typeof server.contextTokens === "number" ? server.contextTokens : null;
+	// The session reports the budget it trims to (config.json, or the length LM Studio loaded the model with).
+	const limit = state.usage?.contextLimit ?? null;
 	const contextCell = formatContextCell(figures.context, limit);
 	const cells: { label: string; value: string; warn?: boolean; title?: string }[] = [
 		// Live while the model writes; "waiting…" before its first token; the last turn's speed afterwards.

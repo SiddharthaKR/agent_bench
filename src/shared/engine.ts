@@ -52,7 +52,7 @@ export interface WorkflowRun {
 export interface Engine {
 	config(): Promise<AppConfig>;
 	/** Models currently advertised by one OpenAI-compatible LM Studio endpoint. */
-	listServerModels?(serverId: string): Promise<{ models: string[]; reachable: boolean }>;
+	listServerModels?(serverId: string): Promise<{ models: string[]; reachable: boolean; contexts?: Record<string, number> }>;
 	createSession(request: CreateSessionRequest): Promise<Session>;
 	listWorkflows(): Promise<Workflow[]>;
 	listWorkflowStarters?(): Promise<WorkflowStarter[]>;
