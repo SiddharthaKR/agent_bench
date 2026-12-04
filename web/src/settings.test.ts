@@ -28,14 +28,17 @@ it("starts with optional chat extras off, and keeps only known, well-typed value
 	expect(parseSettings(null, "light").theme).toBe("light");
 });
 
-it("renders a gear that opens a VS Code style menu of switches", () => {
+it("renders a compact settings panel with initially collapsed categories", () => {
 	const closed = renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: true }));
 	expect(closed).toContain('aria-label="Settings"');
 	expect(closed).toContain('aria-expanded="false"');
 	const open = renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: true, initiallyOpen: true }));
 	for (const text of ["Show model thinking", "Send open file and selection", "Chat context and per-answer notes", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
 	expect(open).toContain("Render Markdown");
-	expect(open).toContain('<div class="settings-head">Harness</div>');
+	expect(open.match(/<details name="settings-category" class="settings-category">/g)).toHaveLength(7);
+	for (const category of ["Appearance", "Chat", "Project context", "FPGA and verification", "Models", "Network and remote", "Cloud helper"]) {
+		expect(open).toContain(`<summary>${category}</summary>`);
+	}
 	for (const text of ["Automatic project understanding", "Verify source edits", "IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
 	expect(open).toContain("Cloud helper");
 	expect(open).toContain("Cloud provider");

@@ -106,53 +106,87 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 			<span>{label}</span>
 		</label>;
 	return <div className="settings" ref={root}>
-		<button type="button" className="btn btn-ghost" title="Settings" aria-label="Settings" aria-haspopup="menu" aria-expanded={open} onClick={(event) => {
+		<button type="button" className="btn btn-ghost" title="Settings" aria-label="Settings" aria-controls={open ? "settings-panel" : undefined} aria-expanded={open} onClick={(event) => {
 			const rect = event.currentTarget.getBoundingClientRect();
 			setPlace({ left: rect.right + 6, bottom: Math.max(8, window.innerHeight - rect.bottom) });
 			setOpen(!open);
 		}}>
 			<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></svg>
 		</button>
-		{open && <div className="settings-menu" role="menu" aria-label="Settings" style={{ ...place, maxHeight: "calc(100dvh - 24px)", overflowY: "auto" }}>
+		{open && <section id="settings-panel" className="settings-menu settings-panel" aria-label="Settings" style={{ ...place, maxWidth: `calc(100vw - ${place.left + 8}px)`, maxHeight: `calc(100dvh - ${place.bottom + 8}px)` }}>
 			<div className="settings-head">Settings</div>
-			{onScanModels && <button type="button" className="btn settings-item" disabled={modelsLoading} onClick={onScanModels}>{modelsLoading ? "Scanning LM Studio models…" : "Scan LM Studio models"}</button>}
-			{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
-			{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
-			{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
-			{toggle("chatExtras", "Chat context and per-answer notes", "Show + Session in the chat composer and Add to notes under each AI answer. + Session sends a selected earlier chat's summary once with your next message. Off by default.")}
-			{toggle("tryOnBoth", "Try on both", "Show the Try on both button by Send: it sends one message to two model servers at once and shows both answers side by side, to compare models. Off by default.")}
-			{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
-			{guidesAllowed && toggle("guides", "Beginner guides", "Show the Guide and the workflow, network and RTL tutorials.")}
-			{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}
-			<label className="settings-item settings-theme">
-				<span>Notes limit</span>
-				<select className="input" value={settings.notesLimit} onChange={(event) => change({ notesLimit: Number(event.target.value) as Settings["notesLimit"] })}>
-					<option value={4000}>4000</option>
-					<option value={8000}>8000</option>
-					<option value={16000}>16000</option>
-				</select>
-			</label>
-			<label className="settings-item settings-theme">
-				<span>Theme</span>
-				<select className="input" value={settings.theme} onChange={(event) => change({ theme: event.target.value as Settings["theme"] })}>
-					<option value="dark">Dark</option>
-					<option value="light">Light</option>
-				</select>
-			</label>
-			<div className="settings-head">Harness</div>
-			<CloudSettingsControls />
-			{toggle("projectContext", "Automatic project understanding", "Detect languages, build systems, important files, checks and a compact source map for each new coding session. Turn off to keep the prompt minimal.")}
-			{toggle("verifyAfterEdit", "Verify source edits", "After source code changes, remind the agent once to run a relevant test, build, lint, compile or simulation. Turn off to allow edit-only turns without a reminder.")}
-			{toggle("ipPins", "IP pins up front", "Include IP pinouts in the first prompt for the fpga agent when Vivado is configured.")}
-			{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file. Off by default; it did not help in a quick measurement.")}
-			{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}
-			{toggle("errorLibraryHints", "Error library hints", "Add up to two short hints from the error library (known error patterns and fixes collected from earlier runs) under a failing check. Off: no library hints; the built-in compile and simulation hints stay.")}
-			{toggle("collectErrorCandidates", "Collect error candidates", "When a failed check is followed by a passing one, save a candidate entry in the error library. Candidates are never shown as hints until a fresh run confirms them.")}
-			{toggle("gtkwaveButton", "GTKWave button", "Show the Open in GTKWave button in the wave viewer when GTKWave is installed.")}
-			{toggle("wiresharkButton", "Wireshark button", "Show the Open in Wireshark button on capture results when Wireshark is installed.")}
-			{toggle("askRemote", "Ask before every remote command", "Ask for approval before every host_run and host_start command, including measurement commands.")}
-			{toggle("speculativeDecoding", "Speculative decoding when compatible", "Use a configured draft model on compatible LM Studio servers.")}
-			{toggle("escalate", "Escalate to a bigger model", "After 2 failed checks in one run, switch to the next reachable server in the agent or step's escalate list. Off by default.")}
-		</div>}
+			<details name="settings-category" className="settings-category">
+				<summary>Appearance</summary>
+				<div className="settings-category-items">
+					<label className="settings-item settings-theme">
+						<span>Theme</span>
+						<select className="input" value={settings.theme} onChange={(event) => change({ theme: event.target.value as Settings["theme"] })}>
+							<option value="dark">Dark</option>
+							<option value="light">Light</option>
+						</select>
+					</label>
+					{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
+					{guidesAllowed && toggle("guides", "Beginner guides", "Show the Guide and the workflow, network and RTL tutorials.")}
+				</div>
+			</details>
+			<details name="settings-category" className="settings-category">
+				<summary>Chat</summary>
+				<div className="settings-category-items">
+					{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
+					{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
+					{toggle("contextChips", "Send open file and selection", "Show chips above the chat box and send the open file's path and any selected lines with each message.")}
+					{toggle("chatExtras", "Chat context and per-answer notes", "Show + Session in the chat composer and Add to notes under each AI answer. + Session sends a selected earlier chat's summary once with your next message. Off by default.")}
+					{toggle("tryOnBoth", "Try on both", "Show the Try on both button by Send: it sends one message to two model servers at once and shows both answers side by side, to compare models. Off by default.")}
+				</div>
+			</details>
+			<details name="settings-category" className="settings-category">
+				<summary>Project context</summary>
+				<div className="settings-category-items">
+					{toggle("projectContext", "Automatic project understanding", "Detect languages, build systems, important files, checks and a compact source map for each new coding session. Turn off to keep the prompt minimal.")}
+					{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}
+					<label className="settings-item settings-theme">
+						<span>Notes limit</span>
+						<select className="input" value={settings.notesLimit} onChange={(event) => change({ notesLimit: Number(event.target.value) as Settings["notesLimit"] })}>
+							<option value={4000}>4000</option>
+							<option value={8000}>8000</option>
+							<option value={16000}>16000</option>
+						</select>
+					</label>
+				</div>
+			</details>
+			<details name="settings-category" className="settings-category">
+				<summary>FPGA and verification</summary>
+				<div className="settings-category-items">
+					{toggle("verifyAfterEdit", "Verify source edits", "After source code changes, remind the agent once to run a relevant test, build, lint, compile or simulation. Turn off to allow edit-only turns without a reminder.")}
+					{toggle("ipPins", "IP pins up front", "Include IP pinouts in the first prompt for the fpga agent when Vivado is configured.")}
+					{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file. Off by default; it did not help in a quick measurement.")}
+					{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}
+					{toggle("errorLibraryHints", "Error library hints", "Add up to two short hints from the error library (known error patterns and fixes collected from earlier runs) under a failing check. Off: no library hints; the built-in compile and simulation hints stay.")}
+					{toggle("collectErrorCandidates", "Collect error candidates", "When a failed check is followed by a passing one, save a candidate entry in the error library. Candidates are never shown as hints until a fresh run confirms them.")}
+					{toggle("gtkwaveButton", "GTKWave button", "Show the Open in GTKWave button in the wave viewer when GTKWave is installed.")}
+				</div>
+			</details>
+			<details name="settings-category" className="settings-category">
+				<summary>Models</summary>
+				<div className="settings-category-items">
+					{onScanModels && <button type="button" className="btn settings-item" disabled={modelsLoading} onClick={onScanModels}>{modelsLoading ? "Scanning LM Studio models…" : "Scan LM Studio models"}</button>}
+					{toggle("speculativeDecoding", "Speculative decoding when compatible", "Use a configured draft model on compatible LM Studio servers.")}
+					{toggle("escalate", "Escalate to a bigger model", "After 2 failed checks in one run, switch to the next reachable server in the agent or step's escalate list. Off by default.")}
+				</div>
+			</details>
+			<details name="settings-category" className="settings-category">
+				<summary>Network and remote</summary>
+				<div className="settings-category-items">
+					{toggle("wiresharkButton", "Wireshark button", "Show the Open in Wireshark button on capture results when Wireshark is installed.")}
+					{toggle("askRemote", "Ask before every remote command", "Ask for approval before every host_run and host_start command, including measurement commands.")}
+				</div>
+			</details>
+			<details name="settings-category" className="settings-category">
+				<summary>Cloud helper</summary>
+				<div className="settings-category-items">
+					<CloudSettingsControls />
+				</div>
+			</details>
+		</section>}
 	</div>;
 }
