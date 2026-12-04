@@ -1,11 +1,15 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { Server } from "node:http";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine, Session, WorkflowRun } from "../src/shared/engine.ts";
 import { createAppServer } from "../src/server/http.ts";
-import { createPtyManager, PtyError, type PtyFactory, type PtyProcess } from "../src/pty.ts";
+import { createPtyManager, PtyError, type PtyEvent, type PtyFactory, type PtyProcess } from "../src/pty.ts";
+
+const execFileAsync = promisify(execFile);
 
 function fakeEngine(): Engine {
 	const session: Session = {
@@ -31,6 +35,7 @@ interface FakePtyHandle extends PtyProcess {
 	emitExit: (code: number) => void;
 	written: string[];
 	resizes: Array<{ cols: number; rows: number }>;
+	env: Record<string, string | undefined> | undefined;
 	killed: boolean;
 }
 
@@ -45,6 +50,7 @@ function makeFakePtyFactory() {
 			pid: 10000 + spawned.length,
 			written,
 			resizes,
+			env: options.env,
 			killed: false,
 			write(data: string) { written.push(data); },
 			resize(cols: number, rows: number) { resizes.push({ cols, rows }); },
@@ -195,6 +201,37 @@ describe("pty routes (/api/pty)", () => {
 			body: JSON.stringify({ folder, cols: 80, rows: 24 }),
 		});
 		expect(res13.status).toBe(429);
+	});
+
+	it("opens the CLI process directory in its live terminal without replaying the request", async () => {
+		const cwd = path.join(folder, "folder with spaces");
+		await fs.mkdir(cwd);
+		const start = await fetch(`${base}/api/pty`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder }),
+		});
+		const { id } = await start.json() as { id: string };
+		const pty = fake.spawned[0]!;
+		expect(pty.env?.AGENT_BENCH_TERMINAL_ID).toBe(id);
+		const streamUrl = `${base}/api/pty/${id}/stream`;
+		const subscription = await fetch(streamUrl);
+		const reader = subscription.body!.getReader();
+		try {
+			await execFileAsync(process.execPath, [path.join(import.meta.dirname, "../bin/bench.mjs"), "."], {
+				cwd,
+				env: { ...process.env, ...pty.env },
+				timeout: 6000,
+			});
+			const message = new TextDecoder().decode((await reader.read()).value).trim();
+			expect(JSON.parse(message.slice("data: ".length)) as PtyEvent).toEqual({ type: "open-folder", folder: cwd });
+		} finally {
+			await reader.cancel();
+		}
+		pty.emitData("current output");
+		const replay = await readSseUntil(streamUrl, (events) => events.some((event) => event.type === "data"));
+		expect(replay).toEqual([{ type: "data", data: "current output" }]);
+		expect((await fetch(`${base}/api/pty/${id}/open-folder`, {
+			method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder: path.join(cwd, "absent") }),
+		})).status).toBe(400);
 	});
 
 	it("rejects input larger than 64 KB", async () => {

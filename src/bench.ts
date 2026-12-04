@@ -18,7 +18,7 @@ import type { SessionEvent } from "./shared/api.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SWITCHES = { loadNotes: true, ipPins: true, vivadoLogDigest: true };
-const USAGE = "Usage: bench [--folder <project>] [--agent <name>] [--server <name>] [--no-ask] [--data <dir>] [--url <app url>]";
+const USAGE = "Usage: bench [--folder <project>] [--agent <name>] [--server <name>] [--no-ask] [--data <dir>] [--url <app url>]\nRun bench . inside the Agent Bench terminal to open its current folder.";
 
 export function parseBenchArgs(argv: string[]): { folder?: string; agent?: string; server?: string; data?: string; url?: string; noAsk: boolean; help: boolean } {
 	const out: ReturnType<typeof parseBenchArgs> = { noAsk: false, help: false };

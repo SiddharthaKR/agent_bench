@@ -63,6 +63,10 @@
 		],
 		"extraResources": [
 			{
+				"from": "bin",
+				"to": "bin"
+			},
+			{
 				"from": "agents",
 				"to": "agents"
 			},

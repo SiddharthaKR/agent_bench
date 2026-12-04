@@ -7,6 +7,7 @@ export interface PtyInfo {
 
 export type PtyEvent =
 	| { type: "data"; data: string }
+	| { type: "open-folder"; folder: string }
 	| { type: "exit"; code: number | null };
 
 export class PtyUnavailableError extends Error {

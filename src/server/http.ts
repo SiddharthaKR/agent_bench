@@ -806,7 +806,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				throw error;
 			}
 		}
-		const ptyRoute = /^\/api\/pty\/([^/]+)\/(stream|input|resize|kill)$/.exec(pathname);
+		const ptyRoute = /^\/api\/pty\/([^/]+)\/(stream|input|resize|kill|open-folder)$/.exec(pathname);
 		if (ptyRoute) {
 			const [, id, action] = ptyRoute;
 			method(request, action === "stream" ? "GET" : "POST");
@@ -818,6 +818,10 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					return sendJson(response, { ok: true });
 				}
 				const body = record(await readJson(request));
+				if (action === "open-folder") {
+					ptyManager.openFolder(id!, await projectFolder(body.folder));
+					return sendJson(response, { ok: true });
+				}
 				if (action === "input") {
 					if (typeof body.data !== "string") throw new HttpError(400, "Data must be a string.");
 					ptyManager.input(id!, body.data);

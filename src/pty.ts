@@ -25,6 +25,7 @@ export type PtyFactory = (
 
 export type PtyEvent =
 	| { type: "data"; data: string }
+	| { type: "open-folder"; folder: string }
 	| { type: "exit"; code: number | null };
 
 export interface PtyInfo {
@@ -68,6 +69,7 @@ interface PtyEntry {
 	alive: boolean;
 	exitCode: number | null;
 	pty: PtyProcess;
+	requestFolder(folder: string): void;
 	source: {
 		readonly events: readonly PtyEvent[];
 		subscribe(listener: (event: PtyEvent) => void): () => void;
@@ -79,6 +81,7 @@ export interface PtyManager {
 	list(): PtyInfo[];
 	streamSource(id: string): PtyEntry["source"];
 	input(id: string, data: string): void;
+	openFolder(id: string, folder: string): void;
 	resize(id: string, cols: unknown, rows: unknown): void;
 	kill(id: string): void;
 	killAll(): void;
@@ -142,6 +145,7 @@ export function createPtyManager(options: { ptyFactory?: PtyFactory; extraEnv?: 
 				const shell = defaultShell();
 				const c = clampPtySize(cols, 80);
 				const r = clampPtySize(rows, 24);
+				const id = randomUUID();
 				let pty: PtyProcess;
 				try {
 					pty = factory(shell.file, shell.args, {
@@ -149,14 +153,13 @@ export function createPtyManager(options: { ptyFactory?: PtyFactory; extraEnv?: 
 						cols: c,
 						rows: r,
 						cwd: folder,
-						env: { ...process.env, TERM: "xterm-256color", ...options.extraEnv?.() },
+						env: { ...process.env, TERM: "xterm-256color", ...options.extraEnv?.(), AGENT_BENCH_TERMINAL_ID: id },
 					});
 				} catch (error) {
 					const reason = error instanceof Error ? error.message : String(error);
 					throw new PtyError(501, `Real terminal unavailable: ${reason}`);
 				}
 
-				const id = randomUUID();
 				let buffer = "";
 				const listeners = new Set<(event: PtyEvent) => void>();
 				const entry: PtyEntry = {
@@ -166,6 +169,10 @@ export function createPtyManager(options: { ptyFactory?: PtyFactory; extraEnv?: 
 					alive: true,
 					exitCode: null,
 					pty,
+					requestFolder(folder) {
+						if (!entry.alive || !listeners.size) throw new PtyError(409, "Open the terminal pane in Agent Bench and try again.");
+						for (const listener of listeners) listener({ type: "open-folder", folder });
+					},
 					source: {
 						get events() {
 							const out: PtyEvent[] = [];
@@ -209,6 +216,10 @@ export function createPtyManager(options: { ptyFactory?: PtyFactory; extraEnv?: 
 
 		streamSource(id: string) {
 			return getEntry(id).source;
+		},
+
+		openFolder(id: string, folder: string): void {
+			getEntry(id).requestFolder(folder);
 		},
 
 		input(id: string, data: string): void {

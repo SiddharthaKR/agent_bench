@@ -116,6 +116,8 @@ export function XtermPane(props: XtermPaneProps) {
 		const stopStream = listen<PtyEvent>(ptyStreamUrl(props.shellId), (event) => {
 			if (event.type === "data") {
 				term.write(event.data);
+			} else if (event.type === "open-folder") {
+				window.dispatchEvent(new CustomEvent("agent-bench:open-folder", { detail: event.folder }));
 			} else if (event.type === "exit") {
 				term.writeln(`\r\n[Exited with code ${event.code ?? "null"}]`);
 				onExitRef.current(props.shellId);
