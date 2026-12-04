@@ -104,6 +104,7 @@ export function StepCard(props: Props) {
 							<label>Model<input className="input" placeholder="server default" value={agentStep.model ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "model", event.target.value))} /></label>
 							<label>Temperature<input className="input" type="number" step={0.1} placeholder="server default" value={agentStep.temperature ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "temperature", event.target.value))} /></label>
 							<label>Most tool calls<input className="input" type="number" min={1} max={200} placeholder="agent default" value={agentStep.maxTurns ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "maxTurns", event.target.value))} /></label>
+							<label>Time limit, seconds<input className="input" type="number" min={1} placeholder="run default" value={agentStep.maxSeconds ?? ""} onChange={(event) => change(setAgentSetting(agentStep, "maxSeconds", event.target.value))} /></label>
 							<label>Knowledge lookup<select className="input" value={agentStep.research?.policy ?? "off"} onChange={(event) => {
 								const policy = event.target.value === "when_needed" ? "when_needed" : "off";
 								if (policy === "off") { const { research: _, ...rest } = agentStep; change(rest); }

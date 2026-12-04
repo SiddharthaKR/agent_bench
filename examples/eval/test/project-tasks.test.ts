@@ -113,7 +113,7 @@ it("rejects --ross outside opencode, --workflow outside harness, and invalid --a
 	const badAgent = spawnSync(process.execPath, ["examples/eval/scripts/project_tasks.ts", "--server", "local", "--mode", "harness", "--agent", "../bad"], { encoding: "utf8" });
 	expect(badAgent.status).not.toBe(0);
 	expect(badAgent.stderr).toContain("Invalid --agent id");
-});
+}, 30_000); // three child Node processes; slower than 5 s under a full test run
 
 it("resolves workflows by id or .json path and validates workflows and agent folders", async () => {
 	const { loadWorkflowChoice, resolveAgentDir } = await import("../src/workflow-lookup.ts");

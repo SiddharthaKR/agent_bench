@@ -60,12 +60,14 @@ export function createEvalRouteHandler(options: {
 			const problems = Array.isArray(body.problems) && body.problems.every((name) => typeof name === "string") ? body.problems as string[] : undefined;
 			if (!problems) throw new HttpError(400, "Problems must be a list of names.");
 			if (body.repeats !== undefined && typeof body.repeats !== "number") throw new HttpError(400, "Repeats must be a number.");
+			if (body.seconds !== undefined && typeof body.seconds !== "number") throw new HttpError(400, "Seconds per problem must be a number.");
 			const evalRequest: StartEvalRequest = {
 				workflowId: stringField(body.workflowId, "Workflow id"),
 				server: stringField(body.server, "Server"),
 				...(typeof body.model === "string" && body.model.trim() ? { model: body.model.trim() } : {}),
 				problems,
 				repeats: body.repeats as number | undefined,
+				...(body.seconds !== undefined ? { seconds: body.seconds as number } : {}),
 			};
 			if (body.comparison !== undefined) {
 				const comparison = record(body.comparison);
@@ -114,6 +116,7 @@ export function createEvalRouteHandler(options: {
 					serverId: evalRequest.server,
 					commands: config.commands,
 					comparison: evalRequest.comparison,
+					seconds: evalRequest.seconds,
 					makeRun: async (workspace, wired, task, runSpecial) =>
 						engine.createSpecialWorkflowRun({ workflow: wired, folder: workspace, server: evalRequest.server, model: evalRequest.model, task }, runSpecial),
 				});
@@ -129,6 +132,7 @@ export function createEvalRouteHandler(options: {
 					server: evalRequest.server,
 					model: server.model,
 					repeats: evalRequest.repeats ?? 1,
+					...(evalRequest.seconds !== undefined ? { secondsPerProblem: evalRequest.seconds } : {}),
 				}, run);
 				evalMeta.set(run.id, saver);
 			}

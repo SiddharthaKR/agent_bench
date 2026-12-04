@@ -27,6 +27,8 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 	const [ticked, setTicked] = useState<string[]>([]);
 	const [filter, setFilter] = useState("");
 	const [repeats, setRepeats] = useState(1);
+	// Seconds per problem for the whole run; empty keeps the workflow's own step limits.
+	const [seconds, setSeconds] = useState("300");
 	const [change, setChange] = useState<Change>("");
 	const [stepId, setStepId] = useState("");
 	const [attachment, setAttachment] = useState("");
@@ -78,6 +80,7 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 	const locked = running || starting;
 	const totals = state ? evalTotals(state) : [];
 	const runCount = chosen.length * repeats;
+	const secondsOk = !seconds.trim() || (Number.isInteger(Number(seconds)) && Number(seconds) >= 1 && Number(seconds) <= 7200);
 	const comparison: EvalComparison | undefined = !target || !change ? undefined
 		: change === "skill" ? attachment ? { kind: change, stepId: target.id, skill: attachment } : undefined
 		: change === "mcp" ? attachment ? { kind: change, stepId: target.id, serverName: attachment } : undefined
@@ -91,7 +94,7 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 			events.current = new Map();
 			setSelected("");
 			setState(undefined);
-			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, model, problems: chosen, repeats, comparison });
+			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, model, problems: chosen, repeats, ...(seconds.trim() ? { seconds: Number(seconds) } : {}), comparison });
 			setRunId(id);
 			close.current = listen<EvalEvent>(evalEventsUrl(id), (event) => {
 				if (event.type === "eval") setState(event.state);
@@ -133,8 +136,10 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 			{([["sample", change ? "Dev sample" : "Quick check"], ["all", `All tasks (${all.length})`], ["pick", `Choose tasks (${ticked.length})`]] as const).map(([value, label]) => <button type="button" key={value} className="btn wf-choice" aria-pressed={choice === value} disabled={locked} onClick={() => setChoice(value)}>{label}</button>)}
 			{choice === "sample" && <label className="wf-eval-repeats">Tasks<input className="input" type="number" min={1} max={change ? problems.dev.length : all.length} value={change ? Math.min(sampleSize, problems.dev.length) : sampleSize} disabled={locked} onChange={event => setSampleSize(Math.max(1, Math.min(all.length, Number(event.target.value) || 1)))} /></label>}
 			<label className="wf-eval-repeats">Repeats<input className="input" type="number" min={1} max={10} value={repeats} disabled={locked} onChange={(event) => setRepeats(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>
-			<button type="button" className={`btn ${running ? "btn-danger" : "btn-primary"}`} disabled={starting || (!running && (busy || !chosen.length || (!!change && !comparison)))} onClick={running ? () => void evalApi.stopEval(runId) : () => void start()}>{running ? "Stop" : change ? `Compare ${runCount} pair${runCount === 1 ? "" : "s"}` : `Run ${runCount} problem run${runCount === 1 ? "" : "s"}`}</button>
+			<label className="wf-eval-repeats" title="Time limit for each agent and raw step in this run. Empty: the workflow's own limits.">Seconds per problem<input className="input" type="number" min={1} max={7200} placeholder="workflow" value={seconds} disabled={locked} onChange={(event) => setSeconds(event.target.value)} /></label>
+			<button type="button" className={`btn ${running ? "btn-danger" : "btn-primary"}`} disabled={starting || (!running && (busy || !chosen.length || !secondsOk || (!!change && !comparison)))} onClick={running ? () => void evalApi.stopEval(runId) : () => void start()}>{running ? "Stop" : change ? `Compare ${runCount} pair${runCount === 1 ? "" : "s"}` : `Run ${runCount} problem run${runCount === 1 ? "" : "s"}`}</button>
 		</div>
+		{!secondsOk && <div className="small tone-bad">Seconds per problem must be a whole number from 1 to 7200, or empty for the workflow's own limits.</div>}
 		{choice === "pick" && !locked && <div className="wf-eval-pick">
 			<div className="wf-row"><input className="input" placeholder="Filter, e.g. fsm" value={filter} onChange={(event) => setFilter(event.target.value)} /><button type="button" className="btn btn-ghost" onClick={() => setTicked([...new Set([...ticked, ...shown])])}>Tick shown</button><button type="button" className="btn btn-ghost" onClick={() => setTicked([])}>Clear</button></div>
 			<div className="wf-eval-list">{shown.map((name) => <label className="check" key={name}><input type="checkbox" checked={ticked.includes(name)} onChange={(event) => setTicked(event.target.checked ? [...ticked, name] : ticked.filter((item) => item !== name))} /><span className="mono small">{name}</span></label>)}</div>

@@ -113,6 +113,31 @@ describe.skipIf(!benchmark || !iverilog)("VerilogEval run in the app", () => {
 			await rm(runsDir, { recursive: true, force: true });
 		}
 	}, 60_000);
+	it("applies a run's seconds per problem to every agent and raw step, over the workflow's own limits", async () => {
+		const runsDir = await mkdtemp(path.join(tmpdir(), "eval-seconds-"));
+		try {
+			const agentSeconds: (number | undefined)[] = [];
+			const rawSeconds: number[] = [];
+			const evalRun = createEvalRun("s", workflow([{ ...repair, maxSeconds: 120, retry: { maxSeconds: 60 } }, judge, { ...raw, maxSeconds: 120 }]), [evalProblems().dev[0]!], 1, {
+				runsDir, serverId: "test", server: { baseUrl: "http://unused", model: "m", seconds: 1800 }, commands: {} as never, seconds: 300,
+				askRaw: async (_server, _prompt, seconds) => { rawSeconds.push(seconds); return { text: "" }; },
+				makeRun: async (workspace, wired, task, runSpecial) => createWorkflowRun("w", wired, task, { workspace, exec: vi.fn(), runSpecial, runAgent: async (step) => {
+					agentSeconds.push(step.maxSeconds, step.retry?.maxSeconds);
+					return { ok: false, text: "none" };
+				} }),
+			});
+			const state = await new Promise<EvalRunState>((resolve) => {
+				evalRun.subscribe((event) => { if (event.type === "eval" && event.state.status !== "running") resolve(event.state); });
+				evalRun.start();
+			});
+			expect(state.status, state.error).toBe("done");
+			expect(agentSeconds).toEqual([300, 300]);
+			expect(rawSeconds).toEqual([300]);
+		} finally {
+			await rm(runsDir, { recursive: true, force: true });
+		}
+	}, 60_000);
+
 	async function runOn(steps: WorkflowStep[], problems: string[], reply: string, before?: (workspace: string) => Promise<void>) {
 		const runsDir = await mkdtemp(path.join(tmpdir(), "eval-run-"));
 		const seen: string[][] = [];

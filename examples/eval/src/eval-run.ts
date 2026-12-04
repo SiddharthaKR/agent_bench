@@ -6,7 +6,7 @@
  */
 import { appendFile, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type { SpecialStep, Workflow, WorkflowEvent } from "../../../src/shared/api.ts";
+import type { SpecialStep, Workflow, WorkflowEvent, WorkflowStep } from "../../../src/shared/api.ts";
 import type { WorkflowRun } from "../../../src/shared/engine.ts";
 import type { ServerConfig } from "../../../src/model.ts";
 import type { CommandConfig } from "../../../src/types.ts";
@@ -33,6 +33,8 @@ export interface EvalRunDeps {
 	serverId: string;
 	commands: CommandConfig;
 	comparison?: EvalComparison;
+	/** Seconds per problem for this run: replaces every agent and raw step's own time limit. */
+	seconds?: number;
 	/** Creates the workflow run for one problem folder, with judge and raw steps wired in. */
 	makeRun(workspace: string, workflow: Workflow, taskText: string, runSpecial: (step: JudgeStep | RawStep, vars: Record<string, string>, signal: AbortSignal) => Promise<{ ok: boolean; text: string }>): Promise<WorkflowRun>;
 	/** Overridable for tests. */
@@ -60,6 +62,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 	if (new Set(problems).size !== problems.length) throw new Error("Choose each problem only once; use Repeats for extra attempts.");
 	if (unknown.length) throw new Error(`Unknown problems: ${unknown.slice(0, 5).join(", ")}.`);
 	if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10) throw new Error("Repeats must be a whole number from 1 to 10.");
+	if (deps.seconds !== undefined && (!Number.isInteger(deps.seconds) || deps.seconds < 1 || deps.seconds > 7200)) throw new Error("Seconds per problem must be a whole number from 1 to 7200.");
 	const split = ensureSplits([...known]);
 	const now = deps.now ?? (() => new Date());
 	const folder = path.join(deps.runsDir, "verilog-eval-app", `${folderStamp(now())}-${id}`);
@@ -133,8 +136,12 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 			return { ok: !!code, text: [reply.error, code ? `Wrote ${path.relative(workspace, file).replace(/\\/g, "/")}.` : "No code found in the reply; nothing written.", head].filter(Boolean).join("\n") };
 		};
 		const vars = { design: "rtl/TopModule.sv", tb: "tb/tb_top.sv" };
-		const steps = selectedWorkflow.steps.map(step => step.type === "agent" && step.maxSeconds === undefined && deps.server.seconds !== undefined
-			? { ...step, maxSeconds: deps.server.seconds } : step);
+		const limit = deps.seconds;
+		const steps = selectedWorkflow.steps.map((step): WorkflowStep => {
+			if (limit !== undefined && step.type === "agent") return { ...step, maxSeconds: limit, ...(step.retry ? { retry: { ...step.retry, maxSeconds: limit } } : {}) };
+			if (limit !== undefined && step.type === "raw") return { ...step, maxSeconds: limit };
+			return step.type === "agent" && step.maxSeconds === undefined && deps.server.seconds !== undefined ? { ...step, maxSeconds: deps.server.seconds } : step;
+		});
 		const wired: Workflow = { ...selectedWorkflow, steps, vars: { ...selectedWorkflow.vars, ...vars }, protect: [...(selectedWorkflow.protect ?? []), "spec.md"] };
 		const run = await deps.makeRun(workspace, wired, evalTask, runSpecial);
 		if (stopped) { entry.status = "stopped"; return; }

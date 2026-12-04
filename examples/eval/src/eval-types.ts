@@ -28,6 +28,8 @@ export interface StartEvalRequest {
 	model?: string;
 	problems: string[];
 	repeats?: number;
+	/** Seconds per problem for this run; replaces the workflow's own step time limits. */
+	seconds?: number;
 	comparison?: EvalComparison;
 }
 

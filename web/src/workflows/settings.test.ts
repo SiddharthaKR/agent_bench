@@ -33,6 +33,8 @@ it("sets overrides and removes empty values instead of storing defaults", () => 
 	expect(setAgentSetting(model, "model", " ")).not.toHaveProperty("model");
 	expect(setAgentSetting(step, "temperature", "0").temperature).toBe(0);
 	expect(setAgentSetting(step, "maxTurns", "12").maxTurns).toBe(12);
+	expect(setAgentSetting(step, "maxSeconds", "300").maxSeconds).toBe(300);
+	expect(setAgentSetting({ ...step, maxSeconds: 120 }, "maxSeconds", "")).not.toHaveProperty("maxSeconds");
 	expect(setAgentSetting({ ...step, temperature: 1 }, "temperature", "")).not.toHaveProperty("temperature");
 });
 it("removes tools for the agent default when all are unchecked", () => {

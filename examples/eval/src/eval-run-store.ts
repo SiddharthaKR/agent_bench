@@ -18,6 +18,8 @@ export interface SavedEvalRun {
 	server: string;
 	model?: string;
 	repeats: number;
+	/** Seconds per problem the run used instead of the workflow's own step limits. */
+	secondsPerProblem?: number;
 	state: Omit<EvalRunState, "status"> & { status: SavedEvalStatus };
 	startedAt: string;
 	endedAt?: string;
@@ -52,6 +54,7 @@ export function attachEvalRunSaver(
 		server: string;
 		model?: string;
 		repeats: number;
+		secondsPerProblem?: number;
 		startedAt?: string;
 	},
 	run: EvalRunHandle,
@@ -69,6 +72,7 @@ export function attachEvalRunSaver(
 			server: meta.server,
 			...(meta.model !== undefined ? { model: meta.model } : {}),
 			repeats: meta.repeats,
+			...(meta.secondsPerProblem !== undefined ? { secondsPerProblem: meta.secondsPerProblem } : {}),
 			state: latest,
 			startedAt,
 			...(endedAt !== undefined ? { endedAt } : {}),

@@ -139,7 +139,7 @@ export function changeStepType(step: WorkflowStep, type: WorkflowStep["type"], a
 	return { id, name, pause, once, afterFailure, enabled, type };
 }
 
-export function setAgentSetting(step: AgentStep, key: "model" | "temperature" | "maxTurns", value: string): AgentStep {
+export function setAgentSetting(step: AgentStep, key: "model" | "temperature" | "maxTurns" | "maxSeconds", value: string): AgentStep {
 	const next = { ...step };
 	if (!value.trim()) delete next[key];
 	else if (key === "model") next.model = value;
