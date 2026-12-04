@@ -15,10 +15,12 @@ Build the Linux app on the Linux machine (the AppImage cannot be built on Window
 ```bash
 git pull
 bash scripts/linux/setup.sh            # check tools and libraries, npm ci, web build (--check only reports)
-bash scripts/linux/build-desktop.sh    # AppImage and .deb into dist-desktop/
+bash scripts/linux/build-desktop.sh    # AppImage and .deb into dist-desktop/ (to share; no Evals tab)
+bash scripts/linux/build-desktop.sh --with-evals   # test build with every Evals tab: Agent Bench-evals-<version>
 bash scripts/linux/install-desktop-entry.sh   # AppImage into the app menu (--remove undoes it)
 ```
-The normal build is the one to share: it has no Evals tab behind it. For your own testing, `bash scripts/linux/build-desktop.sh --with-evals` makes a separate `Agent Bench-evals-<version>` AppImage and `.deb` with every Evals tab (Model quality, RTLLM, CVDP, Project tasks, Model and hardware). It needs the VerilogEval checkout in `external/verilog-eval` (the script prints the `git clone` command if it is missing) and ships `external/rtllm` and `external/cvdp` when present. On the machine it still needs Icarus for scoring, Python for CVDP, and `node` on `PATH` for Model and hardware.
+The normal build is the one to share: it has no Evals tab behind it. For your own testing, `--with-evals` makes a separate `Agent Bench-evals-<version>` AppImage and `.deb` with every Evals tab (Model quality, RTLLM, CVDP, Project tasks, Model and hardware). It needs the VerilogEval checkout in `external/verilog-eval` (the script prints the `git clone` command if it is missing) and ships `external/rtllm` and `external/cvdp` when present. On the machine it still needs Icarus for scoring, Python for CVDP, and `node` on `PATH` for Model and hardware. To put the test build in the app menu, pass its AppImage: `bash scripts/linux/install-desktop-entry.sh "dist-desktop/Agent Bench-evals-<version>.AppImage"`.
+
 The build needs `python3`, `make` and `g++` for `node-pty`'s native build if no prebuilt binary matches. The menu entry starts the AppImage with `--no-sandbox`; the `.deb` needs no flag. Installers and `dist-desktop/` are never committed or pushed. The Linux build has not been run on the office servers yet.
 
 An app started from the menu does not read your shell profile. On Linux it adds Icarus (`/usr/local/bin`, `/opt/iverilog/bin`, `/snap/bin`) and the newest Vivado under `/tools/Xilinx` or `/opt/Xilinx` to its `PATH`.

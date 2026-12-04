@@ -276,6 +276,7 @@ The AppImage cannot be built on Windows; build it on the Linux machine. The scri
 3. **Machine with a screen:** build and install the desktop app.
    ```bash
    bash scripts/linux/build-desktop.sh                      # AppImage and .deb into dist-desktop/
+   bash scripts/linux/build-desktop.sh --with-evals         # or a test build with the Evals tab (see below)
    bash scripts/linux/install-desktop-entry.sh              # AppImage into the app menu (undo: --remove)
    sudo apt install ./dist-desktop/Agent Bench-*.deb       # or the .deb instead (Debian/Ubuntu)
    ```
