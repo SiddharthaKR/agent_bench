@@ -58,6 +58,29 @@ Keep execution order, artifact bindings, and permissions distinct. An execution 
 
 Start artifact bindings with a few named types covering HDL sources, HDL testbenches, simulation logs, and verification reports. Resolve project-relative paths and check required inputs, types, and declared write collisions before execution. For a file produced during the run, validate its declaration up front and check its presence and type before the consumer starts. Record which attempt produced it. Commands must use the same workspace boundaries as their node, or require the existing explicit command approval. A path or file type check establishes a usable connection. Simulation, synthesis, timing tools, and hardware checks supply engineering evidence.
 
+### Item 4 proposal — Make graph connections explain themselves
+
+**Current behavior.** The canvas uses generic In/Out handles for Run after and Run together. It shows a message after a drop and lists **Check workflow** findings above the canvas. Explicit dependencies and retry routes appear as node annotations. Preflight can compare declared artifact types and optional HDL facts. The current screen supplies the declarations. Command input staging requires an explicit source path and destination. Treat same-name port matches as preflight suggestions until the workflow has a runtime binding.
+
+**Interaction.** Keep the canvas labels short. A pointer or keyboard selection opens one compact connection inspector in the space already used for the node inspector. During a drag or keyboard connection, highlight valid targets and show a concise reason when the user focuses, hovers over, or drops on an invalid target. Show which steps would move when connecting stages and which steps would start together when creating a parallel group. Allow cancellation before applying a stage move or merge. An existing link can be inspected in read-only run history.
+
+| What the user selects | What Bench explains |
+|---|---|
+| Run after | Which stage follows which and whether the drop would move an entire stage. |
+| Run together | Which steps share the group, where the group joins, and any conflicting server assignment, output path, or retry route. |
+| Dependency | Which named prerequisite must finish and whether the dependent step waits for pass, failure, or either outcome. |
+| On failure | The destination, the configured round limit, and any setup issue with the route. |
+| Declared file handoff | What the producer declares, what the receiver expects, the resolved paths and optional staging destination, and the evidence available for the match. Label inferred candidates and unresolved paths explicitly. |
+
+**Delivery order.**
+
+1. Add connection-specific results to the existing connection rules and give relevant preflight findings stable references to both endpoints and the affected port, if any. Use the same rules for preview, drop, and **Check workflow**. Keep legacy stage order and explicit dependency scheduling behavior. Show dependency links from actual `dependsOn` values and keep visual adjacency from implying a dependency in that mode.
+2. Wire the inspector to the existing canvas and **Check workflow** findings. Use labels such as **Ready**, **Blocked**, and **Needs verification** with a reason and one relevant action. Show control flow first. Expand file and interface details only when requested. On a rejected drop, keep the endpoints available for inspection so the reason survives after releasing the pointer.
+3. Show verified workspace facts only when a local check supplies them. Compare declared type and resolved path first, then show HDL module and port checks when supported. For a future output, show that the declaration can be checked now and the actual file will be checked by the configured tool when it runs. A possible pairing is a suggestion until the workflow has a real binding. If the current input binding can represent the fix, offer to edit that field. Put new artifact transport or scheduler behavior in a separate change.
+4. Route **Plan interface fix** through the existing AI planning flow with just the selected endpoints, observed issue, and relevant fields. Prefer direct path or argument changes, then explicit staging where applicable. Surface a wrapper as a proposal only when configuration alone cannot satisfy the contract. Show the exact proposed changes for review and rerun deterministic checks after the user applies them.
+
+**Local acceptance.** Build a SystemVerilog example with **Write RTL**, **Write testbench**, and **Simulate**. Verify that the inspector explains why simulation waits for both prerequisites in a workflow with explicit dependencies, and reflects the existing join behavior in a parallel group. Exercise drag and keyboard, a same-server conflict, two writers targeting one path, an invalid dependency cycle, and a valid bounded retry. Exercise a missing file, an artifact type mismatch, and a filename match with the wrong HDL module. Verify that a suggested binding remains a suggestion after save and reload, and that an applied, supported binding can run a real Icarus simulation. Use a scripted model for the AI proposal test and validate the compact inspector at laptop width.
+
 ## Goal loops and branches
 
 Every runnable agent, tool, and research node has an execution budget in its inspector. Start with a per-attempt timeout, a maximum number of attempts, and a total node time budget. Agent nodes can also cap model turns. Show the inherited defaults and the effective values. Label attempts explicitly so a setting such as “2 attempts” means one initial run and one retry. A workflow deadline caps all work across nodes and loops. Human review shows a paused state and can have a separate response deadline.
