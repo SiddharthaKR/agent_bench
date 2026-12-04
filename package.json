@@ -19,6 +19,7 @@
 		"app": "tsx src/server/main.ts",
 		"desktop": "node desktop/launch.mjs",
 		"desktop:dist": "npm run web:build && node desktop/build-server.mjs && electron-builder",
+		"desktop:dist:evals": "npm run web:build && node desktop/build-server.mjs --evals && electron-builder --config desktop/electron-builder-evals.cjs",
 		"result": "tsx examples/eval/src/cli-result.ts",
 		"quality": "tsx src/cli-quality.ts",
 		"web:install": "npm --prefix web install",
@@ -58,6 +59,7 @@
 			"desktop/**/*",
 			"!desktop/launch.mjs",
 			"!desktop/build-server.mjs",
+			"!desktop/electron-builder-evals.cjs",
 			"!desktop/icon.svg",
 			"package.json"
 		],

@@ -36,9 +36,11 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 	const extraRoutes: RouteHandler[] = [];
 	const stopPlugins: (() => void | Promise<void>)[] = [];
 	let engineRef: CoreEngine | undefined;
-	const evalPluginPath = path.join(options.root, "examples", "eval", "plugin.ts");
-	// examples/eval is an optional add-on. If it is present but cannot load (for example a packaged desktop
-	// app that cannot import .ts), the app starts without it and says why, rather than failing to start.
+	// examples/eval is an optional add-on. A checkout loads plugin.ts; a desktop test build (build-desktop.sh
+	// --with-evals) ships plugin.bundle.mjs instead, because the packaged app cannot import .ts. If it is
+	// present but cannot load, the app starts without it and says why, rather than failing to start.
+	const evalSource = path.join(options.root, "examples", "eval", "plugin.ts");
+	const evalPluginPath = existsSync(evalSource) ? evalSource : path.join(options.root, "examples", "eval", "plugin.bundle.mjs");
 	if (existsSync(evalPluginPath)) {
 		try {
 			const mod = await import(pathToFileURL(evalPluginPath).href) as {

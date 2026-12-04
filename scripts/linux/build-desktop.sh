@@ -3,6 +3,8 @@
 # Usage: bash scripts/linux/build-desktop.sh
 # Run bash scripts/linux/setup.sh first (it installs the npm packages and builds the web UI).
 # Use --check to only run the checks.
+# Use --with-evals for a test build that also has the Evals tab (eval add-on and VerilogEval problems);
+# its files are named Agent Bench-evals-<version>. The normal build, for sharing, leaves them out.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
 
@@ -24,12 +26,22 @@ if [ ! -d node_modules ]; then
 	exit 1
 fi
 
+TARGET="desktop:dist"
+if [ "${1:-}" = "--with-evals" ]; then
+	if [ ! -d external/verilog-eval/dataset_spec-to-rtl ]; then
+		echo "--with-evals needs the VerilogEval problems in external/verilog-eval/dataset_spec-to-rtl."
+		echo "Clone them first:  git clone https://github.com/NVlabs/verilog-eval external/verilog-eval"
+		exit 1
+	fi
+	TARGET="desktop:dist:evals"
+fi
+
 # desktop:dist builds the web UI and server bundle, then runs electron-builder with these flags.
-npm run desktop:dist -- --linux AppImage deb || { echo "Build failed."; exit 1; }
+npm run "$TARGET" -- --linux AppImage deb || { echo "Build failed."; exit 1; }
 
 echo
 echo "Built files:"
-ls -1 dist-desktop/*.AppImage dist-desktop/*.deb 2>/dev/null | sed 's/^/  /'
+ls -1t dist-desktop/*.AppImage dist-desktop/*.deb 2>/dev/null | sed 's/^/  /'
 APPIMAGE="$(ls -1t dist-desktop/*.AppImage 2>/dev/null | head -n1)"
 DEB="$(ls -1t dist-desktop/*.deb 2>/dev/null | head -n1)"
 if [ -n "$APPIMAGE" ]; then

@@ -17,6 +17,7 @@ workflows/workflow-[0-9]*.json
 # Desktop app build output: never committed (installers are built locally; Linux on the office server)
 dist-desktop/
 desktop/server-bundle.mjs
+examples/eval/plugin.bundle.mjs
 
 # Python bytecode
 __pycache__/

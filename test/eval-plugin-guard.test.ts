@@ -28,3 +28,29 @@ it("starts the app and warns when the eval example's plug-in fails to load", asy
 		await server.close();
 	}
 });
+
+// A desktop test build (--with-evals) ships plugin.bundle.mjs without plugin.ts: the server loads the bundle.
+it("loads the bundled eval add-on when plugin.ts is absent", async () => {
+	const root = mkdtempSync(path.join(tmpdir(), "ab-plugin-"));
+	dirs.push(root);
+	mkdirSync(path.join(root, "agents"));
+	mkdirSync(path.join(root, "examples", "eval"), { recursive: true });
+	writeFileSync(path.join(root, "examples", "eval", "plugin.bundle.mjs"), [
+		"export function registerEval(options) {",
+		"\toptions.extraRoutes.push(async ({ pathname, response, sendJson }) => {",
+		"\t\tif (pathname !== '/api/verilog-eval/problems') return false;",
+		"\t\tsendJson(response, { from: 'bundle' });",
+		"\t\treturn true;",
+		"\t});",
+		"}",
+	].join("\n"));
+
+	const server = await startServer({ root, port: 0, host: "127.0.0.1", folder: root });
+	try {
+		const response = await fetch(`${server.url}/api/verilog-eval/problems`);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ from: "bundle" });
+	} finally {
+		await server.close();
+	}
+});
