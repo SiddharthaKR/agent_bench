@@ -4,6 +4,8 @@ All evaluation scripts, tasks, datasets, workflows, and the Evals screen live in
 
 ## Run evaluations in the app
 
+The Evals screen needs this add-on on the server side: run the app from the checkout (`npm run app` or `npm run desktop`), or build the desktop test build with `bash scripts/linux/build-desktop.sh --with-evals`. The normal installed app leaves the add-on out, and its Evals tab answers **Unknown route.** The test build loads `plugin.bundle.mjs` (made by `desktop/build-server.mjs --evals`) because a packaged app cannot import `plugin.ts`.
+
 Enable **Lab tools** and open **Evals**. The default **Model and hardware** page evaluates one selected model at a time, with warm-up, first-token latency, decode throughput, 1k-token prefill, and concurrency 1 and 2. It uses one repeat and a configurable per-request timeout, and saves CSV, JSON, Markdown and HTML scorecards in a unique job folder. Endpoint or streaming errors remain unavailable metrics, rather than successful scores. This measures the endpoint and its serving stack together; it does not invent GPU utilization or coding-quality scores.
 
 Use the on-screen **Prompt template for a fair model run** unchanged before the benchmark specification. Run **Model quality** for the same selected model to record correct and wrong judged answers. Keeping serving and correctness as separate measurements prevents a fast endpoint from being mistaken for a capable coding model.
