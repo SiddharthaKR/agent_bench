@@ -692,7 +692,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					}}>Choose folder</button>}
 					<details className="work-folder-manual"><summary>Enter a folder path</summary><label className="field"><span className="label">Path</span><input className="input" value={folderInput} onChange={(event) => setFolderInput(event.target.value)} /></label><button className="btn" type="submit">Open path</button></details>
 				</form></Closable>}
-				{shown.commands && <><div className={`work-project-commands${folded.commands ? " folded" : ""}`} aria-label="Project commands" style={folded.commands ? undefined : { height: commandsPanel.width }}>
+				{shown.commands && <><div id="work-commands-section" className={`work-project-commands${folded.commands ? " folded" : ""}`} aria-label="Project commands" style={folded.commands ? undefined : { height: commandsPanel.width }}>
 					<SectionHeader panel="commands" folded={!!folded.commands} onToggle={() => toggleFold("commands")} onClose={() => setShown("commands", false)}
 						actions={<button type="button" className="btn btn-ghost small" title="Add a project command" aria-label="Add a project command" onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add</button>} />
 					{!folded.commands && <>
@@ -768,7 +768,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					</form>}
 					</>}
 				</div>
-				{!folded.commands && <Separator {...commandsPanel} />}</>}
+				<Separator {...commandsPanel} controls="work-commands-section" folded={!!folded.commands} onUnfold={() => toggleFold("commands")} /></>}
 				{shown.search && <Closable panel="search" onClose={() => setShown("search", false)}>
 					<SearchBox folder={props.folder} inputRef={searchInput} onOpenFile={(p, line) => openAtLine(p, line)} onError={report} />
 				</Closable>}
@@ -777,7 +777,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					onCreated={(path) => { void file.open(path); }} beforeChange={file.flush} onMoved={moveTabs}>
 					{!tree.length ? <p className="muted">This folder has no files yet. Right-click to add one.</p> : <Tree nodes={tree} selected={file.document?.path} modified={state.files} open={(path) => { void file.open(path); }} sticky={props.settings.stickyFolders} />}
 				</FileMenu>}</div>}
-				{gitStatus?.repo && shown.changes && <>{hasFileTree && !folded.changes && <Separator {...changesPanel} />}<div className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
+				{gitStatus?.repo && shown.changes && <>{hasFileTree && <Separator {...changesPanel} controls="work-changes-section" folded={!!folded.changes} onUnfold={() => toggleFold("changes")} />}<div id="work-changes-section" className={`work-changes${folded.changes ? " folded" : ""}`} aria-label="Changes" style={folded.changes ? undefined : { height: changesPanel.width }}>
 					<SectionHeader panel="changes" folded={!!folded.changes} onToggle={() => toggleFold("changes")} onClose={() => setShown("changes", false)}
 						actions={<><span className="pill">{gitStatus.branch}</span><button type="button" className="btn btn-ghost small" onClick={() => void loadGitStatus()}>Refresh</button></>} />
 					{folded.changes ? null : gitStatus.files.length === 0
@@ -791,8 +791,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 								</button>
 							))}
 						</div>}
-				</div>{!hasFileTree && !folded.changes && <Separator {...changesPanel} followsPanel />}</>}
-				{shown.repoMap && <>{hasFileTree && !folded.repoMap && <Separator {...repoMapPanel} />}<div className={`work-repo-map${folded.repoMap ? " folded" : ""}`} aria-label="Repo map" style={folded.repoMap ? undefined : { height: repoMapPanel.width }}>
+				</div>{!hasFileTree && <Separator {...changesPanel} followsPanel controls="work-changes-section" folded={!!folded.changes} onUnfold={() => toggleFold("changes")} />}</>}
+				{shown.repoMap && <>{hasFileTree && <Separator {...repoMapPanel} controls="work-repo-map-section" folded={!!folded.repoMap} onUnfold={() => toggleFold("repoMap")} />}<div id="work-repo-map-section" className={`work-repo-map${folded.repoMap ? " folded" : ""}`} aria-label="Repo map" style={folded.repoMap ? undefined : { height: repoMapPanel.width }}>
 					<SectionHeader panel="repoMap" folded={!!folded.repoMap} onToggle={() => toggleFold("repoMap")} onClose={() => setShown("repoMap", false)}
 						actions={<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? "Refresh" : "Build"}</button>} />
 					{!folded.repoMap && repoMapError && <p className="small tone-bad">{repoMapError}</p>}
@@ -800,7 +800,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 						<RepoMapTree entries={repoMap.entries} open={(path) => { void file.open(path); }} />
 						{repoMap.totalFiles > repoMap.shownFiles && <div className="muted">… {repoMap.totalFiles - repoMap.shownFiles} more files</div>}
 					</div>}
-				</div>{!hasFileTree && !folded.repoMap && <Separator {...repoMapPanel} followsPanel />}</>}
+				</div>{!hasFileTree && <Separator {...repoMapPanel} followsPanel controls="work-repo-map-section" folded={!!folded.repoMap} onUnfold={() => toggleFold("repoMap")} />}</>}
 				<div className="small muted work-padding">M marks files the agent changed.</div>
 			</section>
 			<div className="work-tree-sep"><Separator {...treePanel} controls="work-files-sidebar" /></div>

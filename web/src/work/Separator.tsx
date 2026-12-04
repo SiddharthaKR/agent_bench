@@ -16,7 +16,8 @@ export function usePanel(panel: keyof typeof panels) {
 	return { panel, width: Number(width), resize };
 }
 
-export function Separator({ panel, width, resize, followsPanel, controls }: ReturnType<typeof usePanel> & { followsPanel?: boolean; controls?: string }) {
+/** `folded`/`onUnfold`: a folded section keeps its handle; dragging it (or a key press) opens the section. */
+export function Separator({ panel, width, resize, followsPanel, controls, folded, onUnfold }: ReturnType<typeof usePanel> & { followsPanel?: boolean; controls?: string; folded?: boolean; onUnfold?: () => void }) {
 	const drag = useRef<{ pos: number; size: number } | null>(null);
 	const horizontal = panel !== "tree" && panel !== "chat";
 	const collapsible = isSidebar(panel);
@@ -35,12 +36,15 @@ export function Separator({ panel, width, resize, followsPanel, controls }: Retu
 		aria-controls={controls}
 		aria-valuemin={collapsible ? 0 : panels[panel].min} aria-valuemax={panels[panel].max} aria-valuenow={width}
 		aria-valuetext={collapsed ? "Collapsed. Drag or press Enter to open." : undefined}
-		title={collapsed ? "Click or drag to open" : undefined}
+		title={collapsed || folded ? "Click or drag to open" : undefined}
 		onPointerDown={(event) => {
 			if (!event.isPrimary || event.button !== 0) return;
 			event.currentTarget.setPointerCapture(event.pointerId);
 			const controlled = controls ? event.currentTarget.ownerDocument.getElementById(controls) : null;
-			drag.current = { pos: horizontal ? event.clientY : event.clientX, size: controlled?.getBoundingClientRect().width ?? width };
+			const rect = controlled?.getBoundingClientRect();
+			// Start from the size on screen: a folded section is only its header, and CSS may cap a section below its saved size.
+			drag.current = { pos: horizontal ? event.clientY : event.clientX, size: rect ? (horizontal ? rect.height : rect.width) : width };
+			if (folded) onUnfold?.();
 		}}
 		onPointerMove={(event) => {
 			if (!drag.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
@@ -53,6 +57,11 @@ export function Separator({ panel, width, resize, followsPanel, controls }: Retu
 		}}
 		onDoubleClick={() => resize(null)}
 		onKeyDown={(event) => {
+			if (folded && ["Enter", " ", "ArrowUp", "ArrowDown"].includes(event.key)) {
+				event.preventDefault();
+				onUnfold?.();
+				return;
+			}
 			if (collapsed && (event.key === "Enter" || event.key === " ")) {
 				event.preventDefault();
 				resize(null);
