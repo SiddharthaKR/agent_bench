@@ -660,27 +660,33 @@ export function WorkflowsScreen(props: ScreenProps) {
 			});
 		}} />}
 		{workflow && <>
-			<section className="card wf-workflow" aria-label="Workflow authoring">
-				<div className="wf-row wf-between">
-					<div className="wf-row" role="group" aria-label="Workflow view">
-						<button type="button" className="btn" aria-pressed={workflowView === "steps"} onClick={() => setWorkflowView("steps")}>Steps</button>
-						<button type="button" className="btn" aria-pressed={workflowView === "graph"} onClick={() => setWorkflowView("graph")}>Graph</button>
+			<section className="card wf-authoring" aria-label="Workflow authoring">
+				<div className="wf-authoring-bar">
+					<div className="wf-view-switch" role="group" aria-label="Workflow view">
+						<button type="button" className="btn btn-ghost" aria-pressed={workflowView === "steps"} onClick={() => setWorkflowView("steps")}>Steps</button>
+						<button type="button" className="btn btn-ghost" aria-pressed={workflowView === "graph"} onClick={() => setWorkflowView("graph")}>Graph</button>
 					</div>
-					<div className="wf-row">
+					<div className="wf-authoring-actions">
 						{workflowView === "graph" && <>
-							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("agent")}>Add agent</button>
-							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("command")}>Add command</button>
-							<button type="button" className="btn" disabled={!canEditGraph} onClick={() => addStep("research")}>Add research</button>
-							<label>Connect <select className="input" disabled={!canEditGraph} value={connectionMode} onChange={(event) => {
+							<select className="input wf-add-step" aria-label="Add step" disabled={!canEditGraph} value="" onChange={(event) => {
+								const type = event.target.value;
+								if (type === "agent" || type === "command" || type === "research") addStep(type);
+							}}>
+								<option value="" disabled>+ Add step</option>
+								<option value="agent">Agent</option>
+								<option value="command">Command</option>
+								<option value="research">Research</option>
+							</select>
+							<label className="wf-connection-mode">Connect <select className="input" disabled={!canEditGraph} value={connectionMode} onChange={(event) => {
 								setConnectionMode(event.target.value === "parallel" ? "parallel" : "sequence");
 								setGraphFeedback(undefined);
 							}}><option value="sequence">Run after</option><option value="parallel">Run together</option></select></label>
 						</>}
-						<button type="button" className="btn" disabled={busy} onClick={checkSetup}>Check workflow</button>
+						<button type="button" className="btn btn-ghost wf-check-action" disabled={busy} onClick={checkSetup}>Check workflow</button>
 					</div>
 				</div>
-				{workflowView === "graph" && graphFeedback?.id === workflow.id && <p className={graphFeedback.error ? "tone-bad" : "muted"} role={graphFeedback.error ? "alert" : "status"}>{graphFeedback.text}</p>}
-				{currentPreflight && <div aria-live="polite">
+				{workflowView === "graph" && graphFeedback?.id === workflow.id && <p className={`wf-authoring-feedback ${graphFeedback.error ? "tone-bad" : "muted"}`} role={graphFeedback.error ? "alert" : "status"}>{graphFeedback.text}</p>}
+				{currentPreflight && <div className="wf-authoring-feedback" aria-live="polite">
 					<div className="wf-row wf-between">
 						<p className={currentPreflight.canRun ? "tone-ok" : "tone-bad"}>{currentPreflight.canRun ? "No setup errors found." : "Fix the workflow setup before running."}</p>
 						{currentPreflight.issues.length > 0 && <button type="button" className="btn btn-dashed small" disabled={busy || designBusy} onClick={() => requestInterfaceFix(currentPreflight.issues.map((issue) => issue.message).join(" "))}>Plan interface fix</button>}
@@ -689,10 +695,9 @@ export function WorkflowsScreen(props: ScreenProps) {
 						{issue.stepId ? <button type="button" className="btn btn-ghost" onClick={() => showStep(issue.stepId!)}>{issue.message}</button> : issue.message}
 					</div>)}
 				</div>}
+				{workflowView === "graph" && <WorkflowCanvas key={`${workflow.id}/${connectionMode}`} steps={workflow.steps} results={state?.steps ?? []} selectedId={graphStep?.id} open={inspectGraphStep} connect={canEditGraph ? connectSteps : undefined} mode={connectionMode} />}
 			</section>
-			{workflowView === "graph"
-				? <WorkflowCanvas key={`${workflow.id}/${connectionMode}`} steps={workflow.steps} results={state?.steps ?? []} selectedId={graphStep?.id} open={inspectGraphStep} connect={canEditGraph ? connectSteps : undefined} mode={connectionMode} />
-				: workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
+			{workflowView === "steps" && workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
 			{(() => {
 				const renderStepCard = (step: WorkflowStep, index: number, isOpen: boolean, toggle: () => void) => (
 					<StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} result={state?.steps.find((result) => result.stepId === step.id)} folder={props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={isOpen} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={toggle} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {

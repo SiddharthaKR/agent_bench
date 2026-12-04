@@ -86,7 +86,7 @@ export function WorkflowCanvas({ steps, results, open, selectedId, connect, anno
 		}
 	}
 
-	return <section ref={canvas} className="card wf-canvas" aria-label="Workflow graph" onKeyDown={(event) => {
+	return <section ref={canvas} className="wf-canvas" aria-label="Workflow graph" onKeyDown={(event) => {
 		if (event.key === "Escape" && source) {
 			event.stopPropagation();
 			clearDrag();
@@ -105,7 +105,7 @@ export function WorkflowCanvas({ steps, results, open, selectedId, connect, anno
 				{source && <button type="button" className="btn btn-ghost" onClick={() => setSourceId(undefined)}>Cancel connection</button>}
 			</div>}
 		</div>
-		{steps.length === 0 && <p className="muted">Add a step to start the workflow.</p>}
+		{steps.length === 0 && <p className="wf-canvas-empty muted">Add a step to start the workflow.</p>}
 		<ol className="wf-canvas-stages">
 			{executionStages(steps).map((stage, index) => {
 				const parallel = stage.length > 1;
