@@ -328,7 +328,7 @@ describe("FPGA skills, workflows, and examples", () => {
 			await execFileAsync(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" });
 			await execFileAsync(
 				process.execPath,
-				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "test/starters.test.ts", "web/src/starters/starters.test.ts", "test/skills.test.ts", "test/workflow.test.ts"],
+				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "--testTimeout=60000", "--hookTimeout=60000", "test/starters.test.ts", "web/src/starters/starters.test.ts", "test/skills.test.ts", "test/workflow.test.ts"],
 				{ cwd: copyDir, env },
 			);
 		}, 180_000); // copies the repo, then typecheck, web build and core tests: about 20 s alone, slower under the full suite
