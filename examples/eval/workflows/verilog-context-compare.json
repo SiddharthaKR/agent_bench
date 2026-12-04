@@ -1,0 +1,11 @@
+{
+	"id": "verilog-context-compare",
+	"name": "VerilogEval: compare agent context",
+	"description": "Compare one skill, MCP server, retrieval excerpt, or notes snapshot with the same FPGA agent and simulator judge.",
+	"task": "Read spec.md and write the module it describes to rtl/TopModule.sv. Compile the design and fix any errors you find.",
+	"vars": { "design": "rtl/TopModule.sv" },
+	"steps": [
+		{ "id": "rtl", "type": "agent", "agent": "fpga", "name": "Write and check RTL", "task": "{task}" },
+		{ "id": "judge", "type": "judge", "name": "Simulator judge" }
+	]
+}

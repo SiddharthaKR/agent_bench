@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "../../src/config.ts";
+import { loadConfig, resolveAgentMcpEntries } from "../../src/config.ts";
+import type { AgentFile } from "../../src/agent.ts";
 import type { CoreEngine } from "../../src/engine.ts";
 import { safeStoreDir, writeJsonAtomic } from "../../src/run-store.ts";
 import type { RouteHandler } from "../../src/server/http.ts";
@@ -10,6 +12,7 @@ import { HttpError } from "../../src/server/responses.ts";
 import { prepareWorkflowSkills } from "../../src/workflow.ts";
 import { attachEvalRunSaver, listSavedEvalRuns, readSavedEvalRun } from "./src/eval-run-store.ts";
 import { createEvalRun, evalProblems } from "./src/eval-run.ts";
+import { comparisonWorkflow } from "./src/eval-variants.ts";
 import type { EvalRunHandle, EvalRunState, StartEvalRequest } from "./src/eval-types.ts";
 import { readResults } from "./src/results.ts";
 import { createEvalDashboardRoutes } from "./src/dashboard-routes.ts";
@@ -64,6 +67,20 @@ export function createEvalRouteHandler(options: {
 				problems,
 				repeats: body.repeats as number | undefined,
 			};
+			if (body.comparison !== undefined) {
+				const comparison = record(body.comparison);
+				const stepId = stringField(comparison.stepId, "Comparison step").trim();
+				if (comparison.kind === "skill") {
+					evalRequest.comparison = { kind: "skill", stepId, skill: stringField(comparison.skill, "Skill").trim() };
+				} else if (comparison.kind === "mcp") {
+					evalRequest.comparison = { kind: "mcp", stepId, serverName: stringField(comparison.serverName, "MCP server").trim() };
+				} else if (comparison.kind === "rag" || comparison.kind === "memory") {
+					const source = stringField(comparison.source, "Reference source").trim();
+					const text = stringField(comparison.text, "Reference text").trim();
+					if (source.length > 180 || text.length > 12000) throw new HttpError(400, "Use a source label up to 180 characters and reference text up to 12,000 characters.");
+					evalRequest.comparison = { kind: comparison.kind, stepId, source, text };
+				} else throw new HttpError(400, "Choose a skill, MCP server, RAG excerpt, or memory snapshot to compare.");
+			}
 
 			const engine = options.getEngine();
 			const config = await loadConfig(options.root, path.join(options.dataDir, "config.local.json"));
@@ -80,11 +97,23 @@ export function createEvalRouteHandler(options: {
 
 			let run: EvalRunHandle;
 			try {
+				if (evalRequest.comparison) {
+					await prepareWorkflowSkills(comparisonWorkflow(prepared, evalRequest.comparison, "candidate"), undefined, agentDirOf, globalSkillDirsForAgents(agentsDirs));
+					if (evalRequest.comparison.kind === "mcp") {
+						const { stepId, serverName } = evalRequest.comparison;
+						const step = prepared.steps.find((item) => item.id === stepId);
+						if (step?.type !== "agent") throw new Error("Choose an agent step for MCP comparison.");
+						const profile = JSON.parse(await readFile(path.join(await agentDirOf(step.agent), "agent.json"), "utf8")) as AgentFile;
+						const attached = resolveAgentMcpEntries(profile.mcp, config.mcpServers).servers;
+						if (!attached.some((server) => server.enabled && server.name === serverName)) throw new Error("Choose an enabled MCP server attached to the agent.");
+					}
+				}
 				run = createEvalRun(randomUUID(), prepared, evalRequest.problems, evalRequest.repeats ?? 1, {
 					runsDir: activeRunsDir,
 					server,
 					serverId: evalRequest.server,
 					commands: config.commands,
+					comparison: evalRequest.comparison,
 					makeRun: async (workspace, wired, task, runSpecial) =>
 						engine.createSpecialWorkflowRun({ workflow: wired, folder: workspace, server: evalRequest.server, model: evalRequest.model, task }, runSpecial),
 				});
@@ -98,6 +127,7 @@ export function createEvalRouteHandler(options: {
 					workflowId: evalRequest.workflowId,
 					workflowName: workflow.name || evalRequest.workflowId,
 					server: evalRequest.server,
+					model: server.model,
 					repeats: evalRequest.repeats ?? 1,
 				}, run);
 				evalMeta.set(run.id, saver);

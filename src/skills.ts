@@ -118,13 +118,14 @@ export function validateSkillNames(skills: Skill[], names: string[], agent: stri
 	}
 }
 
-export function skillTool(skills: Skill[]): ToolSpec {
+export function skillTool(skills: Skill[], onLoad?: (name: string) => void): ToolSpec {
 	return {
 		name: "use_skill",
 		summary: "Read an engineering skill.",
 		args: [{ name: "name", type: "string", required: true, help: "skill name" }],
 		async run(args) {
 			const skill = skills.find((candidate) => candidate.name === args.name);
+			if (skill) onLoad?.(skill.name);
 			return skill ? { ok: true, text: skill.text } : { ok: false, text: `Unknown skill. Available skills: ${skills.map((s) => s.name).join(", ")}.` };
 		},
 	};

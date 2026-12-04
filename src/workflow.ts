@@ -1,6 +1,6 @@
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
 import { runWorkflowResearch } from "./research/workflow-research.ts";
 import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
@@ -44,6 +44,17 @@ export async function prepareWorkflowSkills(workflow: Workflow, names: string[] 
 	return prepared;
 }
 
+interface StepOutcome {
+	ok: boolean;
+	text: string;
+	server?: string;
+	model?: string;
+	netResults?: NetResult[];
+	plotData?: import("./shared/api.ts").CsvPlotData;
+	research?: ResearchEvidencePacket;
+	agentContext?: AgentContextEvidence;
+}
+
 export interface WorkflowDeps {
 	interactiveQuestions?: boolean;
 	onQuestion?: (question: Question) => Promise<string | undefined>;
@@ -61,7 +72,7 @@ export interface WorkflowDeps {
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
 	hostManager?: HostManager;
-	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<{ ok: boolean; text: string; limit?: "time" | "turns"; server?: string; model?: string; netResults?: NetResult[] }>;
+	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }): Promise<StepOutcome & { limit?: "time" | "turns" }>;
 }
 
 export function fillPlaceholders(text: string, vars: Record<string, string>): string {
@@ -388,7 +399,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	};
 
-	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData; research?: ResearchEvidencePacket }; special: boolean }> {
+	async function runOneStep(step: WorkflowStep, stepIndex: number, first: number, owner: AbortController): Promise<{ kept: true } | { kept: false; outcome: StepOutcome; special: boolean }> {
 		const previousRound = passed.get(step.id);
 		// A run-once step is kept in later rounds, and on a resume unless the user resumed from that very step.
 		if (step.once && previousRound !== undefined && (previousRound < state.round || stepIndex !== first)) {
@@ -404,7 +415,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		const started = Date.now();
 		let waited = 0;
-		let outcome: { ok: boolean; text: string; server?: string; model?: string; netResults?: NetResult[]; plotData?: import("./shared/api.ts").CsvPlotData; research?: ResearchEvidencePacket };
+		let outcome: StepOutcome;
 		try {
 			if (step.type === "agent") {
 				const count = agentRuns.get(step.id) ?? 0;
@@ -452,7 +463,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					state.log.push(text);
 					emit({ type: "line", stepId: step.id, text });
 				}
-				outcome = { ok: result.ok || checksDecide, text: result.text, ...(result.server ? { server: result.server } : {}), ...(result.model ? { model: result.model } : {}), ...(result.netResults ? { netResults: result.netResults } : {}) };
+				outcome = { ...result, ok: result.ok || checksDecide };
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
 			} else if (step.type === "command") {
@@ -517,6 +528,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			...(outcome.netResults ? { netResults: outcome.netResults } : {}),
 			...(outcome.plotData ? { plotData: outcome.plotData } : {}),
 			...(outcome.research ? { research: outcome.research } : {}),
+			...(outcome.agentContext ? { agentContext: outcome.agentContext } : {}),
 		} as StepRun;
 		if (outcome.ok) {
 			passed.set(step.id, state.round);

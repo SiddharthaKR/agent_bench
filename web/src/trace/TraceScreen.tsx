@@ -46,7 +46,9 @@ function TimelineRow({ row }: { row: TraceRow }) {
 
 const noFilters: TraceFilters = { query: "", model: "", agent: "", status: "", session: "" };
 
-export function TraceScreen({ sessionId, visible }: ScreenProps & { sessionId: string; visible: boolean }) {
+export function TraceScreen({ sessionId, visible, requestedTraceId, onClearRequestedTrace }: ScreenProps & {
+	sessionId: string; visible: boolean; requestedTraceId?: string; onClearRequestedTrace?: () => void;
+}) {
 	const [runs, setRuns] = useState<TraceInfo[]>([]);
 	const [selection, setSelection] = useState({ id: "", sessionId: "" });
 	const [filters, setFilters] = useState(noFilters);
@@ -60,7 +62,7 @@ export function TraceScreen({ sessionId, visible }: ScreenProps & { sessionId: s
 	const [loaded, setLoaded] = useState(false);
 	const filtered = filterRuns(runs, filters, sessionId);
 	const currentChat = sessionId && runs.find((run) => run.sessionId === sessionId);
-	const selected = selectTrace(filtered, selection.sessionId === sessionId ? selection.id : "", sessionId, follow);
+	const selected = requestedTraceId || selectTrace(filtered, selection.sessionId === sessionId ? selection.id : "", sessionId, follow);
 	const currentChatHidden = currentChat && !filtered.some((run) => run.sessionId === sessionId);
 	const activeFilters = Object.values(filters).some(Boolean);
 	const optionsFor = (key: "model" | "agent") => [...new Set([...runs.map((run) => run[key]), filters[key]].filter(Boolean))].sort();
@@ -145,7 +147,7 @@ export function TraceScreen({ sessionId, visible }: ScreenProps & { sessionId: s
 					{!loaded && !listError && <p className="muted">Loading traces…</p>}
 					{loaded && runs.length === 0 && <p className="muted">No runs yet.</p>}
 					{runs.length > 0 && filtered.length === 0 && <p className="muted">No runs match the filters.</p>}
-					{filtered.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => { setFollow(false); setSelection({ id: run.id, sessionId }); }}>
+					{filtered.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => { onClearRequestedTrace?.(); setFollow(false); setSelection({ id: run.id, sessionId }); }}>
 						<span>{run.task.slice(0, 60) || (run.sessionId ? "Chat session" : "Agent run")}</span>
 						{run.sessionId === sessionId && sessionId && <span className="small">Current chat</span>}
 						<span className="small muted">{[run.agent, run.model].filter(Boolean).join(" · ")}</span>

@@ -1,5 +1,13 @@
 # VerilogEval: raw model against the harness
 
+## Compare workflow variants in Agent Bench
+
+In **Workflows**, select **VerilogEval: compare agent context**, or choose your own workflow with an enabled VerilogEval judge and agent step. Open **Compare variants** in **Run on VerilogEval**, pick the agent step, and select one skill, one enabled MCP server, a frozen retrieval excerpt, or a frozen notes snapshot. For RAG and memory, paste the approved text and give it a source label. Use the development sample while tuning.
+
+Each pair uses the same workflow, problem, budget, and judge in separate workspaces. The comparison scores the first enabled judge. Select either variant to see the evaluated steps and open its trace. The run folder contains the exact variant definitions and the per-attempt summary, including skill and reference evidence.
+
+To isolate a ROSS server in VerilogEval, choose an agent with that server attached and select it under **MCP server on vs. off**. For an OpenCode and Agent Bench comparison across project tasks, use the [ROSS 2×2 workflow](plan-ross-fair-test.md).
+
 Run these from the repository root with Bash, Node 24, installed project dependencies, and Icarus (`iverilog` and `vvp`) on PATH or configured in `config.local.json`. Start the model server first. Use the same model and server settings for each pair of runs. Run one scoring job at a time.
 
 The raw test:

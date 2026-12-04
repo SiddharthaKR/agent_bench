@@ -3,6 +3,7 @@ import type { EvalEvent, ResultRow } from "../../src/eval-types.ts";
 import { listen } from "../../../../web/src/api.ts";
 import { evalApi, evalEventsUrl } from "../eval-api.ts";
 import { evalRunsApi, type SavedEvalDetail, type SavedEvalSummary } from "./eval-runs-api.ts";
+import { ComparisonResults } from "../ComparisonResults.tsx";
 import { filterOptions, filterResults, formatSeconds, summarizeResults, unfinishedEvalProblems } from "./logic.ts";
 import type { ResultFilters } from "./logic.ts";
 import "./results.css";
@@ -69,6 +70,7 @@ export function ResultsScreen() {
 			const { id } = await evalRunsApi.start({
 				workflowId: detail.workflowId,
 				server: detail.server,
+				model: detail.model,
 				problems: unfinished,
 				repeats: 1,
 			});
@@ -97,7 +99,7 @@ export function ResultsScreen() {
 	}
 	const filtered = filterResults(rows, filters);
 	const summaries = summarizeResults(filtered);
-	const unfinished = openedEval ? unfinishedEvalProblems(openedEval.state.problems) : [];
+	const unfinished = openedEval && !openedEval.state.comparison ? unfinishedEvalProblems(openedEval.state.problems) : [];
 	return (
 		<section className="results-screen">
 			<header className="results-header">
@@ -154,7 +156,7 @@ export function ResultsScreen() {
 						{unfinished.length > 0 && openedEval.state.status !== "running" && (
 							<p className="small muted">Unfinished: {unfinished.join(", ")}</p>
 						)}
-						<div className="results-scroll">
+						{openedEval.state.comparison ? <ComparisonResults key={openedEval.id} state={openedEval.state} /> : <div className="results-scroll">
 							<div className="results-grid" role="table" aria-label="Saved VerilogEval problems">
 								<div className="results-row results-columns small muted" role="row">
 									<div role="columnheader">Problem</div>
@@ -174,7 +176,7 @@ export function ResultsScreen() {
 									</div>
 								))}
 							</div>
-						</div>
+						</div>}
 					</div>
 				)}
 			</section>

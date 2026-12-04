@@ -75,6 +75,7 @@ export function App() {
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
 
 	const [traceSessionId, setTraceSessionId] = useState("");
+	const [traceRunId, setTraceRunId] = useState("");
 	// The first-use tour opens until it is finished or skipped; the Guide button opens it again.
 	const [tour, setTour] = useState(() => shouldShowTour(stored(TOUR_KEY, "") || null));
 	const closeTour = useCallback(() => { setTour(false); store(TOUR_KEY, "done"); }, []);
@@ -143,6 +144,17 @@ export function App() {
 		setView(next);
 		store("ab.view", next);
 	}, []);
+	useEffect(() => {
+		const openTrace = (event: Event) => {
+			const id = (event as CustomEvent<unknown>).detail;
+			if (typeof id !== "string" || !id) return;
+			setTraceSessionId("");
+			setTraceRunId(id);
+			go("trace");
+		};
+		window.addEventListener("agent-bench:open-trace", openTrace);
+		return () => window.removeEventListener("agent-bench:open-trace", openTrace);
+	}, [go]);
 
 	return (
 		<div className="shell">
@@ -219,13 +231,13 @@ export function App() {
 				{config && <>
 				{/* Screens stay mounted so a running session or workflow survives a tab switch. */}
 				<div hidden={view !== "work"} style={{ height: "100%" }}>
-					<WorkScreen {...props} onChangeSettings={changeSettings} onTraceSession={setTraceSessionId} />
+					<WorkScreen {...props} onChangeSettings={changeSettings} onTraceSession={(id) => { setTraceRunId(""); setTraceSessionId(id); }} />
 				</div>
 				<div hidden={view !== "workflows"} style={{ height: "100%" }}>
 					<WorkflowsScreen {...props} />
 				</div>
 				<div hidden={view !== "trace"} style={{ height: "100%" }}>
-					<TraceScreen {...props} sessionId={traceSessionId} visible={view === "trace"} />
+					<TraceScreen {...props} sessionId={traceSessionId} requestedTraceId={traceRunId} onClearRequestedTrace={() => setTraceRunId("")} visible={view === "trace"} />
 				</div>
 				<div hidden={view !== "agents"} style={{ height: "100%" }}>
 					<AgentsScreen {...props} onChanged={reloadConfig} />

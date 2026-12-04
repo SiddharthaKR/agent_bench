@@ -1,4 +1,4 @@
-import type { WorkflowEvent } from "../../../src/shared/api.ts";
+import type { AgentContextEvidence, WorkflowEvent } from "../../../src/shared/api.ts";
 
 export interface ResultRow {
 	when: string;
@@ -16,12 +16,19 @@ export interface ResultRow {
 
 export interface EvalProblems { dev: string[]; heldout: string[] }
 
+export type EvalVariant = "baseline" | "candidate";
+export type EvalComparison =
+	| { kind: "skill"; stepId: string; skill: string }
+	| { kind: "mcp"; stepId: string; serverName: string }
+	| { kind: "rag" | "memory"; stepId: string; source: string; text: string };
+
 export interface StartEvalRequest {
 	workflowId: string;
 	server: string;
 	model?: string;
 	problems: string[];
 	repeats?: number;
+	comparison?: EvalComparison;
 }
 
 export type EvalProblemStatus = "waiting" | "running" | "done" | "stopped";
@@ -35,6 +42,9 @@ export interface EvalProblemState {
 	/** Verdict per judge step id. */
 	verdicts: Record<string, string>;
 	seconds: number;
+	variant?: EvalVariant;
+	workspace?: string;
+	evidence?: { stepId: string; round: number; context: AgentContextEvidence }[];
 }
 
 export interface EvalRunState {
@@ -42,6 +52,7 @@ export interface EvalRunState {
 	folder: string;
 	judges: { id: string; name: string }[];
 	problems: EvalProblemState[];
+	comparison?: { kind: EvalComparison["kind"]; stepId: string; label: string };
 	error?: string;
 }
 

@@ -204,6 +204,12 @@ export interface AgentStep extends StepBase {
 	protect?: string[];
 	/** Skills preloaded into this step's system prompt. */
 	skills?: string[];
+	/** Suppress named skills even when enabled by the agent profile. */
+	excludedSkills?: string[];
+	/** Omit these attached MCP servers for this step. */
+	excludedMcpServers?: string[];
+	/** A fixed reference supplied to this step for a controlled comparison. */
+	referenceContext?: { kind: "rag" | "memory"; source: string; text: string };
 	type: "agent";
 	/** Folder name under agents/. */
 	agent: string;
@@ -350,6 +356,14 @@ export interface WorkflowStarter {
 export type RunStatus = "idle" | "running" | "waiting" | "paused" | "done" | "failed" | "stopped";
 export type StepRunStatus = "waiting" | "running" | "passed" | "failed" | "kept" | "skipped";
 
+export interface AgentContextEvidence {
+	traceDir: string;
+	skills: { name: string; status: "offered" | "preloaded" | "loaded" }[];
+	mcp?: { name: string; status: "unavailable" | "connected" | "used" }[];
+	reference?: { kind: "rag" | "memory"; source: string };
+	limit?: "time" | "turns";
+}
+
 export interface StepRun {
 	stepId: string;
 	status: StepRunStatus;
@@ -362,6 +376,7 @@ export interface StepRun {
 	model?: string;
 	plotData?: CsvPlotData;
 	research?: ResearchEvidencePacket;
+	agentContext?: AgentContextEvidence;
 }
 
 export type VerificationKind = "compile" | "lint" | "simulation" | "synthesis" | "implementation" | "timing" | "command";

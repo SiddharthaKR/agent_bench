@@ -1,4 +1,30 @@
-import type { EvalRunState } from "../src/eval-types.ts";
+import type { EvalProblemState, EvalRunState, EvalVariant } from "../src/eval-types.ts";
+
+export function pairedResults(problems: readonly EvalProblemState[], judgeId: string, comparison?: EvalRunState["comparison"]) {
+	const pairs = new Map<string, { label: string; baseline?: EvalProblemState; candidate?: EvalProblemState }>();
+	for (const item of problems) {
+		if (!item.variant) continue;
+		const key = JSON.stringify([item.problem, item.attempt]);
+		const pair = pairs.get(key) ?? { label: item.key.slice(0, item.key.lastIndexOf(" · ")) };
+		pair[item.variant] = item;
+		pairs.set(key, pair);
+	}
+	const verdict = (item?: EvalProblemState) => item?.status === "done" ? item.verdicts[judgeId] : undefined;
+	const complete = (value?: string) => !!value && !["JUDGE_ERROR", "TIME", "TIMEOUT"].includes(value);
+	return [...pairs.values()].map((pair) => {
+		const a = verdict(pair.baseline);
+		const b = verdict(pair.candidate);
+		const mcpUnavailable = comparison?.kind === "mcp" && !pair.candidate?.evidence?.some(({ stepId, context }) =>
+			stepId === comparison.stepId && context.mcp?.some((server) => server.name === comparison.label && server.status !== "unavailable"));
+		const change = !complete(a) || !complete(b) || mcpUnavailable ? "Incomplete"
+			: a === "PASS" && b !== "PASS" ? "Regressed"
+			: a !== "PASS" && b === "PASS" ? "Improved"
+			: a === "PASS" ? "Both passed" : "Both failed";
+		return { ...pair, change };
+	});
+}
+
+export const variantLabels: Record<EvalVariant, string> = { baseline: "Baseline", candidate: "With change" };
 
 export function evaluationSample(problems: { dev: string[]; heldout: string[] }, count: number): string[] {
 	const all = [...new Set([...problems.dev, ...problems.heldout])].sort();

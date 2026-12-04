@@ -1,4 +1,4 @@
-import { FINAL_CHECK_FAILED, SAVE_REMINDER } from "../src/agent.ts";
+import { FINAL_CHECK_FAILED, SAVE_REMINDER, loadAgent } from "../src/agent.ts";
 import { NO_TESTBENCH } from "../src/tools/edit_policy.ts";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -61,7 +61,7 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-function run(model: ReturnType<typeof fakeModel>, exec: Exec = okExec, compileAfterEdit?: boolean) {
+function run(model: ReturnType<typeof fakeModel>, exec: Exec = okExec, compileAfterEdit?: boolean, excludedMcpServers?: string[]) {
 	return runAgent({
 		agentDir,
 		workspace,
@@ -70,6 +70,7 @@ function run(model: ReturnType<typeof fakeModel>, exec: Exec = okExec, compileAf
 		commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
 		runsDir,
 		compileAfterEdit,
+		excludedMcpServers,
 		exec,
 		fetchFn: model.fetchFn,
 	});
@@ -237,6 +238,11 @@ describe("runAgent with a scripted model", () => {
 		await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "MCP", tools: [], mcp: [{ name: "docs", command: process.execPath, args: [path.resolve("test/fixtures/mcp-echo-server.mjs")], env: { MCP_PID_FILE: pidFile }, enabled: true }] }));
 		const model = fakeModel(["@tool docs_echo\ntext: hello MCP\n@end", "Received it."]);
 		const result = await run(model);
+		expect(result.mcpEvidence).toEqual([{ name: "docs", status: "used" }]);
+		const baselineModel = fakeModel(["Done without docs."]);
+		const baseline = await run(baselineModel, okExec, undefined, ["docs"]);
+		expect(baseline.mcpEvidence).toEqual([]);
+		expect(baselineModel.requests[0]?.messages[0]?.content).not.toContain("docs_echo");
 		expect(result.reason).toBe("done");
 		expect(result.toolCalls).toBe(1);
 		expect(result.toolErrors).toBe(0);
@@ -270,6 +276,14 @@ describe("runAgent with a scripted model", () => {
 		const result = await run(model);
 		expect(result.toolErrors).toBe(0);
 		expect(model.requests[1]!.messages.at(-1)!.content).toContain("Widen first.");
+		expect(result.skillEvidence).toContainEqual({ name: "math", status: "loaded" });
+
+		const baseline = await loadAgent(agentDir, { excludedSkills: ["math"] });
+		expect(baseline.systemPrompt).not.toContain("Signed math");
+		expect(baseline.offeredSkills).not.toContain("math");
+		const candidate = await loadAgent(agentDir, { skills: ["math"] });
+		expect(candidate.systemPrompt).toContain("Widen first.");
+		expect(candidate.pinnedSkills).toContain("math");
 	});
 
 	it("appends unchanged failure hints through the afterToolCall hook", async () => {

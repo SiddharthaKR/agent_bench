@@ -43,6 +43,7 @@ import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
+import type { AgentContextEvidence } from "./shared/api.ts";
 
 export interface AgentFile {
 	ipPins?: boolean;
@@ -77,6 +78,8 @@ export interface RunOptions {
 	protect?: string[];
 	/** Names of this agent's skills to include in the system prompt. */
 	skills?: string[];
+	excludedSkills?: string[];
+	excludedMcpServers?: string[];
 	globalSkillDirs?: readonly string[];
 	/** Folder holding agent.json and prompt.md. */
 	agentDir: string;
@@ -114,6 +117,8 @@ export interface LoadAgentOptions {
 	sendCloud?: typeof sendCloud;
 	vivadoRoot?: string;
 	skills?: string[];
+	excludedSkills?: string[];
+	onSkillLoad?: (name: string) => void;
 	globalSkillDirs?: readonly string[];
 	depth?: number;
 	overrides?: RunOptions["overrides"];
@@ -150,6 +155,8 @@ export interface RunResult {
 	outputTokens: number;
 	ms: number;
 	traceDir: string;
+	skillEvidence?: AgentContextEvidence["skills"];
+	mcpEvidence?: AgentContextEvidence["mcp"];
 	netResults?: NetResult[];
 }
 
@@ -260,7 +267,7 @@ function short(text: string, max = 110): string {
 }
 
 /** Reads an agent folder and builds its system prompt. */
-export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}): Promise<{ agentFile: AgentFile; specs: ToolSpec[]; systemPrompt: string; skillNotes: string[] }> {
+export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}) {
 	const agentFile = JSON.parse(await readFile(path.join(agentDir, "agent.json"), "utf8")) as AgentFile;
 	const prompt = (await readFile(path.join(agentDir, "prompt.md"), "utf8")).trim();
 	const selected = options.overrides?.tools;
@@ -285,26 +292,35 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const allSkills = catalog.filter((skill) => !skill.global || agentSkillEnabled(skill, agentFile.skills));
 	validateSkillNames(allSkills, options.skills ?? [], agentFile.name);
 	const preloaded = new Set(options.skills);
-	const skills = allSkills.filter((skill) => preloaded.has(skill.name) || agentSkillEnabled(skill, agentFile.skills));
+	const excluded = new Set(options.excludedSkills);
+	const skills = allSkills.filter((skill) => !excluded.has(skill.name) && (preloaded.has(skill.name) || agentSkillEnabled(skill, agentFile.skills)));
 	const optional = skills.filter((skill) => !skill.always && !preloaded.has(skill.name));
-	if (optional.length && keepSkills) specs.push(skillTool(optional));
+	if (optional.length && keepSkills) specs.push(skillTool(optional, options.onSkillLoad));
 	if (agentFile.subagents?.length && (options.depth ?? 0) === 0 && keepAgents) {
 		specs.push(await subagentTool(agentDir, agentFile.subagents, options.runSubagent));
 	}
-	const always = skills.filter((skill) => skill.always || preloaded.has(skill.name)).map((skill) => `## ${skill.name}\n${skill.text}`);
+	const pinned = skills.filter((skill) => skill.always || preloaded.has(skill.name));
+	const always = pinned.map((skill) => `## ${skill.name}\n${skill.text}`);
 	const listing = optional.length && keepSkills ? `\n\nSkills you can load with use_skill:\n${optional.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}` : "";
-	return { agentFile, specs, systemPrompt: [prompt, ...always, renderToolHelp(specs)].join("\n\n") + listing, skillNotes };
+	return {
+		agentFile, specs, systemPrompt: [prompt, ...always, renderToolHelp(specs)].join("\n\n") + listing, skillNotes,
+		pinnedSkills: pinned.map((skill) => skill.name),
+		offeredSkills: keepSkills ? optional.map((skill) => skill.name) : [],
+	};
 }
 
 export async function runAgent(options: RunOptions): Promise<RunResult> {
 	const started = Date.now();
 	let runSubagent: SubagentRunner;
-	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
+	const loadedSkills = new Set<string>();
+	let { agentFile, specs, systemPrompt, skillNotes, pinnedSkills, offeredSkills } = await loadAgent(options.agentDir, {
 		cloud: options.cloud,
 		hosts: options.hosts,
 		depth: options.depth,
 		vivadoRoot: options.vivadoRoot,
 		skills: options.skills,
+		excludedSkills: options.excludedSkills,
+		onSkillLoad: (name) => loadedSkills.add(name),
 		globalSkillDirs: options.globalSkillDirs,
 		overrides: options.overrides,
 		runSubagent: (...args) => runSubagent(...args),
@@ -318,12 +334,14 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		specs.push(repoMapSpec);
 	}
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
-	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
+	const excludedMcp = new Set(options.excludedMcpServers);
+	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp?.filter((entry) => !excludedMcp.has("use" in entry ? entry.use : entry.name)), mcpLibrary);
 	const resolvedMcp = mcpResolved.servers.some((server) => server.enabled)
 		? await resolveMcpServersEnv(mcpResolved.servers, path.basename(options.agentDir), options.configLocalPath)
 		: undefined;
 	const mcp = resolvedMcp ? await connectMcp(resolvedMcp, { cwd: options.agentDir, reservedNames: [INVALID_CALL, ...specs.map((spec) => spec.name)] }) : undefined;
 	const mcpNames = new Set(mcp?.tools.map((spec) => spec.name));
+	const usedMcpTools = new Set<string>();
 	try {
 		if (mcp?.tools.length) {
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...mcp.tools]));
@@ -459,6 +477,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 					agent.followUp({ role: "user", content: SAVE_REMINDER, timestamp: Date.now() });
 				}
 			} else if (event.type === "tool_execution_start") {
+				if (mcpNames.has(event.toolName)) usedMcpTools.add(event.toolName);
 				lastArgs = (event.args ?? {}) as Record<string, unknown>;
 				const { content, raw, ...rest } = (event.args ?? {}) as Record<string, unknown>;
 				trace.write({
@@ -572,6 +591,14 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			outputTokens,
 			ms: Date.now() - started,
 			traceDir: trace.dir,
+			skillEvidence: [
+				...pinnedSkills.map((name) => ({ name, status: "preloaded" as const })),
+				...offeredSkills.map((name) => ({ name, status: loadedSkills.has(name) ? "loaded" as const : "offered" as const })),
+			],
+			mcpEvidence: mcpResolved.servers.filter((server) => server.enabled).map(({ name }) => {
+				const tools = mcp?.registered.get(name);
+				return { name, status: tools?.some((tool) => usedMcpTools.has(tool)) ? "used" : tools?.length ? "connected" : "unavailable" };
+			}),
 			...(netResults && netResults.size > 0 ? { netResults: [...netResults.values()] } : {}),
 		};
 		trace.write({ type: "run_end", ...result });

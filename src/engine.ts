@@ -470,8 +470,14 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						questionBudget,
 						agentDir: await agentDirOf(step.agent),
 						skills: step.skills,
+						excludedSkills: step.excludedSkills,
+						excludedMcpServers: step.excludedMcpServers,
+						configLocalPath,
+						mcpServers: config.mcpServers,
 						workspace,
-						task,
+						task: step.referenceContext
+							? `${task}\n\nReference (${step.referenceContext.kind}, ${step.referenceContext.source}). Use this as background evidence:\n${step.referenceContext.text}`
+							: task,
 						server: stepServer,
 						serverName: serverId,
 						servers,
@@ -495,6 +501,13 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
 						server: result.server ?? serverId,
 						model: result.model ?? resolvedModel,
+						agentContext: {
+							traceDir: result.traceDir,
+							skills: result.skillEvidence ?? [],
+							mcp: result.mcpEvidence,
+							...(result.reason === "time" ? { limit: "time" } : result.reason === "limit" ? { limit: "turns" } : {}),
+							...(step.referenceContext ? { reference: { kind: step.referenceContext.kind, source: step.referenceContext.source } } : {}),
+						},
 						...(result.netResults ? { netResults: result.netResults } : {}),
 					};
 				},

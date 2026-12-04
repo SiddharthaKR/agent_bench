@@ -187,8 +187,9 @@ function toolSpec(server: string, tool: Tool, client: Client): ToolSpec {
 	};
 }
 
-export async function connectMcp(servers: readonly McpServer[], options: { cwd?: string; closeOnExit?: boolean; reservedNames?: readonly string[] } = {}): Promise<{ tools: ToolSpec[]; problems: string[]; close(): Promise<void> }> {
+export async function connectMcp(servers: readonly McpServer[], options: { cwd?: string; closeOnExit?: boolean; reservedNames?: readonly string[] } = {}) {
 	const tools: ToolSpec[] = [];
+	const registered = new Map<string, string[]>();
 	const problems: string[] = [];
 	const connections: Connection[] = [];
 	const names = new Set(options.reservedNames);
@@ -224,6 +225,7 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 			}
 			for (const name of ownNames) names.add(name);
 			tools.push(...specs);
+			registered.set(server.name, specs.map((spec) => spec.name));
 			if (filtered.length > 12) problems.push(`MCP server "${server.name}" has ${filtered.length} tools; only the first 12 are used to keep the prompt small.`);
 			const connection = { client, transport };
 			connections.push(connection);
@@ -235,7 +237,7 @@ export async function connectMcp(servers: readonly McpServer[], options: { cwd?:
 		} finally { clearTimeout(timer); }
 	}
 	return {
-		tools, problems,
+		tools, problems, registered,
 		async close() {
 			await Promise.allSettled(connections.splice(0).map(async (connection) => {
 				persistent.delete(connection);

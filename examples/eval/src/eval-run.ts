@@ -11,7 +11,8 @@ import type { WorkflowRun } from "../../../src/shared/engine.ts";
 import type { ServerConfig } from "../../../src/model.ts";
 import type { CommandConfig } from "../../../src/types.ts";
 import { fillPlaceholders } from "../../../src/workflow.ts";
-import type { EvalEvent, EvalRunState } from "./eval-types.ts";
+import type { EvalComparison, EvalEvent, EvalRunState, EvalVariant } from "./eval-types.ts";
+import { comparisonWorkflow } from "./eval-variants.ts";
 import { dataset, ensureSplits, judge, problemNames, task } from "../scripts/verilog_eval_report.mjs";
 import { extractCode, requestReply } from "../scripts/verilog_eval_raw.mjs";
 
@@ -31,6 +32,7 @@ export interface EvalRunDeps {
 	server: ServerConfig;
 	serverId: string;
 	commands: CommandConfig;
+	comparison?: EvalComparison;
 	/** Creates the workflow run for one problem folder, with judge and raw steps wired in. */
 	makeRun(workspace: string, workflow: Workflow, taskText: string, runSpecial: (step: JudgeStep | RawStep, vars: Record<string, string>, signal: AbortSignal) => Promise<{ ok: boolean; text: string }>): Promise<WorkflowRun>;
 	/** Overridable for tests. */
@@ -55,15 +57,28 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 	const known = new Set(problemNames());
 	const unknown = problems.filter((name) => !known.has(name));
 	if (!problems.length) throw new Error("Choose at least one problem.");
+	if (new Set(problems).size !== problems.length) throw new Error("Choose each problem only once; use Repeats for extra attempts.");
 	if (unknown.length) throw new Error(`Unknown problems: ${unknown.slice(0, 5).join(", ")}.`);
 	if (!Number.isInteger(repeats) || repeats < 1 || repeats > 10) throw new Error("Repeats must be a whole number from 1 to 10.");
 	const split = ensureSplits([...known]);
 	const now = deps.now ?? (() => new Date());
-	const folder = path.join(deps.runsDir, "verilog-eval-app", folderStamp(now()));
-	const judges = workflow.steps.filter((step): step is JudgeStep => step.type === "judge").map((step) => ({ id: step.id, name: step.name }));
+	const folder = path.join(deps.runsDir, "verilog-eval-app", `${folderStamp(now())}-${id}`);
+	const judges = workflow.steps.filter((step): step is JudgeStep => step.type === "judge" && step.enabled !== false).map((step) => ({ id: step.id, name: step.name }));
+	const comparison = deps.comparison;
+	const variants = comparison ? {
+		baseline: comparisonWorkflow(workflow, comparison, "baseline"),
+		candidate: comparisonWorkflow(workflow, comparison, "candidate"),
+	} : undefined;
 	const state: EvalRunState = {
 		status: "running", folder, judges,
-		problems: problems.flatMap((problem) => Array.from({ length: repeats }, (_, i) => ({ key: repeats > 1 ? `${problem} #${i + 1}` : problem, problem, attempt: i + 1, status: "waiting" as const, verdicts: {}, seconds: 0 }))),
+		...(comparison ? { comparison: { kind: comparison.kind, stepId: comparison.stepId, label: comparison.kind === "skill" ? comparison.skill : comparison.kind === "mcp" ? comparison.serverName : comparison.source } } : {}),
+		problems: problems.flatMap((problem, index) => Array.from({ length: repeats }, (_, i) => {
+			const key = repeats > 1 ? `${problem} #${i + 1}` : problem;
+			const pair = { key, problem, attempt: i + 1, status: "waiting" as const, verdicts: {}, seconds: 0 };
+			if (!variants) return [pair];
+			const order: EvalVariant[] = (index * repeats + i) % 2 === 0 ? ["baseline", "candidate"] : ["candidate", "baseline"];
+			return order.map((variant) => ({ ...pair, verdicts: {}, variant, key: `${key} · ${variant}` }));
+		}).flat()),
 	};
 	const events: EvalEvent[] = [];
 	const listeners = new Set<(event: EvalEvent) => void>();
@@ -85,9 +100,11 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 
 	async function runProblem(index: number): Promise<void> {
 		const entry = state.problems[index]!;
-		const base = path.join(folder, entry.problem, ...(repeats > 1 ? [`run-${entry.attempt}`] : []));
+		const base = path.join(folder, entry.problem, ...(repeats > 1 ? [`run-${entry.attempt}`] : []), ...(entry.variant ? [entry.variant] : []));
 		// The agent works in work/; judge folders sit beside it, out of the agent's reach.
 		const workspace = path.join(base, "work");
+		entry.workspace = workspace;
+		const selectedWorkflow = entry.variant ? variants![entry.variant] : workflow;
 		await mkdir(path.join(workspace, "rtl"), { recursive: true });
 		await copyFile(path.join(dataset, `${entry.problem}_prompt.txt`), path.join(workspace, "spec.md"));
 		const prompt = await readFile(path.join(workspace, "spec.md"), "utf8");
@@ -116,14 +133,20 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 			return { ok: !!code, text: [reply.error, code ? `Wrote ${path.relative(workspace, file).replace(/\\/g, "/")}.` : "No code found in the reply; nothing written.", head].filter(Boolean).join("\n") };
 		};
 		const vars = { design: "rtl/TopModule.sv", tb: "tb/tb_top.sv" };
-		const steps = workflow.steps.map(step => step.type === "agent" && step.maxSeconds === undefined && deps.server.seconds !== undefined
+		const steps = selectedWorkflow.steps.map(step => step.type === "agent" && step.maxSeconds === undefined && deps.server.seconds !== undefined
 			? { ...step, maxSeconds: deps.server.seconds } : step);
-		const wired: Workflow = { ...workflow, steps, vars: { ...workflow.vars, ...vars }, protect: [...(workflow.protect ?? []), "spec.md"] };
+		const wired: Workflow = { ...selectedWorkflow, steps, vars: { ...selectedWorkflow.vars, ...vars }, protect: [...(selectedWorkflow.protect ?? []), "spec.md"] };
 		const run = await deps.makeRun(workspace, wired, evalTask, runSpecial);
+		if (stopped) { entry.status = "stopped"; return; }
 		current = run;
 		await new Promise<void>((resolve) => {
 			const finish = (event: WorkflowEvent) => {
-				if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) resolve();
+				if (event.type !== "state") return;
+				for (const step of event.state.steps) {
+					if (!step.agentContext || entry.evidence?.some(({ context }) => context.traceDir === step.agentContext?.traceDir)) continue;
+					(entry.evidence ??= []).push({ stepId: step.stepId, round: step.round, context: step.agentContext });
+				}
+				if (["done", "failed", "stopped"].includes(event.state.status)) resolve();
 			};
 			run.subscribe((event) => {
 				emit({ type: "problem", key: entry.key, event });
@@ -142,7 +165,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 		for (const judgeStep of judges) {
 			const verdict = entry.verdicts[judgeStep.id];
 			if (!verdict) continue;
-			const row = { when: now().toISOString(), suite: "verilog-eval", level: split.dev.includes(entry.problem) ? "dev" : "heldout", task: entry.problem, server: deps.serverId, model, setup: `app ${workflow.id} / ${judgeStep.name}`, pass: verdict === "PASS", verdict, toolCalls: null, seconds: entry.seconds, trace: workspace, source: "app", workflow: workflow.id, judge: judgeStep.name, attempt: entry.attempt };
+			const row = { when: now().toISOString(), suite: "verilog-eval", level: split.dev.includes(entry.problem) ? "dev" : "heldout", task: entry.problem, server: deps.serverId, model, setup: `app ${workflow.id} / ${judgeStep.name}${state.comparison ? ` / ${state.comparison.kind}:${state.comparison.label} / ${entry.variant}` : ""}`, pass: verdict === "PASS", verdict, toolCalls: null, seconds: entry.seconds, trace: entry.evidence?.at(-1)?.context.traceDir ?? workspace, source: "app", workflow: workflow.id, judge: judgeStep.name, attempt: entry.attempt };
 			await appendFile(path.join(deps.runsDir, "results.jsonl"), `${JSON.stringify(row)}\n`);
 		}
 	}
@@ -150,6 +173,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 	async function runAll(): Promise<void> {
 		try {
 			await mkdir(folder, { recursive: true });
+			if (comparison) await writeFile(path.join(folder, "variants.json"), JSON.stringify({ comparison, workflows: variants }, null, "\t") + "\n");
 			for (let i = 0; i < state.problems.length && !stopped; i++) await runProblem(i);
 			for (const entry of state.problems) if (entry.status === "waiting") entry.status = "stopped";
 			state.status = stopped ? "stopped" : "done";
@@ -157,7 +181,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 			state.status = "failed";
 			state.error = error instanceof Error ? error.message : String(error);
 		}
-		await writeFile(path.join(folder, "summary.json"), `${JSON.stringify({ workflow: workflow.id, server: deps.serverId, model: deps.server.model, repeats, judges, problems: state.problems }, null, "\t")}\n`).catch(() => {});
+		await writeFile(path.join(folder, "summary.json"), `${JSON.stringify({ workflow: workflow.id, server: deps.serverId, model: deps.server.model, repeats, judges, comparison: state.comparison, problems: state.problems }, null, "\t")}\n`).catch(() => {});
 		emitState();
 	}
 

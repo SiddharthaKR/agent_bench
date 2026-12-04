@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Workflow, WorkflowEvent } from "../../../src/shared/api.ts";
-import type { EvalEvent, EvalProblems, EvalRunState } from "../src/eval-types.ts";
-import { listen } from "../../../web/src/api.ts";
+import type { EvalComparison, EvalEvent, EvalProblems, EvalRunState } from "../src/eval-types.ts";
+import { api, listen } from "../../../web/src/api.ts";
 import { applyRunEvent, type RunView } from "../../../web/src/workflows/logic.ts";
 import { evalApi, evalEventsUrl } from "./eval-api.ts";
 import { evalTotals, evaluationSample } from "./eval-logic.ts";
+import { ComparisonResults } from "./ComparisonResults.tsx";
 
 interface Props {
 	workflow: Workflow;
@@ -16,6 +17,7 @@ interface Props {
 }
 
 type Choice = "sample" | "all" | "pick";
+type Change = "" | EvalComparison["kind"];
 
 export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 	const [problems, setProblems] = useState<EvalProblems | undefined>();
@@ -25,6 +27,16 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 	const [ticked, setTicked] = useState<string[]>([]);
 	const [filter, setFilter] = useState("");
 	const [repeats, setRepeats] = useState(1);
+	const [change, setChange] = useState<Change>("");
+	const [stepId, setStepId] = useState("");
+	const [attachment, setAttachment] = useState("");
+	const [attachments, setAttachments] = useState<string[]>([]);
+	const [source, setSource] = useState("");
+	const [reference, setReference] = useState("");
+	const [starting, setStarting] = useState(false);
+	const agentSteps = workflow.steps.filter((step) => step.type === "agent" && step.enabled !== false);
+	const target = agentSteps.find((step) => step.id === stepId) ?? agentSteps[0];
+	const agent = target?.type === "agent" ? target.agent : "";
 	const [runId, setRunId] = useState("");
 	const [state, setState] = useState<EvalRunState | undefined>();
 	const [selected, setSelected] = useState("");
@@ -37,29 +49,49 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 		evalApi.evalProblems().then((value) => { if (!cancelled) setProblems(value); }, (caught: unknown) => { if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught)); });
 		return () => { cancelled = true; close.current?.(); };
 	}, []);
+	useEffect(() => {
+		setAttachments([]);
+		setAttachment("");
+		if ((change !== "skill" && change !== "mcp") || !agent) return;
+		let active = true;
+		void api.agent(agent).then((detail) => {
+			if (active) setAttachments(change === "skill"
+				? detail.skills.filter((item) => !item.global || item.enabled).map((item) => item.name)
+				: detail.mcp.filter((item) => item.enabled && !item.missing).map((item) => item.name));
+		}, (caught: unknown) => { if (active) setError(caught instanceof Error ? caught.message : String(caught)); });
+		return () => { active = false; };
+	}, [agent, change]);
 
 	// The step cards follow the chosen problem, or the one running now.
 	const focus = selected || state?.problems.find((item) => item.status === "running")?.key || "";
+	const focusedProblem = state?.problems.find((item) => item.key === focus);
 	useEffect(() => {
 		if (!runId || !focus) return;
-		let view: RunView = { id: `${runId}/${focus}`, workflow, folder: state?.folder ?? "", lines: {} };
+		let view: RunView = { id: `${runId}/${focus}`, workflow, folder: focusedProblem?.workspace ?? state?.folder ?? "", lines: {} };
 		for (const event of events.current.get(focus) ?? []) view = applyRunEvent(view, event);
 		show(view);
 	}, [runId, focus, tick]);
 
 	const all = useMemo(() => problems ? [...new Set([...problems.dev, ...problems.heldout])].sort() : [], [problems]);
-	const chosen = problems ? choice === "sample" ? evaluationSample(problems, sampleSize) : choice === "all" ? all : all.filter(name => ticked.includes(name)) : [];
+	const chosen = problems ? choice === "sample" ? evaluationSample(change ? { dev: problems.dev, heldout: [] } : problems, sampleSize) : choice === "all" ? all : all.filter(name => ticked.includes(name)) : [];
 	const running = state?.status === "running";
+	const locked = running || starting;
 	const totals = state ? evalTotals(state) : [];
+	const runCount = chosen.length * repeats;
+	const comparison: EvalComparison | undefined = !target || !change ? undefined
+		: change === "skill" ? attachment ? { kind: change, stepId: target.id, skill: attachment } : undefined
+		: change === "mcp" ? attachment ? { kind: change, stepId: target.id, serverName: attachment } : undefined
+		: source.trim() && reference.trim() ? { kind: change, stepId: target.id, source, text: reference } : undefined;
 
 	async function start() {
 		setError("");
+		setStarting(true);
 		try {
 			close.current?.();
 			events.current = new Map();
 			setSelected("");
 			setState(undefined);
-			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, model, problems: chosen, repeats });
+			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, model, problems: chosen, repeats, comparison });
 			setRunId(id);
 			close.current = listen<EvalEvent>(evalEventsUrl(id), (event) => {
 				if (event.type === "eval") setState(event.state);
@@ -71,25 +103,46 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 				setTick((value) => value + 1);
 			});
 		} catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
+		finally { setStarting(false); }
 	}
 
 	if (!problems) return <section className="card wf-eval"><span className="label">Run on VerilogEval</span><p className="muted">{error || "Loading problems…"}</p></section>;
 	const shown = all.filter((name) => name.toLowerCase().includes(filter.toLowerCase()));
+	const selectRun = (key: string) => setSelected(key === selected ? "" : key);
 	return <section className="card wf-eval">
 		<div className="wf-row wf-between"><span className="label">Run on VerilogEval</span>{state && <span className="small muted mono">{state.folder}</span>}</div>
+		{agentSteps.length > 0 && <details className="wf-eval-compare-options">
+			<summary>Compare variants</summary>
+			<div className="wf-row">
+				<label>Change to test<select className="input" disabled={locked} value={change} onChange={(event) => setChange(event.target.value as Change)}>
+					<option value="">Single run</option><option value="skill">Skill on vs. off</option><option value="mcp">MCP server on vs. off</option><option value="rag">RAG excerpt</option><option value="memory">Memory snapshot</option>
+				</select></label>
+				{change && <label>Agent step<select className="input" disabled={locked} value={target?.id ?? ""} onChange={(event) => setStepId(event.target.value)}>
+					{agentSteps.map((step) => <option value={step.id} key={step.id}>{step.name}</option>)}
+				</select></label>}
+				{(change === "skill" || change === "mcp") && <label>{change === "skill" ? "Skill" : "MCP server"}<select className="input" disabled={locked} value={attachment} onChange={(event) => setAttachment(event.target.value)}>
+					<option value="">{change === "skill" ? "Choose a skill" : "Choose an attached MCP server"}</option>{attachments.map((name) => <option key={name}>{name}</option>)}
+				</select></label>}
+			</div>
+			{(change === "rag" || change === "memory") && <div className="wf-eval-reference">
+				<label>Source label<input className="input" maxLength={180} disabled={locked} value={source} onChange={(event) => setSource(event.target.value)} /></label>
+				<label>{change === "rag" ? "Frozen retrieval excerpt" : "Frozen project notes"}<textarea className="input" rows={3} maxLength={12000} disabled={locked} value={reference} onChange={(event) => setReference(event.target.value)} /></label>
+			</div>}
+		</details>}
 		<div className="wf-row wf-eval-controls">
-			{([["sample", "Quick check"], ["all", `All tasks (${all.length})`], ["pick", `Choose tasks (${ticked.length})`]] as const).map(([value, label]) => <button type="button" key={value} className="btn wf-choice" aria-pressed={choice === value} disabled={running} onClick={() => setChoice(value)}>{label}</button>)}
-			{choice === "sample" && <label className="wf-eval-repeats">Tasks<input className="input" type="number" min={1} max={all.length} value={sampleSize} disabled={running} onChange={event => setSampleSize(Math.max(1, Math.min(all.length, Number(event.target.value) || 1)))} /></label>}
-			<label className="wf-eval-repeats">Repeats<input className="input" type="number" min={1} max={10} value={repeats} disabled={running} onChange={(event) => setRepeats(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>
-			<button type="button" className={`btn ${running ? "btn-danger" : "btn-primary"}`} disabled={(busy && !running) || (!running && !chosen.length)} onClick={running ? () => void evalApi.stopEval(runId) : () => void start()}>{running ? "Stop" : `Run ${chosen.length * repeats} problem run${chosen.length * repeats === 1 ? "" : "s"}`}</button>
+			{([["sample", change ? "Dev sample" : "Quick check"], ["all", `All tasks (${all.length})`], ["pick", `Choose tasks (${ticked.length})`]] as const).map(([value, label]) => <button type="button" key={value} className="btn wf-choice" aria-pressed={choice === value} disabled={locked} onClick={() => setChoice(value)}>{label}</button>)}
+			{choice === "sample" && <label className="wf-eval-repeats">Tasks<input className="input" type="number" min={1} max={change ? problems.dev.length : all.length} value={change ? Math.min(sampleSize, problems.dev.length) : sampleSize} disabled={locked} onChange={event => setSampleSize(Math.max(1, Math.min(all.length, Number(event.target.value) || 1)))} /></label>}
+			<label className="wf-eval-repeats">Repeats<input className="input" type="number" min={1} max={10} value={repeats} disabled={locked} onChange={(event) => setRepeats(Math.max(1, Math.min(10, Number(event.target.value) || 1)))} /></label>
+			<button type="button" className={`btn ${running ? "btn-danger" : "btn-primary"}`} disabled={starting || (!running && (busy || !chosen.length || (!!change && !comparison)))} onClick={running ? () => void evalApi.stopEval(runId) : () => void start()}>{running ? "Stop" : change ? `Compare ${runCount} pair${runCount === 1 ? "" : "s"}` : `Run ${runCount} problem run${runCount === 1 ? "" : "s"}`}</button>
 		</div>
-		{choice === "pick" && !running && <div className="wf-eval-pick">
+		{choice === "pick" && !locked && <div className="wf-eval-pick">
 			<div className="wf-row"><input className="input" placeholder="Filter, e.g. fsm" value={filter} onChange={(event) => setFilter(event.target.value)} /><button type="button" className="btn btn-ghost" onClick={() => setTicked([...new Set([...ticked, ...shown])])}>Tick shown</button><button type="button" className="btn btn-ghost" onClick={() => setTicked([])}>Clear</button></div>
 			<div className="wf-eval-list">{shown.map((name) => <label className="check" key={name}><input type="checkbox" checked={ticked.includes(name)} onChange={(event) => setTicked(event.target.checked ? [...ticked, name] : ticked.filter((item) => item !== name))} /><span className="mono small">{name}</span></label>)}</div>
 		</div>}
 		{!workflow.steps.some((step) => step.type === "judge") && <div className="small muted">This workflow has no VerilogEval judge step, so the runs get no verdict. Add one to score them.</div>}
 		{error && <div role="alert" className="tone-bad">{error}</div>}
 		{state && <>
+			{state.comparison ? <ComparisonResults state={state} focus={focus} onSelect={selectRun} /> : <>
 			<div className="wf-counts">{totals.map((total) => <div className="card wf-stat" key={total.id}><span className="small muted">{total.name}</span><strong>{total.pass} correct · {Math.max(0, total.judged - total.pass)} wrong</strong><span className="small muted">{total.judged} judged</span></div>)}<div className="card wf-stat"><span className="small muted">Problems</span><strong>{state.problems.filter((item) => item.status === "done").length} of {state.problems.length} {state.status === "running" ? "· running" : `· ${state.status}`}</strong></div></div>
 			{state.error && <div role="alert" className="tone-bad">{state.error}</div>}
 			<div className="wf-eval-table" role="table">
@@ -101,6 +154,8 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 				</button>)}
 			</div>
 			<div className="small muted">Click a problem to see its steps above; click again to follow the running one.</div>
+			</>}
+			{state.comparison && state.error && <div role="alert" className="tone-bad">{state.error}</div>}
 		</>}
 	</section>;
 }

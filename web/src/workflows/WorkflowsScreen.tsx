@@ -650,7 +650,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
 		</section>
-		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} model={props.model} busy={busy} show={(view) => {
+		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} model={props.model} busy={busy || isDraft || saved[selected] !== JSON.stringify(workflow)} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
 				const next = { ...previous };
