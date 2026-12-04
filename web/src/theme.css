@@ -247,7 +247,10 @@ textarea.input {
 	color: var(--muted);
 }
 .topbar .spacer { flex: 1; }
-.topbar select { max-width: clamp(120px, 20vw, 340px); }
+/* Fixed widths: the controls sit right of the spacer, so a box sized to its selected name (or a status
+   that changes length) shifted the whole bar each time the model server changed. */
+.topbar select { width: clamp(120px, 18vw, 300px); text-overflow: ellipsis; }
+.topbar .connection { min-width: 118px; white-space: nowrap; }
 .connection { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .connection::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); }
 .connected::before { background: var(--tintink); }

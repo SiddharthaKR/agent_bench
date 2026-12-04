@@ -196,17 +196,20 @@ export function App() {
 						))}
 					</select>
 				</label>
-				{current?.isLmStudio && <label className="check">
+				{/* Always shown (read-only unless LM Studio) so switching servers does not shift the top bar. */}
+				<label className="check" title={current?.isLmStudio ? undefined : "This server's model is set in config.json."}>
 					Model
-					<select className="input" aria-label="Model" value={selectedModel} disabled={modelsLoading || liveModels.length === 0} onChange={(event) => {
+					<select className="input" aria-label="Model" value={current?.isLmStudio ? selectedModel : current?.model ?? ""} disabled={!current?.isLmStudio || modelsLoading || liveModels.length === 0} onChange={(event) => {
 						const next = event.target.value;
 						setModelByServer((old) => ({ ...old, [serverId]: next }));
 						store(`ab.model.${serverId}`, next);
 					}}>
+						{!current?.isLmStudio ? <option value={current?.model ?? ""}>{current?.model || "—"}</option> : <>
 						{liveModels.length === 0 && <option value="">No models loaded</option>}
 						{liveModels.map((model) => <option key={model} value={model}>{model}</option>)}
+						</>}
 					</select>
-				</label>}
+				</label>
 				<span role="status" className={connected && (!current?.isLmStudio || Boolean(selectedModel)) ? "connection connected" : "connection"}>{error || (connected ? current?.isLmStudio && !selectedModel ? "No model loaded" : "Connected" : "Connecting…")}</span>
 				{guidesOn && <button type="button" className="btn" onClick={() => go("help")}>Help</button>}
 				{evalPlugin && <label className="check">
