@@ -1457,7 +1457,35 @@ The user approves or rejects each proposal. An approved skill or source change i
 | Retrieval | Research step from the project's allowed sources, findings passed to the retry | Add a knowledge folder, MCP server or research agent |
 | Server and model | Switch to the other server | Change an agent's default server |
 
-### 32.6 Rules for the builder (Codex)
+### 32.6 Semi-autonomous improvement loop
+
+The factory (loop 1) works on one goal and does not change itself. Improving the harness (loop 2: skills, prompts, workflows, the 32.5 table, research sources) runs as a separate loop that experiments on its own but changes nothing the user relies on without approval. It automates the existing autoresearch method in `briefs/autoresearch.md`; it does not replace it.
+
+**Why not fully autonomous.** The scores are noisy (the same harness scored 28 and 29 of 39 on dev; on a smaller model the same code scored 22 to 25), the dev set is small enough to overfit, an optimizer can learn to satisfy the judges instead of writing good RTL, VerilogEval is only a proxy for everyday FPGA work, and each scoring run takes hours. A loop that kept every change that scored higher would keep noise and drift.
+
+**One series (for example overnight):**
+
+1. **Pick an idea from failures.** Read the failing traces of the latest dev run, group the failures, and pick one change aimed at the largest group. Proposals from factory runs (32.5, lasting changes) and entries in `docs/rounds/ideas.md` are also candidates. One change per experiment.
+2. **Build it as a variant, not an edit.** The change exists only as an Evals comparison variant (skill, MCP or workflow on against off) or on an experiment branch. Agent definitions, skills and default workflows in use are not touched.
+3. **Score on dev only.** Run the 39 VerilogEval dev problems on the office server models, saving `setup.json` for both sides. Rank by the three numbers in `briefs/autoresearch.md`: dev pass count, designs passing the quality gate, median seconds.
+4. **Apply the noise rule.** Keep a candidate only if it gains at least 3 dev problems, or is equal and simpler or faster with nothing worse. A gain of 1 or 2 is rerun once. Everything else is discarded and logged.
+5. **Log every result.** Append each experiment to `results.tsv` and the series report in `docs/rounds/`, kept or discarded, with the run folder and the reason.
+6. **Confirm at the end of the series, not during it.** Kept candidates get one held-out confirmation: the 117 VerilogEval held-out problems and the `rtl-debug` held-out project tasks with their private judges. Held-out results are never used to choose between ideas or to tune a change.
+7. **Report and stop.** Write a short summary for the user with `examples/eval/scripts/app_run_summary.mjs`: each kept candidate, its dev and held-out numbers against the current default, time cost, and the problems it newly passed or newly failed.
+
+**What the user decides.** Promoting a candidate into the default agents, skills or workflows. Nothing becomes a default without that approval. Rejected candidates stay in the log so they are not tried again unchanged.
+
+**Limits.**
+
+- The loop may not edit benchmark problems, judges, fixtures, the dev/held-out split or the quality gate.
+- A series has a budget (number of experiments and wall time) and stops when it is spent, or after three experiments in a row that change nothing.
+- It runs only on the configured office servers, and pauses while a user run or factory run needs the same server.
+- Research for new ideas uses the project's allowed sources (32.5); web search follows the same off-by-default rule.
+- The noise threshold is remeasured when the model or server changes: run the unchanged harness twice and use the spread.
+
+**Build order.** This loop needs the measurement harness from 32.1, item 1, the comparison variants and `setup.json`, and the summary script, all of which exist or are planned first. Build it after phase 3, once the factory's own capabilities are being measured the same way.
+
+### 32.7 Rules for the builder (Codex)
 
 - One phase (or one small fix from 32.1) per pull request, each with its own tests and the comparison numbers from 32.1, item 1.
 - Existing workflows, saved runs and the Evals add-on must behave exactly as before with the factory flag off; the full test suite must pass on every pull request.
