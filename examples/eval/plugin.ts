@@ -16,6 +16,7 @@ import { comparisonWorkflow } from "./src/eval-variants.ts";
 import type { EvalRunHandle, EvalRunState, StartEvalRequest } from "./src/eval-types.ts";
 import { readResults } from "./src/results.ts";
 import { readProblemFiles } from "./src/problem-files.ts";
+import { describeRunSetup } from "./src/run-setup.ts";
 import { createEvalDashboardRoutes } from "./src/dashboard-routes.ts";
 import { performanceWorkflow } from "./src/performance.ts";
 import { globalSkillDirsForAgents } from "../../src/skills.ts";
@@ -111,7 +112,13 @@ export function createEvalRouteHandler(options: {
 						if (!attached.some((server) => server.enabled && server.name === serverName)) throw new Error("Choose an enabled MCP server attached to the agent.");
 					}
 				}
+				const setupOf = (wf: typeof prepared) => describeRunSetup({ workflow: wf, serverId: evalRequest.server, server, repeats: evalRequest.repeats ?? 1, seconds: evalRequest.seconds, agentDirOf, globalSkillDirs: globalSkillDirsForAgents(agentsDirs), mcpLibrary: config.mcpServers });
+				const setup = await setupOf(prepared);
+				const variantSetups = evalRequest.comparison
+					? { baseline: (await setupOf(comparisonWorkflow(prepared, evalRequest.comparison, "baseline"))).steps, candidate: (await setupOf(comparisonWorkflow(prepared, evalRequest.comparison, "candidate"))).steps }
+					: undefined;
 				run = createEvalRun(randomUUID(), prepared, evalRequest.problems, evalRequest.repeats ?? 1, {
+					setup: variantSetups ? { ...setup, comparison: evalRequest.comparison, variants: variantSetups } : setup,
 					runsDir: activeRunsDir,
 					server,
 					serverId: evalRequest.server,

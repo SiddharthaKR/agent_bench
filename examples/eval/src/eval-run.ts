@@ -41,6 +41,8 @@ export interface EvalRunDeps {
 	judgeFn?: typeof judge;
 	askRaw?: (server: ServerConfig, prompt: string, seconds: number, folder: string) => Promise<{ text: string; error?: string }>;
 	now?: () => Date;
+	/** What the run used (see run-setup.ts), saved as setup.json when the run starts. */
+	setup?: unknown;
 }
 
 /** Problem names in the dev and held-out splits. Throws when the benchmark is missing. */
@@ -180,6 +182,7 @@ export function createEvalRun(id: string, workflow: Workflow, problems: string[]
 	async function runAll(): Promise<void> {
 		try {
 			await mkdir(folder, { recursive: true });
+			if (deps.setup !== undefined) await writeFile(path.join(folder, "setup.json"), `${JSON.stringify(deps.setup, null, "\t")}\n`);
 			if (comparison) await writeFile(path.join(folder, "variants.json"), JSON.stringify({ comparison, workflows: variants }, null, "\t") + "\n");
 			for (let i = 0; i < state.problems.length && !stopped; i++) await runProblem(i);
 			for (const entry of state.problems) if (entry.status === "waiting") entry.status = "stopped";

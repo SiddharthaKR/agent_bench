@@ -6,6 +6,7 @@ import { NetResultCard } from "../work/NetResultCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
 import { WorkflowStepEvidence } from "./WorkflowStepEvidence.tsx";
 import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
+import { formatOnFail } from "./uses.ts";
 
 interface Props {
 	step: WorkflowStep;
@@ -43,7 +44,7 @@ function CommandField({ command, change }: { command: string[]; change: (command
 export function StepCard(props: Props) {
 	const { step, index, steps, result, change } = props;
 	const status = stepStatus(result?.status, step.enabled);
-	const target = steps.findIndex((item) => item.id === step.onFail?.goTo);
+	const onFailText = formatOnFail(step, steps);
 	const editorId = `wf-editor-${step.id}`;
 	return <section ref={props.register} className={`card wf-step wf-step-${result?.status ?? "waiting"}`}>
 		<button type="button" className="btn btn-ghost wf-step-header" aria-expanded={props.open} aria-controls={editorId} onClick={props.toggle}>
@@ -54,7 +55,7 @@ export function StepCard(props: Props) {
 			<span className={status.tone}>{status.text}</span><span aria-hidden="true">{props.open ? "▴" : "▾"}</span>
 		</button>
 		<div className="wf-step-body">
-			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : step.onFail ? `If it fails: back to step ${target + 1}, at most ${step.onFail.maxRounds} rounds` : "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.afterFailure ? " · runs only after a failure" : ""}{step.pause ? " · pauses for me after" : ""}</div>
+			<div className="small muted">{step.type === "judge" ? "Records the verdict; never sends it back to the agent" : onFailText ?? "If it fails: stop and ask me"}{step.once ? " · runs only once" : ""}{step.afterFailure ? " · runs only after a failure" : ""}{step.pause ? " · pauses for me after" : ""}</div>
 			{(result?.server || result?.model) && <div className="small muted mono">{[result.server, result.model].filter(Boolean).join(" · ")}</div>}
 			{props.showResult !== false && result && (result.text !== status.text || result.failureEvidence || result.repairEdits?.length) && <WorkflowStepEvidence result={result} folder={props.folder} />}
 			{(() => {

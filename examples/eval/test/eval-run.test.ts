@@ -119,7 +119,7 @@ describe.skipIf(!benchmark || !iverilog)("VerilogEval run in the app", () => {
 			const agentSeconds: (number | undefined)[] = [];
 			const rawSeconds: number[] = [];
 			const evalRun = createEvalRun("s", workflow([{ ...repair, maxSeconds: 120, retry: { maxSeconds: 60 } }, judge, { ...raw, maxSeconds: 120 }]), [evalProblems().dev[0]!], 1, {
-				runsDir, serverId: "test", server: { baseUrl: "http://unused", model: "m", seconds: 1800 }, commands: {} as never, seconds: 300,
+				runsDir, serverId: "test", server: { baseUrl: "http://unused", model: "m", seconds: 1800 }, commands: {} as never, seconds: 300, setup: { note: "what ran" },
 				askRaw: async (_server, _prompt, seconds) => { rawSeconds.push(seconds); return { text: "" }; },
 				makeRun: async (workspace, wired, task, runSpecial) => createWorkflowRun("w", wired, task, { workspace, exec: vi.fn(), runSpecial, runAgent: async (step) => {
 					agentSeconds.push(step.maxSeconds, step.retry?.maxSeconds);
@@ -133,6 +133,7 @@ describe.skipIf(!benchmark || !iverilog)("VerilogEval run in the app", () => {
 			expect(state.status, state.error).toBe("done");
 			expect(agentSeconds).toEqual([300, 300]);
 			expect(rawSeconds).toEqual([300]);
+			expect(JSON.parse(await readFile(path.join(state.folder, "setup.json"), "utf8"))).toEqual({ note: "what ran" });
 		} finally {
 			await rm(runsDir, { recursive: true, force: true });
 		}

@@ -1,6 +1,7 @@
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
+import type { AgentDetail } from "../../../src/shared/agents.ts";
 import type { Workflow, WorkflowEvent, WorkflowPlanMessage, WorkflowStarter, WorkflowStep } from "../../../src/shared/api.ts";
 import { api, listen, runEventsUrl } from "../api.ts";
 import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStatus } from "./logic.ts";
@@ -18,6 +19,7 @@ import { GraphAttemptPanel } from "./GraphAttemptPanel.tsx";
 import { applyGraphEvidence, graphEvidenceFromSaved, graphEvidenceFromSnapshot, type GraphEvidence } from "./graph-evidence.ts";
 import { VerificationCard } from "../fpga/VerificationCard.tsx";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
+import { WorkflowUses } from "./WorkflowUses.tsx";
 import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
 import { addProjectCommand, fetchProjectCommands } from "../work/project-commands.ts";
 import {
@@ -89,12 +91,22 @@ export function WorkflowsScreen(props: ScreenProps) {
 	const [planReference, setPlanReference] = useState<Workflow>();
 	const [draftFail, setDraftFail] = useState<{ errors: string[]; raw: string } | undefined>();
 	const [draftNotice, setDraftNotice] = useState("");
+	const [openNotice, setOpenNotice] = useState("");
+	const [agentDetails, setAgentDetails] = useState<AgentDetail[]>([]);
+	const [agentsError, setAgentsError] = useState(false);
 	const noticeShown = useRef(false);
 	const draftAbort = useRef<AbortController | undefined>(undefined);
 	const [activeDraft, setActiveDraft] = useState<DraftState | undefined>();
 	const [previousDraft, setPreviousDraft] = useState<DraftState>();
 	const latestDraft = useRef(activeDraft);
 	latestDraft.current = activeDraft;
+	const loadingRef = useRef(loading);
+	loadingRef.current = loading;
+	const busyRef = useRef(busy);
+	busyRef.current = busy;
+	const folderRef = useRef(props.folder);
+	folderRef.current = props.folder;
+	const pendingOpenWorkflow = useRef("");
 	const priorSelected = useRef("");
 	const isDraft = !!activeDraft;
 	const workflow = activeDraft ? activeDraft.workflow : workflows.find((item) => item.id === selected);
@@ -113,7 +125,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 	};
 	const selectWorkflow = (id: string) => {
 		setSelected(id);
-		if (id) lastWorkflow(props.folder, id);
+		setOpenNotice("");
+		if (id) lastWorkflow(folderRef.current, id);
 	};
 
 	function save(item: Workflow): Promise<void> {
@@ -265,9 +278,23 @@ export function WorkflowsScreen(props: ScreenProps) {
 			replaceWorkflows(items);
 			setSaved(Object.fromEntries(items.map((item) => [item.id, JSON.stringify(item)])));
 			setVariableRows(Object.fromEntries(items.map((item) => [item.id, Object.entries(item.vars)])));
-			setSelected(pickInitialWorkflow(items, lastWorkflow(props.folder)));
+			loadingRef.current = false;
+			const pendingId = pendingOpenWorkflow.current;
+			pendingOpenWorkflow.current = "";
+			if (pendingId && (busyRef.current || latestDraft.current)) {
+				setOpenNotice("The workflow was not opened because the current one has unsaved changes or is running.");
+				setSelected(pickInitialWorkflow(items, lastWorkflow(folderRef.current)));
+			} else if (pendingId && items.some((item) => item.id === pendingId)) {
+				selectWorkflow(pendingId);
+				setWorkflowView("graph");
+			} else {
+				setSelected(pickInitialWorkflow(items, lastWorkflow(folderRef.current)));
+			}
 		}, (error: unknown) => { if (!cancelled) report("", error); }).finally(() => {
-			if (!cancelled) setLoading(false);
+			if (!cancelled) {
+				loadingRef.current = false;
+				setLoading(false);
+			}
 		});
 		return () => {
 			cancelled = true;
@@ -286,6 +313,47 @@ export function WorkflowsScreen(props: ScreenProps) {
 		window.addEventListener(OPEN_WORKFLOW_DRAFT_EVENT, onOpenDraft);
 		return () => window.removeEventListener(OPEN_WORKFLOW_DRAFT_EVENT, onOpenDraft);
 	});
+
+	useEffect(() => {
+		const onOpenWorkflow = (event: Event) => {
+			const id = (event as CustomEvent<unknown>).detail;
+			if (typeof id !== "string" || !id) return;
+			if (busyRef.current || latestDraft.current) {
+				setOpenNotice("The workflow was not opened because the current one has unsaved changes or is running.");
+				return;
+			}
+			if (loadingRef.current) {
+				pendingOpenWorkflow.current = id;
+				return;
+			}
+			if (drafts.current.some((item) => item.id === id)) {
+				selectWorkflow(id);
+				setWorkflowView("graph");
+			}
+		};
+		window.addEventListener("agent-bench:open-workflow", onOpenWorkflow);
+		return () => window.removeEventListener("agent-bench:open-workflow", onOpenWorkflow);
+	}, []);
+
+	useEffect(() => {
+		let cancelled = false;
+		setAgentsError(false);
+		void api.agents(props.folder).then(
+			(items) => {
+				if (!cancelled) {
+					setAgentDetails(items);
+					setAgentsError(false);
+				}
+			},
+			() => {
+				if (!cancelled) {
+					setAgentDetails([]);
+					setAgentsError(true);
+				}
+			},
+		);
+		return () => { cancelled = true; };
+	}, [props.folder]);
 
 	useEffect(() => {
 		const parent = screenRef.current?.parentElement;
@@ -592,6 +660,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 		<section className="card wf-workflow">
 			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || designBusy} aria-expanded={draftOpen} onClick={() => setDraftOpen((v) => !v)}>Plan with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
+			{openNotice && <div role="status" className="small tone-bad">{openNotice}</div>}
 			{draftOpen && (
 				<div className="wf-draft-box">
 					<WorkflowPlanThread messages={planMessages} />
@@ -759,6 +828,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 				</aside>
 			</div>;
 			})()}
+			<WorkflowUses workflow={workflow} agents={agentDetails} unavailable={agentsError} />
 		</>}
 		<section className="card wf-workflow wf-past-runs">
 			<div className="wf-row wf-between">

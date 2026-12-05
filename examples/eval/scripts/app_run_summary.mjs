@@ -30,6 +30,21 @@ const stamp = path.basename(path.resolve(folder)).slice(0, 10);
 const lines = [];
 lines.push(`# VerilogEval in the app: ${summary.workflow}, ${summary.model} (${stamp})`, "");
 lines.push(`- Workflow: \`${summary.workflow}\``, `- Server: \`${summary.server}\`, model: \`${summary.model}\``, `- Repeats: ${summary.repeats}; problems finished: ${problems.length} of ${summary.problems.length}`, `- Run folder: \`${path.basename(path.resolve(folder))}\``, "");
+const setupFile = path.join(folder, "setup.json");
+if (fs.existsSync(setupFile)) {
+	const setup = JSON.parse(fs.readFileSync(setupFile, "utf8"));
+	const server = setup.server ?? {};
+	const named = (list) => list?.length ? list.join(", ") : "none";
+	const stepLines = (steps) => steps.flatMap((step, index) => {
+		const head = `- Step ${index + 1}, ${step.name} (${step.type})${step.onFail ? `; if it fails, back to ${step.onFail.back}, at most ${step.onFail.maxRounds} rounds` : ""}`;
+		if (step.type !== "agent") return [head];
+		return [head, `  - Agent: ${step.agent?.name ?? "?"} (\`${step.agent?.id ?? "?"}\`)`, `  - Skills it may load: ${named(step.skills)}; preloaded: ${named(step.preloaded)}`, `  - MCP servers: ${named(step.mcp)}${step.mcpProblems?.length ? ` (not resolved: ${step.mcpProblems.join("; ")})` : ""}`, `  - Tools (${step.tools?.length ?? 0}): ${named(step.tools)}`, `  - Helpers: ${named(step.helpers)}`, ...(step.reference ? [`  - Reference: ${step.reference.kind} from ${step.reference.source}`] : [])];
+	});
+	lines.push("## Setup", "", `Saved when the run started (${setup.savedAt}). Temperature ${server.temperature ?? "server default"}, context ${server.contextTokens ?? "server default"}, max reply tokens ${server.maxTokens ?? "server default"}, ${setup.secondsPerProblem ?? "workflow's own"} seconds per problem.`, "");
+	if (setup.variants) {
+		for (const [variant, steps] of Object.entries(setup.variants)) lines.push(`### ${variant}`, "", ...stepLines(steps), "");
+	} else lines.push(...stepLines(setup.steps ?? []), "");
+}
 lines.push(`## Pass rate${splitNote}`, "", `| Judge | All | Dev | Held-out |`, `|---|---|---|---|`);
 const dev = problems.filter((item) => levelOf(item.problem) === "dev");
 const held = problems.filter((item) => levelOf(item.problem) !== "dev");

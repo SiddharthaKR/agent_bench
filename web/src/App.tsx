@@ -163,6 +163,15 @@ export function App() {
 		window.addEventListener("agent-bench:open-source", showSource);
 		return () => window.removeEventListener("agent-bench:open-source", showSource);
 	}, [go]);
+	useEffect(() => {
+		const openWorkflow = (event: Event) => {
+			const id = (event as CustomEvent<unknown>).detail;
+			if (typeof id !== "string" || !id) return;
+			go("workflows");
+		};
+		window.addEventListener("agent-bench:open-workflow", openWorkflow);
+		return () => window.removeEventListener("agent-bench:open-workflow", openWorkflow);
+	}, [go]);
 
 	return (
 		<div className="shell">
