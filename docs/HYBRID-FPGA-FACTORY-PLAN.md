@@ -817,9 +817,9 @@ Evidence should identify:
 
 A gate becomes stale when any declared input changes.
 
-## 21. DMA reference factory
+## 21. Example task: a DMA (kind B, section 33)
 
-The DMA workflow is the first demanding reference, not the only future template.
+The DMA workflow is one example of a kind B task (build a new design, section 33), used to show how such a task splits into stages and gates. It is not the target the factory is built for.
 
 ### 21.1 Suggested stages
 
@@ -1051,7 +1051,7 @@ Gate:
 - a waiting human question survives restart;
 - no raw model claim is presented as a verified pass.
 
-### Phase 6 — DMA reference workflow
+### Phase 6 — Reference tasks (see 33.8; the DMA below is one example)
 
 **Goal:** demonstrate meaningful end-to-end FPGA work.
 
@@ -1333,7 +1333,7 @@ The decision is to build the whole plan in one effort (with Codex), not only the
 ### 32.1 Changes to the phase order
 
 1. **Measure from phase 1, not phase 7.** Build the comparison harness first (31.3, item 2) and rerun it at the end of every phase:
-   - fixtures: the `examples/eval/tasks/rtl-debug` held-out tasks with their private judges;
+   - fixtures: the `examples/eval/tasks/rtl-debug` held-out tasks with their private judges, and the change requests on the public test projects from section 33.4 once they exist;
    - compare the current `fpga` agent workflow against the factory, with the phase's new capability turned on and off;
    - save a `setup.json` for each side, as VerilogEval app runs already do, and a Markdown summary like `examples/eval/scripts/app_run_summary.mjs`;
    - record passed, false-complete, wall time and model calls per task.
@@ -1346,7 +1346,7 @@ The decision is to build the whole plan in one effort (with Codex), not only the
 4. **Do the small, independent fixes first** (one change each, before phase 2a):
    - save `question` events in `src/run-store.ts` (line 198 skips them today) so a waiting question survives a restart; this also helps normal workflows;
    - add the `setup.json` snapshot to project-task runs (`examples/eval/scripts/project_tasks.ts`).
-5. **Revised order:** 0 (trimmed, see 32.3) → small fixes → 1 → 2a → 3 → measure → 2b → 4 → 5 → 6 → 7.
+5. **Revised order:** 0 (trimmed, see 32.3) → small fixes → 1 (built on the change-an-existing-project stages, section 33) → survey, baseline and regression gates (33.3) → 2a → 3 → measure → 2b → 4 → 5 → 6 → 7.
 
 ### 32.2 Proposed defaults for section 29
 
@@ -1490,6 +1490,153 @@ The factory (loop 1) works on one goal and does not change itself. Improving the
 - One phase (or one small fix from 32.1) per pull request, each with its own tests and the comparison numbers from 32.1, item 1.
 - Existing workflows, saved runs and the Evals add-on must behave exactly as before with the factory flag off; the full test suite must pass on every pull request.
 - Do not create a second orchestration system. Follow 32.4: the supervisor decides, the existing workflow runner runs. Extend workflows, Try on both, run store, evidence and escalation as listed in 31.3 and 32.3.
+- Keep the factory general (section 33): no stage, gate, schema or prompt may assume a particular design or change, such as the DMA or the BRAM-to-DDR examples; task specifics belong in the goal contract, skills and fixtures. Build kind A (change an existing project) first.
 - No real model or hardware in unit and integration tests; live model runs only in the measurement step.
 - The repository is public: no private board, customer or organization names in code, fixtures or docs.
 - When a phase's numbers show no gain, stop and report them before starting the next phase; do not tune the fixtures or judges to make a phase pass.
+
+## 33. Task kinds: the factory is general, every named design is an example
+
+The factory is a general FPGA development system. Every specific design in this plan is an example used to explain and test it: the DMA (sections 2, 9, 15, 18, 21 and phase 6) and the BRAM-to-DDR change (33.7) alike. No stage, gate, schema, skill table or prompt may be built around one of them. Where earlier sections say "DMA", read "the task in the goal contract".
+
+The factory handles two kinds of task:
+
+- **A. Change an existing project.** Most everyday work: add or replace a block, move a buffer, change an interface, add a clock domain, port a feature. The hard parts are understanding an unfamiliar project, keeping everything that already works, and keeping RTL, block design, constraints and software consistent.
+- **B. Build a new block or design.** For example a DMA, a FIFO, a filter, a register block or a protocol bridge, alone or to be integrated into a project later.
+
+Both kinds use the same supervisor, takeover ladder, per-attempt changes (32.5), evidence model and completion rules. They differ in the first stages and in which gates apply. Kind A is built first, because it is the more common work and it needs pieces (survey, baseline, regression) that kind B can reuse when a new block is integrated.
+
+### 33.1 Stages for kind A (change an existing project)
+
+1. **Survey (read-only).** Read the whole project before changing anything: block design Tcl, RTL, constraints, IP configuration, software, build scripts and existing tests. Write a **project map** artifact:
+   - the files and what each is for;
+   - block design cells, interfaces and the address map;
+   - clocks, resets and clock-domain crossings;
+   - data paths with their rates and widths;
+   - every place the change will touch, and everything that reads or writes those places;
+   - how to build, simulate and test the project.
+2. **Baseline.** Build and check the unchanged project with its own commands: simulation, block design validation, synthesis, implementation, timing, address map, resource use and software build. Save the results as the **baseline evidence**. A gate the project cannot run yet is recorded as unavailable, not skipped silently.
+3. **Research.** Look up what the change needs from the project's allowed sources (32.5): IP and tool documentation, local knowledge, documentation MCP servers. The findings go into a research evidence packet with references.
+4. **Plan, then the user decides.** Write the goal contract and the design options, each with its trade-offs, risks and the checks that will prove it. The run stops for the user to choose. Decisions about architecture, interfaces, resources and anything touching hardware belong to the user.
+5. **Implement in stages.** One bounded change per stage (RTL, block design, constraints, software), each followed by its own gates, with the takeover ladder and per-attempt changes (32.5) on failure.
+6. **Integrate and regress.** Rebuild everything and rerun every baseline gate plus the new gates.
+7. **Hardware (user).** Any test on a board is run or approved by the user.
+8. **Final review and report.** An independent review against the goal contract, and a report linking the project map, baseline, decisions, changes, evidence, and open risks.
+
+### 33.2 Stages for kind B (build a new block or design)
+
+1. **Intake.** Turn the request into a goal contract: interfaces, behavior, limits, and the checks that will prove it.
+2. **Research.** As in kind A, from the allowed sources.
+3. **Architecture, then the user decides.** Propose the structure and its options; the run stops for the user to choose.
+4. **Interfaces first.** Fix ports, packages and register maps before the internals.
+5. **Components in stages.** One component per stage with its own tests, in parallel where they share no files.
+6. **Independent verification.** Tests and assertions written by a separate helper from the goal contract, not from the design (the existing testbench helper agent).
+7. **Integrate, synthesize, close timing.**
+8. **If it goes into a project,** continue with kind A stages 1, 2 and 6 for that project, so the integration gets a survey, a baseline and a regression check.
+9. **Final review and report,** as in kind A.
+
+Section 21.1 shows how one example (a DMA) splits into these stages.
+
+### 33.3 Gates every task gets
+
+- **Freshness.** Every gate result is newer than the last edit (`src/fpga/evidence.ts`).
+- **Timing and resources.** WNS and WHS at or above zero (the existing `fpga-timing-check`); resource use within the limit the goal contract sets.
+- **Cross-file consistency.** Addresses, register offsets, widths and buffer sizes agree between block design, RTL, constraints and software headers; a deterministic check compares them.
+- **Independent tests pass,** written from the goal contract.
+
+Kind A, and kind B when it is integrated into a project, also gets:
+
+- **Baseline regression.** Every gate that passed in the baseline still passes, or its change is listed in the goal contract as expected.
+- **Address map and interface diff.** Only the address ranges, ports and interfaces the plan names may change (extends the existing `fpga-bd-addr-check`).
+
+### 33.4 Task-specific gates come from the goal contract
+
+The goal contract lists the extra gates a task needs; the factory code does not know about particular designs. Skills and fixtures supply the knowledge. Examples:
+
+| Example task | Extra gates in its goal contract |
+|---|---|
+| Move a buffer from BRAM to DDR (kind A) | throughput budget, backpressure simulation, software cache handling (33.7) |
+| Build a DMA (kind B) | the verification families in 21.2 |
+| Add an AXI-Lite register block (A or B) | register map matches the software header; read/write and reset-value tests |
+| Add a clock domain (kind A) | every crossing synchronized; timing constraints for the new clock |
+| Widen a data path (kind A) | no truncation or overflow at the new width; bit-exact comparison with a reference model |
+
+### 33.5 New pieces needed
+
+- A **survey step**: a read-only agent step (or research step with `read_file`) that writes the project map in a fixed format, checked for required fields.
+- A **baseline evidence** record reusing the evidence model, and a comparison command for the regression gate.
+- The **cross-file consistency** check.
+- A **gate list in the goal contract**, so task-specific gates are data rather than code.
+- Skills for the example tasks as they need them (for example DDR and DMA), added through 32.5 and measured.
+- **Test projects and task sets** (33.6).
+
+### 33.6 Fixtures and measurement
+
+- **Public test projects** in the repository: small, complete projects that build in Vivado batch mode, with tasks of both kinds and private judges. Kind A examples: move a buffer from BRAM to DDR, add a register block, widen a data path, add a clock domain, replace polling with an interrupt. Kind B examples: a DMA, a FIFO, a filter, a protocol bridge. Each also gets injected defects (a broken handshake, an overlapping address, a software header that disagrees with the block design, a clock-domain crossing without synchronization). Only generic designs and parts supported by the free Vivado edition; no private project content.
+- **Dev and held-out split.** Tasks are split as VerilogEval is; held-out tasks are used only for the end-of-series check (32.6), so the factory is not tuned to the examples.
+- **The user's real projects** are the final acceptance tests. They stay outside the repository, and their results are kept privately.
+- Measured as in 32.1: the current `fpga` agent with the `bd-update` and `vivado-feature` workflows against the factory, on held-out tasks of both kinds.
+
+### 33.7 Worked example (kind A): moving a capture buffer from BRAM to DDR
+
+An existing design writes a sample stream (for example from an RF data converter) into on-chip BRAM, and software reads it. The change moves the buffer to DDR for longer captures, keeping everything else working.
+
+- **Survey finds:** who writes the BRAM and at what sample rate and width; who reads it; the BRAM controller and its addresses; the clocks; the software that reads the buffer.
+- **User decides:**
+  - PS DDR through the PS high-performance ports, or a PL DDR controller;
+  - AXI DMA, a datamover, or a custom AXI master;
+  - buffer size and count;
+  - whether to keep the BRAM path as a fallback.
+- **Extra gates in its goal contract:**
+  - **Throughput budget:** a deterministic calculation of sample rate × sample width against the chosen port and DMA bandwidth, with a margin set in the goal contract. BRAM writes never stall but the DDR path can, so samples could be lost silently.
+  - **Backpressure simulation:** the stream path against an AXI memory model with random stalls; a scoreboard proves no lost or duplicated samples.
+  - **Software:** the buffer is read through the DMA buffer with cache invalidation, and the software builds.
+- **Hardware:** a capture on the board, run or approved by the user.
+
+### 33.8 Where this fits in the phases
+
+- Phase 1 builds its first factory workflow from the kind A stages (33.1), reusing the steps of `bd-update` and `vivado-feature`.
+- The survey, baseline and regression gates come before the replica and child-job work, because every kind A task and every integration needs them.
+- Phase 6 becomes "reference tasks": it runs a held-out mix of both kinds from 33.6. The DMA (section 21) and BRAM to DDR (33.7) are two tasks in that mix, not the targets of the phase.
+
+## 34. Size, difficulty and value (Claude, 2026-12-05)
+
+An estimate for building with a coding agent (Codex) while the user reviews and tests. The bottleneck is not writing code but slow Vivado builds, model runs that take hours, and review time.
+
+| Part | Size | Difficulty | Likely value |
+|---|---|---|---|
+| Small fixes (save questions, setup snapshot for project tasks) | about 1 day | easy | medium: helps current workflows too |
+| Kind A stages: survey, baseline, regression check, cross-file consistency check, gate list in the goal contract | 1 to 2 weeks | medium | high |
+| Public test projects with private judges (both kinds, dev and held-out) | 1 to 2 weeks | hard and tedious | essential: without them nothing is measured |
+| Supervisor, takeover ladder, saved state and resume | 1 to 2 weeks | hard (state and restart edge cases) | medium, must be measured |
+| Per-attempt skills, tools and research by failure class (32.5) | about 1 week | medium | medium to high: cheap, aimed at real knowledge gaps |
+| Fresh replicas and promotion (reusing Try on both) | about 1 week | medium | unproven: earlier multi-attempt variants scored lower |
+| Semi-autonomous improvement loop (32.6) | about 1 week | medium | high over months |
+| Time budgets and deadlines (phase 2b) | about 1 week | medium | low |
+| Child jobs and parallel subwork (phase 4) | 1 to 2 weeks | hard | low and unproven |
+| Human modes and factory UI (phase 5) | 1 to 2 weeks | medium | medium |
+
+**Total for everything:** roughly 2 to 3 months.
+
+### 34.1 What is hard
+
+1. **Test projects with good judges.** Each needs a working Vivado project, change requests, and checks that cannot be gamed. The whole measurement depends on them.
+2. **Saved state and resume.** Long runs will be interrupted; resuming exactly where a run stopped, without corrupting files, is where bugs hide.
+3. **The model's ceiling.** The factory does not make the model smarter. Local models struggle to keep Tcl, RTL and software consistent; the checks catch it, but a model still has to fix it. On VerilogEval the harness gained 3.2 points over the raw model (docs/rounds/2026-12-04-verilog-compare-full.md); harder project tasks may gain more from tools and checks, but that is not yet measured.
+4. **Few samples, high noise.** Each real task takes long, so each experiment has a handful of results, not hundreds. Use the noise rules in 32.6.
+
+### 34.2 Where the value is
+
+- **Survey, baseline, regression and consistency checks** target the most common real failure: breaking something that worked, or files that disagree. They help even without any model improvement, and they are useful on every task.
+- **Plan, then the user decides** stops the model from making architecture choices the user would reject later.
+- **Test projects** turn "it seems to help" into numbers.
+- **Per-attempt skills and research** close knowledge gaps cheaply.
+
+The most complex parts with the least evidence are child jobs and time budgets, and replicas until measured.
+
+### 34.3 Build order and decision point
+
+1. Build first, in this order: the small fixes, kind A stages and gates (33.1, 33.3), the public test projects (33.6), the supervisor and takeover ladder (phase 2a), and per-attempt changes (32.5). About 4 to 6 weeks.
+2. Then measure on held-out tasks of both kinds: the current `fpga` agent with `bd-update` and `vivado-feature` against the factory (32.1).
+3. **If the factory is better** by the rule in 32.2, item 10, continue with replicas, the improvement loop, the UI, and only then time budgets and child jobs, each behind its own flag and measured.
+4. **If it is not better,** stop there. Keep the survey, baseline, regression and consistency checks, which are useful on their own, and report the numbers before any further work.
