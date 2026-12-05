@@ -1332,7 +1332,7 @@ The decision is to build the whole plan in one effort (with Codex), not only the
 
 ### 32.1 Changes to the phase order
 
-1. **Measure from phase 1, not phase 7.** Build the comparison harness first (31.3, item 2) and rerun it at the end of every phase:
+1. **Measure from phase 1, not phase 7.** Build the comparison harness first (31.3, item 2) and run it with the phase's capability on and off. (On the user's setup the server runs happen once, after the full build; see 34.4.)
    - fixtures: the `examples/eval/tasks/rtl-debug` held-out tasks with their private judges, and the change requests on the public test projects from section 33.4 once they exist;
    - compare the current `fpga` agent workflow against the factory, with the phase's new capability turned on and off;
    - save a `setup.json` for each side, as VerilogEval app runs already do, and a Markdown summary like `examples/eval/scripts/app_run_summary.mjs`;
@@ -1487,13 +1487,13 @@ The factory (loop 1) works on one goal and does not change itself. Improving the
 
 ### 32.7 Rules for the builder (Codex)
 
-- One phase (or one small fix from 32.1) per pull request, each with its own tests and the comparison numbers from 32.1, item 1.
+- One phase (or one small fix from 32.1) per pull request into the `factory` branch (34.4), each with its own tests (fake model, no server). The comparison numbers come from the single measurement session in 34.4.
 - Existing workflows, saved runs and the Evals add-on must behave exactly as before with the factory flag off; the full test suite must pass on every pull request.
 - Do not create a second orchestration system. Follow 32.4: the supervisor decides, the existing workflow runner runs. Extend workflows, Try on both, run store, evidence and escalation as listed in 31.3 and 32.3.
 - Keep the factory general (section 33): no stage, gate, schema or prompt may assume a particular design or change, such as the DMA or the BRAM-to-DDR examples; task specifics belong in the goal contract, skills and fixtures. Build kind A (change an existing project) first.
 - No real model or hardware in unit and integration tests; live model runs only in the measurement step.
 - The repository is public: no private board, customer or organization names in code, fixtures or docs.
-- When a phase's numbers show no gain, stop and report them before starting the next phase; do not tune the fixtures or judges to make a phase pass.
+- When the measurement session shows no gain for a capability, leave its flag off and report the numbers; do not tune the fixtures or judges to make it pass.
 
 ## 33. Task kinds: the factory is general, every named design is an example
 
@@ -1640,3 +1640,35 @@ The most complex parts with the least evidence are child jobs and time budgets, 
 2. Then measure on held-out tasks of both kinds: the current `fpga` agent with `bd-update` and `vivado-feature` against the factory (32.1).
 3. **If the factory is better** by the rule in 32.2, item 10, continue with replicas, the improvement loop, the UI, and only then time budgets and child jobs, each behind its own flag and measured.
 4. **If it is not better,** stop there. Keep the survey, baseline, regression and consistency checks, which are useful on their own, and report the numbers before any further work.
+
+### 34.4 Delivery for this setup: one branch, one measurement session
+
+Testing on the office servers takes the user's time and effort, so the plan is built in full first and measured once, instead of measuring on the servers after every phase. This overrides the per-phase server measurement in 32.1, item 1, and the decision point in 34.3; the build order in 34.3 still applies, and the build continues through all phases.
+
+**Branch.**
+
+- All factory work goes on a `factory` branch. `master` stays as it is until the measurement shows the factory helps.
+- Exceptions that go to `master` right away, because they help current workflows: saving `question` events across restarts, and the `setup.json` snapshot for project-task runs (32.1, item 4).
+- If the factory does not help, the branch is not merged and nothing in the current app changes. If it is merged and later found not useful, its global flag stays off (the default), and existing workflows behave as before.
+
+**Testing during the build (no server).**
+
+- Every phase is tested on the development PC with the scripted fake model (32.3) and no hardware: state transitions, the takeover ladder, resume after a restart, gates, promotion and isolation.
+- The full test suite must pass on every pull request into `factory`, and existing workflows must behave unchanged with the flag off.
+- A short live smoke test with the local laptop model is allowed for wiring only; it is never used to judge whether a capability helps.
+
+**One measurement session on the servers (for example overnight).**
+
+1. Prepare a run list on the held-out tasks of both kinds (33.6), using the Evals project tasks with `setup.json` saved for every side.
+2. Run these variants, each a flag setting on the same build:
+   - the current `fpga` agent with `bd-update` and `vivado-feature` (no factory);
+   - factory with kind A stages and gates only;
+   - plus the supervisor and takeover ladder;
+   - plus per-attempt skills, tools and research (32.5);
+   - plus replicas;
+   - plus any further capability that was built (time budgets, child jobs), one at a time.
+3. Write one report with the summary script: pass count, false completions, wall time and model calls per variant, and the tasks each variant newly passed or failed.
+4. Decide per capability with the rule in 32.2, item 10: a capability that does not help keeps its flag off. The user decides whether to merge `factory` into `master`.
+5. If the results are within noise, repeat the session once before deciding (32.6).
+
+**What the factory is, for the user.** A workflow, not a new screen: it is picked in the Workflows screen, given a goal, and started like any workflow; its stages appear in the graph view and run history. The supervisor works behind the workflow runner. Its status and questions appear inside the Workflows screen, and measurement uses the existing Evals screen.
