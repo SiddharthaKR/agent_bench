@@ -1,0 +1,1327 @@
+# Hybrid FPGA Factory: implementation plan
+
+**Status:** proposal for review  
+**Primary reviewer:** Claude  
+**Product:** Agent Bench  
+**Date:** 2026-12-05  
+**Scope:** a long-running, local-first FPGA development workflow that coordinates specialist agents, deterministic tools, two model servers, fresh replicas, takeover policies, optional human intervention, persistent evidence, and safe recovery.
+
+## Review request for Claude
+
+Please review this as an architecture and delivery plan, not as a request to implement it immediately. In particular, challenge:
+
+1. whether the design reuses the existing workflow, subagent, escalation, trace, evidence, run-store, and Try on both code instead of creating a second orchestration system;
+2. whether failure and resume semantics are deterministic enough to survive process restarts, server loss, malformed local-model output, and partially written artifacts;
+3. whether replicas can run without corrupting shared files or promoting an incorrect candidate;
+4. whether the proposed schema is smaller than the feature set requires and can be introduced compatibly;
+5. whether each phase has a measurable acceptance gate and a realistic rollback boundary;
+6. whether the DMA reference workflow tests the orchestration system rather than merely testing one favorable RTL task;
+7. which parts should be cut from the first release.
+
+Please classify findings as blocking, important, or optional, and identify any existing Agent Bench function that should be reused but is missed here.
+
+---
+
+## 1. Executive decision
+
+Build the FPGA factory as a **hybrid control system**:
+
+- deterministic TypeScript owns lifecycle, scheduling, budgets, locks, state transitions, evidence gates, retry limits, promotion, persistence, and human pauses;
+- models own bounded engineering judgments such as decomposition, architecture proposals, RTL changes, test generation, diagnosis, and review;
+- tool results, not model confidence, decide whether a stage passes;
+- an agent never grants itself unlimited retries, promotes its own unverified output, changes the goal contract, or marks the factory complete;
+- a fresh replica is an isolated attempt, not a continuation of a confused chat;
+- completion means that the configured acceptance contract has objective evidence.
+
+The intended product is not an unrestricted swarm. It is a supervised production line with replaceable AI workers.
+
+## 2. Desired user experience
+
+The user supplies a large goal, for example:
+
+> Implement a memory-to-stream and stream-to-memory DMA block with an AXI4-Lite control interface, AXI4 memory master, AXI4-Stream interfaces, interrupts, error handling, randomized backpressure verification, synthesis, and timing closure at 200 MHz.
+
+The factory should:
+
+1. turn the goal into a reviewable goal contract;
+2. create a bounded execution plan from a trusted factory template;
+3. run independent work on the two configured servers when safe;
+4. keep every candidate and check isolated until promotion;
+5. recover from weak or stuck local-model attempts using fresh sessions, alternate prompts, specialist diagnosis, and a different server/model;
+6. provide a compact live explanation of what is complete, what is running, what failed, what was tried, and why the next action was selected;
+7. optionally pause for architecture, promotion, hardware, or exhausted-recovery approval;
+8. persist enough state to resume after an application restart;
+9. finish only when all mandatory gates pass, or stop with an actionable blocker packet.
+
+Optionally, the user may also provide a target completion time or a total time budget. The factory then treats time as a scheduling constraint: it allocates stage budgets, reports the critical path, reallocates unused time, and escalates work that is consuming its budget too quickly. A deadline never changes what “verified complete” means. If the goal cannot be completed safely in time, the factory reports the best verified state and the remaining work instead of claiming success.
+
+## 3. What Agent Bench already provides
+
+The implementation should extend these existing mechanisms:
+
+| Existing mechanism | Reuse in the factory |
+| --- | --- |
+| `src/workflow.ts` | deterministic steps, dependencies, parallel groups, retry loops, conditional branches, per-step settings |
+| `src/subagent.ts` | fresh-context specialist call and child trace |
+| `src/escalate.ts` | reachability check and server/model escalation after failed check tools |
+| `src/guard.ts` | repeated-call, repeated-cycle, maximum-call, and repeated-result protection |
+| `src/run-store.ts` | atomic saved workflow state and interrupted-run detection |
+| `src/try-both.ts` | two-server execution, worktree/source-copy isolation, candidate comparison, checkpointed promotion |
+| `src/trace.ts` and trace readers | per-attempt model/tool evidence and timings |
+| `src/fpga/evidence.ts` | verified-complete evidence presentation |
+| workflow graph UI | stage, dependency, branch, attempt, and status visualization |
+| approvals and YOLO/session settings | basis for human-intervention modes |
+| project commands | deterministic simulation, lint, synthesis, timing, HLS, and board operations |
+| project `AGENTS.md` and skills | durable constraints and focused local-model instructions |
+| error library | short, confirmed hints following failed checks |
+| workflow drafting | optional plan proposal, always reviewed before execution in early releases |
+
+The factory must not fork these into parallel implementations without a demonstrated incompatibility.
+
+## 4. Current gaps
+
+The current product has useful pieces but not yet the complete factory contract:
+
+- workflow retries do not express an ordered multi-attempt takeover policy as one first-class object;
+- `ask_agent` is synchronous and returns only a short summary; it is not a persistent parallel child job;
+- an agent may be prompted to request a verifier, but code does not guarantee that it does so;
+- failed external command steps and failed check tools inside an agent have different escalation paths;
+- Try on both is session-oriented and manually promoted rather than a reusable workflow attempt primitive;
+- no persistent top-level goal contract determines factory completion;
+- no single state object explains attempts, diagnoses, promotions, blockers, and remaining budgets;
+- parallel workflow steps need stronger artifact ownership and resource locks for long FPGA builds;
+- the current run store records workflow progress but not the complete supervisor decision history needed for robust resume;
+- no explicit unattended/checkpointed/approval-required factory mode exists;
+- no policy distinguishes recoverable engineering failure from infrastructure failure, invalid evidence, unsafe action, or missing user authority;
+- no stable candidate manifest proves which files and evidence were promoted.
+
+## 5. Non-goals for the first release
+
+- An unbounded, self-replicating agent swarm.
+- Letting a model invent arbitrary shell commands and run them unattended.
+- Automatically changing requirements to make checks pass.
+- Treating a generated testbench as an unquestioned oracle.
+- Concurrent edits to the same working directory.
+- Automatic programming of physical hardware without an explicit project policy.
+- Automatic merging, pushing, deployment, or destructive cleanup.
+- Claiming formal, CDC, timing, or hardware verification when the corresponding tools were not run.
+- Supporting every FPGA vendor in the first implementation; the reference path remains AMD/Xilinx and the current local toolchain.
+- Guaranteeing that an underspecified design can be completed without human decisions.
+
+## 6. Local-model limitations and required mitigations
+
+Local models are the central constraint, not an edge case. Each limitation below needs a deterministic mitigation.
+
+| Local-model failure mode | Observable symptom | Required mitigation |
+| --- | --- | --- |
+| Limited context window | forgets early requirements, ports, or earlier failures | goal contract and artifact manifests are re-injected; compact failure packets; no dependence on full chat history |
+| Context pollution | repeats a wrong hypothesis after several repairs | fresh replica with a clean session; only validated facts and bounded prior-attempt summaries are passed |
+| Weak long-horizon planning | skips integration, verification, or reporting stages | template-owned stage graph; model may propose tasks but cannot remove mandatory gates |
+| Instruction loss | edits protected testbench, changes module name, ignores file scope | filesystem protection plus per-attempt allowlist; reject out-of-scope diff before promotion |
+| Malformed tool syntax | tool call is absent, truncated, or unparsable | current protocol recovery; bounded re-prompt; classify repeated malformed calls as worker failure and replace the attempt |
+| Premature completion | says “done” without running checks | agent text never completes a stage; only evidence gates can pass it |
+| Large-file generation failure | truncated file, duplicate module, missing `endmodule`, partial Tcl | prefer skeletons and structured edits; write-size checks; parse/compile immediately; chunk by module rather than arbitrary text slices |
+| Destructive whole-file rewrite | removes unrelated logic or comments | candidate isolation; diff-size guard; interface/structural comparison; checkpointed promotion |
+| Patch-placement errors | duplicate declarations, code inserted in wrong scope | AST or lightweight structural checks where available; compile after edit; bounded full-file reread before retry |
+| Testbench hallucination | wrong expected values or tests implementation instead of spec | independent testbench and verifier roles; protected design/test ownership; mutation or negative-control checks; requirements-to-check matrix |
+| Overfitting to its own testbench | design and test share the same misunderstanding | separate sessions and preferably separate models; independent reference model or assertions; final hidden/regression gates |
+| Numeric mistakes | width, signedness, scaling, saturation, rounding errors | calculator tools, fixed-point skill, explicit formats, golden model, boundary vectors, lint/synthesis warnings as gates |
+| Protocol mistakes | AXI VALID/READY, TLAST, bursts, reset, outstanding transaction errors | protocol assertions/VIP where available; directed and randomized backpressure; dedicated interface specialist |
+| Poor log comprehension | reacts to the last warning instead of the first causal error | log digest, first-error extraction, bounded evidence packets, full log retained by path |
+| Repetitive repair loop | makes the same edit or reruns the same check | `LoopGuard`, diff fingerprinting, hypothesis history, forced strategy change, fresh replica, maximum attempts |
+| Random regressions | fixes one case while breaking another | original reproduction plus complete regression suite after every promoted repair |
+| Hallucinated IP or Tcl | invents Vivado properties, part names, or commands | IP lookup tools, supported-tool matrix, generated Tcl validation, tool execution in an isolated candidate |
+| Server overload or model unload | timeouts, `/models` mismatch, stalled decode | health probes, leases, heartbeat, infrastructure retry distinct from engineering retry, alternate server |
+| Slow decoding | a small task consumes the entire stage budget | step-specific model choice, capped turns, short prompts, deterministic tools, early stop after sufficient evidence |
+| Non-determinism | identical attempts give inconsistent results | record model/server/settings/seed where supported; require tool evidence; measure repeated-run stability |
+| Confidence without calibration | persuasive but incorrect diagnosis | diagnoses are hypotheses until a discriminating check confirms them |
+| Shared-workspace race | two agents overwrite the same file | worktree/copy isolation for candidates; resource and artifact locks; explicit promotion |
+| Compaction loss | summary omits a constraint or unresolved issue | structured state fields are never replaced by prose compaction; validate required fields on resume |
+| Inability to ask a good question | continues guessing despite ambiguity | ambiguity detector based on goal-contract gaps; human question card with choices and impact |
+
+## 7. Control-plane architecture
+
+### 7.1 Factory supervisor
+
+The supervisor is TypeScript code built next to the current workflow runner. It owns:
+
+- the immutable goal-contract version used by the run;
+- stage graph and mandatory gates;
+- ready/running/waiting/blocked/pass/fail/cancelled transitions;
+- server leases and toolchain resource locks;
+- attempt creation and isolation;
+- budgets and retry counters;
+- failure classification;
+- takeover strategy selection;
+- candidate validation and promotion;
+- human-intervention policy;
+- persistence, resume, and audit events;
+- final completion calculation.
+
+The supervisor may ask a planning model for a proposal, but it validates the proposal against a template and policy before using it.
+
+### 7.2 Workers
+
+A worker is an ephemeral execution of an existing agent definition with:
+
+- one bounded objective;
+- an explicit artifact allowlist and protect list;
+- one server/model/settings selection;
+- one clean context;
+- one deadline and tool-call budget;
+- a structured input packet;
+- an isolated workspace when it can write;
+- a trace and candidate manifest;
+- a structured outcome.
+
+Workers do not own retries or promotion.
+
+### 7.3 Leads and nested delegation
+
+Logical lead roles are useful, but nested agents must still be visible to the supervisor. A lead may propose or request subtasks; code decides whether to start them. This prevents an invisible tree from consuming unlimited resources.
+
+First release:
+
+- represent lead/subtask relationships in the factory graph;
+- let the supervisor start all actual worker jobs;
+- keep existing `ask_agent` for small synchronous advice calls.
+
+Later release:
+
+- add persistent child jobs with job IDs, budgets, cancellation, parallel scheduling, and parent/child trace links;
+- limit tree depth and total live workers;
+- prohibit a child from widening permissions beyond its parent.
+
+### 7.4 Evidence gates
+
+Every mandatory stage ends at a deterministic gate. Examples:
+
+- source parses and compiles;
+- a reproduction fails before a debugging edit;
+- simulation prints an unambiguous pass result and exits zero;
+- lint has no configured fatal findings;
+- assertions and randomized tests pass;
+- synthesis completes and required primitives are not optimized away;
+- timing is met at the declared clock goal with a fresh report;
+- CDC/reset checks meet the configured threshold;
+- resource utilization stays inside the goal contract;
+- the evidence report is fresh relative to the promoted source hash.
+
+## 8. FPGA factory roles
+
+Roles are separate agent definitions or constrained modes of an agent. The initial set should remain small.
+
+| Role | Responsibility | May write | Must not write | Typical tools |
+| --- | --- | --- | --- | --- |
+| Goal analyst | normalize requirements, identify missing decisions | goal-contract draft only | RTL, tests | read, project inspection, question proposal |
+| Architect | interfaces, clock/reset domains, blocks, dataflow, error behavior | architecture artifact | RTL/testbench | read, calculators, IP lookup |
+| RTL implementer | implement one owned component | assigned RTL files | independent tests, goal contract | read/write, compile, lint, calculators |
+| Integration agent | connect validated components | integration RTL/BD/Tcl | component internals unless assigned | read/write, IP tools, compile |
+| Testbench author | derive checks from requirements | isolated testbench/assertion files | design RTL | skeleton/check tools, simulator |
+| Verification reviewer | audit requirement coverage and diagnose failures | diagnosis/coverage artifact | design and tests by default | read, simulate, waveform, golden comparison |
+| Repair agent | perform a bounded repair from a failure packet | explicitly assigned file set | goal/test oracle unless authorized | read/write, targeted checks |
+| Synthesis/timing agent | interpret reports and propose constrained fixes | constraints or owned implementation files | requirements/tests | Vivado commands, timing tools, report digest |
+| Independent final reviewer | find unsupported claims and missing evidence | review artifact only | project sources | read, evidence inspection, bounded checks |
+| Human | resolve ambiguity, authority, risk, or exhausted recovery | approved scope | anything not explicitly approved | question/approval UI |
+
+Avoid creating separate roles whose only difference is prompt wording. Add a role only when it needs different permissions, evidence, tools, or independence.
+
+## 9. Goal contract
+
+Long autonomous work requires a versioned goal contract. For a DMA reference project it should contain:
+
+- top-level module and deliverable paths;
+- supported transfer directions;
+- AXI protocol variants, data/address widths, burst limits, alignment rules, and outstanding transaction policy;
+- AXI-Stream widths, TLAST/TKEEP expectations, backpressure requirements, and packet/error behavior;
+- control/status register map and interrupt semantics;
+- clock and reset domains;
+- CDC assumptions;
+- buffer sizes and throughput/latency targets;
+- error detection and recovery behavior;
+- target device/board/tool version;
+- target clocks and timing margins;
+- resource limits, if any;
+- required simulation, assertion, lint, synthesis, timing, and hardware gates;
+- files that may be generated or changed;
+- non-goals;
+- human-approval points;
+- acceptance rule for partial or unavailable tools.
+
+The factory must pause if a missing decision materially changes architecture. It may choose harmless implementation details only when the contract permits that freedom.
+
+## 10. Factory lifecycle
+
+1. **Intake** — load project profile, commands, notes, agents, servers, and tool availability.
+2. **Contract** — create or validate the goal contract; ask bounded questions if required.
+3. **Plan** — instantiate a trusted FPGA template and bind artifacts, roles, servers, and gates.
+4. **Preflight** — verify model availability, toolchain availability, disk space, licences, workspace cleanliness policy, and command safety.
+5. **Execute** — start ready stages under concurrency and resource limits.
+6. **Check** — run stage gates and record normalized evidence.
+7. **Recover** — classify a failure and apply the next permitted takeover strategy.
+8. **Promote** — validate and atomically copy the selected candidate into the canonical workspace with a checkpoint.
+9. **Regress** — rerun all affected prior gates after promotion.
+10. **Review** — independent final audit of requirements, artifacts, and evidence freshness.
+11. **Complete** — code computes completion; model produces only the explanatory report.
+12. **Resume** — after interruption, reconcile saved state with live files and tools before continuing.
+
+## 11. Failure taxonomy
+
+Failures must be classified before retrying.
+
+| Class | Examples | Default response |
+| --- | --- | --- |
+| Worker protocol | malformed tool call, empty response, truncation | one protocol recovery, then fresh replica |
+| Worker reasoning | incorrect edit, wrong diagnosis, ignored constraint | targeted feedback, then clean replica or alternate model |
+| Artifact invalid | syntax error, missing file, out-of-scope diff | reject candidate; retry without promotion |
+| Verification failure | mismatch, assertion, timeout caused by design | failure packet to repair/diagnostic path |
+| Test oracle suspect | impossible expectation, disagreement with contract | independent verifier; do not “fix” RTL until oracle decision |
+| Toolchain | compile/synthesis command failure due to inputs | engineering repair path |
+| Infrastructure | server unreachable, model unloaded, licence unavailable, disk full | bounded infrastructure retry or alternate server; do not count as engineering attempt |
+| Resource contention | server busy, Vivado lock, memory pressure | queue with backoff and lease timeout |
+| Ambiguous requirement | incompatible interpretations | human question unless contract specifies a default |
+| Unsafe/unauthorized | hardware programming, external write, destructive command | mandatory human approval or refusal |
+| Budget exhausted | attempts/time/tool calls consumed | compact blocker report and human intervention or safe stop |
+| Supervisor defect | inconsistent state, impossible transition, corrupt manifest | fail closed; preserve state; require developer intervention |
+
+Classification may use a model suggestion, but code should decide from structured signals whenever possible.
+
+## 12. Takeover policy
+
+### 12.1 Ordered strategies
+
+A stage has an explicit strategy ladder, for example:
+
+1. same worker, one focused correction if the failure is new and actionable;
+2. fresh replica on the same server/model with a compact failure packet;
+3. diagnostic-only specialist that cannot edit files;
+4. fresh repair worker using the diagnosis;
+5. alternate server/model replica;
+6. two isolated candidates in parallel, followed by deterministic checks and independent selection;
+7. human question or safe stop.
+
+The ladder is data, not hidden prompt behavior.
+
+### 12.2 Attempt fingerprints
+
+Record for every attempt:
+
+- input goal-contract hash;
+- parent artifact hash;
+- agent, prompt/skill versions, server, model, and relevant generation settings;
+- allowed/protected files;
+- tool calls and results;
+- produced diff hash;
+- failure class and normalized failure signature;
+- diagnosis/hypothesis;
+- evidence produced;
+- elapsed time and token estimate;
+- termination reason.
+
+Do not run an identical strategy again against an identical state unless the policy explicitly permits a nondeterminism probe.
+
+### 12.3 Engineering versus infrastructure budgets
+
+Keep separate counters:
+
+- engineering attempts;
+- protocol-recovery attempts;
+- infrastructure retries;
+- alternate-server takeovers;
+- diagnostic calls;
+- candidate branches;
+- wall-clock deadline;
+- total model-call/tool-call budget.
+
+A server outage must not consume all design-repair attempts, and a broken design must not trigger infinite infrastructure retries.
+
+## 13. Replica semantics and isolation
+
+### 13.1 Fresh means fresh
+
+A replica receives no raw previous conversation. It receives only:
+
+- role instructions and skills;
+- goal-contract subset relevant to the task;
+- current promoted artifacts;
+- current failure packet;
+- bounded summaries of rejected attempts;
+- an explicit request to try a materially different hypothesis where appropriate.
+
+### 13.2 Workspace isolation
+
+Any writing replica runs in an isolated candidate workspace:
+
+- clean Git repository: temporary worktree from the current promoted commit/checkpoint;
+- dirty/non-Git project: bounded source copy using the existing Try on both rules;
+- read-only diagnostic worker: canonical workspace may be mounted/read directly if tools are safe.
+
+Never run two writers in the same directory. Never allow two candidates to share Vivado output directories.
+
+### 13.3 Candidate promotion
+
+Promotion requires:
+
+1. candidate process finished;
+2. output manifest is valid;
+3. diff touches only allowed paths;
+4. mandatory local candidate checks pass;
+5. candidate is compared with alternatives if the policy requested replicas;
+6. a deterministic or independent selection gate chooses it;
+7. canonical workspace has not changed since candidate base hash;
+8. checkpoint is created;
+9. files are copied atomically where possible;
+10. affected canonical gates are rerun;
+11. promotion and evidence hashes are saved.
+
+If canonical files changed, rebase/recreate the candidate rather than overwriting.
+
+## 14. Two-server scheduler
+
+Treat each server as a capacity-limited resource.
+
+### 14.1 Server profile
+
+Persist or derive:
+
+- server name and endpoint;
+- loaded model and context size;
+- expected strengths: planning, RTL, verification, long context, speed;
+- maximum concurrent workers, initially one;
+- health and last successful probe;
+- tool-call compatibility;
+- measured latency/decode rate;
+- optional cost/privacy classification;
+- model-specific prompt quirks.
+
+### 14.2 Scheduling rules
+
+- Never schedule two workers to a server declared single-capacity.
+- Prefer separate servers for genuinely independent candidate or review work.
+- Do not parallelize stages that write the same artifact family.
+- Reserve the stronger model for architecture, diagnosis, selection, or exhausted-repair paths unless measurement shows otherwise.
+- Schedule deterministic commands independently of model availability, subject to CPU/RAM/licence locks.
+- Give Vivado implementation, simulator, and hardware access named resource locks.
+- A worker waiting for a resource should not consume its execution deadline.
+- Health-check before takeover and again after a transport failure.
+
+### 14.3 Model selection
+
+Model choice should be policy-driven and measured. Avoid hard-coding “large equals correct.” Keep per-role evaluation results and allow project overrides.
+
+### 14.4 Optional deadline-aware mode
+
+Time management is an optional side policy. The same factory workflow must work with no deadline at all. At run creation, the user may select:
+
+- **No deadline:** use normal stage and recovery limits; optimize for correctness within configured safety budgets.
+- **Target time:** try to finish by a requested date/time or duration, but continue afterward if the user policy permits.
+- **Hard stop:** stop starting new work at the deadline, safely finish or cancel active operations according to their tool policy, persist state, and report what is verified and what remains.
+- **Checkpoint deadline:** aim to reach a named milestone, such as “simulation passing by 17:00,” while later stages retain their ordinary budgets.
+
+The UI and saved run must distinguish target time from hard stop. A target is an optimization signal; a hard stop is an execution boundary.
+
+### 14.5 Time-budget plan
+
+At planning time, the supervisor creates a visible allocation rather than giving every agent the entire remaining duration. For example, a six-hour DMA run might initially reserve:
+
+| Work family | Initial share | Purpose |
+| --- | ---: | --- |
+| Contract and architecture | 10% | remove ambiguity before expensive work |
+| RTL and integration | 30% | component implementation and compile gates |
+| Verification | 30% | independent tests, randomized regression, diagnosis |
+| Synthesis and timing | 20% | implementation and bounded timing repair |
+| Final regression/review reserve | 10% | protect completion evidence from earlier overruns |
+
+These are policy defaults, not fixed product constants. The plan should support minimum guarantees, maximum shares, and a protected verification/final-review reserve. Unused time returns to a common reserve.
+
+Each stage receives:
+
+- estimated duration and confidence range;
+- soft budget, after which replanning or escalation is considered;
+- hard stage limit, after which the current strategy is stopped;
+- minimum useful slice so an agent is not started without enough time to produce evidence;
+- recovery reserve;
+- required completion deadline, if it lies on the critical path.
+
+### 14.6 Estimation and critical-path tracking
+
+Initial estimates come from recorded Agent Bench history for the same server, model, role, tool, and similar project size. When no history exists, use conservative configured defaults and label confidence as low. Do not ask a model to invent authoritative durations.
+
+During execution, recompute:
+
+- elapsed versus planned time for every stage and attempt;
+- queue time separately from active model/tool time;
+- predicted finish range;
+- critical path through dependencies;
+- remaining recovery and verification reserve;
+- server and tool utilization;
+- probability of meeting the target based on measured progress, reported as an estimate rather than a guarantee.
+
+Compilation, simulation, synthesis, implementation, and hardware runs need separate historical distributions because their duration does not scale like model work.
+
+### 14.7 Time-triggered actions
+
+Time pressure can select among already-authorized strategies but cannot bypass mandatory evidence. Example policy:
+
+1. at 50% of a stage soft budget with no artifact or useful evidence, request a progress checkpoint from the worker;
+2. at 75%, stop optional exploration and ask for the smallest checkable deliverable;
+3. at 100%, classify the attempt as time-exhausted and start the next takeover strategy;
+4. if the stage is on the critical path, prefer an idle alternate server or a faster measured model;
+5. if independent work is available, fill otherwise idle server capacity without creating file conflicts;
+6. if the completion target is at risk, reallocate uncommitted reserve from non-critical optional work;
+7. preserve the minimum verification and final-review reserve;
+8. when no safe schedule remains, ask the human to extend time, reduce explicitly optional scope, accept a partial verified milestone, or stop.
+
+A timeout is not automatically evidence that a different model will help. The takeover decision should consider whether the bottleneck is model decoding, tool runtime, licence wait, resource contention, an oversized task, or repeated engineering failure.
+
+### 14.8 Replanning rules
+
+The supervisor may automatically:
+
+- split an oversized stage into smaller artifact-owned tasks;
+- move a ready task to an idle compatible server;
+- switch to a faster model for routine bounded work;
+- switch to a stronger model when repeated failures, not raw speed, dominate;
+- run independent verification preparations in parallel;
+- postpone explicitly optional reports or experiments;
+- consume unused stage allocation from the common reserve.
+
+The supervisor must not automatically:
+
+- remove a mandatory acceptance gate;
+- weaken a test expectation;
+- redefine the goal contract;
+- skip regression after promotion;
+- treat a timed-out tool as passing;
+- cancel a non-interruptible FPGA tool in a way that may corrupt the project;
+- sacrifice all verification time to extend implementation.
+
+### 14.9 Deadline result
+
+When time expires, the run ends or pauses with one of these explicit outcomes:
+
+- **verified complete:** every mandatory gate passed before the deadline;
+- **verified milestone:** a named intermediate milestone passed, later stages remain;
+- **partial, resumable:** promoted artifacts and fresh evidence are saved, but completion gates remain;
+- **blocked:** progress requires a user decision, unavailable tool/licence/hardware, or new authority;
+- **failed safely:** recovery was exhausted or no safe action remained.
+
+The deadline report includes time spent by stage, model, server, tool, queue, retries, and human waiting; the largest overruns; escalations triggered by time; remaining critical-path estimate; and a recommended next allocation.
+
+## 15. Compact worker input and output
+
+### 15.1 Failure packet
+
+```json
+{
+  "factoryRunId": "dma-20261205-001",
+  "stageId": "verify-s2mm",
+  "attempt": 3,
+  "goalContract": {
+    "version": 2,
+    "relevantRequirements": ["DMA-S2MM-04", "AXIS-07", "RESET-02"]
+  },
+  "artifacts": [
+    { "path": "rtl/s2mm.sv", "sha256": "...", "role": "design" },
+    { "path": "tb/tb_s2mm.sv", "sha256": "...", "role": "test" }
+  ],
+  "failure": {
+    "class": "verification",
+    "signature": "axis-tlast-after-backpressure",
+    "command": "project:sim_s2mm",
+    "exitCode": 1,
+    "firstMismatch": "cycle 418: expected TLAST=1, got 0",
+    "logPath": ".agentbench/logs/...",
+    "waveWindow": "390..425"
+  },
+  "priorAttempts": [
+    { "hypothesis": "burst counter off by one", "result": "same signature" },
+    { "hypothesis": "skid buffer drops final beat metadata", "result": "mismatch moved to cycle 418" }
+  ],
+  "permissions": {
+    "write": ["rtl/s2mm.sv"],
+    "protect": ["tb/tb_s2mm.sv", "spec/**"]
+  },
+  "requiredExitEvidence": ["compile", "sim_s2mm"]
+}
+```
+
+### 15.2 Structured worker outcome
+
+```json
+{
+  "status": "candidate_ready",
+  "summary": "Preserved TLAST through the output skid buffer.",
+  "hypothesis": "Metadata was not latched with the stalled final beat.",
+  "changedFiles": ["rtl/s2mm.sv"],
+  "checks": [
+    { "name": "compile", "status": "pass", "evidence": "..." },
+    { "name": "sim_s2mm", "status": "pass", "evidence": "..." }
+  ],
+  "remainingRisks": ["full MM2S+S2MM regression not run in candidate workspace"]
+}
+```
+
+The parser must tolerate missing optional model-authored fields, but the supervisor creates authoritative file and check records itself.
+
+## 16. Live compact factory view
+
+The supervisor maintains structured state and renders a concise explanation:
+
+```text
+Goal: AXI DMA loopback
+Mode: autonomous
+Overall: recovering verification stage
+
+Passed: contract, architecture, register block, MM2S RTL, compile
+Running: S2MM repair attempt 3 — Server B / verification model
+Waiting: combined regression, synthesis, timing, final review
+
+Failure: TLAST missing after randomized backpressure at cycle 418
+Tried: burst-counter fix; skid-buffer metadata fix
+Why takeover: same failure family survived two engineering attempts
+Next: fresh alternate-model repair, then full regression
+Human needed: no
+Budgets: 3/6 engineering attempts, 41/180 minutes
+Target: 17:00; predicted finish: 16:35–17:20; critical path: S2MM → regression → timing
+```
+
+This view must be derived from state, not generated from memory. A model may improve prose only after the facts are assembled.
+
+## 17. Human-intervention policy
+
+Expose three modes at factory-run creation.
+
+### 17.1 Autonomous
+
+- automatically run safe project commands and isolated file edits;
+- automatically retry and switch configured local servers/models;
+- pause for missing authority, dangerous/destructive action, goal-contract change, hardware programming if not pre-authorized, or exhausted recovery.
+
+### 17.2 Checkpointed
+
+Autonomous behavior plus pauses at configured gates such as:
+
+- goal contract;
+- architecture selection;
+- candidate promotion after parallel alternatives;
+- synthesis/implementation entry;
+- hardware programming;
+- final completion.
+
+### 17.3 Approval-required
+
+- preserve current ask-first behavior for edits and commands;
+- allow planning and read-only analysis without approval;
+- show grouped approvals where safe so long workflows remain usable.
+
+### 17.4 Human question contract
+
+A question contains:
+
+- the decision required;
+- why the factory cannot safely choose;
+- two or three concrete options;
+- effect on architecture, schedule, and verification;
+- recommended option when justified;
+- what continues after the answer.
+
+The run remains persistently waiting and can resume after restart.
+
+### 17.5 Assumption-aware human escalation
+
+The factory keeps a structured assumption ledger. An agent may make a minor reversible assumption only when the goal contract permits implementation freedom. It must not silently make a material assumption about interfaces, protocol behavior, clocking, reset, register semantics, safety, performance, verification, target hardware, or acceptance criteria.
+
+Each recorded assumption contains:
+
+- the unknown or ambiguity;
+- the chosen temporary interpretation;
+- confidence and supporting evidence;
+- affected requirements, artifacts, and stages;
+- cost of being wrong;
+- whether the decision is reversible;
+- whether user confirmation is required;
+- expiry condition, such as “must be resolved before architecture promotion.”
+
+The supervisor asks the human when:
+
+- a material requirement has two or more plausible interpretations;
+- an assumption would change an external interface or acceptance result;
+- agents disagree about the specification or correct oracle;
+- the implementation and testbench appear to share the same unsupported assumption;
+- a worker accumulates more unresolved assumptions than the configured assumption budget;
+- confidence falls below the configured threshold for a high-impact decision;
+- the same failure survives the permitted independent diagnoses;
+- a proposed fix requires weakening a test, changing the goal, or expanding scope;
+- available evidence is contradictory or stale;
+- the supervisor cannot distinguish a design defect from a testbench/specification defect;
+- time pressure would require dropping optional scope or changing the requested milestone;
+- continuing would consume substantial time while the next action remains speculative.
+
+The question should arrive before further speculative edits. While waiting, independent work that does not depend on the answer may continue if the run mode permits it. Dependent stages remain blocked with status `waiting_for_human`.
+
+Default policy:
+
+- harmless, local, reversible implementation detail: record and continue;
+- medium-impact assumption: record, continue only to the next non-destructive checkpoint, and request confirmation;
+- high-impact or acceptance-affecting assumption: pause the dependent path immediately and ask;
+- repeated failure with no discriminating next check: ask rather than starting another near-identical replica.
+
+The compact status view includes the assumption count, highest unresolved impact, and the exact decision currently blocking progress.
+
+## 18. Proposed workflow-schema extension
+
+Add fields compatibly; existing workflows remain valid.
+
+```json
+{
+  "id": "fpga-factory-dma",
+  "name": "FPGA factory: DMA",
+  "factory": {
+    "version": 1,
+    "mode": "checkpointed",
+    "goalContract": "factory/goal.json",
+    "maxWallMinutes": 720,
+    "maxActiveWorkers": 2,
+    "timePolicy": {
+      "mode": "target",
+      "targetAt": "2026-12-05T17:00:00+09:00",
+      "hardStopAt": null,
+      "protectedReservePercent": 10,
+      "minimumVerificationPercent": 25,
+      "onUnreachable": "ask_human"
+    },
+    "assumptionPolicy": {
+      "maxUnresolved": 3,
+      "pauseOnHighImpact": true,
+      "askOnAgentDisagreement": true,
+      "askWhenNoDiscriminatingCheck": true
+    },
+    "resources": {
+      "server-a": 1,
+      "server-b": 1,
+      "vivado": 1,
+      "hardware": 1
+    },
+    "completionGates": [
+      "requirements-coverage",
+      "regression",
+      "synthesis",
+      "timing",
+      "final-review"
+    ]
+  },
+  "steps": [
+    {
+      "id": "s2mm-rtl",
+      "type": "agent",
+      "agent": "fpga",
+      "server": "server-a",
+      "isolation": "candidate",
+      "owns": ["rtl/s2mm.sv"],
+      "protect": ["tb/**", "spec/**"],
+      "gate": ["compile_s2mm", "lint_s2mm"],
+      "takeover": {
+        "maxEngineeringAttempts": 4,
+        "strategies": [
+          { "kind": "focused_retry", "count": 1 },
+          { "kind": "fresh_replica", "server": "server-a", "count": 1 },
+          { "kind": "diagnose", "agent": "verifier", "server": "server-b" },
+          { "kind": "fresh_replica", "server": "server-b", "count": 1 }
+        ],
+        "exhausted": "ask_human"
+      }
+    }
+  ]
+}
+```
+
+Schema decisions to validate before implementation:
+
+- whether gates remain separate command steps or can be referenced by name;
+- whether takeover belongs on a step or in reusable named policies;
+- whether artifact ownership uses paths, globs, or declared artifacts;
+- whether `retry` is translated into a simple takeover policy internally;
+- whether factory state is a new run type or an extension of `WorkflowRunState`;
+- whether candidate isolation is opt-in per step or mandatory for all writing factory steps.
+- whether time allocation is stored as percentages, absolute durations, or both after planning;
+- whether historical duration estimates live in the evaluation store or a separate local scheduler profile.
+- whether the assumption ledger belongs in the goal contract, factory run state, or both with different lifetimes.
+
+Prefer named reusable policies after the first working slice proves the fields.
+
+## 19. Persistent state and resume
+
+### 19.1 Saved state
+
+Add a versioned factory record under the existing workflow run directory or a compatible factory-run directory:
+
+- run ID, workflow snapshot, goal-contract snapshot and hashes;
+- mode and policy snapshot;
+- stage states and dependency decisions;
+- attempts, child jobs, server/model selections, budgets, and failure classes;
+- candidate workspace locations and base hashes;
+- artifact manifests and promotions;
+- evidence records and freshness hashes;
+- resource leases;
+- pending question/approval;
+- assumption ledger, affected dependencies, impact, confirmation state, and expiry checkpoint;
+- supervisor decision log;
+- started/updated/ended timestamps.
+
+Use the current atomic-write pattern. Never rely on trace replay as the only state reconstruction method.
+
+### 19.2 Resume reconciliation
+
+On startup:
+
+1. load and schema-validate saved state;
+2. mark formerly running workers as interrupted;
+3. probe candidate directories and trace completion;
+4. release stale server/tool leases;
+5. hash canonical artifacts and compare with the saved promoted manifest;
+6. invalidate stale evidence if inputs changed;
+7. classify interrupted attempts as resumable, retryable, or requiring review;
+8. restore pending human question;
+9. show the reconciliation result before automatic continuation unless autonomous resume is explicitly enabled.
+
+Never silently rerun a hardware or destructive step after restart.
+
+## 20. Artifact and evidence model
+
+Represent artifacts explicitly:
+
+```ts
+interface FactoryArtifact {
+  id: string;
+  kind: "requirement" | "architecture" | "rtl" | "testbench" | "constraint" | "script" | "report" | "bitstream" | "software";
+  path: string;
+  sha256: string;
+  producerStage: string;
+  producerAttempt: string;
+  promoted: boolean;
+  createdAt: string;
+}
+```
+
+Evidence should identify:
+
+- gate and verdict;
+- exact command/tool version;
+- input artifact hashes;
+- output report/log paths and hashes;
+- start/end time;
+- whether the evidence is public, hidden, hardware, or inferred;
+- freshness state;
+- reason for skip or unavailability.
+
+A gate becomes stale when any declared input changes.
+
+## 21. DMA reference factory
+
+The DMA workflow is the first demanding reference, not the only future template.
+
+### 21.1 Suggested stages
+
+1. intake and goal-contract validation;
+2. architecture proposal and independent review;
+3. interface/package definitions;
+4. AXI-Lite register block;
+5. MM2S control and datapath;
+6. S2MM control and datapath;
+7. buffering/skid/FIFO components;
+8. interrupt and error handling;
+9. integration;
+10. independent testbench/assertion generation;
+11. unit regressions in parallel where artifacts are independent;
+12. combined randomized backpressure regression;
+13. reset/error/recovery regression;
+14. lint and CDC/reset checks;
+15. synthesis and structural checks;
+16. timing analysis and bounded repair loop;
+17. optional hardware loopback/software driver stage;
+18. independent final requirements/evidence review;
+19. completion report.
+
+### 21.2 Required DMA verification families
+
+- zero-, one-, minimum-, maximum-, and unaligned-length policy cases;
+- burst boundary and 4 KiB boundary behavior where applicable;
+- READY/VALID stalls on every channel;
+- TLAST/TKEEP behavior;
+- reset during idle and, if specified, active transfer;
+- response errors and recovery;
+- register read/write and interrupt clear semantics;
+- FIFO full/empty and simultaneous push/pop;
+- address and byte-count rollover;
+- multiple consecutive descriptors/transfers if supported;
+- randomized backpressure with reproducible seeds;
+- assertions for handshake stability and no data loss/duplication;
+- scoreboard against a software reference model;
+- throughput check under no-stall conditions.
+
+### 21.3 Oracle independence
+
+Do not let the RTL implementer write the only expected-value logic. The reference model, assertions, or hidden regression must be owned independently.
+
+## 22. UI plan
+
+Extend the existing workflow graph rather than introducing a separate application surface initially.
+
+### 22.1 Factory header
+
+- goal and contract version;
+- mode;
+- overall status;
+- elapsed time and budgets;
+- running server/model assignments;
+- Pause, Resume, Stop, and Ask for help controls.
+
+### 22.2 Stage card
+
+- owner role and artifact scope;
+- gate status;
+- active attempt;
+- attempt history with server/model and termination reason;
+- takeover reason and next strategy;
+- evidence links;
+- candidate diff and promotion state;
+- human question when waiting.
+
+### 22.3 Compact status panel
+
+Show Passed, Running, Waiting, Failure, Tried, Why takeover, Next, Human needed, and Budgets. Provide a detailed trace link rather than dumping raw logs.
+
+### 22.4 Candidate comparison
+
+Reuse the Try on both diff presentation where possible, adding:
+
+- gate results side by side;
+- artifact manifest comparison;
+- reviewer decision and rationale;
+- automatic selection indicator;
+- explicit promotion button in checkpointed mode.
+
+## 23. Safety and permissions
+
+- Factory mode never broadens tool permissions from agent/project policy.
+- Candidate workers write only inside their isolated workspace.
+- Promotion validates paths with existing workspace containment functions.
+- Project commands retain current approval and safety classification.
+- Remote host commands use existing host safety checks.
+- Credentials never enter prompts, traces, failure packets, or candidate manifests.
+- Hardware programming, reboot, power, PCI reset, destructive cleanup, branch changes, push, and deployment require explicit policy or approval.
+- The supervisor fails closed on unknown step type, corrupt state, schema mismatch, unsafe path, or inconsistent promotion base.
+- A model cannot edit the saved supervisor state directly.
+
+## 24. Implementation plan
+
+### Phase 0 — Baseline and contracts
+
+**Goal:** freeze current behavior and measure the problems the factory must solve.
+
+Work:
+
+- add fault fixtures for stuck agent, malformed tool call, repeated bad edit, server unavailable, model unloaded, command timeout, suspect testbench, dirty canonical workspace, interrupted run, and stale evidence;
+- record current behavior of workflow retry, escalation, subagent traces, Try on both, and run resume;
+- define `GoalContract`, `FailurePacket`, `AttemptOutcome`, `ArtifactManifest`, and `GateEvidence` schemas without changing runtime;
+- choose one small DMA-like fixture and one medium integration fixture;
+- define local-model acceptance models and server profiles.
+
+Gate:
+
+- existing tests remain green;
+- fixtures reproduce expected current limitations;
+- schemas and state transitions pass design review.
+
+### Phase 1 — Factory workflow using existing primitives
+
+**Goal:** prove the workflow shape before adding a new engine feature.
+
+Work:
+
+- add `workflows/fpga-factory-dma.json` using existing agent, command, retry, `onFail`, dependency, parallel, protect, pause, per-step server, and escalation fields;
+- add minimal architect/integration/final-review agent definitions only if existing agents cannot be safely constrained;
+- create project-command gates for the reference fixture;
+- create a structured Markdown/JSON progress artifact through ordinary steps;
+- keep promotion manual or sequential in this phase.
+
+Gate:
+
+- workflow completes a small fixture;
+- injected RTL and testbench failures route to the intended existing retry path;
+- the run stops at bounded limits;
+- no new orchestration code exists yet.
+
+### Phase 2 — Supervisor state and takeover policy
+
+**Goal:** unify recovery behavior deterministically.
+
+Work:
+
+- add versioned factory fields and validation to shared workflow types;
+- implement failure classification and separate budgets;
+- implement the structured assumption ledger, impact levels, assumption budget, and `waiting_for_human` transition;
+- implement ordered takeover strategies;
+- implement optional run/stage time budgets, protected verification reserve, critical-path calculation, and time-triggered strategy changes;
+- record queue, model, tool, approval-wait, and active-work time separately so scheduling decisions use the actual bottleneck;
+- map legacy `retry`, `onFail`, and `escalate` behavior into compatible internal events rather than replacing them;
+- persist attempt and supervisor-decision state atomically;
+- derive compact status from state;
+- add feature flag, off by default.
+
+Likely files:
+
+- `src/shared/api.ts` or a focused `src/shared/factory.ts`;
+- `src/workflow.ts` with carefully bounded integration points;
+- new `src/factory/` modules for policy, state, classification, and status;
+- `src/run-store.ts` or a small companion store;
+- tests beside each module.
+
+Gate:
+
+- deterministic tests cover every transition;
+- assumption tests cover low-impact continuation, high-impact pause, agent disagreement, contradictory evidence, expiry checkpoints, and answer-driven resume;
+- virtual-clock tests cover target deadlines, hard stops, reserve protection, overruns, and replanning;
+- restart reconciliation passes;
+- current non-factory workflows serialize and run unchanged.
+
+### Phase 3 — Isolated replicas and promotion
+
+**Goal:** allow safe fresh attempts and two-server candidates.
+
+Work:
+
+- extract reusable candidate-workspace functions from `src/try-both.ts` without breaking Try on both;
+- create candidate base manifest and canonical hash check;
+- start fresh agent runs in isolated candidates;
+- collect diffs, artifact manifests, and gate evidence;
+- implement policy-based selection and checkpointed promotion;
+- retain rejected candidate metadata while cleaning large build outputs according to policy;
+- add candidate resource cleanup and crash recovery.
+
+Gate:
+
+- two writers never touch the canonical workspace or each other;
+- stale-base promotion is refused;
+- selected candidate promotion is checkpointed and regression-tested;
+- interruption leaves recoverable state and no active worktree leak.
+
+### Phase 4 — Persistent child jobs and bounded parallelism
+
+**Goal:** support lead agents requesting visible subwork without hidden swarms.
+
+Work:
+
+- introduce job IDs and parent/child relationships;
+- let a model propose child jobs through a schema-constrained tool;
+- validate role, task, permissions, budget, and dependencies in code;
+- schedule accepted jobs across the two servers;
+- implement cancellation, heartbeat, timeout, and result collection;
+- cap depth, total jobs, live jobs, and per-parent children;
+- preserve existing synchronous `ask_agent` for small advice calls.
+
+Gate:
+
+- parallel independent jobs run on separate servers;
+- same-server capacity is respected;
+- child permissions cannot exceed parent policy;
+- runaway child creation is impossible in tests.
+
+### Phase 5 — Human modes and UI
+
+**Goal:** make long runs understandable and steerable.
+
+Work:
+
+- implement autonomous, checkpointed, and approval-required modes;
+- add persistent question/approval state;
+- show unresolved assumptions, their impact, affected stages, and the decision needed from the human;
+- extend workflow cards and graph with attempts, takeover, candidate, and evidence state;
+- add compact factory status panel;
+- add pause/resume/stop and “request human now” controls;
+- show recovery budgets and reasons;
+- show target/hard-stop time, stage allocation, predicted finish range, critical path, reserve, and time-driven escalation reason;
+- let the user extend the target, change a soft stage allocation, or convert a target into a hard stop without restarting the run;
+- support resume reconciliation UI.
+
+Gate:
+
+- all three modes pass UI and API tests;
+- a waiting human question survives restart;
+- no raw model claim is presented as a verified pass.
+
+### Phase 6 — DMA reference workflow
+
+**Goal:** demonstrate meaningful end-to-end FPGA work.
+
+Work:
+
+- finalize DMA goal-contract template;
+- add component ownership and staged integration;
+- add independent verification assets and reproducible random tests;
+- add synthesis/timing gates with fresh-report checks;
+- add injected defect suite spanning RTL, testbench, toolchain, and infrastructure failure;
+- add optional hardware gate behind explicit approval.
+
+Gate:
+
+- completes reference design under the declared tool environment;
+- correctly recovers from the injected failure suite;
+- never marks complete with a missing mandatory gate;
+- produces an evidence bundle another engineer can inspect.
+
+### Phase 7 — Measurement and hardening
+
+**Goal:** prove that the factory is better than a single long agent run.
+
+Compare:
+
+- single agent;
+- current hand-authored workflow;
+- factory without replicas;
+- factory with same-model replicas;
+- factory with two-server model diversity;
+- factory with human checkpoints.
+
+Measure:
+
+- completion rate;
+- false-completion rate;
+- verification escape rate;
+- median and tail wall time;
+- model and tool calls;
+- takeover success by failure class;
+- human interventions;
+- restart recovery success;
+- nondeterministic result variance;
+- regressions introduced during repair.
+- target-time hit rate and prediction error;
+- time spent in model work, deterministic tools, queues, infrastructure retry, and human waiting;
+- percentage of runs in which deadline pressure incorrectly reduced verification coverage (target: zero).
+
+Gate:
+
+- predefined improvement over current workflow on held-out tasks;
+- no increase in false verified-complete results;
+- documented operating envelope and known failure modes.
+
+## 25. Test strategy
+
+### 25.1 Unit tests
+
+- schema validation and backward compatibility;
+- state-machine transitions;
+- failure classifier;
+- strategy selection and budget accounting;
+- attempt fingerprint and duplicate-strategy prevention;
+- resource lease acquisition/release;
+- candidate manifest and path validation;
+- stale evidence detection;
+- compact status rendering;
+- deadline parsing, allocation, critical-path computation, reserve protection, and predicted-finish updates;
+- safe hard-stop behavior for interruptible and non-interruptible work;
+- human-mode decision table;
+- resume reconciliation.
+
+### 25.2 Integration tests with fake models/tools
+
+- worker passes first attempt;
+- same worker fails then succeeds;
+- same failure repeats and triggers replica;
+- diagnostic worker identifies a distinct repair path;
+- alternate server is selected;
+- first server unreachable/model unloaded;
+- both candidates pass but one fails full regression;
+- testbench conflicts with the goal contract;
+- candidate writes a protected file;
+- process stops during a running attempt;
+- process stops during promotion;
+- canonical workspace changes before promotion;
+- human question is answered after restart;
+- total budget is exhausted.
+- target time becomes unreachable and produces the configured human decision;
+- user extends a deadline during a running stage;
+- a slow but healthy synthesis task is not mistaken for a stuck model;
+- implementation overrun cannot consume the protected verification reserve;
+
+### 25.3 Local-model live tests
+
+Use small tasks that expose known weaknesses:
+
+- multi-file port consistency;
+- AXI handshake bug with backpressure;
+- signed fixed-point saturation;
+- reset/stuck-FSM repair;
+- testbench with one intentionally wrong expected value;
+- Vivado log with many warnings and one causal error;
+- truncated or malformed generated file;
+- requirement ambiguity requiring a question.
+- two agents selecting incompatible interpretations of the same requirement;
+- repeated repairs with no new hypothesis or discriminating check;
+
+### 25.4 FPGA acceptance tests
+
+- existing held-out debug families;
+- VerilogEval only as a component-generation signal, not factory proof;
+- DMA defect injection suite;
+- synthesis/timing tasks;
+- private target flow when licence/hardware is available;
+- repeated runs to measure nondeterminism.
+
+## 26. Completion and stop rules
+
+### Complete only when
+
+- goal contract is frozen or all changes are approved and versioned;
+- every mandatory artifact exists and matches its manifest;
+- every mandatory gate has fresh passing evidence;
+- regressions after the last promotion pass;
+- final independent review has no unresolved blocking finding;
+- optional unavailable gates are explicitly allowed by the goal contract;
+- no stage is running, waiting, or unresolved;
+- completion report is derived from authoritative state.
+
+### Stop or ask the human when
+
+- requirements are materially ambiguous;
+- unresolved assumptions exceed policy, affect acceptance, or reach their expiry checkpoint;
+- independent agents disagree and deterministic evidence cannot resolve the disagreement;
+- recovery budget is exhausted;
+- all eligible servers/models are unavailable;
+- required tool/licence/hardware is unavailable beyond its retry window;
+- promotion conflicts with user changes;
+- a required action exceeds configured authority;
+- evidence is inconsistent or supervisor state is corrupt;
+- the same normalized failure survives the complete takeover ladder;
+- continuing would only repeat an identical strategy.
+
+## 27. Rollout and compatibility
+
+- Add factory support behind a feature flag and keep it off by default.
+- Existing workflow JSON remains valid and behaviorally unchanged.
+- Start with one bundled DMA factory example, not a general automatic workflow converter.
+- Do not enable autonomous resume or hardware steps by default.
+- Keep saved-state schema versioned with migrations or explicit refusal for unsupported versions.
+- Retain the ability to export a factory run as a normal evidence/report bundle.
+- Allow disabling nested jobs, replicas, alternate-server escalation, or automatic promotion independently.
+- Document minimum server/tool requirements and degraded behavior.
+
+## 28. Recommended first implementation slice
+
+The smallest valuable slice is deliberately narrower than the full plan:
+
+1. create a DMA-like fixture with design, independent test, and deterministic gates;
+2. build a master workflow entirely from current primitives;
+3. add one new `takeover` policy supporting:
+   - one focused retry,
+   - one fresh isolated replica,
+   - one alternate-server replica,
+   - ask-human on exhaustion;
+4. reuse Try on both candidate isolation for the replicas;
+5. save attempt records and render a compact textual status;
+6. leave persistent child-job trees and dynamic model-requested parallelism for a later phase.
+
+This slice directly tests the key product claim: a weak local-model attempt can fail, be replaced safely, and still reach a verified result without an unbounded loop.
+
+## 29. Decisions still required
+
+1. Which two configured servers/models are the initial fast worker and strong reviewer/takeover pair?
+2. Is automatic candidate promotion permitted in autonomous mode, or should the first release always pause before promotion?
+3. Should factory run state extend `WorkflowRunState` or wrap a normal workflow run?
+4. Are Git worktrees required for factory mode when the project is a clean repository, or may source copies always be used?
+5. How much rejected-candidate data should be retained, and for how long?
+6. Which Vivado operations may run unattended?
+7. Is hardware programming ever pre-authorizable per project?
+8. What is the maximum unattended wall time?
+9. Which mandatory DMA gates are available on the development PC versus office servers?
+10. What measured threshold justifies enabling the factory by default?
+11. Which default time policy should the UI select: no deadline, target time, or checkpoint deadline?
+12. What minimum percentage or absolute duration must remain protected for verification and final review?
+13. Which tools are safe to cancel at a hard stop, and which must be allowed to reach a clean boundary?
+14. What assumption-impact levels and unresolved-assumption budget should the default FPGA factory use?
+
+## 30. Definition of done for the factory feature
+
+The feature is done when a user can start a factory run from a bounded FPGA goal and observe the following without hidden manual repair:
+
+- the goal becomes a versioned, reviewable contract;
+- the workflow assigns bounded tasks to specialist workers;
+- two servers are scheduled safely;
+- a deliberately failing worker is stopped by guardrails;
+- a fresh replica receives a compact failure packet;
+- an alternate model/server can take over;
+- writing candidates remain isolated;
+- only a gate-passing candidate is promoted;
+- prior gates rerun after promotion;
+- a process restart resumes or safely reconciles the run;
+- the UI explains status and takeover decisions;
+- optional human checkpoints work and persist;
+- material ambiguity, excessive assumptions, contradictory evidence, and non-discriminating repeated failure create a persistent human question instead of speculative continuation;
+- exhausted recovery produces an actionable blocker rather than looping;
+- optional deadline mode allocates and revises stage budgets, identifies the critical path, and escalates time-exhausted work;
+- time pressure never removes a mandatory gate or converts incomplete evidence into a pass;
+- deadline expiry produces a truthful verified-complete, verified-milestone, partial-resumable, blocked, or failed-safe outcome;
+- completion is calculated from fresh evidence, not asserted by a model;
+- a final report links the goal, promoted artifacts, attempts, checks, reports, and unresolved risks.
+
+Until those conditions are met, describe the implementation as an experimental factory workflow, not a fully autonomous FPGA factory.
+
+## 31. Review (Claude, 2026-12-05)
+
+The direction is sound, and the claims about existing code mostly hold. The main problem is order: phases 2 to 5 build a large engine before anything shows that replicas and takeover improve results, and earlier measurements suggest they may not.
+
+### 31.1 Checked against the code
+
+- Every named module exists and does what the plan says: `src/subagent.ts` (`ask_agent` is synchronous), `src/escalate.ts` (server escalation after `ESCALATE_AFTER_FAILS = 2` failed checks), `src/guard.ts` (`LoopGuard`: call limit and repeat detection), `src/run-store.ts` (atomic writes, `interrupted` status), and `src/try-both.ts` (source copy or worktree, checkpoint, and manual keep of the chosen attempt's files).
+- The workflow schema already has `parallel`, `dependsOn`, `condition`, `onFail`, `pause`, `once`, `afterFailure`, a server per step, and `protect`.
+- The listed gaps are real. In particular, human questions are not saved: the run saver skips `question` events, so a waiting question is lost on restart.
+
+### 31.2 Blocking
+
+1. **Measurement comes last (phase 7).** Earlier multi-attempt variants on VerilogEval dev (`results.tsv`, harness baseline 28 passed) all scored lower and took two to three times longer:
+   - V, five drafts with majority by simulation: 23;
+   - W, V plus arbitration: 22;
+   - Y, two sequential drafts cross-checked: 24.
+
+   These runs used Gemma 4 12B on the development laptop (Ollama, about 20 tokens/s, one request at a time), and the drafts timed out on that one slot. The office server models are larger and faster, and two servers remove the single-slot contention, so the result may differ there. It is a warning, not a verdict. Strategy 6 (two parallel candidates) and replicas in general are therefore unproven for the server models. Add a gate after phase 1: the ladder (fresh replica, then alternate server) must beat the current `fpga` agent on held-out tasks, measured on the office server models the factory will use, before any supervisor code is written.
+
+### 31.3 Important
+
+2. **Reuse the existing task suite as fixtures.** `examples/eval/tasks/rtl-debug` already covers this plan's example failures with private judges: `axis-tlast-drop`, `skid-buffer-overwrite`, `valid-ready-deadlock`, `axi-lite-write`, `fifo-full-flag`, `reset-midwork` and others. It also runs in raw, harness, cheap and opencode modes through `examples/eval/scripts/project_tasks.ts`. The DMA reference needs Vivado synthesis, timing and CDC checks that only the office servers have, so it should stay in phase 6 rather than be the first proof.
+3. **Existing functions this plan misses:**
+   - Typed artifact ports on steps (`inputs`/`outputs`: path or pattern, `required`, `stageAs`, module and port contract). Use them instead of a new `owns` field.
+   - `goalChecks` on steps, a list of check steps that must all pass. Build on it instead of a separate `completionGates`.
+   - Evidence freshness in `src/fpga/evidence.ts` (`ranBeforeLastEdit`, required checks, completion state). Extend it instead of adding `GateEvidence`.
+   - Workflow resume (`/api/runs/:id/resume` with `fromStepId`) and `/answer` for questions, as the starting point for section 19 and section 17.4.
+   - `examples/eval/workflows/cheap-first.json`, which is already a small takeover ladder: one raw answer, one check, then repair only on failure.
+   - The VerilogEval app run `setup.json` snapshot, comparison variants (skill or MCP on and off), and `examples/eval/scripts/app_run_summary.mjs` for the phase 7 measurements.
+4. **Overlapping escalation.** An agent already escalates servers after two failed checks (`src/escalate.ts`). The supervisor's ladder would escalate as well. Define which one acts, or one failure can trigger both.
+5. **Phase 2 is too large for one gate.** It covers classification, the ladder, time budgets, critical path, time accounting, legacy mapping, persistence and status. Split it, and remove the time features as below.
+6. **Replica copies.** Try on both copies are fine for RTL, but watch copy size for Vivado projects and keep each candidate's build output separate.
+
+### 31.4 Optional: cut from the first release
+
+- Deadline and time-budget mode (sections 14.4 to 14.9, and its parts of phases 2 and 5).
+- Persistent child jobs (phase 4).
+- The three human modes. Keep current approvals and always pause before promotion.
+- Automatic promotion.
+- Server profiles with declared strengths; a server per step is enough for now.
+- Most phase 0 fault fixtures. Keep only those the first slice handles.
+
+### 31.5 Answers to the review questions
+
+1. **Reuse:** mostly yes. It misses ports, `goalChecks`, evidence freshness, resume, questions and the eval tooling.
+2. **Determinism and resume:** the design is reasonable, but questions do not persist today and the escalation overlap is unresolved.
+3. **Replica isolation:** yes, with Try on both copies and separate build folders.
+4. **Schema size:** larger than needed. Start with ports and `goalChecks`.
+5. **Acceptance gates:** present, but no gate measures value until phase 7.
+6. **DMA as the test:** it tests one demanding design, not the orchestration. Use the rtl-debug families first.
+7. **Cut:** the list in 31.4.
+
+### 31.6 Revised first slice
+
+1. Use rtl-debug held-out tasks as fixtures, with their private judges.
+2. Express a `takeover` ladder as data (focused retry, fresh isolated replica, alternate-server replica, ask the human), reusing Try on both isolation.
+3. Run it through the Evals project tasks against the current `fpga` agent, recording each side's setup. VerilogEval app runs already save `setup.json`; project-task runs need the same snapshot added.
+4. Continue to phase 2 only if the ladder passes more held-out tasks without a large time cost.
