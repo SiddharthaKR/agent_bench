@@ -5,6 +5,7 @@ import { canStartEvalRun, dashboardApi, modesForSuite, scopeJobRequest, suiteLab
 import type { RunView } from "../../../web/src/workflows/logic.ts";
 import { VerificationCard } from "../../../web/src/fpga/VerificationCard.tsx";
 import { EvalPanel } from "./EvalPanel.tsx";
+import { ProblemFiles } from "./ProblemFiles.tsx";
 import { ResultsScreen } from "./results/ResultsScreen.tsx";
 import { WorkflowSelector } from "../../../web/src/workflows/WorkflowSelector.tsx";
 import { PerformancePanel, PerformanceResults } from "./PerformancePanel.tsx";
@@ -149,8 +150,8 @@ export function EvalsScreen({ server, model }: { server: string; model: string }
 		<div hidden={tab !== "verilog-eval"}>
 			<section className="card evals-config"><h2>VerilogEval</h2>{catalogLoading && <p className="muted" role="status">Checking setup…</p>}{catalog?.suites.find((item) => item.id === "verilog-eval")?.issues.map((issue) => <p className="evals-issue" key={issue}>{issue}</p>)}<button className="btn btn-ghost" type="button" disabled={catalogLoading} onClick={refreshPrerequisites}>Refresh prerequisites</button><label>Workflow<WorkflowSelector workflows={workflows} selectedId={workflowId} evalLoaded={true} disabled={busy || activeJobs.length > 0 || verilogRunning || catalogLoading || catalog?.suites.find((item) => item.id === "verilog-eval")?.ready === false} onSelect={setWorkflowId} /></label></section>
 			{workflow && <>
-				{problemView?.state?.verification && <VerificationCard verification={problemView.state.verification} />}
-				{problemView?.state && <section className="card evals-problem"><h2>Selected problem steps</h2>{problemView.state.steps.map((step) => <article key={`${step.stepId}-${step.round}`}><strong>{workflow.steps.find((item) => item.id === step.stepId)?.name ?? step.stepId}</strong><span>{step.status}</span><pre>{problemView.lines[step.stepId] || step.text}</pre></article>)}</section>}
+				{problemView?.state?.verification?.checks.length ? <VerificationCard verification={problemView.state.verification} /> : null}
+				{problemView?.state && <section className="card evals-problem"><h2>Selected problem steps</h2>{problemView.state.steps.map((step) => <article key={`${step.stepId}-${step.round}`}><strong>{workflow.steps.find((item) => item.id === step.stepId)?.name ?? step.stepId}</strong><span className="muted">{step.status}</span><pre>{problemView.lines[step.stepId] || step.text}</pre></article>)}<ProblemFiles runId={problemView.id.slice(0, problemView.id.indexOf("/"))} problem={problemView.id.slice(problemView.id.indexOf("/") + 1)} refreshKey={problemView.state.steps.map((step) => `${step.stepId}:${step.round}:${step.status}`).join(",")} /></section>}
 				<EvalPanel workflow={workflow} server={server} model={model} busy={busy || !server.trim() || !model.trim() || activeJobs.length > 0 || catalogLoading || catalog?.suites.find((item) => item.id === "verilog-eval")?.ready === false} show={setProblemView} />
 			</>}
 		</div>

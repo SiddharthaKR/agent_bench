@@ -15,6 +15,7 @@ import { createEvalRun, evalProblems } from "./src/eval-run.ts";
 import { comparisonWorkflow } from "./src/eval-variants.ts";
 import type { EvalRunHandle, EvalRunState, StartEvalRequest } from "./src/eval-types.ts";
 import { readResults } from "./src/results.ts";
+import { readProblemFiles } from "./src/problem-files.ts";
 import { createEvalDashboardRoutes } from "./src/dashboard-routes.ts";
 import { performanceWorkflow } from "./src/performance.ts";
 import { globalSkillDirsForAgents } from "../../src/skills.ts";
@@ -164,6 +165,23 @@ export function createEvalRouteHandler(options: {
 			evalMeta.delete(id);
 			evalRuns.delete(id);
 			sendJson(response, { ok: true });
+			return true;
+		}
+		const filesRoute = /^\/api\/verilog-eval\/runs\/([^/]+)\/files$/.exec(pathname);
+		if (filesRoute) {
+			method(request, "GET");
+			const id = filesRoute[1]!;
+			const key = new URL(request.url ?? "", "http://localhost").searchParams.get("problem") ?? "";
+			const run = evalRuns.get(id);
+			const liveState = run ? [...run.events].reverse().find((event) => event.type === "eval")?.state : undefined;
+			const state = liveState ?? (runsDir ? readSavedEvalRun(runsDir, id)?.state : undefined);
+			if (!state) throw new HttpError(404, "No such run.");
+			const problem = state.problems.find((item) => item.key === key);
+			if (!problem?.workspace) throw new HttpError(404, "That problem has not started yet.");
+			const base = path.dirname(path.resolve(problem.workspace));
+			const inside = (root: string) => { const relative = path.relative(path.resolve(root), base); return !!relative && !relative.startsWith("..") && !path.isAbsolute(relative); };
+			if (!inside(state.folder)) throw new HttpError(400, "That problem folder is outside its run.");
+			sendJson(response, readProblemFiles(base, state.judges));
 			return true;
 		}
 		const evalRoute = /^\/api\/verilog-eval\/runs\/([^/]+)\/(events|stop)$/.exec(pathname);
