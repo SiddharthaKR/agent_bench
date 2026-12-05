@@ -786,7 +786,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 					<div className="wf-steps">
 						{workflowView === "graph" ? (
 							graphStep ? (
-								<section className="card wf-workflow" aria-label="Selected graph step">
+								<section key={graphStep.id} className="card wf-workflow" aria-label="Selected graph step">
 									<div className="wf-row wf-between">
 										<strong>{graphStep.name}</strong>
 										<div className="wf-row">
