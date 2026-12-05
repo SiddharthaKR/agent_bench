@@ -1378,11 +1378,90 @@ These are starting values so coding is not blocked. Change any of them later in 
 - **Keep `src/workflow.ts` from growing.** It is already about 900 lines. Put the factory in `src/factory/` and call it from a few narrow hooks in the workflow runner (step finished, step failed, before promotion), not from code spread through it.
 - **Compact status is derived, never stored.** Compute the factory view from the saved state on every request, so the view and the state cannot disagree after a restart.
 
-### 32.4 Rules for the builder (Codex)
+### 32.4 One engine: the supervisor sits on top of the workflow runner
+
+The factory must not get its own engine for running steps. The existing workflow runner (`src/workflow.ts`) runs every step; the factory adds a supervisor that decides what the runner should run next.
+
+**Why.** The runner already handles step order, parallel groups, `dependsOn`, conditions, `onFail` retries, pauses and questions, a server per step, saved runs, resume, and evidence freshness. The graph view, step cards, run history and the Evals add-on all read normal workflow runs. A second engine would have to copy all of that, and then:
+
+1. a fix to retry, resume or saving in one engine would not reach the other, so behavior drifts and bugs are fixed twice;
+2. the UI would not show factory runs without new screens or fragile adapters;
+3. the measurement in 32.1 would be unfair: a gain or loss could come from engine differences rather than from the factory's decisions;
+4. existing workflows could not use the takeover ladder, although they should benefit from it too.
+
+**Who does what:**
+
+| Supervisor (new, `src/factory/`) | Workflow runner and existing modules (extend, do not copy) |
+|---|---|
+| Classify a failure from the step result and evidence | Run agent, command, judge and other steps |
+| Pick the next takeover strategy; check budgets and attempt fingerprints | Retries, `onFail`, pauses, questions and answers |
+| Ask for a fresh replica, an alternate server or a human decision | Isolated copies through the Try on both functions (`src/try-both.ts`) |
+| Decide whether a candidate may be promoted | Save, resume and reconcile runs (`src/run-store.ts`, the resume route) |
+| Keep factory state in the companion file (32.2, item 3) | Evidence freshness and required checks (`src/fpga/evidence.ts`, `goalChecks`) |
+| Derive the compact status | Show runs in the graph, step cards and run history |
+
+The supervisor talks to the runner only through a few narrow hooks (step finished, step failed, before promotion) and through the runner's normal entry points (start a run, resume from a step, answer a question). It never makes a model call, runs a tool or runs a shell command itself.
+
+**Warning signs that a second engine is being built.** Stop and rework the change if it:
+
+- adds a loop that calls models or tools outside `src/workflow.ts` and the agent code;
+- adds a run state file or run list that the existing run history does not read (the companion factory file is the one exception, and it only points to a normal run);
+- copies step-ordering, retry, pause or resume logic into `src/factory/`;
+- adds a factory-only way to copy workspaces instead of reusing Try on both;
+- needs a new screen just to see that a factory run exists.
+
+**When the runner cannot do something the factory needs** (for example, child jobs a model requests during a run, in phase 4): extend the runner in a separate, tested change that is useful outside the factory too, then use it from the supervisor. Do not build around the runner.
+
+### 32.5 Changing an agent's skills, tools, context and sources
+
+The factory may change what an agent can do **for one attempt**, automatically. It may only **propose** a lasting change to an agent or a source; the user approves it, and the Evals comparison measures it.
+
+**Decisions passed between agents.** Decisions travel as saved records, never as a previous agent's chat: the goal contract, the assumption ledger, the failure packet (15.1), attempt records, research evidence packets, and the user's answers. A new attempt reads these and nothing else from earlier attempts.
+
+**Per attempt (automatic, through existing step fields).** When the supervisor starts a retry or a fresh replica, it may set, for that attempt only:
+
+- skills: preload with the step's `skills`, hide with `excludedSkills`;
+- tools and MCP servers: the step's `tools` and `excludedMcpServers`, limited to what the agent's definition and the library already allow;
+- server: the other configured server (the supervisor owns this choice, see 32.3);
+- retrieval: a `research` step before the attempt, with its evidence packet added to the attempt's context.
+
+The supervisor chooses these from a fixed table in the factory defaults, keyed by failure class. Examples:
+
+| Failure class | Added for the next attempt |
+|---|---|
+| Numeric mismatch (width, signedness, saturation) | fixed-point skill, calculator tools |
+| Handshake or protocol failure (AXI, AXI-Stream) | the protocol skill; a research step on the rule involved (for example TLAST under backpressure) |
+| Tool error (Vivado, Vitis) | a research step on the error text against the tool documentation sources |
+| Same failure after a focused retry | fresh replica on the other server, with the failure packet |
+
+Agents can still load further skills themselves during a step, as they do now. The table is data, so it can be tuned without code changes, and each row is measured on the held-out tasks (for example "research, then retry" against "retry only").
+
+**Retrieval sources.** Research uses the existing research step, the research agents (office knowledge: `knowledge_search`, `read_file`; web: `web_search`, `web_fetch`) and documentation MCP servers. Each project lists its allowed sources in the factory defaults:
+
+- local knowledge folders and documentation MCP servers are allowed by default;
+- web search is off by default, because the query text leaves the machine; a project turns it on explicitly;
+- the research query is built from the failure packet (requirement, failure signature, first causal error), not from whole files, so it stays short and sends no source code.
+
+**Lasting changes (proposal only).** The factory never edits an agent definition (`agent.json`), a skill file, the MCP library or the knowledge index during a run. It may write a proposal into the run's report, for example:
+
+- add skill X to agent Y, or a new skill drafted from a fix that worked;
+- attach an MCP server to an agent, or change an agent's default server;
+- index a new knowledge folder, or add a research agent for a new source.
+
+The user approves or rejects each proposal. An approved skill or source change is then measured with the Evals comparison variants (on against off, each side's `setup.json` saved) before it is relied on. This keeps one lucky fix from quietly changing every other workflow that uses the same agent.
+
+| Change | Per attempt (automatic) | Lasting (proposal, user approves, Evals measures) |
+|---|---|---|
+| Skills | Preload or exclude skills by failure class | Add a skill to an agent, or draft a new skill |
+| Tools and MCP | Turn on allowed tools or MCP servers for the attempt | Attach a new MCP server to an agent |
+| Retrieval | Research step from the project's allowed sources, findings passed to the retry | Add a knowledge folder, MCP server or research agent |
+| Server and model | Switch to the other server | Change an agent's default server |
+
+### 32.6 Rules for the builder (Codex)
 
 - One phase (or one small fix from 32.1) per pull request, each with its own tests and the comparison numbers from 32.1, item 1.
 - Existing workflows, saved runs and the Evals add-on must behave exactly as before with the factory flag off; the full test suite must pass on every pull request.
-- Do not create a second orchestration system: extend workflows, Try on both, run store, evidence and escalation as listed in 31.3 and 32.3.
+- Do not create a second orchestration system. Follow 32.4: the supervisor decides, the existing workflow runner runs. Extend workflows, Try on both, run store, evidence and escalation as listed in 31.3 and 32.3.
 - No real model or hardware in unit and integration tests; live model runs only in the measurement step.
 - The repository is public: no private board, customer or organization names in code, fixtures or docs.
 - When a phase's numbers show no gain, stop and report them before starting the next phase; do not tune the fixtures or judges to make a phase pass.
