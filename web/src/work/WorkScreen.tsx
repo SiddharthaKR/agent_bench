@@ -325,18 +325,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			timer = setTimeout(() => { void loadTree(); void loadGitStatus(); }, 150);
 		};
 		const stop = listen<{ type: string }>(`/api/tree/events?folder=${encodeURIComponent(props.folder)}`, reload);
+		// A running workflow says so on every state change; one reload per burst is enough.
+		const onWorkflowFilesChanged = (event: Event) => { if ((event as CustomEvent<string>).detail === props.folder) reload(); };
 		window.addEventListener("focus", reload);
-		return () => { stop(); clearTimeout(timer); window.removeEventListener("focus", reload); };
-	}, [props.folder, loadTree, loadGitStatus]);
-
-	useEffect(() => {
-		const onWorkflowFilesChanged = (event: Event) => {
-			if ((event as CustomEvent<string>).detail !== props.folder) return;
-			void loadTree();
-			void loadGitStatus();
-		};
 		window.addEventListener("agent-bench:workflow-files-changed", onWorkflowFilesChanged);
-		return () => window.removeEventListener("agent-bench:workflow-files-changed", onWorkflowFilesChanged);
+		return () => { stop(); clearTimeout(timer); window.removeEventListener("focus", reload); window.removeEventListener("agent-bench:workflow-files-changed", onWorkflowFilesChanged); };
 	}, [props.folder, loadTree, loadGitStatus]);
 
 	const handleCommandEvent = useCallback((name: string, event: TerminalEvent) => {

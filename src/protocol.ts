@@ -88,7 +88,8 @@ export function parseReply(text: string): ParsedReply {
 			i++;
 			break;
 		}
-		if (t === "@end") break;
+		// gpt-oss may run straight on after @end ("@endHere is the file..."); what follows is ignored.
+		if (t.startsWith("@end")) break;
 		if (t === "") continue;
 		const colon = line.indexOf(":");
 		if (colon === -1) {
@@ -112,7 +113,7 @@ export function parseReply(text: string): ParsedReply {
 		const bodyLines: string[] = [];
 		let ended = false;
 		for (; i < lines.length; i++) {
-			if (lines[i]!.trim() === "@end") {
+			if (lines[i]!.trim().startsWith("@end")) {
 				ended = true;
 				break;
 			}

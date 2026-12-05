@@ -75,6 +75,11 @@ export function App() {
 	const [modelsLoading, setModelsLoading] = useState(false);
 	const [modelScan, setModelScan] = useState(0);
 	const [folder, setFolderState] = useState(() => stored("ab.folder", ""));
+	// Stable: Work reloads its files, chat and commands whenever this function changes.
+	const setFolder = useCallback((next: string) => {
+		setFolderState(next);
+		store("ab.folder", next);
+	}, []);
 
 	const [traceSessionId, setTraceSessionId] = useState("");
 	const [traceRunId, setTraceRunId] = useState("");
@@ -138,10 +143,7 @@ export function App() {
 		model: selectedModel,
 		folder: projectFolder,
 		settings,
-		setFolder: (next) => {
-			setFolderState(next);
-			store("ab.folder", next);
-		},
+		setFolder,
 	};
 	const go = useCallback((next: View) => {
 		setView(next);

@@ -166,6 +166,13 @@ describe("parseReply", () => {
 	it("does not treat @tools as a call", () => {
 		expect(parseReply("@tools are listed above").kind).toBe("final");
 	});
+
+	it("ends the call at @end even when the model runs on after it on the same line (gpt-oss)", () => {
+		const r = callOf(parseReply("@tool read_file\npath: rtl/counter.sv\n@endHere is the content of **rtl/counter.sv**:\n```\nmodule counter;\n```"));
+		expect(r.call).toEqual({ name: "read_file", args: { path: "rtl/counter.sv" } });
+		const w = callOf(parseReply("@tool write_file\npath: rtl/inv.sv\n---\nmodule inv;\nendmodule\n@endThe file is written."));
+		expect(w.call).toEqual({ name: "write_file", args: { path: "rtl/inv.sv" }, body: "module inv;\nendmodule" });
+	});
 });
 
 describe("renderCall", () => {

@@ -5,6 +5,7 @@ import { api, listen } from "../../../web/src/api.ts";
 import { applyRunEvent, type RunView } from "../../../web/src/workflows/logic.ts";
 import { evalApi, evalEventsUrl } from "./eval-api.ts";
 import { evalTotals, evaluationSample } from "./eval-logic.ts";
+import { evalRunsApi } from "./results/eval-runs-api.ts";
 import { ComparisonResults } from "./ComparisonResults.tsx";
 
 interface Props {
@@ -49,6 +50,11 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 	useEffect(() => {
 		let cancelled = false;
 		evalApi.evalProblems().then((value) => { if (!cancelled) setProblems(value); }, (caught: unknown) => { if (!cancelled) setError(caught instanceof Error ? caught.message : String(caught)); });
+		// A run keeps going on the server when this panel is reopened (another workflow, a reload): pick it up again so Stop is there.
+		evalRunsApi.list().then((runs) => {
+			const live = runs.find((item) => item.status === "running" && item.workflowId === workflow.id);
+			if (!cancelled && live && !close.current) follow(live.id);
+		}, () => { /* No list: start a new run as before. */ });
 		return () => { cancelled = true; close.current?.(); };
 	}, []);
 	useEffect(() => {
@@ -86,6 +92,21 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 		: change === "mcp" ? attachment ? { kind: change, stepId: target.id, serverName: attachment } : undefined
 		: source.trim() && reference.trim() ? { kind: change, stepId: target.id, source, text: reference } : undefined;
 
+	function follow(id: string) {
+		setRunId(id);
+		close.current = listen<EvalEvent>(evalEventsUrl(id), (event) => {
+			if (event.type === "eval") {
+				setState(event.state);
+				// Redraw only when a problem starts or finishes, not on every streamed token.
+				setTick((value) => value + 1);
+			} else {
+				const list = events.current.get(event.key) ?? [];
+				list.push(event.event);
+				events.current.set(event.key, list);
+			}
+		});
+	}
+
 	async function start() {
 		setError("");
 		setStarting(true);
@@ -95,16 +116,7 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 			setSelected("");
 			setState(undefined);
 			const { id } = await evalApi.startEval({ workflowId: workflow.id, server, model, problems: chosen, repeats, ...(seconds.trim() ? { seconds: Number(seconds) } : {}), comparison });
-			setRunId(id);
-			close.current = listen<EvalEvent>(evalEventsUrl(id), (event) => {
-				if (event.type === "eval") setState(event.state);
-				else {
-					const list = events.current.get(event.key) ?? [];
-					list.push(event.event);
-					events.current.set(event.key, list);
-				}
-				setTick((value) => value + 1);
-			});
+			follow(id);
 		} catch (caught) { setError(caught instanceof Error ? caught.message : String(caught)); }
 		finally { setStarting(false); }
 	}
@@ -158,7 +170,6 @@ export function EvalPanel({ workflow, server, model, busy, show }: Props) {
 					<span className="small muted">{item.seconds ? item.seconds.toFixed(0) : ""}</span>
 				</button>)}
 			</div>
-			<div className="small muted">Click a problem to see its steps above; click again to follow the running one.</div>
 			</>}
 			{state.comparison && state.error && <div role="alert" className="tone-bad">{state.error}</div>}
 		</>}
