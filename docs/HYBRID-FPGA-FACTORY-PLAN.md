@@ -1865,3 +1865,47 @@ Several pieces section 33.5 lists as new already exist in part. Extend these ins
 - `repo_map` with a query (`src/repo-map.ts`): the survey stage's first tool.
 - Checkpoints with restore preview and conflict detection (`src/checkpoints.ts`): stage checkpoints and recovery.
 - `examples/eval/workflows/cheap-first.json`: the first rung of every stage (37.2, item 2).
+
+## 38. Models for each role (Claude, 2026-12-05)
+
+A starting assignment for the two models on the servers now: gpt-oss-120b, and qwen4 35B-A3B (35B total, about 3B active per token). It replaces the default in 32.2, item 1. Like every default it lives in configuration and workflow settings, not in code, and each line holds only until it is measured (14.3).
+
+### 38.1 Starting assignment
+
+| Role | Model | Why |
+|---|---|---|
+| Supervisor | none | It is code (32.4) and decides from rules and gate results. |
+| Survey (read-only) | qwen4 | Fast, long context for reading a whole project; read-only, so its mistakes cost little. |
+| Planning step (goal contract, options) | gpt-oss-120b | Needs the most reasoning, and the user checks it. |
+| RTL writer (`fpga`) | The higher Harness score on VerilogEval; gpt-oss-120b until measured | The main work. |
+| Testbench writer | The model that did not write the RTL | Two model families make different mistakes, so the tests do not repeat the design's misreading of the spec (21.3). |
+| Diagnosis (`verifier`) | gpt-oss-120b, with high reasoning | Finding a cause needs the most thinking. |
+| Final reviewer | The model that did not write the RTL | Independence, as for the testbench. |
+| Takeover "other model" rung (12.1, step 5) | The model the failed attempt did not use | Already in the ladder. |
+
+Candidates to measure next, the same way: Qwen3-Coder-Next (80B total, 3B active, built for coding agents) and Gemma 4 31B (a third model family for takeovers; Agent Bench already reads its tool calls).
+
+### 38.2 Rules
+
+- At most two models loaded per server. gpt-oss-120b (about 65 GB) plus qwen4 at 4 bits (about 36 GB) needs about 128 GB with room for context; loading and unloading models mid-run costs minutes.
+- Start with the 4-bit builds (`q4_K_M`, or the MLX `nvfp4`). Try bf16 (about 114 GB) only if the 4-bit build comes close to gpt-oss-120b; if it is clearly behind, bf16 will not close the gap.
+- Load a 32k to 64k context, not the 1M maximum.
+- Before any measurement, a new model passes `scripts/tool-call-smoke.ts` (4 of 4) and the wiring check (37.2, item 5).
+- Measure per role. A model can be best at RTL and worse at testbenches, so keep per-role results (14.3).
+- Public scores such as SWE-bench do not carry over to Verilog. The VerilogEval Harness column and the project tasks (33.6) decide.
+
+### 38.3 How Agent Bench picks the model and skills today
+
+- **Workflow step.** Each agent, judge and raw step has a Server and a Model setting. An empty Server means the server selected in the app; an empty Model means that server's loaded model. This is where the role assignment in 38.1 is set.
+- **Agent profile** (`agents/<name>/agent.json`, the Agents screen). It sets the prompt, tools, skills, subagents, MCP servers and the escalate list, but no model. A change applies to every workflow step and chat that uses the agent, from its next run.
+- **Step settings sit on top of the profile.** A step's tools are a subset of the agent's tools, its `skills` are preloaded into the prompt, `excludedSkills` removes skills, and its Server and Model replace the defaults.
+- **Skills.** The agent's enabled skills are offered and the model loads the one it needs with the skill tool; skills marked always, and a step's preloaded skills, are in the prompt from the start.
+- **Subagents.** A subagent called from inside an agent (`fpga` asking `testbench` or `verifier`) runs on the same server and model as its parent, with its own prompt, tools and skills.
+- **Escalate.** When escalation is on, an agent that fails two checks moves to the next server in its escalate list, an early form of the "other model" rung.
+
+### 38.4 Change needed
+
+The assignment in 38.1 works today when testbench, diagnosis and review are separate workflow steps, each with its own Server. It does not when `fpga` calls them as subagents, because subagents inherit the parent's model. In order:
+
+1. Factory workflows run testbench, diagnosis and review as separate steps. No code change, and it matches the supervisor starting every worker (7.3).
+2. Only if subagent calls inside a step turn out to matter in measurements: an optional server in the subagent's `agent.json`, used by the subagent runner instead of the parent's.
