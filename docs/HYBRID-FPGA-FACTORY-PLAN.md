@@ -1345,7 +1345,8 @@ The decision is to build the whole plan in one effort (with Codex), not only the
    - 2b: time budgets, critical path and deadline mode (sections 14.4 to 14.9). Build 2b after phase 3, once real attempt timings exist to set its defaults.
 4. **Do the small, independent fixes first** (one change each, before phase 2a):
    - save `question` events in `src/run-store.ts` (line 198 skips them today) so a waiting question survives a restart; this also helps normal workflows;
-   - add the `setup.json` snapshot to project-task runs (`examples/eval/scripts/project_tasks.ts`).
+   - add the `setup.json` snapshot to project-task runs (`examples/eval/scripts/project_tasks.ts`);
+   - add a local command policy for `run_shell` (36.2, item 1), which today only starts commands in the project folder and does not keep them there.
 5. **Revised order:** 0 (trimmed, see 32.3) → small fixes → 1 (built on the change-an-existing-project stages, section 33) → survey, baseline and regression gates (33.3) → 2a → 3 → measure → 2b → 4 → 5 → 6 → 7.
 
 ### 32.2 Proposed defaults for section 29
@@ -1648,7 +1649,7 @@ Testing on the office servers takes the user's time and effort, so the plan is b
 **Branch.**
 
 - All factory work goes on a `factory` branch. `master` stays as it is until the measurement shows the factory helps.
-- Exceptions that go to `master` right away, because they help current workflows: saving `question` events across restarts, and the `setup.json` snapshot for project-task runs (32.1, item 4).
+- Exceptions that go to `master` right away, because they help current workflows: saving `question` events across restarts, the `setup.json` snapshot for project-task runs, and the local command policy for `run_shell` (32.1, item 4).
 - If the factory does not help, the branch is not merged and nothing in the current app changes. If it is merged and later found not useful, its global flag stays off (the default), and existing workflows behave as before.
 
 **Testing during the build (no server).**
@@ -1661,6 +1662,7 @@ Testing on the office servers takes the user's time and effort, so the plan is b
 
 1. Prepare a run list on the held-out tasks of both kinds (33.6), using the Evals project tasks with `setup.json` saved for every side.
 2. Run these variants, each a flag setting on the same build:
+   - the raw model, one answer with no tools, and OpenCode where it runs (37.2, item 1);
    - the current `fpga` agent with `bd-update` and `vivado-feature` (no factory);
    - factory with kind A stages and gates only;
    - plus the supervisor and takeover ladder;
@@ -1672,3 +1674,194 @@ Testing on the office servers takes the user's time and effort, so the plan is b
 5. If the results are within noise, repeat the session once before deciding (32.6).
 
 **What the factory is, for the user.** A workflow, not a new screen: it is picked in the Workflows screen, given a goal, and started like any workflow; its stages appear in the graph view and run history. The supervisor works behind the workflow runner. Its status and questions appear inside the Workflows screen, and measurement uses the existing Evals screen.
+
+## 35. Lessons from other agent systems (Claude, 2026-12-05)
+
+A review of how other long-running agent systems are built (Anthropic's harness and multi-agent work, Claude Code, Factory, Grok 4 Heavy, SWE-agent, and work on small local models), checked against this plan. Sources are listed in 35.6.
+
+### 35.1 The overall shape is right
+
+- Anthropic separates **workflows** (models and tools run through predefined code paths) from **agents** (the model directs its own process), and recommends the simplest design that works. A long FPGA task with known stages and objective checks fits a workflow with agents inside bounded stages, which is this plan's design (section 1, 32.4).
+- Factory's long-running mode uses the same shape: an orchestrator that plans and decomposes the goal and drives the work through validation gates.
+- Anthropic's long-running harnesses rely on the same ideas as this plan: a structured goal file, one bounded piece of work at a time, objective tests before anything is marked done, and saved artifacts instead of chat history.
+
+What follows are the practices those systems use that this plan does not yet state.
+
+### 35.2 Additions to the design
+
+1. **A "done" contract before each stage.** In Anthropic's planner, generator and evaluator harness, the generator and evaluator agree before each sprint on what "done" means and how it will be checked, before any code is written. Add this per stage: the worker proposes the stage's done criteria and the exact checks; the reviewer (or the supervisor's rules) approves them; the contract is then protected, and the stage passes only on those checks. This bridges the goal contract (high level) and the gates (concrete).
+2. **The goal contract as JSON, with only a status field the model can change.** Anthropic found models less likely to rewrite JSON than Markdown, and allowed agents to change only a `passes` flag in the feature list. Keep the goal contract and stage contracts as JSON, protected; agents may only set a requirement's status through a tool, and the supervisor sets "pass" only from gate evidence.
+3. **Start each stage by getting bearings, end it in a clean state.** Anthropic's coding agent begins every session by reading the progress file and the git log and running a basic end-to-end check, so it does not build on a broken state; it ends by committing and writing a progress entry. Add:
+   - a **progress log** (short, human-readable, appended by the supervisor) next to the project map;
+   - at stage start: read the progress log, the project map and the stage contract, then run a fast smoke check (compile and a short simulation) before editing;
+   - at stage end: a checkpoint commit in the candidate and a progress entry; no stage ends with a half-done edit.
+4. **A fresh context at every stage boundary, not only after failures.** Anthropic describes models losing coherence as the context fills, and "context anxiety" (wrapping up early near the limit); a context reset with a structured handoff fixed it where compaction did not. Local models have small windows and lose coherence sooner, so each stage starts a new agent session from artifacts (contract, project map, progress log, failure packet). Prose summaries never replace structured state (section 6 already requires this). Factory's compaction research found file tracking the weakest part of every summarization method: the supervisor keeps the list of changed files itself.
+5. **A skeptical, calibrated evaluator, separate from the worker.** Anthropic found that agents praise their own work, and that even a separate evaluator approved work after finding real bugs until its prompt was tuned. Tuning a separate evaluator to be skeptical was far easier than making a worker critical of itself. Add:
+   - the reviewer must exercise the design (run the simulation, read the waveform table, check the reports), not only read the code;
+   - each review criterion has a hard threshold; any one below it fails the stage with specific findings;
+   - calibration: compare the reviewer's verdicts with the user's on a few saved cases, add those as worked examples, and repeat when the model changes;
+   - an LLM review never overrides a failed gate, and never alone passes a stage.
+
+   Anthropic also found the evaluator is worth its cost only where the task is beyond what the model does reliably alone. With local models that is most FPGA work, so keep it on, but measure it like any capability.
+6. **Planner at goal and architecture level only.** Anthropic's planner was kept to product context and high-level design, because wrong technical detail written early cascades into everything after it. The plan stage (33.1, 33.2) should fix interfaces, constraints and options, and leave implementation detail to each stage's contract.
+7. **Triage before the factory.** Anthropic's research system scales effort to the task (one agent and a few tool calls for simple questions, many subagents only for complex ones). Add a first step that routes small tasks (one module, one fix) to the cheap-first or a normal workflow, and only large tasks to the full factory.
+8. **Parallel work only where tasks are independent.** Anthropic's multi-agent research system beat a single agent by 90.2% on breadth-first research, but used about 15 times the tokens of a chat, and Anthropic notes that tasks needing shared context or with many dependencies between agents fit poorly. In this plan: parallelize reading (survey, research) and independent components; keep integration and anything touching shared files sequential.
+9. **Parallel attempts need a deterministic judge and spare capacity.** Grok 4 Heavy runs several agents on the same task in parallel, compares their results, and a leader presents the best answer, roughly ten times the compute. The local equivalent is replicas (phase 3). Two conditions from this plan's own data: select the winner by gates (simulation, synthesis), never by a model vote; and run replicas only when the servers have parallel slots, because on one slot the earlier multi-attempt variants timed out and scored lower.
+10. **Every component is a bet; remove one at a time.** Anthropic's harness author notes that each harness part encodes an assumption about what the model cannot do, which goes stale as models improve, and that cutting several parts at once made it impossible to tell which ones mattered. In the measurement session (34.4), besides adding capabilities one at a time, also run "everything except one" variants, and rerun them when the model changes. Remove parts that no longer help.
+
+### 35.3 Additions for local models
+
+The plan's section 6 already covers most local-model failure modes. Add these:
+
+1. **Design the tools for the model.** SWE-agent showed that the agent-computer interface matters as much as the model: a small set of view, search and edit commands, and a linter that rejects an edit that does not parse. For this plan:
+   - only the tools a stage needs (Claude Code gives subagents their own tool lists the same way);
+   - an edit is rejected at once if the file no longer parses (an Icarus or Verilator parse for RTL, a Tcl syntax check for block designs), with the error shown, before the model continues;
+   - short tool outputs with the first causal error and the file and line, full logs kept by path;
+   - error messages that say what to do next.
+2. **Test the tool descriptions.** Anthropic treats agent-tool interfaces as seriously as human interfaces and had an agent test and rewrite unclear tool descriptions. Run each stage's tools against the local model on a few cases and fix descriptions the model misuses.
+3. **Constrained output where the server supports it, measured.** Grammar-constrained decoding (llama.cpp GBNF, JSON-schema outputs) removes malformed tool calls, but one study found it can lower accuracy for a small model, and valid syntax is not a correct choice. Turn it on per server as a measured variant; always validate the content of a call in code; cap repair retries (section 6 already bounds them).
+4. **Load context only when needed.** Claude Code loads only skill names and descriptions at the start and the full skill on use; Factory defers unused instructions and tool schemas until they are needed. Apply the same to tool schemas per stage, not only skills, so the small context holds the task, not unused instructions.
+5. **Keep the prompt prefix stable.** Local servers reuse the cached prompt prefix. Put fixed content (role, skills index, contract) first and in the same order every call, and append changing content after it, so each call does not recompute the whole prompt.
+6. **Low temperature for tool and edit steps,** higher only where variety is wanted (alternative hypotheses, replicas). Record it in `setup.json`.
+
+### 35.4 Already in the plan (confirmed by these sources)
+
+- Subagents with their own context that return a short result (Claude Code subagents; this plan's workers and failure packets).
+- Objective gates decide completion; model text never does (Anthropic's feature list and testing lessons).
+- Briefs with an objective, an output format, allowed tools and sources, and clear boundaries (Anthropic's delegation lesson; this plan's section 15).
+- Stopping and asking instead of guessing, saved state, resume, and bounded retries.
+
+### 35.5 Where these go in the build order
+
+- Items 35.2.1 to 35.2.4 (stage contract, JSON contract, bearings and clean state, fresh context per stage) and 35.3.1 (tool design and the parse check on edit) belong in the first build (34.3, step 1): they are cheap and help every stage.
+- 35.2.5 (calibrated evaluator) and 35.2.7 (triage) go with the supervisor (phase 2a).
+- 35.2.9 (replica conditions) goes with phase 3.
+- 35.2.10 and 35.3.3 (ablation and constrained output) are variants in the measurement session (34.4).
+
+### 35.6 Sources
+
+- Anthropic, Building effective agents: https://www.anthropic.com/engineering/building-effective-agents
+- Anthropic, Effective harnesses for long-running agents (Nov 2025): https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents
+- Anthropic, Harness design for long-running application development (Mar 2026): https://www.anthropic.com/engineering/harness-design-long-running-apps
+- Anthropic, How we built our multi-agent research system: https://www.anthropic.com/engineering/multi-agent-research-system
+- Anthropic, Effective context engineering for AI agents: https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+- Claude Code documentation, features overview and subagents: https://code.claude.com/docs/en/features-overview and https://code.claude.com/docs/en/sub-agents
+- Factory, Compressing context: https://factory.ai/news/compressing-context ; Deferred context engine: https://factory.ai/news/deferred-context-engine ; software factory architecture: https://factory.ai/articles/what-is-a-software-factory-architecture
+- xAI, multi-agent model documentation: https://docs.x.ai/developers/model-capabilities/text/multi-agent ; Grok 4 Heavy description: https://officechai.com/miscellaneous/elon-musk-explains-how-grok4-heavy-xais-multi-agent-reasoning-model-works/
+- SWE-agent paper: https://arxiv.org/abs/2405.15793 ; agent-computer interface notes: https://princeton-nlp.github.io/SWE-agent/background/aci
+- Constrained decoding for small models: https://arxiv.org/pdf/2510.07248 ; GBNF grammars in practice: https://dev.to/janpauldahlke/how-i-use-gbnf-grammars-to-make-small-local-models-stop-hallucinating-json-46g
+
+Notes: Factory's material is self-reported; xAI has published little about Grok 4 Heavy beyond parallel agents with a leader that combines their work; the Grok description above comes from xAI's documentation and press coverage.
+
+## 36. YOLO mode: run without interruptions inside hard walls (Claude, 2026-12-05)
+
+A fourth human mode next to the three in section 17, for runs the user starts and leaves alone. The factory makes the decisions it would normally ask about, keeps going, and reports everything at the end. What it can never do is fixed in code, not in prompts, and YOLO cannot turn any of it off.
+
+### 36.1 What YOLO changes
+
+Compared with the autonomous mode (17.1), YOLO does not stop for:
+
+- **plan decisions** (33.1 step 4, 33.2 step 3): it takes the option its plan recommends, records the choice with its reason and impact in the assumption ledger, and continues;
+- **ambiguities** in the goal: same, recorded as assumptions; it does not wait for answers;
+- **promotion**: a candidate that passes all gates is promoted with a checkpoint commit, but only into the run's own branch or copy (36.3), never into the user's working folder;
+- **retries, server switches, per-attempt skills, tools and research** (32.5), within the budgets.
+
+What YOLO does not change: every gate still runs and must pass, the reviewer still reviews, protected files stay protected, and completion still comes only from fresh evidence. YOLO removes waiting for the user, not checking.
+
+When it would have asked a question it cannot answer by choosing (for example, every option needs hardware the run may not use), it marks that part blocked, continues with everything else, and lists it in the report.
+
+### 36.2 Hard walls (always on, fail closed)
+
+1. **Stay in the workspace.** All writes happen in the run's isolated copy or worktree. File tools already refuse paths outside the workspace (`resolveInWorkspace` in `src/tools/paths.ts`). The shell does not: `run_shell` only starts in the project folder, so a command can still reach outside it. Before YOLO exists, add a local command policy (allow, ask, deny), built like the host safety checks in `src/tools/hosts/safety.ts`. It refuses:
+   - absolute paths and `..` that leave the workspace, and changes of directory outside it;
+   - administrator commands (`sudo`, `runas`), service, registry, disk, user and system settings;
+   - installing or removing software outside the workspace;
+   - deleting outside the workspace, and recursive deletes of the workspace root;
+   - reading credential locations (SSH keys, cloud and Git credentials, `.env` files outside the project);
+   - stopping or changing processes the run did not start.
+
+   In YOLO, "ask" counts as "deny". Where possible, run YOLO runs in an isolated environment as well (a container, a separate WSL distribution, or a low-privilege user that can see only the run's copy), so a policy gap still cannot reach the rest of the machine.
+2. **No network beyond what the run needs.** Only the configured model servers and the project's allowed research sources (32.5); web search stays off unless the project allows it. No `git push`, no uploads, no package downloads, no `curl`/`wget`/`ssh`/`scp` to other hosts.
+3. **No hardware.** No programming devices, no JTAG or hardware-manager Tcl (`open_hw_target`, `program_hw_devices` and similar), no reboot, power or PCI reset, no remote host actions that change state. Hardware stages are marked "waiting for user" in the report.
+4. **The user's folder is not touched.** YOLO works on a copy or a branch; at the end the user reviews the result and merges it, or throws it away.
+5. **Budgets.** Wall time (8 hours by default, 32.2 item 8), attempts per stage, total model calls, and disk use for build outputs. When one runs out, the run stops safely and reports.
+6. **The goal cannot be weakened.** YOLO may fill gaps in the goal, but may not remove or relax an acceptance gate, delete or weaken a test, or edit protected files, judges or the goal contract's criteria.
+7. **No secrets in prompts, traces or reports** (section 23).
+8. **Stop at any time.** A stop button in the Workflows screen, and a stop file in the run folder for runs started from the command line; both leave the run resumable.
+
+Every refused action is logged with the command and the reason. Many refusals in one run are a warning sign and go at the top of the report.
+
+### 36.3 Skills, tools and agents: changes stay inside the run
+
+In YOLO the factory may change what its agents can do without asking, but only for this run, and only with things that already exist and relate to the task:
+
+- **A run overlay.** At the start the run takes a copy of each agent profile it uses. All changes go into that copy, stored in the run folder: skills turned on or off, tools added or removed, MCP servers attached or detached. The global agent definitions, skills, MCP library and knowledge index are never edited.
+- **Only what already exists.** Tools and MCP servers can be chosen only from those the app and the MCP library already have. New skills may be drafted, but only as run-local files in the run folder, used only by this run.
+- **Only what relates to the task.** Each stage keeps a narrow tool list (35.3, item 1); the overlay may add a tool to a stage only when the stage's work needs it (for example the calculator tools for a numeric failure), and never host, network-capture or hardware tools unless the goal contract includes such a stage and the project allows it.
+- **At the end, the user decides.** The report lists every overlay change and every drafted skill with the reason and the result. The user can keep a change, which then goes through the improvement loop and its measurement (32.6) before it becomes a default, or drop it.
+
+### 36.4 The end-of-run report
+
+- What was built or changed, with the commits on the run branch and the gate evidence.
+- **Decisions YOLO made for the user**, each with the options, the choice, the reason, and what changes if the user picks differently.
+- Assumptions and their impact.
+- Overlay changes and drafted skills.
+- Blocked parts (for example hardware) and what they need from the user.
+- Refused actions (36.2).
+- Time, attempts and model calls used.
+
+### 36.5 Building it
+
+- The local command policy (36.2, item 1) is useful for every run, not only YOLO, so it comes first, as one of the small fixes (32.1, item 4), with a test for each refused case.
+- YOLO itself comes after the supervisor (phase 2a) and the run overlay. It is a per-run setting, off by default, chosen when the run starts.
+- Tests: a scripted fake model tries each forbidden action (writing outside the workspace, `cd ..`, a network command, a hardware Tcl command, editing a protected file or the goal contract, editing a global skill) and each must be refused and logged, while the run continues.
+- YOLO runs are measured like any variant (34.4): pass rate, false completions, and how often the user would have chosen differently from YOLO's recorded decisions.
+
+## 37. Lessons from our own runs (Claude, 2026-12-05)
+
+Sections 31 and 35 used a few of this project's own measurements. This section collects all of them that bear on the factory, from `results.tsv`, `docs/rounds/ideas.md` and the round reports in `docs/rounds/`. They weigh more than outside advice, because they are this harness, these tasks and these models.
+
+### 37.1 What the runs showed
+
+| # | Result | Source |
+|---|---|---|
+| 1 | **A gated multi-step workflow lost to the raw model on debug tasks.** Held-out `rtl-debug` (20 tasks, Gemma 4 E4B): raw one-shot 12, 11 and 12 of 20; OpenCode 13 of 20; the Agent Bench debug workflow 4 of 20, with 3 false-success claims, and 6 runs that had a correct fix (private judge PASS) but failed a later workflow step. With 12B on 4 tasks: raw 4 of 4, workflow 1 of 4, the rest timed out at step time caps. On the dev split the causes were plumbing first (Gemma's colonless tool arguments were rejected, so no reproducer was ever written; step budgets did not fit the task budget), then repair quality. | 2026-12-03-fpga-milestones.md, 2026-12-02-fpga-baseline.md |
+| 2 | **Planning, review and splitting did not help on small tasks.** VerilogEval dev, E4B, 3 runs each: review gate no gain; review gate plus thinking on retry no gain and slower; plan-first skill no gain; the old easy task split into data path, registers and testbench steps 0 of 5. Harness-chosen skills from the spec text: same accuracy in about half the time. | 2026-11-17-experiments.md |
+| 3 | **Parallel and sequential extra drafts lost on a one-slot server** (V 23, W 22, Y 24 against 28; 2 to 3 times slower). | 2026-11-23-autoresearch.md |
+| 4 | **Better tests find bugs, but the model fails to fix them in time.** A cold testbench from a stronger writer cut wrong answers sharply (12B: 7 to 1; E4B: 12 to 15 down to 4 to 5) but time-outs rose (4 to 11; 8). A waveform table at the failure cut time-outs a little on E4B (8 to 6) without more passes; not yet measured on a large model. | 2026-11-23-autoresearch.md, 2026-11-29-quick-runs.md |
+| 5 | **All time is model time.** A passing 12B run: 62.9 s, of which 62.5 s was 6.3 model replies of about 10 s each; tools 0.4 s. Runaway replies (minutes of reasoning in one reply, no `max_tokens`) caused random time-outs; a 3000-token cap removed them, but those problems then finished wrong. | 2026-11-23-autoresearch.md |
+| 6 | **Compile after every edit gave no gain** on VerilogEval dev with E4B (25 off, 22 on) and was turned off by default. | 2026-11-29-quick-runs.md |
+| 7 | **The harness gain shrinks as the model gets stronger.** E4B held-out: harness 64, raw 49 of 117 (+15). 12B dev: 28 against 21 of 39 (+7). Office server model, all 156: 123 against 118 (+5). | 2026-11-15-raw-vs-harness-heldout.md, results.tsv, 2026-12-04-verilog-compare-full.md |
+| 8 | **Noise is large.** VerilogEval dev: 5 of 39 problems flip between identical runs. `rtl-debug` raw: about ±1 of 20. Vivado timing repeats are flagged noisy when the WNS sign or direction differs. | 2026-11-23-autoresearch.md, 2026-12-03-fpga-milestones.md |
+| 9 | **Deterministic gates on a real project work.** The vector, lint and simulation workflow on existing capture RTL passed 8 of 8, caught an injected stream-framing fault (0 of 8) at the simulation step, and passed again after restore. | 2026-12-03-fpga-daily-workflow.md |
+| 10 | **Infrastructure fails under load.** The local model server stopped answering during combined evaluation (a 5-token request timed out after 60 s); a run with the server down gave 23 problems with no file and 0 tool calls. The private target device licence expired, so the board flow is untested. | 2026-12-03-fpga-milestones.md, 2026-11-29-quick-runs.md |
+
+### 37.2 What this changes in the plan
+
+1. **The factory must beat the raw model, not only the current workflow.** Result 1 shows a gated workflow can do much worse than one raw answer. Add a raw one-shot variant (and OpenCode where it runs) to the measurement session (34.4) as the first baseline, and judge every capability against it as well.
+2. **One cheap attempt first, every time.** Start each stage the way `cheap-first.json` does: one direct attempt checked by the gates; only on failure does the supervisor start the ladder. On tasks a model solves alone, the factory then costs one check, not a pipeline. This also makes triage (35.2.7) automatic for the easy cases.
+3. **Judge the artifact, not the workflow.** In result 1, correct fixes were lost because a later step failed. A candidate that passes its gates is kept even if a later step fails for infrastructure or plumbing reasons; such failures are classified as infrastructure (section 11), retried or reported, never counted as engineering failures, and never discard the candidate.
+4. **Budgets in replies, sized from the model's speed.** Since nearly all time is model time (result 5), each stage's budget is set in model replies as well as seconds, from the server's measured seconds per reply, and checked to fit inside the task budget before the run starts (result 1: step caps that did not fit caused most time-outs). Add a per-reply token cap per stage, recorded in `setup.json`; a reply cut off at the cap is treated as a failed attempt and retried with a shorter instruction, not accepted.
+5. **A wiring check on the real model before any measurement.** Result 1's dev diagnosis found a whole stage dead because the model's tool-call format was rejected. Before the measurement session, run each stage once on each server model (34.4 allows wiring checks) and confirm every tool is called successfully at least once. Track invalid tool calls per stage as a metric.
+6. **Planner, reviewer and stage splitting are unproven here.** Result 2 measured small versions of all three with no gain on small tasks. They stay in the plan for large tasks, but only behind triage, and each gets an "everything except this" variant (35.2.10). Harness-chosen skills from the task text (same accuracy, half the time) go into the per-attempt table (32.5) as a cheap default.
+7. **Repair is the bottleneck, so feedback is the lever.** Results 1 and 4: good tests find the bugs; the model fails to use them. The failure packet (15.1) should show what the design did against what was expected at the failing cycle (the waveform-table idea, `exp/Z2`), the first causal error, and the reproduction command, not a single FAIL line. Give the repair stage enough of the budget, and score the waveform table on the server model, where it has not been measured.
+8. **Measure the edit parse check instead of assuming it.** Result 6 found no gain from compile-after-edit on small single-file problems. The parse check on edit (35.3, item 1) is kept cheap (parse only, not a full compile) and measured on project tasks, where edits across several files break the build more often.
+9. **Expect smaller gains on stronger models, and measure where the model is weak.** Result 7 matches Anthropic's finding that harness parts help only beyond what the model does reliably alone. Measure the factory on project tasks of both kinds (33.6), not on VerilogEval, and rerun when the server model changes.
+10. **Repeats and noise rules for project tasks.** With result 8, a project-task difference of one or two tasks is not evidence. Run each variant at least twice in the measurement session, or use paired wins and losses per task (the existing paired comparison in the eval report) and count a capability as helping only when it wins clearly more tasks than it loses.
+11. **Health checks and restarts in the measurement session.** Result 10: the session checks each server with a short request before every task, waits or restarts as configured when it fails, and marks affected tasks as not run instead of failed. A run where the server failed is rerun, never scored.
+
+### 37.3 Existing pieces the factory should reuse
+
+Several pieces section 33.5 lists as new already exist in part. Extend these instead of writing new ones:
+
+- `src/fpga/vivado-loop.ts` and `vivado-loop-step.ts`: baseline capture, timing report parsing, failure classification (logic depth, fanout, routing, clock and reset, constraint, tool), one bounded change, functional regression. A model for the kind A baseline and the failure classifier.
+- `src/fpga/timing-goals.ts`, `timing-paths.ts`: timing goals and comparison against a saved baseline, with a noisy flag.
+- `src/fpga/bd-address-map.ts`, `bd-connectivity.ts`, `bd-freshness.ts`: address overlaps and accepted address map, clock, reset and interface checks, wrapper, bitstream and XSA freshness. Most of the address map and interface diff gate (33.3).
+- `src/fpga/evidence.ts`: completion state, required checks from `project.json`, checks that ran before the last edit.
+- `src/fpga/hls-flow.ts`, `hls-ii.ts`: the HLS flow and its targets.
+- `src/tools/register_check.ts` and the PyRPL Python and RTL consistency tasks: the starting point for the cross-file consistency check (33.3).
+- The Vivado log digest (`src/tools/xilinx_digest.ts`): first causal errors for failure packets.
+- The exact call form after an invalid tool call (`src/agent.ts`) and the `workflowClaim` and false-success records (`examples/eval/src/debug-workflow.ts`): the invalid-call and false-completion metrics.
+- `repo_map` with a query (`src/repo-map.ts`): the survey stage's first tool.
+- Checkpoints with restore preview and conflict detection (`src/checkpoints.ts`): stage checkpoints and recovery.
+- `examples/eval/workflows/cheap-first.json`: the first rung of every stage (37.2, item 2).
