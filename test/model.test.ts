@@ -194,6 +194,32 @@ describe("createStreamFn speculative decoding", () => {
 		}
 	});
 
+	it("lists the tools natively for gpt-oss only, and reads its call back from tool_calls", async () => {
+		const tools = [
+			{ name: "read_file", summary: "Read a file.", args: [{ name: "path", type: "string", required: true, help: "file path" }] },
+			{ name: "write_file", summary: "Write a file.", args: [{ name: "path", type: "string", required: true, help: "file path" }], body: { help: "the full file text" } },
+		] as unknown as import("../src/types.ts").ToolHelp[];
+		const bodies: Record<string, unknown>[] = [];
+		const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+			// LM Studio with tools listed: an empty reply text and the call in tool_calls.
+			return sse([delta({ reasoning: "Use read_file." }), delta({ tool_calls: [{ index: 0, id: "c1", type: "function", function: { name: "write_file", arguments: JSON.stringify({ path: "rtl/TopModule.sv", content: "module TopModule;\nendmodule" }) } }] }, { finish_reason: "tool_calls" }), "data: [DONE]\n\n"]);
+		}) as unknown as typeof fetch;
+		const oss = { baseUrl: "http://localhost:1234/v1", model: "gpt-oss-120b" };
+		const messages: unknown[] = [];
+		for await (const event of await createStreamFn({ server: oss, serverId: "mac", speculativeDecoding: false, tools, trace, fetchFn })(makeModel(oss), ctx)) messages.push((event as { message?: unknown }).message);
+		const last = messages.filter(Boolean).at(-1) as { content: { type: string; name?: string; arguments?: Record<string, unknown> }[] };
+		expect(last.content.find((c) => c.type === "toolCall")).toMatchObject({ name: "write_file", arguments: { path: "rtl/TopModule.sv", content: "module TopModule;\nendmodule" } });
+		expect(bodies[0]!.tools).toEqual([
+			{ type: "function", function: { name: "read_file", description: "Read a file.", parameters: { type: "object", properties: { path: { type: "string", description: "file path" } }, required: ["path"] } } },
+			{ type: "function", function: { name: "write_file", description: "Write a file.", parameters: { type: "object", properties: { path: { type: "string", description: "file path" }, content: { type: "string", description: "the full file text" } }, required: ["path", "content"] } } },
+		]);
+
+		const gemma = { baseUrl: "http://localhost:1234/v1", model: "gemma-4-31b-it" };
+		await drain(createStreamFn({ server: gemma, serverId: "mac", speculativeDecoding: false, tools, trace, fetchFn })(makeModel(gemma), ctx));
+		expect(bodies[1]).not.toHaveProperty("tools");
+	});
+
 	it("never probes and never sends draft_model when speculativeDecoding is off", async () => {
 		clearSpeculativeCache();
 		const bodies: Record<string, unknown>[] = [];

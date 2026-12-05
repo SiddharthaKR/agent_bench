@@ -298,6 +298,30 @@ export function nativeCallText(name: string, argsJson: string): string {
 	return lines.join("\n");
 }
 
+/**
+ * gpt-oss makes its calls in its own function-call format however it is asked. LM Studio drops such a
+ * call when the request lists no tools (an empty reply), so its requests list them; the call then comes
+ * back in tool_calls and readReply turns it into an @tool block. Other models keep the plain @tool prompt.
+ */
+export function nativeToolList(server: ServerConfig, tools: ToolHelp[]): unknown[] | undefined {
+	if (!/gpt-oss/i.test(server.model) || tools.length === 0) return undefined;
+	return tools.map((tool) => ({
+		type: "function",
+		function: {
+			name: tool.name,
+			description: tool.summary,
+			parameters: {
+				type: "object",
+				properties: Object.fromEntries([
+					...tool.args.map((arg) => [arg.name, { type: arg.type === "number" ? "number" : "string", description: arg.help }]),
+					...(tool.body ? [["content", { type: "string", description: tool.body.help }]] : []),
+				]),
+				required: [...tool.args.filter((arg) => arg.required).map((arg) => arg.name), ...(tool.body ? ["content"] : [])],
+			},
+		},
+	}));
+}
+
 export function createStreamFn(options: StreamFnOptions): StreamFn {
 	// longFetch: a queued request on a busy server must not fail at Node fetch's 300 s header timeout.
 	const doFetch = options.fetchFn ?? longFetch;
@@ -349,6 +373,8 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				stream_options: { include_usage: true },
 			};
 			if (server.temperature !== undefined) body.temperature = server.temperature;
+			const nativeTools = nativeToolList(server, options.tools);
+			if (nativeTools) body.tools = nativeTools;
 			if (options.speculativeDecoding && server.draftModel?.trim()) {
 				const draft = server.draftModel.trim();
 				// After an escalation `server` is the new one; key its probe by its own address.
