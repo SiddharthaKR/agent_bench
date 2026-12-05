@@ -23,7 +23,10 @@ export function applyRunEvent(prior: RunView, event: WorkflowEvent): RunView {
 		const step = prior.workflow.steps.find((item) => item.id === result.stepId);
 		if (step && step.type !== "agent" && (!before || before.status !== result.status || before.round !== result.round || before.text !== result.text || before.ms !== result.ms)) lastCommand = { name: step.name, result };
 	}
-	return { ...prior, state: event.state, lines, lastCommand, question: event.state.status === "waiting" ? prior.question : undefined };
+	const pending = event.state.pendingQuestions?.[0];
+	return { ...prior, state: event.state, lines, lastCommand, question: pending
+		? { type: "question", ...pending }
+		: event.state.status === "waiting" && !event.state.pendingQuestions ? prior.question : undefined };
 }
 
 export function parseCommand(text: string): string[] {

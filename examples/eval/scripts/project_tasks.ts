@@ -4,6 +4,7 @@ import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } fr
 import { loadConfig } from "../../../src/config.ts";
 import { runAgent } from "../../../src/agent.ts";
 import { createWorkflowRun } from "../../../src/workflow.ts";
+import { resolveWorkflowServer } from "../../../src/workflow-server.ts";
 import { realExec } from "../../../src/tools/index.ts";
 import type { AgentStep, VerificationSummary, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
 import { summarizeChecks } from "../../../src/fpga/evidence.ts";
@@ -70,7 +71,7 @@ const agentsDirs = agentDirsFor(root, dataDir);
 const globalSkillDirs = globalSkillDirsForAgents(agentsDirs);
 const agentDirFor = async (id: string) => (await resolveAgentDir(id, root, dataDir)) ?? path.join(root, "agents", id);
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary; openCodeStatus?: string }
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary; openCodeStatus?: string }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
@@ -78,6 +79,10 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 	const deadline = Date.now()+1000*seconds;
 	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
 	const usedAgents = new Set<string>();
+	const servers = Object.fromEntries(Object.entries(config.servers).map(([id, configured]) => {
+		const model = modelOverrides[id];
+		return [id, typeof model === "string" && model ? { ...configured, model } : configured];
+	}));
 	// Debug-workflow state: pre-repair design, one-shot outcome and first-failure evidence.
 	const debug = {hook:undefined as ((step:AgentStep)=>Promise<{ok:boolean;text:string}>)|undefined,original:undefined as string|undefined,oneShotPassed:false,failures:"",note:""};
 	const agent = async (task:string,signal?:AbortSignal,step?:AgentStep) => {
@@ -92,11 +97,14 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		if (!/^[\w-]+$/.test(agentId)) throw new Error(`Invalid workflow agent id: ${agentId}`);
 		usedAgents.add(agentId);
 		usage.agents = [...usedAgents];
-		const result = await runAgent({workspace,task,server:server!,serverName,commands:config.commands,agentDir:await agentDirFor(agentId),configLocalPath,mcpServers:config.mcpServers,globalSkillDirs,runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
+		const route = resolveWorkflowServer(step, serverName, server!, servers);
+		const result = await runAgent({workspace,task,server:route.server,serverName:route.id,commands:config.commands,agentDir:await agentDirFor(agentId),configLocalPath,mcpServers:config.mcpServers,globalSkillDirs,runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? (step?.server ? route.server.seconds : undefined) ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
+		const effective = { server: result.server ?? route.id, model: result.model ?? route.server.model };
+		(usage.agentAttempts ??= []).push({ stepId: step?.id, ...effective });
 		usage.modelCalls += result.modelCalls;
 		usage.toolCalls += result.toolCalls;
 		usage.tokens += result.outputTokens;
-		return {ok:result.reason === "done",text:result.error ?? result.finalText};
+		return {ok:result.reason === "done",text:result.error ?? result.finalText,...effective};
 	};
 	const raw = async () => {
 		let messages;
@@ -175,7 +183,9 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 			debug.failures = failureLines((before.stdout??"")+(before.stderr??"")).join("\n");
 			const messages = oneShotMessages(vars.design!,debug.original,prompt,debug.failures,vars.reproducer!);
 			usage.modelCalls++;
-			const reply = await requestReply(server!,messages[1]!.content,Math.min(remaining(),step.maxSeconds ?? 90),traces,messages);
+			const route = resolveWorkflowServer(step, serverName, server!, servers);
+			(usage.agentAttempts ??= []).push({ stepId: step.id, server: route.id, model: route.server.model });
+			const reply = await requestReply(route.server,messages[1]!.content,Math.min(remaining(),step.maxSeconds ?? 90),traces,messages);
 			usage.tokens += reply.reply?.usage?.completion_tokens ?? 0;
 			if (reply.error) return {ok:true,text:reply.error};
 			const edits = parseFileEdits(reply.reply.text,[vars.design!]);
@@ -208,7 +218,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 	// Final scoring belongs to the caller, after agent access has ended.
 	const workflow = {...flow,steps:flow.steps.filter(step=>step.type !== "judge")};
 	const handle = createWorkflowRun("cheap",workflow,prompt,{
-		workspace,exec:realExec,checkProblem:check,runSpecial:raw,runAgent:(_step,task,signal)=>agent(task,signal),
+		workspace,exec:realExec,checkProblem:check,runSpecial:raw,runAgent:(step,task,signal)=>agent(task,signal,step),
 	});
 	await new Promise<void>((resolve,reject)=>{
 		handle.subscribe(event=>{

@@ -7,6 +7,7 @@ import type { Workflow, WorkflowEvent, WorkflowRunState } from "./shared/api.ts"
 import { realExec } from "./tools/index.ts";
 import type { Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills } from "./workflow.ts";
+import { resolveWorkflowServer } from "./workflow-server.ts";
 
 export { runAgent, loadAgent } from "./agent.ts";
 export type { AgentFile, LoadAgentOptions, RunOptions, RunResult, EndReason } from "./agent.ts";
@@ -72,34 +73,32 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 		workspace,
 		exec,
 		knownServers: Object.keys(config.servers),
+		defaultServer: serverId,
 		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
 			if (!/^[A-Za-z0-9_-]+$/.test(step.agent)) throw new Error("Invalid agent name.");
-			const stepServerId = step.server ?? serverId;
-			const baseServer = step.server ? config.servers[step.server] : server;
-			if (!baseServer) throw new Error(`No model server named "${stepServerId}" in config.json.`);
-			const resolvedModel = step.model ?? (step.server ? baseServer.model : options.model ?? baseServer.model);
+			const { id: stepServerId, server: stepServer } = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers);
 			const result = await runAgent({
 				captureEdits,
 				cloud: config.cloud,
 				hosts: config.hosts,
 				questionBudget,
 				agentDir: path.join(root, "agents", step.agent), workspace, task,
-				server: { ...baseServer, model: resolvedModel, temperature: step.temperature ?? baseServer.temperature, extra: { ...baseServer.extra, ...step.extra } },
+				server: stepServer,
 				serverName: stepServerId,
 				servers: config.servers,
-				escalate: options.escalate ?? true,
+				escalate: Boolean(options.escalate),
 				escalateList: step.escalate,
 				ipPins: step.ipPins,
 				compileAfterEdit: step.compileAfterEdit,
 				vivadoRoot: config.vivado?.root,
 				commands: config.commands, connectors: config.connectors, runsDir: path.join(root, "runs"), exec,
-				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? (step.server ? baseServer.seconds : undefined) ?? options.maxSeconds, fetchFn: options.fetchFn,
+				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds, fetchFn: options.fetchFn,
 				protect: step.protect,
 				overrides: { maxTurns: step.maxTurns, tools: step.tools },
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");
-			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? resolvedModel, repairEdits: result.repairEdits };
+			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? stepServer.model, repairEdits: result.repairEdits };
 		},
 	});
 	return { workflow, run };

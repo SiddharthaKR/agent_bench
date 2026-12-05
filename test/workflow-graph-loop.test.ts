@@ -1,12 +1,91 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createWorkflowRun } from "../src/workflow.ts";
-import type { Workflow } from "../src/shared/api.ts";
+import { attachWorkflowRunSaver, readSavedWorkflowRun } from "../src/run-store.ts";
+import { resolveWorkflowServer } from "../src/workflow-server.ts";
+import type { Workflow, CommandStep, AgentStep } from "../src/shared/api.ts";
 import type { Exec } from "../src/types.ts";
 
 async function finish(run: ReturnType<typeof createWorkflowRun>) {
 	if (["done", "failed", "stopped", "paused"].includes(run.state.status)) return run.state;
 	return await new Promise<typeof run.state>((r) => { const off = run.subscribe((e) => { if (e.type === "state" && ["done","failed","stopped","paused"].includes(e.state.status)) { off(); r(e.state); } }); });
 }
+
+const command = (id: string, dependsOn?: string[]): CommandStep => ({ id, name: id, type: "command", command: [id], dependsOn });
+const worker = (id: string): AgentStep => ({ id, name: id, type: "agent", task: id, agent: "fpga" });
+const flow = (steps: Workflow["steps"]): Workflow => ({ id: "review", name: "Review", task: "", vars: {}, steps });
+const success = { code: 0, stdout: "PASS", stderr: "", timedOut: false, notFound: false };
+
+it.each([
+	{ steps: [command("a", ["b"]), command("b", ["a"])], diagnostic: /cycle.*a.*b/i },
+	{ steps: [command("sim", ["missing"])], diagnostic: /sim.*missing/i },
+])("rejects an invalid dependency graph before execution", async ({ steps, diagnostic }) => {
+	const exec = vi.fn(async () => success);
+	const run = createWorkflowRun("invalid", flow(steps), "", { workspace: process.cwd(), exec, runAgent: async () => ({ ok: true, text: "" }) });
+	run.start();
+	expect(await finish(run)).toMatchObject({ status: "failed", log: [expect.stringMatching(diagnostic)] });
+	expect(exec).not.toHaveBeenCalled();
+});
+
+it("rejects unknown goal checks and does not verify an unrun required check", async () => {
+	const deps = { workspace: process.cwd(), exec: async () => success, runAgent: async () => ({ ok: true, text: "" }) };
+	const compile = { ...command("compile"), goalChecks: ["timing"] };
+	const invalid = createWorkflowRun("invalid", flow([compile]), "", deps);
+	invalid.start();
+	expect(await finish(invalid)).toMatchObject({ status: "failed", log: [expect.stringContaining("timing")] });
+	const partial = createWorkflowRun("partial", flow([compile, command("timing")]), "", deps, { toStep: "compile" });
+	partial.start();
+	expect((await finish(partial)).verifiedCandidate).toBeUndefined();
+	const full = createWorkflowRun("full", flow([compile, command("timing")]), "", deps);
+	full.start();
+	expect((await finish(full)).verifiedCandidate).toEqual({ round: 1, checkStepIds: ["timing"] });
+});
+
+it("persists a question while a sibling finishes and continues the join after answering", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "workflow-question-"));
+	const workflow = flow([worker("ask"), worker("sibling"), command("join", ["ask", "sibling"])]);
+	const run = createWorkflowRun("parallel-question", workflow, "", {
+		workspace: dir, interactiveQuestions: true, exec: async () => success,
+		runAgent: async (step, _task, _signal, _line, ask) => {
+			if (step.id === "ask") expect(await ask?.({ question: "Which clock?" })).toBe("100 MHz");
+			return { ok: true, text: "ok" };
+		},
+	});
+	const saver = attachWorkflowRunSaver(dir, { workflow, task: "", folder: dir, server: "local" }, run);
+	try {
+		run.start();
+		await vi.waitFor(() => expect(run.state.steps[1]?.status).toBe("passed"));
+		const pending = readSavedWorkflowRun(dir, run.id)?.state.pendingQuestions;
+		expect(pending).toEqual([expect.objectContaining({ stepId: "ask", question: "Which clock?" })]);
+		expect(run.answer?.(pending![0]!.id, "100 MHz")).toBe(true);
+		expect(await finish(run)).toMatchObject({ status: "done", pendingQuestions: [] });
+	} finally {
+		run.stop();
+		saver.unsubscribe();
+		await rm(dir, { recursive: true, force: true });
+	}
+});
+
+it("routes each worker to its selected endpoint and records the effective model", async () => {
+	const servers = {
+		first: { baseUrl: "http://first.test/v1", model: "fast" },
+		second: { baseUrl: "http://second.test/v1", model: "default-review" },
+	};
+	const endpoints: string[] = [];
+	const run = createWorkflowRun("routing", flow([worker("rtl"), { ...worker("review"), server: "second", model: "review" }]), "", {
+		workspace: process.cwd(), exec: async () => success,
+		runAgent: async step => {
+			const route = resolveWorkflowServer(step, "first", servers.first, servers);
+			endpoints.push(route.server.baseUrl);
+			return { ok: true, text: "ok", server: route.id, model: route.server.model };
+		},
+	});
+	run.start();
+	expect((await finish(run)).steps).toMatchObject([{ server: "first", model: "fast" }, { server: "second", model: "review" }]);
+	expect(endpoints).toEqual([servers.first.baseUrl, servers.second.baseUrl]);
+});
 
 describe("graph mode (dependsOn) loop and pause", () => {
 	it("reruns the failed check after going back, and fails when rounds run out", async () => {

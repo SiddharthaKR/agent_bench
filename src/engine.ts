@@ -18,6 +18,7 @@ import type { Engine, WorkflowRun } from "./shared/engine.ts";
 import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
+import { resolveWorkflowServer } from "./workflow-server.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
@@ -451,16 +452,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				},
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
-					const serverId = step.server ?? defaultServerId;
-					const baseServer = step.server ? servers[step.server] : defaultServer;
-					if (!baseServer) throw new Error(`No model server named "${serverId}" in config.json.`);
-					const resolvedModel = step.model ?? (step.server ? baseServer.model : defaultServer.model);
-					const stepServer: ServerConfig = {
-						...baseServer,
-						model: resolvedModel,
-						temperature: step.temperature ?? baseServer.temperature,
-						extra: { ...baseServer.extra, ...step.extra },
-					};
+					const { id: serverId, server: stepServer } = resolveWorkflowServer(step, defaultServerId, defaultServer, servers);
 					const config = await readConfig();
 					const result = await runAgent({
 						captureEdits,
@@ -491,7 +483,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						servers,
 						escalate: Boolean(switches?.escalate),
 						escalateList: step.escalate,
-						maxSeconds: step.maxSeconds ?? (step.server ? baseServer.seconds : undefined) ?? options.maxSeconds,
+						maxSeconds: step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds,
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
 						commands,
@@ -508,7 +500,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						text: result.finalText || result.error || `The agent ended with: ${result.reason}.`,
 						limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
 						server: result.server ?? serverId,
-						model: result.model ?? resolvedModel,
+						model: result.model ?? stepServer.model,
 						agentContext: {
 							traceDir: result.traceDir,
 							skills: result.skillEvidence ?? [],

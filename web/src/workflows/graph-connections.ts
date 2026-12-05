@@ -1,4 +1,5 @@
 import type { ArtifactKind, ArtifactPort, Workflow, WorkflowStep } from "../../../src/shared/api.ts";
+import { dependencyIssues } from "../../../src/shared/workflow-dependencies.ts";
 
 export interface WorkflowGraphOptions {
 	serverIds?: readonly string[];
@@ -262,33 +263,8 @@ export function preflightWorkflowGraph(
 				add(`“${name}” uses undefined variable {${key}}.`, step.id);
 			}
 		}
-		for (const dep of step.dependsOn ?? []) {
-			if (dep === step.id) add(`“${name}” cannot depend on itself.`, step.id);
-			else if (!steps.some((s) => s.id === dep)) add(`“${name}” depends on missing step “${dep}”.`, step.id);
-		}
 	}
-
-	// Detect cycles in explicit dependsOn graph.
-	const depMap = new Map(steps.map((s) => [s.id, s.dependsOn ?? []]));
-	const visiting = new Set<string>();
-	const visited = new Set<string>();
-	const hasCycle = (id: string): boolean => {
-		if (visiting.has(id)) return true;
-		if (visited.has(id)) return false;
-		visiting.add(id);
-		for (const dep of depMap.get(id) ?? []) {
-			if (depMap.has(dep) && hasCycle(dep)) return true;
-		}
-		visiting.delete(id);
-		visited.add(id);
-		return false;
-	};
-	for (const step of steps) {
-		if (hasCycle(step.id)) {
-			add(`Dependency cycle detected involving “${step.name.trim() || step.id}”.`, step.id);
-			break;
-		}
-	}
+	for (const issue of dependencyIssues(steps)) add(issue.message, issue.stepId);
 
 	// Track compiled outputs and declared artifact ports across stages.
 	const producedOutputs = new Set<string>();

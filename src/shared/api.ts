@@ -435,6 +435,7 @@ export interface VerificationSummary {
 }
 
 export interface WorkflowRunState {
+	pendingQuestions?: (UserQuestion & { stepId: string })[];
 	status: RunStatus;
 	/** 1-based step number when a partial run stops at `toStep`. */
 	stoppedAtStep?: number;

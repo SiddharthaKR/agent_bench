@@ -24,6 +24,7 @@ import { checkVivadoLoop } from "./fpga/vivado-loop-step.ts";
 import { checkWorkspaceBdFreshness } from "./fpga/bd-freshness.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 import { buildWorkflowVerification } from "./fpga/evidence.ts";
+import { dependencyIssues } from "./shared/workflow-dependencies.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>, globalSkillDirs?: readonly string[]): Promise<Workflow> {
@@ -83,7 +84,13 @@ export function fillPlaceholders(text: string, vars: Record<string, string>): st
 }
 
 export function validateWorkflow(workflow: Workflow, knownServers?: readonly string[] | ReadonlySet<string>, defaultServer?: string): string[] {
-	const problems: string[] = [];
+	const problems = dependencyIssues(workflow.steps).map(issue => issue.message);
+	const checks = new Map(workflow.steps.map(step => [step.id, step]));
+	for (const step of workflow.steps) {
+		for (const id of step.goalChecks ?? []) {
+			if (checks.get(id)?.type !== "command") problems.push(`Step "${step.id}" names unknown or non-command goal check "${id}".`);
+		}
+	}
 	const seen = new Set<string>();
 	const servers = knownServers ? new Set(knownServers) : null;
 	if (workflow.protect?.some(entry => typeof entry !== "string" || !entry.trim())) problems.push("Workflow protection entries must not be blank.");
@@ -340,6 +347,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	}
 	const disabledResult = (stepId: string, round: number) => ({ stepId, status: "skipped" as const, round, text: "Skipped (disabled)", ms: 0 });
 	const vars = { ...workflow.vars, task };
+	const goalChecks = [...new Set(workflow.steps.filter(step => step.enabled !== false).flatMap(step => step.goalChecks ?? []))];
 	const state: WorkflowRunState = options?.restore
 		? {
 			...structuredClone(options.restore),
@@ -370,7 +378,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	let controller = new AbortController();
 	let buildCreated = false;
 	const questionBudget = { used: 0 };
-	let pending: { id: string; resolve: (text: string | undefined) => void } | undefined;
+	const pending = new Map<string, (text: string | undefined) => void>();
 
 	function emit(event: WorkflowEvent): void {
 		events.push(structuredClone(event));
@@ -390,10 +398,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	};
 	const emitState = (): void => {
 		state.verification = buildWorkflowVerification(workflow, state.steps, vars);
-		if (state.verification.overall === "pass") {
+		const passedGoalChecks = goalChecks.every(id => state.steps.some(step =>
+			step.stepId === id && step.round === state.round && step.status === "passed"));
+		if (goalChecks.length ? passedGoalChecks : state.verification.overall === "pass") {
 			state.verifiedCandidate = {
 				round: state.round,
-				checkStepIds: state.verification.checks.filter((check) => check.status === "pass").map((check) => check.stepId),
+				checkStepIds: goalChecks.length ? goalChecks : state.verification.checks.filter((check) => check.status === "pass").map((check) => check.stepId),
 			};
 		}
 		if (state.status === "done" || state.status === "failed" || state.status === "stopped") {
@@ -401,7 +411,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		emit({ type: "state", state });
 	};
-	const active = (owner: AbortController): boolean => owner === controller && !owner.signal.aborted && state.status === "running";
+	const active = (owner: AbortController): boolean => owner === controller && !owner.signal.aborted && (state.status === "running" || state.status === "waiting");
 	const waiting = (index: number): void => {
 		for (let i = index; i < workflow.steps.length; i++) {
 			const step = workflow.steps[i]!;
@@ -447,7 +457,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					const begin = Date.now();
 					let resolveAnswer!: (text: string | undefined) => void;
 					const answer = new Promise<string | undefined>((resolve) => { resolveAnswer = resolve; });
-					pending = { id, resolve: resolveAnswer };
+					pending.set(id, resolveAnswer);
+					state.pendingQuestions = [...(state.pendingQuestions ?? []), { id, stepId: step.id, ...question, answer: null, pending: true }];
 					const abort = () => resolveAnswer(undefined);
 					owner.signal.addEventListener("abort", abort, { once: true });
 					state.status = "waiting";
@@ -460,9 +471,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						return text;
 					} finally {
 						waited += Date.now() - begin;
-						if (pending?.id === id) pending = undefined;
+						pending.delete(id);
 						owner.signal.removeEventListener("abort", abort);
-						if (owner === controller && !owner.signal.aborted) { state.status = "running"; emitState(); }
+						if (owner === controller && !owner.signal.aborted) {
+							state.pendingQuestions = state.pendingQuestions?.filter(item => item.id !== id);
+							state.status = state.pendingQuestions?.length ? "waiting" : "running";
+							emitState();
+						}
 					}
 				} : undefined;
 				const result = await (recovering
@@ -586,7 +601,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		};
 		const depsDone = (step: WorkflowStep) => (step.dependsOn ?? []).every((depId) => {
 			const idx = indexById.get(depId);
-			if (idx === undefined || !isDagStep(idx)) return true;
+			if (idx === undefined) return false;
+			if (!isDagStep(idx)) return true;
 			const st = finishedStatus(depId);
 			return !inFlight.has(depId) && st !== undefined && ["passed", "failed", "kept", "skipped"].includes(st);
 		});
@@ -687,6 +703,14 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			state.status = "failed";
 			state.current = workflow.steps[failedIdx]!.id;
 			state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${workflow.steps[failedIdx]!.name}, failed. Stopped and waiting for you.`);
+			emitState();
+			return;
+		}
+		const blocked = state.steps.filter((step, index) => isDagStep(index) && step.status === "waiting");
+		if (blocked.length) {
+			state.status = "failed";
+			state.current = blocked[0]!.stepId;
+			state.log.push(`Blocked workflow steps: ${blocked.map(step => step.stepId).join(", ")}.`);
 			emitState();
 			return;
 		}
@@ -852,6 +876,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			controller.abort();
 			controller = new AbortController();
 			questionBudget.used = 0;
+			pending.clear();
+			delete state.pendingQuestions;
 			passed.clear();
 			agentRuns.clear();
 			lastAgent.clear();
@@ -861,6 +887,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				? { stepId: step.id, status: "skipped", round: 1, text: "Skipped.", ms: 0 }
 				: { stepId: step.id, status: "waiting", round: 1, text: "", ms: 0 });
 			state.log = [];
+			delete state.verifiedCandidate;
 			delete state.stoppedAtStep;
 			const problems = validateWorkflow(workflow, deps.knownServers, deps.defaultServer);
 			state.round = problems.length ? 0 : 1;
@@ -878,10 +905,15 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		resume(fromStepId) {
 			if (!["paused", "failed", "stopped"].includes(state.status)) return;
 			let index = workflow.steps.findIndex((step) => step.id === fromStepId);
+			if (index < 0 && state.pendingQuestions?.length) {
+				index = workflow.steps.findIndex(step => state.pendingQuestions?.some(question => question.stepId === step.id));
+			}
 			if (index < 0) index = workflow.steps.findIndex((step) => step.id === state.current);
 			if (index < 0 || validateWorkflow(workflow, deps.knownServers, deps.defaultServer).length) return;
 			controller = new AbortController();
 			failure = undefined;
+			pending.clear();
+			delete state.pendingQuestions;
 			state.status = "running";
 			const next = nextEnabled(index);
 			state.current = next <= range.toIndex ? workflow.steps[next]!.id : null;
@@ -891,15 +923,17 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			void loop(index, owner);
 		},
 		answer(id: string, text: string) {
-			if (!text.trim() || pending?.id !== id) return false;
-			const current = pending;
-			pending = undefined;
-			current.resolve(text.trim());
+			const resolve = pending.get(id);
+			if (!text.trim() || !resolve) return false;
+			pending.delete(id);
+			resolve(text.trim());
 			return true;
 		},
 		stop() {
 			if (state.status !== "running" && state.status !== "waiting" && state.status !== "paused") return;
 			controller.abort();
+			pending.clear();
+			delete state.pendingQuestions;
 			state.status = "stopped";
 			for (const step of state.steps) if (step.status === "running") step.status = "waiting";
 			state.log.push("Stopped by you.");
