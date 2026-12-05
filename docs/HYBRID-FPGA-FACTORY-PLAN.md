@@ -1325,3 +1325,64 @@ The direction is sound, and the claims about existing code mostly hold. The main
 2. Express a `takeover` ladder as data (focused retry, fresh isolated replica, alternate-server replica, ask the human), reusing Try on both isolation.
 3. Run it through the Evals project tasks against the current `fpga` agent, recording each side's setup. VerilogEval app runs already save `setup.json`; project-task runs need the same snapshot added.
 4. Continue to phase 2 only if the ladder passes more held-out tasks without a large time cost.
+
+## 32. Building the full plan (Claude, 2026-12-05)
+
+The decision is to build the whole plan in one effort (with Codex), not only the first slice in 31.6. That is reasonable: most building blocks exist, as 31.1 shows. This section changes the plan so that a full build stays safe and still tells us which parts help. It replaces the advice in 31.6 to stop after the first slice, but keeps everything else in section 31.
+
+### 32.1 Changes to the phase order
+
+1. **Measure from phase 1, not phase 7.** Build the comparison harness first (31.3, item 2) and rerun it at the end of every phase:
+   - fixtures: the `examples/eval/tasks/rtl-debug` held-out tasks with their private judges;
+   - compare the current `fpga` agent workflow against the factory, with the phase's new capability turned on and off;
+   - save a `setup.json` for each side, as VerilogEval app runs already do, and a Markdown summary like `examples/eval/scripts/app_run_summary.mjs`;
+   - record passed, false-complete, wall time and model calls per task.
+
+   Phase 7 then only hardens and documents; it no longer decides.
+2. **One flag per capability.** Keep the global factory flag (section 27), and give replicas, alternate-server takeover, child jobs, time budgets and automatic promotion their own flags. A capability that does not improve the numbers is left off, not removed or rewritten.
+3. **Split phase 2:**
+   - 2a: failure classification, the takeover ladder, attempt records, supervisor state saved atomically, compact status;
+   - 2b: time budgets, critical path and deadline mode (sections 14.4 to 14.9). Build 2b after phase 3, once real attempt timings exist to set its defaults.
+4. **Do the small, independent fixes first** (one change each, before phase 2a):
+   - save `question` events in `src/run-store.ts` (line 198 skips them today) so a waiting question survives a restart; this also helps normal workflows;
+   - add the `setup.json` snapshot to project-task runs (`examples/eval/scripts/project_tasks.ts`).
+5. **Revised order:** 0 (trimmed, see 32.3) → small fixes → 1 → 2a → 3 → measure → 2b → 4 → 5 → 6 → 7.
+
+### 32.2 Proposed defaults for section 29
+
+These are starting values so coding is not blocked. Change any of them later in one place (the factory defaults module).
+
+1. Servers: the faster office model is the worker; the larger one does review and takeover. Name them in config, not in code.
+2. The first release always pauses before promotion. Automatic promotion stays behind its own flag (32.1, item 2).
+3. Factory state wraps a normal workflow run. Store it in a companion file next to the run, keyed by run id, so `WorkflowRunState` and saved runs stay unchanged.
+4. Source copies always work (Try on both already supports them); a Git worktree is used when the project is a clean repository.
+5. Keep each rejected candidate's diff, manifest and evidence permanently. Delete its build outputs (Vivado and simulation folders) when the run ends.
+6. Simulation, synthesis and implementation may run unattended; programming hardware never does.
+7. Hardware programming is never pre-authorized in this release.
+8. Maximum unattended wall time: 8 hours hard stop, adjustable per run.
+9. Left to the user: list which gates run on the development PC and which on the office servers, per project.
+10. Turn the factory on by default only if, on held-out tasks, it passes more tasks than the current workflow, has zero additional false completions, and takes no more than 1.5 times the median wall time.
+11. Default time policy: no deadline.
+12. Protected verification reserve: 25% of any time budget, at least 10 minutes.
+13. At a hard stop, cancel model calls and simulations; let a running Vivado step reach its next checkpoint, then stop.
+14. Three assumption impact levels (low, medium, high). Ask the human on any high-impact assumption or after three unresolved low or medium ones.
+
+### 32.3 Improvements to the design
+
+- **One owner for server escalation.** Agent steps can already switch servers through their `escalate` list (`src/escalate.ts`, after two failed checks). In factory mode the supervisor owns the server choice: factory steps must not set `escalate`, and validation rejects one that does. This settles 31.3, item 4.
+- **Reuse instead of adding new fields:** step `inputs`/`outputs` ports instead of `owns`, `goalChecks` instead of `completionGates`, `src/fpga/evidence.ts` freshness instead of a new `GateEvidence`, and the run resume and answer routes for section 19 and 17.4 (31.3, item 3).
+- **Keep the failure packet small for local models.** Cap it (about 1,500 tokens): the goal clause concerned, the normalized failure, the first causal error line with file and line, what earlier attempts tried, and a request for a different hypothesis. Never paste whole logs or the previous chat.
+- **Attempt fingerprint.** Hash the strategy, the server, and the files changed together with their content. A new attempt with the same fingerprint as an earlier one is refused, which enforces "never repeat an identical strategy" in code.
+- **Trim phase 0.** Keep only the fault fixtures the ladder handles: repeated bad edit, server unavailable, command timeout, stale evidence and interrupted run. Add the others when the phase that handles them starts.
+- **Fake model for tests.** `test/agent.test.ts` already has a scripted `fakeModel`. Move it to a shared test helper and use it for every supervisor and ladder test, so they need no live server.
+- **Keep `src/workflow.ts` from growing.** It is already about 900 lines. Put the factory in `src/factory/` and call it from a few narrow hooks in the workflow runner (step finished, step failed, before promotion), not from code spread through it.
+- **Compact status is derived, never stored.** Compute the factory view from the saved state on every request, so the view and the state cannot disagree after a restart.
+
+### 32.4 Rules for the builder (Codex)
+
+- One phase (or one small fix from 32.1) per pull request, each with its own tests and the comparison numbers from 32.1, item 1.
+- Existing workflows, saved runs and the Evals add-on must behave exactly as before with the factory flag off; the full test suite must pass on every pull request.
+- Do not create a second orchestration system: extend workflows, Try on both, run store, evidence and escalation as listed in 31.3 and 32.3.
+- No real model or hardware in unit and integration tests; live model runs only in the measurement step.
+- The repository is public: no private board, customer or organization names in code, fixtures or docs.
+- When a phase's numbers show no gain, stop and report them before starting the next phase; do not tune the fixtures or judges to make a phase pass.
