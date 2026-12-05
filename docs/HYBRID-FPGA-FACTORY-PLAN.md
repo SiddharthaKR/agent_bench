@@ -671,6 +671,8 @@ The compact status view includes the assumption count, highest unresolved impact
 
 ## 18. Proposed workflow-schema extension
 
+> Superseded by section 39, the one build specification. Kept for background and reasons.
+
 Add fields compatibly; existing workflows remain valid.
 
 ```json
@@ -916,6 +918,8 @@ Reuse the Try on both diff presentation where possible, adding:
 
 ## 24. Implementation plan
 
+> Superseded by section 39, the one build specification. Kept for background and reasons.
+
 ### Phase 0 — Baseline and contracts
 
 **Goal:** freeze current behavior and measure the problems the factory must solve.
@@ -1126,6 +1130,7 @@ Gate:
 
 ### 25.2 Integration tests with fake models/tools
 
+- Run the two-revision board-manual test in 32.5.1 against a local knowledge fixture. Capture the actual worker prompt and tool calls to check the cited passage, context budget, and behavior with human questions on and off. With web access disabled, assert zero web calls.
 - worker passes first attempt;
 - same worker fails then succeeds;
 - same failure repeats and triggers replica;
@@ -1167,6 +1172,7 @@ Use small tasks that expose known weaknesses:
 - DMA defect injection suite;
 - synthesis/timing tasks;
 - private target flow when licence/hardware is available;
+- Run the optional RFSoC capture and playback test in 33.7 when the goal includes board verification and the run has board access and approval.
 - repeated runs to measure nondeterminism.
 
 ## 26. Completion and stop rules
@@ -1208,6 +1214,8 @@ Use small tasks that expose known weaknesses:
 - Document minimum server/tool requirements and degraded behavior.
 
 ## 28. Recommended first implementation slice
+
+> Superseded by section 39, the one build specification. Kept for background and reasons.
 
 The smallest valuable slice is deliberately narrower than the full plan:
 
@@ -1320,6 +1328,8 @@ The direction is sound, and the claims about existing code mostly hold. The main
 7. **Cut:** the list in 31.4.
 
 ### 31.6 Revised first slice
+
+> Superseded by section 39, the one build specification. Kept for background and reasons.
 
 1. Use rtl-debug held-out tasks as fixtures, with their private judges.
 2. Express a `takeover` ladder as data (focused retry, fresh isolated replica, alternate-server replica, ask the human), reusing Try on both isolation.
@@ -1441,7 +1451,19 @@ Agents can still load further skills themselves during a step, as they do now. T
 
 - local knowledge folders and documentation MCP servers are allowed by default;
 - web search is off by default, because the query text leaves the machine; a project turns it on explicitly;
-- the research query is built from the failure packet (requirement, failure signature, first causal error), not from whole files, so it stays short and sends no source code.
+- derive the initial query from the goal and project survey. On a retry, narrow it using the requirement and first causal error in the failure packet. External queries include only the public identifiers and technical question needed for the lookup. Keep project source local.
+
+#### 32.5.1 How the factory selects evidence on its own
+
+The user supplies the goal. The factory selects the questions, documents and passages for each step from the sources the project can access. For example, given “keep the current ADC input and capture into DDR,” the survey agent first determines which input the existing design uses.
+
+1. **Identify the missing fact.** Before an edit or retry, use the goal and current project map to identify facts that could change that decision. Reuse a saved finding if its source revision and inputs still match. Search only for the remaining gaps.
+2. **Choose a source that can answer the question.** Read the project's block-design Tcl or a fresh IP configuration report for the configured ADC tile. Use the schematic for the exact board revision for physical connector wiring. Use matching vendor IP documentation for supported clock settings. Search the configured knowledge index by part, revision and topic, then open the relevant section to check the result. Use project-enabled web sources when local evidence is insufficient.
+3. **Keep each finding traceable.** Save the question, the fact with units where relevant, its scope, and a short supporting excerpt or tool result with a file and line, report field, or document revision and page. Check that the reference resolves and the evidence supports the value for this target. Where possible, cross-check a consequential value with an independent project command. A search hit from another board revision can guide the next query. It cannot establish a fact about this board.
+4. **Bound both research and the worker prompt.** Limit search rounds and elapsed time per question within the stage budget. Read long documents by section. Keep full outputs in run artifacts and pass each worker only the findings its step uses, their references, and relevant open questions. Size that packet to the receiving model's remaining input budget after reserving space for its instructions, tools and reply. A worker can request another specific lookup. Stop searching once the question is answered or the budget is exhausted.
+5. **Handle uncertainty per dependent step.** If sources conflict, use a targeted lookup or an allowed read-only check that could distinguish them. If a material fact is still unknown and questions are enabled, ask one focused question with what was checked. With questions disabled, continue independent work and consider alternatives permitted by the goal. If the step still requires the missing fact, record it as blocked and report exactly what would unblock it. A delegated design choice can be recorded as a choice. A physical fact such as the connected reference clock requires evidence.
+
+**Acceptance test.** Give the factory two board manuals with different clock mappings, the project revision, and enough irrelevant text to exceed the worker's context window. Verify that it retrieves the matching passage unaided, cites the correct value and fits the worker's budget. Repeat with the revision missing and no permitted lookup that can distinguish the boards. Verify that the interactive run asks, the unattended run completes an independent step, and neither run marks the dependent clock change verified.
 
 **Lasting changes (proposal only).** The factory never edits an agent definition (`agent.json`), a skill file, the MCP library or the knowledge index during a run. It may write a proposal into the run's report, for example:
 
@@ -1594,6 +1616,10 @@ An existing design writes a sample stream (for example from an RF data converter
   - **Software:** the buffer is read through the DMA buffer with cache invalidation, and the software builds.
 - **Hardware:** a capture on the board, run or approved by the user.
 
+**RFSoC variant.** The goal is to keep the current ADC input, change its sample rate, capture into PS DDR through AXI DMA, and preserve DAC playback. The survey reads the active tile, stream width and DMA path from the project. Research applies 32.5.1 to find the reference clock for this board revision and supported settings for the installed RFDC IP. Those findings feed the clock configuration and throughput check. With an unresolved clock source, the buffer and software work can proceed wherever they are independent of the rate.
+
+For the board test, record DAC playback on the baseline design. After the change, check tile PLL lock where the configuration uses a PLL, feed a known tone into the selected ADC input, and read the requested number of samples from DDR. Verify the sample count, the tone frequency at the requested effective stream rate, and DAC playback against its baseline, using tolerances recorded in the goal. An unattended run under section 36 reports which build and simulation checks passed and leaves this board test pending.
+
 ### 33.8 Where this fits in the phases
 
 - Phase 1 builds its first factory workflow from the kind A stages (33.1), reusing the steps of `bd-update` and `vivado-feature`.
@@ -1636,6 +1662,8 @@ An estimate for building with a coding agent (Codex) while the user reviews and 
 The most complex parts with the least evidence are child jobs and time budgets, and replicas until measured.
 
 ### 34.3 Build order and decision point
+
+> Superseded by section 39, the one build specification. Kept for background and reasons.
 
 1. Build first, in this order: the small fixes, kind A stages and gates (33.1, 33.3), the public test projects (33.6), the supervisor and takeover ladder (phase 2a), and per-attempt changes (32.5). About 4 to 6 weeks.
 2. Then measure on held-out tasks of both kinds: the current `fpga` agent with `bd-update` and `vivado-feature` against the factory (32.1).
@@ -1762,7 +1790,7 @@ A fourth human mode next to the three in section 17, for runs the user starts an
 Compared with the autonomous mode (17.1), YOLO does not stop for:
 
 - **plan decisions** (33.1 step 4, 33.2 step 3): it takes the option its plan recommends, records the choice with its reason and impact in the assumption ledger, and continues;
-- **ambiguities** in the goal: same, recorded as assumptions; it does not wait for answers;
+- Resolve **ambiguities in design intent** by choosing within the options the goal permits and recording the reason. For missing project or hardware facts, apply the unattended research rules in 32.5.1.
 - **promotion**: a candidate that passes all gates is promoted with a checkpoint commit, but only into the run's own branch or copy (36.3), never into the user's working folder;
 - **retries, server switches, per-attempt skills, tools and research** (32.5), within the budgets.
 
@@ -1909,3 +1937,214 @@ The assignment in 38.1 works today when testbench, diagnosis and review are sepa
 
 1. Factory workflows run testbench, diagnosis and review as separate steps. No code change, and it matches the supervisor starting every worker (7.3).
 2. Only if subagent calls inside a step turn out to matter in measurements: an optional server in the subagent's `agent.json`, used by the subagent runner instead of the parent's.
+
+## 39. Implementation plan: the one build specification (Claude, 2026-12-05)
+
+This section is the single current specification for building the factory. It replaces the phases in section 24, the first slices in 28 and 31.6, the phase order in 32.1 (item 5) and 34.3, and the schema example in section 18. The earlier sections stay as background and reasons; where they disagree with this section, this section wins. It adds the code review of 2026-12-05 (`HANDOFF.md`) and the model plan (section 38).
+
+### 39.1 Principles
+
+1. **One engine** (32.4). The supervisor decides; the workflow runner runs. Every worker is an ordinary agent step with a fresh context. A retry, a fresh replica, an alternate-model attempt, an independent testbench and a diagnosis are all the same step entry point with different settings (server, model, skills, tools, task text).
+2. **Fix the runner before building on it.** The factory relies on the runner's verdict, questions and model routing, and the review found all three wrong in some cases (39.3, M0).
+3. **Reuse before adding.** Ports instead of `owns`, `goalChecks` instead of `completionGates`, `src/fpga/evidence.ts` for freshness, Try on both for isolation, the resume and answer routes, `cheap-first.json` as the first rung, the Evals project tasks for measurement.
+4. **Task specifics are data.** The goal contract, its gate list, the takeover ladders, the failure-class table (32.5) and the model roles (38) live in data, never in code.
+5. **Every capability has its own flag, off by default,** and stays on only if the measurement session (34.4) shows it helps by the rule in 32.2 (item 10), against the raw model as well (37.2, item 1).
+6. **Tests use the scripted fake model** (32.3); no server or hardware in tests. Live models only for the wiring check and the measurement session.
+7. **Public repository:** no private board, customer or organization names anywhere.
+
+### 39.2 The only new fields and files
+
+**Workflow JSON: two additions.**
+
+- Workflow level: `"factory": { "version": 1, "goal": "factory/goal.json", "mode": "checkpointed" }`. `mode` is `checkpointed` (the default: pauses for plan decisions and before promotion) or `yolo` (section 36). A workflow without `factory` is a normal workflow and behaves exactly as before.
+- Agent step: `"takeover": "default"`, the name of a ladder in the factory defaults. Ladders are never written inline.
+
+**Dropped from section 18:**
+
+- `owns`: use the step's `outputs` ports plus `protect`;
+- `gate` and `completionGates`: use `goalChecks` and the goal contract's gate list;
+- `timePolicy`, `assumptionPolicy`, `resources` and `maxActiveWorkers`: these move to the defaults, and the time policy is deferred (M7);
+- `isolation`: every writing factory step runs in a candidate (M3);
+- inline `takeover.strategies`: replaced by named ladders.
+
+**Validation (runner, editor, draft and CLI share one validator):**
+
+- every `dependsOn` id exists and the graph has no cycle;
+- every `goalChecks` id names a check step;
+- factory steps do not set `escalate`, because the supervisor owns server changes (32.3);
+- servers are compared by endpoint, not by profile name (M0, item 5).
+
+**Factory defaults.** Built in at `src/factory/defaults.ts`. A project overrides them under a `factory` key in its existing `project.json`. They hold:
+
+- the named ladders. The default ladder is:
+  1. the step's own cheap attempt;
+  2. one focused retry;
+  3. a fresh replica on the same model;
+  4. a read-only diagnosis by `verifier` on the other model;
+  5. a fresh replica on the other model;
+  6. ask the human, or mark the step blocked in YOLO;
+- the failure-class table (32.5);
+- the two servers the ladder switches between (38.1);
+- budgets: wall time (8 hours), attempts per stage, model replies per stage, and a token cap per reply (37.2, item 4);
+- the allowed research sources, with web search off;
+- the capability flags.
+
+**Run files,** in the run folder next to the normal saved run:
+
+| File | Written by | Holds |
+|---|---|---|
+| `goal.json` | plan step; the user approves | requirements, each with an id, text and status; the task's gate list. Protected. Agents change a status only through a tool; only the supervisor sets "pass", and only from evidence (35.2.2). |
+| `project-map.json` | survey step | the fields listed in 33.1, step 1, checked by a command step |
+| `baseline.json` | baseline step | each gate's result on the unchanged project, with its revision |
+| `progress.md` | supervisor | one entry per stage and attempt (35.2.3) |
+| `factory.json` | supervisor | base revision; candidates; attempts (fingerprint, server, model, trace path, outcome, failure class); pending questions by step and attempt; assumptions; decisions made in YOLO; refused actions |
+
+The status view is computed from these files and the saved run on every request, never stored (32.3).
+
+**Evidence record.** Every gate result records:
+- the check id and the command;
+- the candidate revision: the commit, or a content hash of the check's inputs;
+- the time and the result.
+
+A requirement is verified only when every check it names has passed on the current candidate revision. An edit after a check makes that check's result stale.
+
+### 39.3 Milestones
+
+**M0. Fix the runner and the measurement** (on `master`; these help every workflow). One pull request per item, each with a test that reproduces the original failure.
+
+1. **Shared graph validation.** One validator for the editor, Run, drafts and the CLI. A run that still has enabled work but nothing it can start fails and names the blocked steps, instead of ending "done". (Review P1: a dependency cycle reported done; `src/workflow.ts` treats an unknown dependency as satisfied.)
+2. **Required checks.** Resolve `goalChecks` when the run starts, and reject unknown ids. A candidate is verified only by the evidence record above. The result card shows both the run status and the requirements that are verified. (Review P1: `goalChecks` is never read.)
+3. **Questions per step and attempt.**
+   - A question pauses only its own lane; other lanes finish and record their results.
+   - Pending questions are saved with the run (`src/run-store.ts` skips them today, 32.1 item 4).
+   - After a restart, the saved answer is used once, when the affected step restarts.
+   (Review P1: the scheduler exits when a sibling finishes during a question.)
+4. **One model resolver.**
+   - The app, the CLI and the Evals runners all resolve a step's server and model through one function.
+   - Every attempt records the server, model and trace that actually ran, including in eval result rows (today `eval-run.ts` records the run-wide model).
+   - The CLI's escalation default matches the app's.
+   (Review P1: project-task evals ignore step settings.)
+5. **Server capacity by endpoint.** Two profiles pointing at the same address count as one server, in parallel-group validation and in scheduling.
+6. **`setup.json` for project-task runs** (32.1, item 4).
+7. **Local command policy** for `run_shell` and workflow command steps, at their shared execution boundary (36.2, item 1).
+8. **Judge separation in the project-task harness.**
+   - Workers get a public reproducer.
+   - The private judge runs once, on the frozen candidate.
+   - A `problem-check` step during repair cannot reach the private check folder.
+9. **Wiring check.** Extend `scripts/tool-call-smoke.ts` so each server model calls every tool a stage uses at least once (37.2, item 5). Count invalid tool calls per stage.
+
+*Done when:* every item's reproduction test passes, the full suite passes, and existing workflows and saved runs behave as before.
+
+**M1. Kind A as a plain workflow** (on the `factory` branch; no supervisor yet).
+
+1. **Stages (33.1), all from existing step types:**
+   - **survey:** a read-only `surveyor` agent with read tools, `repo_map` and `trace_drivers`, writing only `project-map.json`;
+   - **baseline:** the project's own commands, run on the unchanged project;
+   - **plan:** writes `goal.json` and the options, then `pause` for the user's choice;
+   - **implement:** one stage per bounded change, each shaped like `cheap-first.json`;
+   - **independent testbench:** its own step, on the other model (38.4, option 1);
+   - **regression:** rerun every baseline gate and compare with the baseline;
+   - **final review:** `verifier` with a review task, on the model that did not write the RTL. It must run the checks, not just read the code, and never passes a stage on its own (35.2.5).
+2. **The cross-file consistency check,** extended from `src/tools/register_check.ts` (33.3).
+3. **Per stage:**
+   - a done contract agreed before work starts (35.2.1);
+   - a read of `progress.md` and a fast smoke check at the start (35.2.3);
+   - a parse check after each edit, measured rather than assumed (35.3.1, 37.2 item 8);
+   - reply budgets and a token cap per reply, recorded in `setup.json` (37.2, item 4).
+4. **Triage as the first step.** A task that touches one module goes to `cheap-first.json`; only larger tasks run the full workflow (35.2.7).
+5. **Fixtures, built alongside:** the public kind A test projects (33.6), with private judges and a dev/held-out split. Until they exist, use the `rtl-debug` held-out tasks.
+
+*Done when,* on the fake model, the workflow runs end to end on a fixture project, and:
+- the regression gate catches an injected regression;
+- the consistency check catches a software header that disagrees with the block design;
+- the review step cannot pass a stage whose gate failed.
+
+**M2. Supervisor and takeover ladder,** in `src/factory/`.
+
+1. **Hooks.** The runner calls the supervisor when a step finishes, when it fails, and before promotion. The supervisor starts attempts only through the normal agent-step entry point (39.1, item 1). It never calls a model, a tool or a shell itself.
+2. **Failure handling.** The supervisor classifies each failure (section 11) as engineering, infrastructure or specification. An infrastructure failure never discards a candidate that passed its gates (37.2, item 3).
+3. **Next rung.** It picks the next rung from the named ladder, adds the per-attempt skills, tools and research from the failure-class table (32.5), and refuses an attempt whose fingerprint matches an earlier one (32.3).
+4. **Failure packet.** At most about 1,500 tokens:
+   - the goal clause concerned;
+   - the first causal error with file and line;
+   - what the design did against what was expected at the failing cycle (the waveform table);
+   - the reproduction command;
+   - what earlier attempts tried (37.2, item 7).
+5. **Assumptions and questions.** An assumption ledger with three impact levels (32.2, item 14), using M0's per-step questions.
+6. **Resume.** After a restart, the run is reconciled from `factory.json` and the saved run.
+
+*Done when* fake-model tests show:
+- each rung starts when it should, and a duplicate fingerprint is refused;
+- an infrastructure failure keeps a passing candidate;
+- a restart in the middle of an attempt resumes correctly;
+- an exhausted budget produces a blocker report instead of a loop.
+
+**M3. Candidates and promotion.**
+
+1. **Isolation.** Every writing factory step runs in a candidate copy or worktree, through the Try on both functions.
+2. **Recording the base.** The base revision, or the file hashes, are recorded when the candidate is created. Changes are found by comparing base to candidate, not with `git status`, so a candidate that has been committed is not seen as empty. Each stage ends with a checkpoint commit in the candidate.
+3. **Promotion.**
+   - Check the destination files against the base hashes, and refuse if the user changed them.
+   - Apply all files or none, with a checkpoint.
+   - Rerun the regression gates, and keep the candidate until they pass.
+   - The first release always pauses before promotion (32.2, item 2).
+4. **Replicas run in parallel** only behind their own flag, only when two physical servers are free, and with the winner chosen by gates, never by a model vote (35.2.9).
+
+*Done when* tests pass for:
+- a committed candidate;
+- a conflicting edit by the user;
+- an interruption in the middle of a multi-file promotion;
+- two writers that never touch each other's files.
+
+**M4. Factory view in the Workflows screen.** No new screen (34.4).
+
+1. **Status:** a derived compact status (Passed, Running, Waiting, Failure, Tried, Why takeover, Next, Human needed, Budgets), with the server and model of each attempt.
+2. **Controls:** questions and a stop button.
+3. **Report:** an end-of-run report with the contents of 36.4, for every factory run.
+
+**M5. YOLO and the run overlay** (section 36). Only after M0 item 7 (command policy) and M2. Fake-model tests try every forbidden action and check that each is refused and logged while the run continues (36.5).
+
+**M6. The measurement session** (34.4). Prerequisites: M0 items 4, 6, 8 and 9.
+
+1. **Run the variants of 34.4**, starting with the raw model, then:
+   - the per-role model assignment against one model for every role (38.1);
+   - "everything except one" variants (35.2.10).
+2. **Write one report.**
+
+**M7. Only if M6 shows a gain,** one at a time, each behind its flag and measured:
+1. the improvement loop (32.6);
+2. time budgets and deadlines (phase 2b);
+3. child jobs (phase 4);
+4. human modes beyond checkpointed and YOLO.
+
+### 39.4 Order, branch and size
+
+| Milestone | Branch | Depends on | Size |
+|---|---|---|---|
+| M0 runner and measurement fixes | `master` | nothing | about 1 to 2 weeks |
+| M1 kind A workflow, plus fixtures alongside | `factory` | M0 items 1 to 3 | 2 to 3 weeks, fixtures 1 to 2 weeks |
+| M2 supervisor and ladder | `factory` | M1 | 1 to 2 weeks |
+| M3 candidates and promotion | `factory` | M2 | about 1 week |
+| M4 factory view | `factory` | M2 | about 1 week |
+| M5 YOLO | `factory` | M0 item 7, M2, M3 | about 1 week |
+| M6 measurement session | `factory` build | M0 items 4, 6, 8, 9; M1 to M3 | one session |
+| M7 optional capabilities | `factory` | a gain in M6 | about 1 week each |
+
+M3, M4 and M5 can be built in parallel once M2 is done; each touches its own files. Section 32.7's rules for the builder apply to every pull request.
+
+### 39.5 Not built
+
+- A second engine, a separate run list, or a new screen (32.4).
+- Inline ladders, `owns`, `completionGates`, or a resources map in workflow JSON.
+- Automatic promotion into the user's working folder; YOLO promotes only into its own copy or branch.
+- Anything that programs or resets hardware.
+- Time budgets, child jobs and extra human modes before M6 shows the factory helps.
+
+### 39.6 Done for the first release (M0 to M6)
+
+- A factory run starts from the Workflows screen with a goal, and shows its stages in the graph view and run history.
+- Its verdict comes only from fresh evidence on the candidate's revision. A cycle, an unknown dependency, or a required check that never ran can never produce "done" or "verified".
+- A failing worker is stopped by its budget and replaced along the ladder, with each attempt's real server and model recorded.
+- Candidates are isolated, and promotion refuses a conflicting user edit and reruns the regression gates.
+- Questions survive a restart and do not block independent lanes.
+- The measurement report compares the factory with the raw model and the current workflow on held-out tasks, and each capability's flag follows the result.
