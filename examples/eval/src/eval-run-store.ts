@@ -39,6 +39,8 @@ export interface EvalRunSummary {
 	doneCount: number;
 	totalCount: number;
 	passCount: number;
+	/** Passes for each judge, in workflow order, e.g. Harness and Raw. */
+	judgePasses: { name: string; passCount: number }[];
 }
 
 function normalizeEvalStatus(status: EvalRunState["status"], isLive: boolean): SavedEvalStatus {
@@ -123,6 +125,7 @@ export function listSavedEvalRuns(
 		const doneCount = state.problems.filter((p) => p.status === "done").length;
 		const firstJudge = state.judges[0]?.id;
 		const passCount = firstJudge ? state.problems.filter((p) => p.verdicts[firstJudge] === "PASS").length : 0;
+		const judgePasses = state.judges.map((judge) => ({ name: judge.name, passCount: state.problems.filter((p) => p.verdicts[judge.id] === "PASS").length }));
 		out.push({
 			id: saved.id,
 			workflowId: saved.workflowId,
@@ -137,6 +140,7 @@ export function listSavedEvalRuns(
 			doneCount,
 			totalCount: state.problems.length,
 			passCount,
+			judgePasses,
 		});
 	}
 	return out.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));

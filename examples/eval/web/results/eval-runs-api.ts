@@ -14,6 +14,7 @@ export interface SavedEvalSummary {
 	doneCount: number;
 	totalCount: number;
 	passCount: number;
+	judgePasses?: { name: string; passCount: number }[];
 }
 
 export interface SavedEvalDetail {
