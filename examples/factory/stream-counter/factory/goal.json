@@ -1,0 +1,25 @@
+{
+	"goalChecks": [
+		"regression",
+		"acceptance",
+		"worker_sim"
+	],
+	"requirements": [
+		{
+			"id": "handshake",
+			"text": "Increment the 4-bit counter only on a rising clock edge when valid and ready are both high. Hold on stalls and idle cycles.",
+			"checks": [
+				"acceptance",
+				"worker_sim"
+			]
+		},
+		{
+			"id": "compatibility",
+			"text": "Preserve the module and ports, synchronous active-high reset priority and modulo-16 wraparound.",
+			"checks": [
+				"regression",
+				"acceptance"
+			]
+		}
+	]
+}

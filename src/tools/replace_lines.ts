@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace } from "./paths.ts";
+import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
 import { isNotFound, joinLines, lineNumber, numbered, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
@@ -57,7 +57,7 @@ export const replaceLines: ToolSpec = {
 		const repaired = /\.(v|sv|vh|svh)$/i.test(p.rel) ? autofixVerilog(combined) : { text: combined, notes: [] };
 		const next = splitLines(repaired.text);
 		try {
-			await fs.writeFile(p.abs, joinLines(next), "utf8");
+			await writeWorkspaceText(ctx.workspace, p.rel, joinLines(next));
 		} catch (err) {
 			return { ok: false, text: `Could not write ${p.rel}: ${(err as Error).message}` };
 		}

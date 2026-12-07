@@ -3,7 +3,7 @@ import { resolveInWorkspace } from "./paths.ts";
 import { splitLines } from "./util.ts";
 import type { ToolContext } from "../types.ts";
 
-export type ProtectedContext = ToolContext & { protect?: string[]; noTestbench?: boolean };
+export type ProtectedContext = ToolContext & { protect?: string[]; noTestbench?: boolean; factoryOutputs?: string[] };
 
 /** Sent when a run whose task does not ask for a testbench tries to write one. */
 export const NO_TESTBENCH = "The task does not ask for a testbench, so do not write one. A testbench of your own with a wrong expected value damages a correct design. Check the design with compile; when it compiles and matches the spec line by line, finish with a short summary.";
@@ -30,6 +30,7 @@ export function protectedRefusal(tool: string, args: Record<string, unknown>, ct
 	if (!resolved.ok) return undefined;
 	const fold = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
 	const target = fold(resolved.rel);
+	if (ctx.factoryOutputs && !ctx.factoryOutputs.some(name => fold(name) === target)) return `Factory step cannot edit undeclared output ${resolved.rel}.`;
 	for (const entry of ctx.protect ?? []) {
 		const given = resolveInWorkspace(ctx.workspace, entry);
 		if (!given.ok) continue;

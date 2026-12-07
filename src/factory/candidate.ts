@@ -1,0 +1,145 @@
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { loadProjectConfig } from "../project.ts";
+import type { AgentStep, Workflow } from "../shared/api.ts";
+import { copyProjectSources } from "../try-both.ts";
+import { resolveInWorkspace } from "../tools/paths.ts";
+import { candidateRevision } from "./supervisor.ts";
+
+interface CandidateRecord {
+	source: string;
+	files: Record<string, string>;
+}
+
+const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search"]);
+
+function inside(root: string, relative: string) {
+	const result = resolveInWorkspace(root, relative);
+	if (!result.ok) throw new Error(result.text);
+	return result;
+}
+
+function hash(data: Buffer) {
+	return createHash("sha256").update(data).digest("hex");
+}
+
+/** A factory command is a project-supplied, trusted check driver. The model never supplies a shell string. */
+function driverCommand(command: string) {
+	const [node, driver, ...args] = command.trim().split(/\s+/);
+	if (node !== "node" || !driver || !/^checks\/(?:[\w-]+\/)*[\w-]+\.mjs$/.test(driver) || args.some(arg => !/^[\w-]+$/.test(arg))) {
+		throw new Error("Factory checks require a trusted node checks/<driver>.mjs command with literal arguments.");
+	}
+	return { program: process.execPath, args: [driver, ...args] };
+}
+
+/** Each run owns its candidate and stores trusted metadata outside of model-writable paths. */
+export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false) {
+	if (!workflow.factory) return undefined;
+	if (!/^[\w-]+$/.test(id)) throw new Error("Invalid factory run ID.");
+	const source = await realpath(sourceDir);
+	const root = path.resolve(runsDir, "factory", id);
+	const projectRelative = path.relative(source, root);
+	if (!path.isAbsolute(projectRelative) && !projectRelative.startsWith(".." + path.sep) && !projectRelative.split(path.sep).includes("runs")) {
+		throw new Error("Place factory run data outside the project or under its excluded runs directory.");
+	}
+	const workspace = path.join(root, "candidate");
+	const recordFile = path.join(root, "candidate.json");
+	let record: CandidateRecord;
+	if (restore) {
+		record = JSON.parse(await readFile(recordFile, "utf8"));
+		if (record.source !== source) throw new Error("Factory resume requires the original project.");
+		await realpath(workspace);
+	} else {
+		await mkdir(path.dirname(root), { recursive: true });
+		await mkdir(root);
+		const { snapshot } = await copyProjectSources(source, workspace);
+		record = { source, files: Object.fromEntries(snapshot) };
+		await writeFile(recordFile, JSON.stringify(record), { flag: "wx" });
+	}
+	const goal = inside(workspace, workflow.factory.goal).rel;
+	const reserved = (name: string) => /(^|\/)(?:checks|node_modules|\.git)(?:\/|$)/i.test(name)
+		|| /(?:^|\/)(?:project|package)\.json$/i.test(name) || name.toLowerCase() === goal.toLowerCase();
+	for (const step of workflow.steps) {
+		if (step.inputs?.some(input => input.stageAs)) throw new Error("Factory workflows read input ports in place.");
+		if (!["agent", "command", "research"].includes(step.type)) throw new Error(`Unsupported factory step type: ${step.type}`);
+	}
+	async function pinned(name: string) {
+		const file = inside(workspace, name);
+		if (!Object.hasOwn(record.files, file.rel) || hash(await readFile(file.abs)) !== record.files[file.rel]) {
+			throw new Error(`Factory check input changed since the candidate was created: ${file.rel}`);
+		}
+	}
+	async function commands() {
+		await pinned("project.json");
+		const loaded = await loadProjectConfig(workspace);
+		if (loaded.error) throw new Error(loaded.error);
+		return loaded.config.commands;
+	}
+	async function resolveFactoryCommand(name: string) {
+		const entry = (await commands()).find(item => item.name === name);
+		if (!entry) throw new Error(`Unknown factory project command: ${name}`);
+		const invocation = driverCommand(entry.run);
+		await pinned(invocation.args[0]!);
+		return invocation;
+	}
+	return {
+		workspace, factoryCandidate: true, factoryJobsDir: path.join(root, "jobs"),
+		async promoteFactoryCandidate(revision: string) {
+			if (!/^[a-f0-9]{64}$/.test(revision) || await candidateRevision(workspace) !== revision) throw new Error("Candidate changed after its checks passed.");
+			const target = path.join(root, "promoted", revision);
+			await mkdir(path.dirname(target), { recursive: true });
+			const staging = await mkdtemp(path.join(path.dirname(target), ".stage-"));
+			try {
+				const { snapshot } = await copyProjectSources(workspace, staging);
+				if (await candidateRevision(staging) !== revision) throw new Error("Published sources differ from the verified revision.");
+				for (const name of new Set([...Object.keys(record.files), ...snapshot.keys()])) {
+					if (record.files[name] === snapshot.get(name)) continue;
+					const original = inside(source, name);
+					const current = await readFile(original.abs).then(hash).catch(error => {
+						if (error.code !== "ENOENT") throw error;
+						return undefined;
+					});
+					if (current !== record.files[name]) throw new Error(`Source changed while the factory ran: ${name}`);
+				}
+				if (await stat(target).then(() => true).catch(error => {
+					if (error.code !== "ENOENT") throw error;
+					return false;
+				})) {
+					if (await candidateRevision(target) !== revision) throw new Error("Previously published snapshot has changed.");
+				} else {
+					await rename(staging, target);
+				}
+				return target;
+			} finally {
+				await rm(staging, { recursive: true, force: true });
+			}
+		},
+		resolveFactoryCommand,
+		async authorizeFactoryCommand(program: string, args: string[], cwd: string) {
+			if (path.resolve(cwd) !== workspace || program !== process.execPath) throw new Error("Factory refused an unapproved executable or directory.");
+			for (const entry of await commands()) {
+				let invocation;
+				try { invocation = driverCommand(entry.run); } catch { continue; }
+				if (JSON.stringify(args) === JSON.stringify(invocation.args)) {
+					await pinned(args[0]!);
+					return;
+				}
+			}
+			throw new Error("Factory refused an unapproved command.");
+		},
+		workerOutputs(step: AgentStep) {
+			return (step.outputs ?? []).map(port => {
+				if (!port.path) throw new Error("Factory writes require a literal output path.");
+				const name = port.path.replace(/\{([^{}]+)\}/g, (_, key: string) => workflow.vars[key] ?? "");
+				const { rel } = inside(workspace, name);
+				if (reserved(rel) || !/\.(?:svh?|vh?|vhdl?|md|json)$/i.test(rel)) throw new Error(`Protected factory output: ${rel}`);
+				return rel;
+			});
+		},
+	};
+}
+
+export function factoryToolSelection(profile: string[], selected?: string[]) {
+	return (selected ?? profile).filter(tool => safeTools.has(tool));
+}

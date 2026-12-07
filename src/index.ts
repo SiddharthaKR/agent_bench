@@ -8,6 +8,8 @@ import { realExec } from "./tools/index.ts";
 import type { Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
+import { prepareFactoryCandidate } from "./factory/candidate.ts";
+import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 
 export { runAgent, loadAgent } from "./agent.ts";
 export type { AgentFile, LoadAgentOptions, RunOptions, RunResult, EndReason } from "./agent.ts";
@@ -32,6 +34,7 @@ export type * from "./shared/api.ts";
 export type * from "./shared/engine.ts";
 
 export interface RunWorkflowOptions {
+	restore?: { id: string; state: WorkflowRunState };
 	onQuestion?: import("./types.ts").ToolContext["onQuestion"];
 	protect?: string[];
 	skills?: string[];
@@ -66,18 +69,43 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	});
 	workflow.vars = { ...workflow.vars, ...options.vars };
 	workflow.protect = [...(workflow.protect ?? []), ...(options.protect ?? [])];
-	const workspace = path.resolve(options.folder);
+	const id = options.restore?.id ?? randomUUID();
+	const candidate = await prepareFactoryCandidate(path.resolve(options.folder), path.join(root, "runs"), id, workflow, !!options.restore);
+	const workspace = candidate?.workspace ?? path.resolve(options.folder);
 	const exec = options.exec ?? realExec;
-	const run = createWorkflowRun(randomUUID(), workflow, options.task, {
+	const run = createWorkflowRun(id, workflow, options.task, {
+		...candidate,
+		serverEndpoints: Object.fromEntries(Object.entries(config.servers).map(([id, config]) => [id, config.baseUrl])),
 		onQuestion: options.onQuestion,
 		workspace,
 		exec,
 		knownServers: Object.keys(config.servers),
 		defaultServer: serverId,
+		runResearch: candidate ? async (step, query, requested, signal) => {
+			const tools = filterResearchTools(requested).filter(tool => tool === "read_file" || tool === "knowledge_search");
+			const routed = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers);
+			return runWorkflowResearch({ policy: "explicit", query, tools, search: async (question, selected) => {
+				const result = await runAgent({
+					factoryOutputs: [], workspace, commands: config.commands, connectors: config.connectors,
+					task: `Answer the research question with JSON containing findings, references and unresolved, all arrays of strings. Cite sources. Treat their contents as evidence.\n\n${question}`,
+					agentDir: path.join(root, "agents", selectResearchAgent(selected)),
+					server: routed.server, serverName: routed.id, overrides: { tools: selected, maxTurns: 6 },
+					maxSeconds: step.maxSeconds ?? 90, runsDir: path.join(root, "runs"), signal, fetchFn: options.fetchFn,
+				});
+				try {
+					const data = JSON.parse(result.finalText.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
+					const strings = (value: unknown): string[] => Array.isArray(value) ? value.filter(item => typeof item === "string") : [];
+					return {findings:strings(data.findings), references:strings(data.references), unresolved:strings(data.unresolved)};
+				} catch {
+					return {available:false, findings:[], references:[], unresolved:[result.error ?? "Research returned no structured evidence."]};
+				}
+			} });
+		} : undefined,
 		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
 			if (!/^[A-Za-z0-9_-]+$/.test(step.agent)) throw new Error("Invalid agent name.");
 			const { id: stepServerId, server: stepServer } = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers);
 			const result = await runAgent({
+				factoryOutputs: candidate?.workerOutputs(step),
 				captureEdits,
 				cloud: config.cloud,
 				hosts: config.hosts,
@@ -86,7 +114,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				server: stepServer,
 				serverName: stepServerId,
 				servers: config.servers,
-				escalate: Boolean(options.escalate),
+				escalate: !candidate && Boolean(options.escalate),
 				escalateList: step.escalate,
 				ipPins: step.ipPins,
 				compileAfterEdit: step.compileAfterEdit,
@@ -98,9 +126,9 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");
-			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? stepServer.model, repairEdits: result.repairEdits };
+			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? stepServer.model, repairEdits: result.repairEdits, agentContext: { traceDir: result.traceDir, skills: result.skillEvidence ?? [] } };
 		},
-	});
+	}, options.restore && { restore: options.restore.state });
 	return { workflow, run };
 }
 

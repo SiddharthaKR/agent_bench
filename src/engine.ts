@@ -19,6 +19,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
+import { prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
@@ -227,7 +228,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					}
 					if (!workflow) return { ok: false, text: `Unknown workflow "${req.workflow}".` };
 					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirs);
-					const run = workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
+					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
 					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts });
@@ -392,10 +393,14 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		return { folder: workspace, servers, draftServer: config.draftServer, sessionServer: request.server, agents, examples, fetchFn: options.fetchFn, signal };
 	}
 
-	function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }) {
-			const hostManager = new HostManager(workspace);
+	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }) {
 			const libraryRunId = runId ?? randomUUID();
+			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore));
+			workspace = candidate?.workspace ?? workspace;
+			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(libraryRunId, workflow, task, {
+				...candidate,
+				serverEndpoints: Object.fromEntries(Object.entries(servers).map(([id, config]) => [id, config.baseUrl])),
 				errorLibrary: makeLibraryContext({ hints: switches?.errorLibraryHints, collect: switches?.collectErrorCandidates, runId: libraryRunId }),
 				// A VerilogEval run has nobody to answer questions.
 				interactiveQuestions: !runSpecial,
@@ -405,9 +410,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				defaultServer: defaultServerId,
 				hosts: switches?.hosts,
 				hostManager,
-				runSpecial,
+				runSpecial: candidate ? undefined : runSpecial,
 				runResearch: async (step, query, tools, signal) => {
-					const allowed = filterResearchTools(tools);
+					const allowed = filterResearchTools(tools).filter(tool => !candidate || ["read_file", "knowledge_search"].includes(tool));
 					const serverId = step.server ?? defaultServerId;
 					const baseServer = step.server ? servers[step.server] : defaultServer;
 					return await runWorkflowResearch({
@@ -420,6 +425,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							const result = await runAgent({
 								globalSkillDirs,
 								workspace,
+								factoryOutputs: candidate ? [] : undefined,
 								agentDir: await agentDirOf(agentId),
 								task: `Read-only research lookup. Do NOT modify any files. Answer with JSON {"findings": string[], "references": string[], "unresolved": string[]} only.\n\nQuery: ${q}`,
 								server: { ...baseServer, ...(step.model ? { model: step.model } : {}) },
@@ -455,6 +461,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const { id: serverId, server: stepServer } = resolveWorkflowServer(step, defaultServerId, defaultServer, servers);
 					const config = await readConfig();
 					const result = await runAgent({
+						factoryOutputs: candidate?.workerOutputs(step),
 						captureEdits,
 						globalSkillDirs,
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
@@ -481,7 +488,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						server: stepServer,
 						serverName: serverId,
 						servers,
-						escalate: Boolean(switches?.escalate),
+						escalate: !candidate && Boolean(switches?.escalate),
 						escalateList: step.escalate,
 						maxSeconds: step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds,
 						protect: step.protect,

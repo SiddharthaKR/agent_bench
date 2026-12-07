@@ -18,6 +18,7 @@ import { connectWorkflowSteps, preflightWorkflowGraph } from "./graph-connection
 import { GraphAttemptPanel } from "./GraphAttemptPanel.tsx";
 import { applyGraphEvidence, graphEvidenceFromSaved, graphEvidenceFromSnapshot, type GraphEvidence } from "./graph-evidence.ts";
 import { VerificationCard } from "../fpga/VerificationCard.tsx";
+import { FactoryObservations, FactoryRunPanel } from "./FactoryRunPanel.tsx";
 import { WorkflowSelector } from "./WorkflowSelector.tsx";
 import { WorkflowUses } from "./WorkflowUses.tsx";
 import { lastWorkflow, pickInitialWorkflow } from "./selector.ts";
@@ -656,9 +657,16 @@ export function WorkflowsScreen(props: ScreenProps) {
 		{tutorialOpen && props.config.guides !== false && props.settings.guides && <TutorialTour perform={performTutorial} onClose={() => setTutorialOpen(false)} rootRef={screenRef} />}
 		<header className="wf-row"><h1>Workflows</h1>{props.config.guides !== false && props.settings.guides && <button type="button" className="btn btn-primary small" disabled={tutorialOpen} onClick={() => setTutorialOpen(true)}>Workflow tutorial</button>}<span className={`pill ${status.tone}`} role="status">{status.text}</span><span className="muted">Plain code runs the steps in order. The model is used only inside agent steps.</span></header>
 		{state?.verification && <VerificationCard verification={state.verification} />}
+		{state?.factory && <FactoryRunPanel factory={state.factory} verified={state.status === "done" && !!state.verifiedCandidate} />}
 		{state?.verifiedCandidate && state.verification?.overall !== "pass" && <div className="wf-row"><span className="pill ok">Verified prior candidate: Round {state.verifiedCandidate.round} ({state.verifiedCandidate.checkStepIds.join(", ")})</span></div>}
 		<section className="card wf-workflow">
 			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || designBusy} aria-expanded={draftOpen} onClick={() => setDraftOpen((v) => !v)}>Plan with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
+			{workflow?.factory && <label className="wf-row">Factory mode
+				<select className="input" value={workflow.factory.mode ?? "checkpointed"} disabled={!canEditGraph} onChange={event => {
+					if (!workflow.factory) return;
+					edit({ ...workflow, factory: { ...workflow.factory, mode: event.target.value === "yolo" ? "yolo" : "checkpointed" } });
+				}}><option value="checkpointed">Checkpointed</option><option value="yolo">Unattended</option></select>
+			</label>}
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
 			{openNotice && <div role="status" className="small tone-bad">{openNotice}</div>}
 			{draftOpen && (
@@ -867,6 +875,8 @@ export function WorkflowsScreen(props: ScreenProps) {
 					</div>
 				</div>
 				<div className="small muted">Task: {openedPastRun.task || "—"} · Folder: {openedPastRun.folder}</div>
+				{openedPastRun.state.factory && <FactoryRunPanel factory={openedPastRun.state.factory} verified={openedPastRun.state.status === "done" && !!openedPastRun.state.verifiedCandidate} />}
+				{openedPastRun.state.factory && openedPastRun.endedAt && <FactoryObservations key={openedPastRun.id} runId={openedPastRun.id} factory={openedPastRun.state.factory} />}
 				<WorkflowCanvas key={openedPastRun.id} steps={openedPastRun.workflow.steps} results={openedPastRun.state.steps} open={setPastGraphStep} />
 				{pastGraphStep && <section aria-label="Saved step evidence">
 					<strong>{openedPastRun.workflow.steps.find((step) => step.id === pastGraphStep)?.name}</strong>

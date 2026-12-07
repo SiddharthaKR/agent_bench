@@ -1,0 +1,163 @@
+{
+	"id": "fpga-factory",
+	"name": "FPGA factory • change an existing design",
+	"description": "Survey, baseline, plan and implement a bounded RTL change, then run project-defined regression and acceptance checks.",
+	"factory": {
+		"version": 1,
+		"goal": "factory/goal.json",
+		"mode": "checkpointed"
+	},
+	"task": "Implement the change recorded in factory/goal.json.",
+	"vars": {
+		"rtl": "rtl/stream_counter.sv",
+		"testbench": "tb/worker_tb.sv"
+	},
+	"protect": [
+		"project.json",
+		"checks",
+		"factory/goal.json"
+	],
+	"steps": [
+		{
+			"id": "surveyor",
+			"name": "Survey the project",
+			"type": "agent",
+			"agent": "surveyor",
+			"tools": [
+				"read_file",
+				"repo_map",
+				"write_file"
+			],
+			"task": "Read {rtl}, project.json and factory/goal.json. Map the interface, clocks, reset, verification commands and likely change scope. Write the findings and unresolved assumptions as JSON to factory/project-map.json.",
+			"outputs": [
+				{
+					"name": "map",
+					"kind": "report",
+					"path": "factory/project-map.json",
+					"required": true
+				}
+			]
+		},
+		{
+			"id": "baseline",
+			"name": "Measure the unmodified design",
+			"type": "command",
+			"projectCommand": "baseline"
+		},
+		{
+			"id": "plan",
+			"type": "agent",
+			"name": "Plan and confirm the change",
+			"agent": "surveyor",
+			"tools": [
+				"read_file",
+				"write_file"
+			],
+			"pause": true,
+			"task": "Read factory/project-map.json and factory/goal.json. Propose the bounded edits for {task}, list the required checks, and write the plan to factory/plan.md. State unresolved material choices explicitly.",
+			"outputs": [
+				{
+					"name": "plan",
+					"kind": "report",
+					"path": "factory/plan.md",
+					"required": true
+				}
+			]
+		},
+		{
+			"id": "implement",
+			"name": "Implement the RTL change",
+			"agent": "fpga",
+			"type": "agent",
+			"takeover": "default",
+			"tools": [
+				"read_file",
+				"write_file",
+				"replace_lines",
+				"repo_map"
+			],
+			"protect": [
+				"{testbench}"
+			],
+			"task": "Read factory/goal.json, factory/plan.md, and {rtl}. Implement {task} in {rtl}, preserving the documented interface and reset behavior.",
+			"outputs": [
+				{
+					"name": "rtl",
+					"kind": "hdl_source",
+					"path": "{rtl}",
+					"required": true
+				}
+			]
+		},
+		{
+			"id": "testbench",
+			"name": "Write an independent testbench",
+			"agent": "factory-testbench",
+			"type": "agent",
+			"takeover": "default",
+			"tools": [
+				"read_file",
+				"write_file",
+				"replace_lines",
+				"calc_numbers"
+			],
+			"protect": [
+				"{rtl}"
+			],
+			"task": "Read factory/goal.json and the interface of {rtl}. Write a self-checking SystemVerilog testbench called worker_tb at {testbench}. Exercise the required behavior. On success print FACTORY_WORKER_PASS on a line by itself. For any failed check exit with $fatal.",
+			"outputs": [
+				{
+					"name": "bench",
+					"kind": "hdl_testbench",
+					"path": "{testbench}",
+					"required": true
+				}
+			]
+		},
+		{
+			"id": "regression",
+			"name": "Repeat the original regression",
+			"type": "command",
+			"projectCommand": "baseline",
+			"onFail": {
+				"goTo": "implement",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "acceptance",
+			"name": "Check the requested behavior",
+			"type": "command",
+			"projectCommand": "acceptance",
+			"onFail": {
+				"goTo": "implement",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "worker_sim",
+			"name": "Simulate the independent bench",
+			"type": "command",
+			"projectCommand": "worker_sim",
+			"onFail": {
+				"goTo": "testbench",
+				"maxRounds": 3
+			}
+		},
+		{
+			"id": "review",
+			"name": "Review the evidence",
+			"type": "agent",
+			"agent": "verifier",
+			"tools": [
+				"read_file"
+			],
+			"goalChecks": [
+				"regression",
+				"acceptance",
+				"worker_sim"
+			],
+			"task": "Read factory/goal.json, {rtl} and {testbench}. Compare the candidate to each requirement and report residual risks. The runner records evidence from regression and acceptance commands."
+		}
+	]
+}

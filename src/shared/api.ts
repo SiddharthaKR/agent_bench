@@ -206,6 +206,7 @@ interface StepBase {
 
 /** The model works on a task with a fresh context. */
 export interface AgentStep extends StepBase {
+	takeover?: "default";
 	/** Files protected for this step only. May contain workflow placeholders. */
 	protect?: string[];
 	/** Skills preloaded into this step's system prompt. */
@@ -337,6 +338,7 @@ export type WorkflowStep = AgentStep | CommandStep | CsvPlotStep | ResearchStep 
 export type WorkflowGroup = "yours" | "starters" | "examples" | "evaluation";
 
 export interface Workflow {
+	factory?: { version: 1; goal: string; mode?: "checkpointed" | "yolo" };
 	protect?: string[];
 	id: string;
 	name: string;
@@ -435,6 +437,7 @@ export interface VerificationSummary {
 }
 
 export interface WorkflowRunState {
+	factory?: import("./factory.ts").FactoryRunState;
 	pendingQuestions?: (UserQuestion & { stepId: string })[];
 	status: RunStatus;
 	/** 1-based step number when a partial run stops at `toStep`. */

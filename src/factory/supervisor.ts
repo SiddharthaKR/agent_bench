@@ -1,0 +1,164 @@
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
+import type { Workflow, AgentStep } from "../shared/api.ts";
+import type { FactoryAttempt, FactoryRunState } from "../shared/factory.ts";
+import { resolveInWorkspace } from "../tools/paths.ts";
+
+function digest(value: string): string {
+	return createHash("sha256").update(value).digest("hex");
+}
+
+// Source artifacts belong in the candidate. Execution logs, Vivado work products
+// and model traces are evidence storage and may change while a gate is running.
+const ignored = new Set([".git", ".build", ".Xil", "node_modules", "runs"]);
+export async function candidateRevision(workspace: string): Promise<string> {
+	const hash = createHash("sha256");
+	async function visit(folder: string): Promise<void> {
+		const entries = await readdir(join(workspace, folder), { withFileTypes: true });
+		entries.sort((a,b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+		for (const entry of entries) {
+			const path = folder ? folder + "/" + entry.name : entry.name;
+			if (entry.isDirectory()) {
+				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name)) await visit(path);
+			} else if (entry.isFile()) {
+				const file = createHash("sha256");
+				for await (const data of createReadStream(join(workspace, path))) file.update(data);
+				hash.update(JSON.stringify([path, file.digest("hex")]));
+			} else {
+				throw new Error(`Factory input is not a regular file or directory: ${path}`);
+			}
+		}
+	}
+	await visit("");
+	return hash.digest("hex");
+}
+
+function stringList(values: unknown): string[] {
+	if (!Array.isArray(values) || !values.every(v => typeof v === "string" && v.trim())) throw new Error("Factory checks must be an array of step IDs.");
+	return [...new Set(values)];
+}
+
+export async function initializeFactory(workspace: string, workflow: Workflow, restored?: FactoryRunState, defaultServer?: string, endpoints?: Readonly<Record<string,string>>): Promise<FactoryRunState> {
+	const file = resolveInWorkspace(workspace, workflow.factory!.goal);
+	if (!file.ok) throw new Error(file.text);
+	const content = await readFile(file.abs, "utf8");
+	const goal = JSON.parse(content);
+	const goalHash = digest(content);
+	if (restored && goalHash !== restored.goalHash) throw new Error("The protected factory goal changed. Start a new run with the revised requirements.");
+	const declared = stringList(goal.goalChecks ?? goal.gates ?? []);
+	const requiredChecks = new Set([...declared, ...workflow.steps.filter(s => s.enabled !== false).flatMap(s => s.goalChecks ?? [])]);
+	if (!Array.isArray(goal.requirements) || !goal.requirements.length) throw new Error("The factory goal requires at least one requirement.");
+	const ids = new Set<string>();
+	const defaultChecks = [...requiredChecks];
+	const requirements = goal.requirements.map((r: {id?: unknown; text?: unknown; checks?: unknown}) => {
+		if (!r || typeof r.id !== "string" || !r.id.trim() || ids.has(r.id) || typeof r.text !== "string" || !r.text.trim()) throw new Error("Each factory requirement needs a unique ID and a description.");
+		ids.add(r.id);
+		const checks = stringList(r.checks ?? defaultChecks);
+		if (!checks.length) throw new Error(`No checks declared for requirement ${r.id}.`);
+		for (const id of checks) requiredChecks.add(id);
+		return {id:r.id, text:r.text, checks};
+	});
+	for (const id of requiredChecks) {
+		if (!workflow.steps.some(s => s.id === id && s.type === "command" && s.enabled !== false)) throw new Error(`Unknown or disabled factory goal check: ${id}`);
+	}
+	const revision = await candidateRevision(workspace);
+	if (restored) {
+		for (const attempt of restored.attempts) if (attempt.status === "running") attempt.status = "interrupted";
+		return {...restored, workspace, revision};
+	}
+	const project = JSON.parse(await readFile(join(workspace, "project.json"), "utf8").catch(error => {
+		if (error.code === "ENOENT") return "{}";
+		throw error;
+	}));
+	const config = project.factory ?? {};
+	const servers = new Set<string>();
+	const addresses = new Set<string>();
+	for (const id of [defaultServer, ...stringList(config.servers ?? [])]) {
+		if (!id) continue;
+		if (endpoints && !Object.hasOwn(endpoints, id)) throw new Error(`Unknown factory server ${id}.`);
+		const endpoint = (endpoints?.[id] ?? id).replace(/\/+$/, "");
+		if (addresses.has(endpoint)) continue;
+		servers.add(id);
+		addresses.add(endpoint);
+	}
+	const wallSeconds = config.wallSeconds ?? 8 * 3600;
+	const maxAttempts = config.maxAttempts ?? factoryLadder.length;
+	if (!Number.isSafeInteger(wallSeconds) || wallSeconds <= 0 || !Number.isSafeInteger(maxAttempts) || maxAttempts <= 0) throw new Error("Factory wallSeconds and maxAttempts must be positive integers.");
+	return {workspace, revision, servers:[...servers], deadline:Date.now() + wallSeconds*1000, maxAttempts, goalHash, requirements, requiredChecks:[...requiredChecks], checks:[], attempts:[]};
+}
+
+export function missingFactoryChecks(factory: FactoryRunState, round: number): string[] {
+	return factory.requiredChecks.filter(id => {
+		const latest = factory.checks.findLast(check => check.stepId === id && check.round === round);
+		return !latest?.passed || latest.revision !== factory.revision;
+	});
+}
+
+export function classifyFailure(message: string): FactoryAttempt["failureClass"] {
+	if (/timed out|unavailable|ECONN|fetch failed|not installed|license|licence/i.test(message)) return "infrastructure";
+	if (/ambiguous|missing requirement|conflicting requirements/i.test(message)) return "specification";
+	return "engineering";
+}
+
+export const factoryLadder = ["initial", "focused retry", "fresh replica", "independent diagnosis", "alternate model"] as const;
+
+export function beginAttempt(state: FactoryRunState, step: AgentStep, task: string, round: number, strategy: string): FactoryAttempt {
+	const configHash = digest(JSON.stringify({...step, task}));
+	const fingerprint = digest(JSON.stringify([step.id, configHash, state.revision, strategy]));
+	const attempt: FactoryAttempt = {stepId:step.id, round, strategy, configHash, fingerprint, revision:state.revision, server:step.server, model:step.model, agent:step.agent, skills:step.skills, tools:step.tools, task, startedAt:new Date().toISOString(), status:"running"};
+	state.attempts.push(attempt);
+	return attempt;
+}
+
+interface AgentResult { ok: boolean; text: string; server?: string; model?: string; agentContext?: {traceDir: string}; limit?: "time" | "turns" }
+
+export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string) => Promise<T>): Promise<T | AgentResult> {
+	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
+	const ladder = base.takeover ? factoryLadder : ["initial"];
+	const previous = factory.attempts.filter(a => a.stepId === base.id);
+	const start = base.takeover ? previous.length : 0;
+	let last = previous.at(-1)?.message ?? "";
+	for (let index = start; index < Math.min(ladder.length, factory.maxAttempts); index++) {
+		signal.throwIfAborted();
+		const strategy = ladder[index]!;
+		const alternate = strategy === "independent diagnosis" || strategy === "alternate model";
+		if (alternate && !routes.length) break;
+		const diagnosis = strategy === "independent diagnosis";
+		const independentRole = ["verifier", "testbench", "factory-testbench"].includes(base.agent);
+		const server = alternate ? routes[0] : base.server ?? (independentRole ? routes[0] : undefined);
+		const settings = {...base, server, model: alternate ? undefined : base.model, escalate: []};
+		if (diagnosis) {
+			settings.agent = "verifier";
+			settings.tools = ["read_file"];
+			settings.skills = [];
+		}
+		let prompt = task;
+		if (diagnosis) prompt = "Read-only diagnosis. Explain the cause and recommend the smallest discriminating check.\nTask: " + task;
+		if (index) prompt += `\n\nSupervisor strategy: ${strategy}.\nLast observation: ${last.slice(0, 3000)}`;
+		const attempt = beginAttempt(factory, settings, prompt, round, strategy);
+		changed();
+		let result: AgentResult;
+		try {
+			result = await dispatch(settings, prompt);
+		} catch (error) {
+			result = {ok:false, text: error instanceof Error ? error.message : String(error)};
+		}
+		if (signal.aborted) {
+			attempt.status = "interrupted";
+			signal.throwIfAborted();
+		}
+		attempt.endedAt = new Date().toISOString();
+		attempt.status = result.ok ? "passed" : "failed";
+		attempt.message = result.text.slice(0, 3000);
+		attempt.server = result.server ?? settings.server;
+		attempt.model = result.model ?? settings.model;
+		attempt.traceDir = result.agentContext?.traceDir;
+		if (!result.ok) attempt.failureClass = classifyFailure(result.text);
+		changed();
+		last = attempt.message;
+		if ((result.ok || result.limit) && !diagnosis) return result as T;
+	}
+	return {ok:false, text:`Factory attempts exhausted for ${base.name}. ${last}`};
+}

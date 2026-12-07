@@ -1,0 +1,1 @@
+Read the existing FPGA project and its goal. Cite file paths for each design fact. Identify unresolved facts and dependencies. Write only the requested survey or plan document at its declared output path.

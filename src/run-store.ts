@@ -204,7 +204,7 @@ export function attachWorkflowRunSaver(
 		if (event.state.status === "done" || event.state.status === "failed" || event.state.status === "stopped") {
 			endedAt ??= new Date().toISOString();
 			saver.flush();
-		} else if (event.state.status === "waiting" || event.state.pendingQuestions !== undefined) {
+		} else if (event.state.factory || event.state.status === "waiting" || event.state.pendingQuestions !== undefined) {
 			endedAt = undefined;
 			saver.flush();
 		} else {

@@ -5,11 +5,11 @@
 import { createQuestionHandler } from "./tools/ask_user.ts";
 import { compileFiles } from "./tools/compile.ts";
 import { makeLibraryContext } from "./error-library/index.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createDeadline } from "./deadline.ts";
 import type { Question } from "./types.ts";
 import type { NetResult } from "./shared/net.ts";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
@@ -78,6 +78,8 @@ export interface RunOptions {
 	questionBudget?: { used: number };
 	onQuestion?: (question: Question) => Promise<string | undefined>;
 	protect?: string[];
+	/** Restrict factory writes to exact output ports and disable auxiliary execution paths. */
+	factoryOutputs?: string[];
 	/** Names of this agent's skills to include in the system prompt. */
 	skills?: string[];
 	excludedSkills?: string[];
@@ -309,15 +311,21 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 		agentFile, specs, systemPrompt: [prompt, ...always, renderToolHelp(specs)].join("\n\n") + listing, skillNotes,
 		pinnedSkills: pinned.map((skill) => skill.name),
 		offeredSkills: keepSkills ? optional.map((skill) => skill.name) : [],
+		skillSources: keepSkills ? skills : pinned,
 	};
 }
 
 export async function runAgent(options: RunOptions): Promise<RunResult> {
+	if (options.factoryOutputs) {
+		const { factoryToolSelection } = await import("./factory/candidate.ts");
+		const profile = JSON.parse(await readFile(path.join(options.agentDir, "agent.json"), "utf8")) as AgentFile;
+		options = { ...options, overrides: { ...options.overrides, tools: factoryToolSelection(profile.tools, options.overrides?.tools) } };
+	}
 	const repairEdits = options.captureEdits ? trackRepairEdits(options.workspace) : undefined;
 	const started = Date.now();
 	let runSubagent: SubagentRunner;
 	const loadedSkills = new Set<string>();
-	let { agentFile, specs, systemPrompt, skillNotes, pinnedSkills, offeredSkills } = await loadAgent(options.agentDir, {
+	let { agentFile, specs, systemPrompt, skillNotes, pinnedSkills, offeredSkills, skillSources } = await loadAgent(options.agentDir, {
 		cloud: options.cloud,
 		hosts: options.hosts,
 		depth: options.depth,
@@ -339,7 +347,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 	}
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
 	const excludedMcp = new Set(options.excludedMcpServers);
-	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp?.filter((entry) => !excludedMcp.has("use" in entry ? entry.use : entry.name)), mcpLibrary);
+	const mcpResolved = resolveAgentMcpEntries(options.factoryOutputs ? [] : agentFile.mcp?.filter((entry) => !excludedMcp.has("use" in entry ? entry.use : entry.name)), mcpLibrary);
 	const resolvedMcp = mcpResolved.servers.some((server) => server.enabled)
 		? await resolveMcpServersEnv(mcpResolved.servers, path.basename(options.agentDir), options.configLocalPath)
 		: undefined;
@@ -356,6 +364,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		for (const text of skillNotes) trace.write({ type: "note", text });
 		for (const text of [...mcpResolved.problems, ...(mcp?.problems ?? [])]) trace.write({ type: "note", text });
 		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, vivadoLogDigest: options.vivadoLogDigest, errorLibrary: makeLibraryContext({ hints: options.errorLibraryHints, collect: options.collectErrorCandidates, runId: randomUUID() }), hosts: options.hosts, askRemote: options.askRemote, hostManager: options.hostManager };
+		ctx.factoryOutputs = options.factoryOutputs;
 		const guard = new LoopGuard({ maxCalls: options.overrides?.maxTurns ?? agentFile.maxTurns ?? 40 });
 		const seconds = options.maxSeconds ?? agentFile.maxSeconds;
 		let timedOut = false;
@@ -382,7 +391,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const uncompiled = new Set<string>();
 		const touched = new Set<string>();
 		const compiledByEdit = new Map<string, string[]>();
-		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit);
+		const autoCompile = !options.factoryOutputs && compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit);
 		let reminded = 0;
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
@@ -401,6 +410,20 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			},
 		});
 
+		if (options.factoryOutputs !== undefined) {
+			const configuration = {
+				server: currentServerName, model: currentServer.model,
+				modelDigest: currentServer.model.match(/sha256:[a-f0-9]{64}/i)?.[0] ?? null,
+				vivadoRoot: options.vivadoRoot ?? null,
+				vivadoVersion: options.vivadoRoot?.match(/(?:^|[\\/])(20\d{2}\.\d+)(?:[\\/]|$)/)?.[1] ?? null,
+				temperature: currentServer.temperature, maxTokens: currentServer.maxTokens,
+				contextTokens: currentServer.contextTokens, systemPrompt,
+				skills: skillSources.map(({name,text}) => ({name,text})),
+				tools: specs.map(({name,summary,args,body}) => ({name,summary,args,body})),
+			};
+			const sha256 = createHash("sha256").update(JSON.stringify(configuration)).digest("hex");
+			await writeFile(path.join(trace.dir, "configuration.json"), JSON.stringify({sha256, configuration}), {flag:"wx"});
+		}
 		trace.write({
 			type: "run_start",
 			agent: agentFile.name,

@@ -8,6 +8,7 @@ import { lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync 
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { attachWorkflowRunSaver, listSavedWorkflowRuns, readSavedWorkflowRun, safeStoreDir, writeJsonAtomic } from "../run-store.ts";
+import { addObservation, factoryMetrics, observations } from "../factory/observations.ts";
 import type { ResumableSession, SessionSnapshot } from "../session.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
@@ -1238,6 +1239,20 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			}
 			run.start();
 			return sendJson(response, { id: run.id });
+		}
+		if (pathname === "/api/factory/metrics") {
+			method(request, "GET");
+			const params = new URL(request.url!, "http://localhost").searchParams;
+			try { return sendJson(response, runsDir ? factoryMetrics(runsDir, params.get("from") ?? "1970-01-01", params.get("until") ?? new Date().toISOString()) : []); }
+			catch (error) { throw new HttpError(400, (error as Error).message); }
+		}
+		const feedback = /^\/api\/runs\/([^/]+)\/observations$/.exec(pathname);
+		if (feedback && runsDir) {
+			if (request.method === "GET") return sendJson(response, observations(runsDir, feedback[1]!));
+			method(request, "POST");
+			const input = record(await readJson(request));
+			try { return sendJson(response, addObservation(runsDir, feedback[1]!, input), 201); }
+			catch (error) { throw new HttpError(400, (error as Error).message); }
 		}
 		const savedRunRoute = /^\/api\/runs\/([^/]+)$/.exec(pathname);
 		if (savedRunRoute) {

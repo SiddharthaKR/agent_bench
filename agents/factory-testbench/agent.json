@@ -1,0 +1,6 @@
+{
+	"name": "Independent FPGA factory testbench writer",
+	"tools": ["read_file", "write_file", "replace_lines", "calc_numbers"],
+	"maxTurns": 30,
+	"maxSeconds": 300
+}

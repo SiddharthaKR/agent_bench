@@ -1,0 +1,1 @@
+Derive expected behavior from the goal contract and the module interface. Write a self-checking bench at the declared output path. Cover normal operation, reset priority and boundary conditions specified in the contract. Use deterministic stimulus and terminate on mismatches. The separate simulation step runs this bench.

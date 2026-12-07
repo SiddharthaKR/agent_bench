@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import type { Workflow } from "./shared/api.ts";
 import { loadConfig } from "./config.ts";
 import { prepareWorkflowRun } from "./index.ts";
+import { attachWorkflowRunSaver, readSavedWorkflowRun } from "./run-store.ts";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 
 export interface WorkflowArgs {
@@ -19,6 +20,7 @@ export interface WorkflowArgs {
 	model?: string;
 	maxSeconds?: number;
 	noPause: boolean;
+	factoryMode?: "yolo" | "checkpointed";
 	vars: Record<string, string>;
 }
 
@@ -31,7 +33,7 @@ export function parseWorkflowArgs(argv: string[]): WorkflowArgs {
 		const key = argv[i] === "-t" ? "--max-seconds" : argv[i]!;
 		if (key === "--ask") { ask = true; continue; }
 		if (key === "--no-pause") { noPause = true; continue; }
-		if (!["--workflow", "--folder", "--task", "--task-file", "--server", "--model", "--var", "--max-seconds", "--skills", "--protect"].includes(key)) throw new Error(`Unknown option ${key}.`);
+		if (!["--workflow", "--folder", "--task", "--task-file", "--server", "--model", "--var", "--max-seconds", "--skills", "--protect", "--factory-mode"].includes(key)) throw new Error(`Unknown option ${key}.`);
 		const value = argv[++i];
 		if (value === undefined || value.startsWith("--")) throw new Error(`Option ${key} needs a value.`);
 		if (key === "--var") {
@@ -43,31 +45,45 @@ export function parseWorkflowArgs(argv: string[]): WorkflowArgs {
 	// A task with several lines cannot be passed as an argument on Windows; it is cut at the first line.
 	if (values["task-file"] !== undefined) values.task = readFileSync(values["task-file"], "utf8").trim();
 	for (const key of ["workflow", "folder", "task"]) if (!values[key]) throw new Error(`Give --${key}.`);
+	const factoryMode = values["factory-mode"];
+	if (factoryMode !== undefined && factoryMode !== "yolo" && factoryMode !== "checkpointed") throw new Error("Use factory mode yolo or checkpointed.");
 	const maxSeconds = values["max-seconds"] === undefined ? undefined : Number(values["max-seconds"]);
 	if (maxSeconds !== undefined && (!Number.isFinite(maxSeconds) || maxSeconds <= 0)) throw new Error("--max-seconds must be a positive number.");
-	return { ...(ask ? { ask: true } : {}), workflow: values.workflow!, folder: values.folder!, task: values.task!, server: values.server ?? "local", model: values.model, skills: values.skills?.split(",").map((name) => name.trim()).filter(Boolean), maxSeconds, noPause, vars, ...(values.protect === undefined ? {} : { protect: values.protect.split(",").map((entry) => entry.trim()).filter(Boolean) }) };
+	return { ...(factoryMode ? { factoryMode } : {}), ...(ask ? { ask: true } : {}), workflow: values.workflow!, folder: values.folder!, task: values.task!, server: values.server ?? "local", model: values.model, skills: values.skills?.split(",").map((name) => name.trim()).filter(Boolean), maxSeconds, noPause, vars, ...(values.protect === undefined ? {} : { protect: values.protect.split(",").map((entry) => entry.trim()).filter(Boolean) }) };
 }
 
 export async function workflowMain(argv: string[], reader?: (prompt: string) => Promise<string | undefined>): Promise<number> {
 	Object.assign(process.env, withIcarusOnPath(process.env));
 	if (argv.includes("--help")) {
-		console.log("Usage: workflow --workflow file.json --folder path (--task text | --task-file path) [--server name] [--model name] [--var name=value] [--no-pause] [--ask] [--max-seconds seconds] [--skills a,b] [--protect a,b]\n--max-seconds limits each agent step, not the whole workflow.");
+		console.log("Usage: workflow --workflow file.json --folder path (--task text | --task-file path) [--server name] [--model name] [--var name=value] [--no-pause] [--ask] [--max-seconds seconds] [--skills a,b] [--protect a,b] [--factory-mode checkpointed|yolo]\nResume a saved factory run with workflow --resume <run-id>.\n--max-seconds limits each agent step.");
 		return 0;
 	}
-	const args = parseWorkflowArgs(argv);
 	const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+	const runsDir = path.join(root, "runs");
+	const resuming = argv[0] === "--resume";
+	const saved = resuming && argv[1] ? readSavedWorkflowRun(runsDir, argv[1]) : null;
+	if (resuming && (!saved?.workflow.factory || !["paused", "failed", "stopped", "interrupted"].includes(saved.state.status))) throw new Error("Specify a resumable factory run ID.");
+	const args = saved ? parseWorkflowArgs(["--folder", saved.folder, "--workflow", saved.workflow.id, "--server", saved.server, "--task", saved.task, ...argv.slice(2)]) : parseWorkflowArgs(argv);
 	const controller = new AbortController();
-	let source: Workflow | string = args.workflow;
-	if (args.maxSeconds !== undefined) {
-		source = JSON.parse(readFileSync(args.workflow, "utf8")) as Workflow;
+	let source: Workflow | string = saved?.workflow ?? args.workflow;
+	if (args.maxSeconds !== undefined || args.factoryMode) {
+		if (typeof source === "string") source = JSON.parse(readFileSync(source, "utf8")) as Workflow;
+		if (args.factoryMode) {
+			if (!source.factory) throw new Error("This workflow has no factory configuration.");
+			source.factory.mode = args.factoryMode;
+		}
 		for (const step of source.steps) {
-			if (step.type !== "agent") continue;
+			if (step.type !== "agent" || args.maxSeconds === undefined) continue;
 			step.maxSeconds = args.maxSeconds;
 			if (step.retry) step.retry.maxSeconds = args.maxSeconds;
 		}
 	}
 	const maxSeconds = args.maxSeconds ?? (await loadConfig(root)).servers[args.server]?.seconds;
-	const { run, workflow } = await prepareWorkflowRun({ ...args, maxSeconds, workflow: source, root, onQuestion: questionReader(args.ask === true, reader, controller.signal, () => stop()) });
+	const restore = saved ? { id: saved.id, state: { ...saved.state, status: saved.state.status === "interrupted" ? "stopped" as const : saved.state.status } } : undefined;
+	const model = args.model ?? saved?.model;
+	const { run, workflow } = await prepareWorkflowRun({ ...args, restore, model, maxSeconds, workflow: source, root, onQuestion: questionReader(args.ask === true, reader, controller.signal, () => stop()) });
+	const saver = workflow.factory ? attachWorkflowRunSaver(runsDir, {workflow, folder: path.resolve(args.folder), task: args.task, server: args.server, model, startedAt:saved?.startedAt}, run) : undefined;
+	if (saver) console.log(`Factory run ${run.id}\nCandidate: ${path.join(runsDir, "factory", run.id, "candidate")}`);
 	const stop = () => { controller.abort(); run.stop(); };
 	process.once("SIGINT", stop);
 	try {
@@ -105,11 +121,15 @@ export async function workflowMain(argv: string[], reader?: (prompt: string) => 
 						console.log("Paused. Run in a terminal to continue with Enter, or rerun with --no-pause to pass pauses automatically.");
 						resolve(1);
 					}
-				} else if (["done", "failed", "stopped"].includes(state.status)) resolve(state.status === "done" ? 0 : 1);
+				} else if (["done", "failed", "stopped"].includes(state.status)) {
+					if (state.status === "failed") console.error(state.log.at(-1), state.steps.findLast(step => step.status === "failed")?.text ?? "");
+					if (state.factory?.promotedWorkspace) console.log(`Published FPGA snapshot: ${state.factory.promotedWorkspace}`);
+					resolve(state.status === "done" ? 0 : 1);
+				}
 			});
-			run.start();
+			if (saved) run.resume(); else run.start();
 		});
-	} finally { process.removeListener("SIGINT", stop); }
+	} finally { saver?.flush(); saver?.unsubscribe(); process.removeListener("SIGINT", stop); }
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

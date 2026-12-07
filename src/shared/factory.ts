@@ -1,0 +1,60 @@
+export interface FactoryRequirement {
+	id: string;
+	text: string;
+	checks: string[];
+}
+
+export interface FactoryAttempt {
+	stepId: string;
+	round: number;
+	strategy: string;
+	fingerprint: string;
+	revision: string;
+	server?: string;
+	model?: string;
+	agent: string;
+	task: string;
+	skills?: string[];
+	tools?: string[];
+	configHash: string;
+	startedAt: string;
+	endedAt?: string;
+	traceDir?: string;
+	status: "running" | "interrupted" | "passed" | "failed";
+	message?: string;
+	failureClass?: "engineering" | "infrastructure" | "specification";
+}
+
+export interface FactoryCheck {
+	stepId: string;
+	round: number;
+	command: string;
+	revision: string;
+	passed: boolean;
+	finishedAt: string;
+}
+
+export interface FactoryObservation {
+	id: string;
+	runId: string;
+	revision: string;
+	requirement: string;
+	outcome: "pass" | "fail" | "correction";
+	evidence: string;
+	observedAt: string;
+}
+
+export interface FactoryRunState {
+	workspace: string;
+	humanInterventions?: number;
+	promotedWorkspace?: string;
+	servers: string[];
+	deadline: number;
+	maxAttempts: number;
+	goalHash: string;
+	requirements: FactoryRequirement[];
+	requiredChecks: string[];
+	revision: string;
+	attempts: FactoryAttempt[];
+	checks: FactoryCheck[];
+}
