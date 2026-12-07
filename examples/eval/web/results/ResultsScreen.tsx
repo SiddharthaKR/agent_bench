@@ -122,13 +122,13 @@ export function ResultsScreen() {
 					<div className="results-scroll">
 						<div className="results-grid" role="table" aria-label="Past VerilogEval runs">
 							<div className="results-row results-columns small muted" role="row">
-								{["Started", "Workflow", "Server", "Status", "Done", "Passed", "Time", "Actions"].map((label) => <div key={label} role="columnheader">{label}</div>)}
+								{["Started", "Workflow", "Server and model", "Status", "Done", "Passed", "Time", "Actions"].map((label) => <div key={label} role="columnheader">{label}</div>)}
 							</div>
 							{evalRuns.map((run) => (
 								<div className="results-row" role="row" key={run.id}>
 									<div role="cell">{new Date(run.startedAt).toLocaleString()}</div>
 									<div role="cell">{run.workflowName}</div>
-									<div className="mono" role="cell">{run.server}</div>
+									<div className="mono" role="cell">{run.server}{run.model && <div className="small muted">{run.model}</div>}</div>
 									<div className={run.status === "done" ? "tone-ok" : run.status === "failed" ? "tone-bad" : "muted"} role="cell">{run.status}</div>
 									<div role="cell">{run.doneCount} / {run.totalCount}</div>
 									<div role="cell">{run.judgePasses?.length ? run.judgePasses.map((judge) => `${judge.name} ${judge.passCount}`).join(" · ") : run.passCount}</div>
@@ -145,7 +145,7 @@ export function ResultsScreen() {
 				{openedEval && (
 					<div className="card" style={{ marginTop: "1rem" }}>
 						<div className="results-header">
-							<h3>{openedEval.workflowName} · {openedEval.state.status}</h3>
+							<h3>{openedEval.workflowName}{openedEval.model ? ` · ${openedEval.model}` : ""} · {openedEval.state.status}</h3>
 							{unfinished.length > 0 && openedEval.state.status !== "running" && (
 								<button type="button" className="btn btn-primary" disabled={evalBusy} onClick={() => void rerunUnfinished(openedEval)}>
 									Run the unfinished ones again ({unfinished.length})
