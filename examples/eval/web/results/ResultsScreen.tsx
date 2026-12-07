@@ -131,7 +131,7 @@ export function ResultsScreen() {
 									<div className="mono" role="cell">{run.server}</div>
 									<div className={run.status === "done" ? "tone-ok" : run.status === "failed" ? "tone-bad" : "muted"} role="cell">{run.status}</div>
 									<div role="cell">{run.doneCount} / {run.totalCount}</div>
-									<div role="cell">{run.passCount}</div>
+									<div role="cell">{run.judgePasses?.length ? run.judgePasses.map((judge) => `${judge.name} ${judge.passCount}`).join(" · ") : run.passCount}</div>
 									<div role="cell">{formatSeconds(run.seconds)}</div>
 									<div role="cell">
 										<button type="button" className="btn btn-ghost" disabled={evalBusy} onClick={() => void openEvalRun(run.id)}>Open</button>

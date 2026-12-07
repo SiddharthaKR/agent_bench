@@ -33,7 +33,7 @@ describe("eval plugin registration", () => {
 		await writeFile(path.join(evalDir, finishedId, "run.json"), JSON.stringify({
 			id: finishedId, workflowId: "wf-1", workflowName: "WF 1", server: "local", model: "test-model", repeats: 1,
 			startedAt: "2026-11-28T10:00:00.000Z", endedAt: "2026-11-28T10:01:00.000Z",
-			state: { status: "done", folder: path.join(dataDir, "runs", "verilog-eval-app", "t1"), judges: [{ id: "j1", name: "Judge" }], problems: [{ key: "prob_a", problem: "prob_a", attempt: 1, status: "done", verdicts: { j1: "PASS" }, seconds: 12 }] },
+			state: { status: "done", folder: path.join(dataDir, "runs", "verilog-eval-app", "t1"), judges: [{ id: "j1", name: "Harness" }, { id: "j2", name: "Raw" }], problems: [{ key: "prob_a", problem: "prob_a", attempt: 1, status: "done", verdicts: { j1: "PASS", j2: "FAIL" }, seconds: 12 }] },
 		}));
 		await writeFile(path.join(evalDir, interruptedId, "run.json"), JSON.stringify({
 			id: interruptedId, workflowId: "wf-1", workflowName: "WF 1", server: "local", model: "test-model", repeats: 1,
@@ -55,11 +55,12 @@ describe("eval plugin registration", () => {
 
 			const listRes = await fetch(`${handle.url}/api/verilog-eval/runs`);
 			expect(listRes.status).toBe(200);
-			const list = (await listRes.json()) as Array<{ id: string; status: string; doneCount: number; totalCount: number; passCount: number }>;
+			const list = (await listRes.json()) as Array<{ id: string; status: string; doneCount: number; totalCount: number; passCount: number; judgePasses: unknown }>;
 			expect(list.map((r) => ({ id: r.id, status: r.status, doneCount: r.doneCount, totalCount: r.totalCount, passCount: r.passCount }))).toEqual([
 				{ id: interruptedId, status: "interrupted", doneCount: 1, totalCount: 3, passCount: 1 },
 				{ id: finishedId, status: "done", doneCount: 1, totalCount: 1, passCount: 1 },
 			]);
+			expect(list.find((r) => r.id === finishedId)?.judgePasses).toEqual([{ name: "Harness", passCount: 1 }, { name: "Raw", passCount: 0 }]);
 
 			const detailRes = await fetch(`${handle.url}/api/verilog-eval/runs/${interruptedId}`);
 			expect(detailRes.status).toBe(200);
