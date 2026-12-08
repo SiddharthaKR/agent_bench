@@ -2201,3 +2201,9 @@ Switching from Qwen to Gemma on the same local server produced a bench that elab
 **RFSoC target.** The Vivado 2025.2 recheck still reached `synth_design` and failed with `Common 17-345` for the installed RFSoC part. Vivado reported an expired Synthesis feature. Physical target validation requires a valid license and the target project's authorized acceptance environment.
 
 The release follow-up passed 116 scoped workflow and factory tests and the root TypeScript check.
+
+### 39.10 Alternate board target
+
+The alternate board build targets the AMD SCU35 Spartan UltraScale+ evaluation kit. Vivado 2025.2 synthesized and routed the stream counter from verified factory revision `ee135f575a9bf061dcd8162f4a241b30244d7134a3867d1fb96bbda634c131b4` with the board wrapper and pin constraints. At 100 MHz, the worst setup slack was +8.658 ns and the worst hold slack was +0.057 ns. All 52 routable nets were routed and Vivado reported zero DRC errors at bitstream generation. See the [SCU35 build instructions](../examples/factory/stream-counter/scu35/README.md) and [AMD board guide](https://docs.amd.com/r/en-US/ug1713-scu35-eval-bd).
+
+Bootgen generated and could read the PDI. The generated BIF specified IDCODE `0x04E80093`, which AMD lists for the SU35P. Bootgen reported an architecture warning naming Spartan UltraScale+ and VersalNet while using AMD's documented `-arch spartanup` option. Programming and runtime behavior still require an SCU35 hardware test. The alternate board build verifies implementation and timing for the public counter example. [AMD device IDCODEs](https://docs.amd.com/r/en-US/ug860-spartan-configuration/Spartan-UltraScale-Devices-and-JTAG-IDCODEs)
