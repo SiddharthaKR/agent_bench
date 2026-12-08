@@ -2,6 +2,8 @@
 	"project": "rtl-debug",
 	"split": "heldout",
 	"files": ["rtl/counter_wrap.sv"],
+  "supportFiles": ["project.json", "factory/goal.json", "checks/factory-repro.mjs", "checks/counter_wrap.sv"],
+  "publicCheck": "checks/factory-repro.mjs",
 	"check": { "kind": "icarus", "file": "tb.sv" },
 	"seconds": 300
 }

@@ -2207,3 +2207,25 @@ The release follow-up passed 116 scoped workflow and factory tests and the root 
 The alternate board build targets the AMD SCU35 Spartan UltraScale+ evaluation kit. Vivado 2025.2 synthesized and routed the stream counter from verified factory revision `ee135f575a9bf061dcd8162f4a241b30244d7134a3867d1fb96bbda634c131b4` with the board wrapper and pin constraints. At 100 MHz, the worst setup slack was +8.658 ns and the worst hold slack was +0.057 ns. All 52 routable nets were routed and Vivado reported zero DRC errors at bitstream generation. See the [SCU35 build instructions](../examples/factory/stream-counter/scu35/README.md) and [AMD board guide](https://docs.amd.com/r/en-US/ug1713-scu35-eval-bd).
 
 Bootgen generated and could read the PDI. The generated BIF specified IDCODE `0x04E80093`, which AMD lists for the SU35P. Bootgen reported an architecture warning naming Spartan UltraScale+ and VersalNet while using AMD's documented `-arch spartanup` option. Programming and runtime behavior still require an SCU35 hardware test. The alternate board build verifies implementation and timing for the public counter example. [AMD device IDCODEs](https://docs.amd.com/r/en-US/ug860-spartan-configuration/Spartan-UltraScale-Devices-and-JTAG-IDCODEs)
+
+### 39.11 Held-out RTL measurement
+
+The repair matrix used the existing counter-wrap, valid/ready deadlock, and FIFO full-flag tasks. Each has a public reproducer and a separate final judge. Both checks reject the starting design and accept the reference repair. The new-design matrix uses a parameterized pulse stretcher with a public retrigger test and a separate judge for pulse durations of one and five cycles.
+
+Each variant ran two attempts per task with Gemma 4 E4B and a 75-second solver budget per attempt. The repair matrix ran on the configured local listener. The new-design matrix ran on a temporary local Ollama listener with the same model after the configured listener became unavailable. The connection-failure attempts were excluded.
+
+| Variant | Repair passes | Repair wall time | Repair model calls | New-design passes | New-design wall time | New-design model calls |
+|---|---:|---:|---:|---:|---:|---:|
+| Raw | 4/6 | 51.7 s | 6 | 2/2 | 37.5 s | 2 |
+| Cheap-first | 5/6 | 117.5 s | 23 | 2/2 | 22.5 s | 2 |
+| Current debug workflow | 0/6 | 214.9 s | 67 | 0/2 | 48.4 s | 10 |
+| Factory gates only | 4/6 | 228.5 s | 43 | 1/2 | 85.2 s | 18 |
+| Factory with supervisor | 5/6 | 184.9 s | 42 | 2/2 | 59.3 s | 8 |
+
+The supervisor solved both valid/ready attempts, which the gates-only variant missed, and lost one FIFO attempt that gates-only passed. Cheap-first and the supervisor each passed seven of eight attempts. Cheap-first used less wall time and fewer model calls in both task groups. The current debug workflow often stopped during model-authored reproducer generation before it edited the RTL. No variant recorded a false verified completion. Keep cheap-first as the default for routine RTL tasks. Use the factory when isolated edits, recorded gates, and takeover are part of the task. This matrix covers three small repairs and one new-module design. The broader M6 measurement across larger projects, two remote hosts, and the remaining capability variants stays open.
+
+The local run folders are `runs/factory-m6-rtl-20261208-212147` and `runs/factory-m6-build-live-20261209-065122`. Each variant has the setup, per-attempt results, and traces. The scoped test run passed 157 tests and skipped four target-dependent tests. The root TypeScript check passed.
+
+To run the supervisor variant, use the project evaluator with `--mode harness --workflow examples/eval/workflows/factory-rtl-repair.json`, `--split heldout`, and the selected `rtl-debug/<task>` IDs. The gates-only variant uses the same workflow with the `takeover` field removed from the worker. Raw uses `--mode raw`, cheap-first uses `--mode cheap`, and the current debug workflow uses `--mode harness` with its default workflow.
+
+**Hardware and remote evidence.** The December 9 read-only Vivado Hardware Manager scan found zero JTAG targets. The office and Mac inference endpoints timed out again. The existing SCU35 build results and same-host endpoint takeover remain the verified evidence for those areas.

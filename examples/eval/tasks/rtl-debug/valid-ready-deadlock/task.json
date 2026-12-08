@@ -2,6 +2,8 @@
 	"project": "rtl-debug",
 	"split": "heldout",
 	"files": ["rtl/stream_deadlock.sv"],
+  "supportFiles": ["project.json", "factory/goal.json", "checks/factory-repro.mjs", "checks/stream_deadlock.sv"],
+  "publicCheck": "checks/factory-repro.mjs",
 	"check": { "kind": "icarus", "file": "tb.sv" },
 	"seconds": 300
 }

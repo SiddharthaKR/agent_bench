@@ -2,6 +2,8 @@
 	"project": "rtl-debug",
 	"split": "heldout",
 	"files": ["rtl/fifo_full_flag.sv"],
+  "supportFiles": ["project.json", "factory/goal.json", "checks/factory-repro.mjs", "checks/fifo_full_flag.sv"],
+  "publicCheck": "checks/factory-repro.mjs",
 	"check": { "kind": "icarus", "file": "tb.sv" },
 	"seconds": 300
 }
