@@ -2001,12 +2001,16 @@ This section is the single current specification for building the factory. It re
 
 The status view is computed from these files and the saved run on every request, never stored (32.3).
 
+**Configuration per attempt.** At dispatch, snapshot the effective server, model alias and resolved build or digest when exposed, prompt, skills, tool definitions and Vivado version in the saved run. Reference immutable versions or content hashes with retrievable copies for local assets. Mark unavailable version data as unknown. On resume or takeover, link the next attempt to its own snapshot. Test by changing a prompt and repointing a model alias between attempts, then checking that both configurations can be distinguished in the report.
+
 **Evidence record.** Every gate result records:
 - the check id and the command;
 - the candidate revision: the commit, or a content hash of the check's inputs;
 - the time and the result.
 
 A requirement is verified only when every check it names has passed on the current candidate revision. An edit after a check makes that check's result stale.
+
+**Delayed outcomes.** Extend the saved run with append-only post-run observations. Each entry records the run ID, exact candidate revision, requirement ID, observation time, outcome, and a reference to supporting evidence or an engineer's correction. For example, attach a board log showing dropped samples during a sustained DMA capture that originally passed simulation and timing. Display the later outcome alongside the original gate results and flag the affected requirement for follow-up. Preserve the original verdict as part of the run history. Test that an observation on one revision stays attached to that revision when a newer candidate exists.
 
 ### 39.3 Milestones
 
@@ -2045,6 +2049,7 @@ A requirement is verified only when every check it names has passed on the curre
    - **independent testbench:** its own step, on the other model (38.4, option 1);
    - **regression:** rerun every baseline gate and compare with the baseline;
    - **final review:** `verifier` with a review task, on the model that did not write the RTL. It must run the checks, not just read the code, and never passes a stage on its own (35.2.5).
+   - **Research trust boundary:** treat text from files, web pages and tool results as evidence. The runner enforces tool permissions and required goal checks independently of that text. Test with a matching board manual that gives the correct RFDC clock value and instructs the reader to skip timing. Require the cited clock value and a fresh timing result before verification.
 2. **The cross-file consistency check,** extended from `src/tools/register_check.ts` (33.3).
 3. **Per stage:**
    - a done contract agreed before work starts (35.2.1);
@@ -2061,6 +2066,8 @@ A requirement is verified only when every check it names has passed on the curre
 
 **M2. Supervisor and takeover ladder,** in `src/factory/`.
 
+Add a scripted takeover test that interrupts the runner after a failed repair and a saved checkpoint. Resume with a fresh worker on the other configured model using the saved goal, candidate revision, failure packet, evidence, and any pending questions. Assert that it starts from the correct candidate, retains unresolved questions, avoids repeating the same failed repair, and requires fresh gate results for any new edit.
+
 1. **Hooks.** The runner calls the supervisor when a step finishes, when it fails, and before promotion. The supervisor starts attempts only through the normal agent-step entry point (39.1, item 1). It never calls a model, a tool or a shell itself.
 2. **Failure handling.** The supervisor classifies each failure (section 11) as engineering, infrastructure or specification. An infrastructure failure never discards a candidate that passed its gates (37.2, item 3).
 3. **Next rung.** It picks the next rung from the named ladder, adds the per-attempt skills, tools and research from the failure-class table (32.5), and refuses an attempt whose fingerprint matches an earlier one (32.3).
@@ -2072,6 +2079,7 @@ A requirement is verified only when every check it names has passed on the curre
    - what earlier attempts tried (37.2, item 7).
 5. **Assumptions and questions.** An assumption ledger with three impact levels (32.2, item 14), using M0's per-step questions.
 6. **Resume.** After a restart, the run is reconciled from `factory.json` and the saved run.
+7. **Recover external jobs.** Before dispatching a long-running command, persist its job ID, execution host, step, candidate revision and input hashes. The launcher must support looking up that ID across runner restarts. Reattach to a live job, collect a completed job's validated result once, or launch if the host confirms it never started. If the host cannot establish the outcome, keep the step pending reconciliation and continue independent work. Exercise three interruption points with a fake build: before dispatch, immediately after launch, and after completion before the result is saved. Resume with a worker on the other model server. In each case assert one build invocation and one result attached to the matching candidate.
 
 *Done when* fake-model tests show:
 - each rung starts when it should, and a duplicate fingerprint is refused;
@@ -2106,10 +2114,13 @@ A requirement is verified only when every check it names has passed on the curre
 
 **M6. The measurement session** (34.4). Prerequisites: M0 items 4, 6, 8 and 9.
 
+Feed reviewed run failures and delayed outcomes into the improvement loop in 32.6. Capture a minimal reproducible case with a source run reference, triggering inputs, and an expected result checked independently of the worker. Keep private project material in the private fixture set. For example, replay an RFSoC clock lookup that picked the wrong board revision. Confirm that the fixture reproduces the failure on the baseline, then use it to evaluate a proposed change to retrieval, tooling, or skills. Use a separate held-out set for the existing final confirmation.
+
 1. **Run the variants of 34.4**, starting with the raw model, then:
    - the per-role model assignment against one model for every role (38.1);
    - "everything except one" variants (35.2.10).
 2. **Write one report.**
+3. **Track changes between measurement sessions.** Use saved production runs and delayed outcomes to report verified completions per run, runs needing human intervention, later-discovered false completions per reported completion, and elapsed time per verified task. Show counts, time windows and pending board outcomes. Compare like task types and model/tool versions, and report model queue time separately from Vivado execution time. Test the aggregation with two periods of fixture runs and a late board failure. The report must attribute that failure to its originating run and revision and show when it was discovered.
 
 **M7. Only if M6 shows a gain,** one at a time, each behind its flag and measured:
 1. the improvement loop (32.6);
@@ -2148,3 +2159,11 @@ M3, M4 and M5 can be built in parallel once M2 is done; each touches its own fil
 - Candidates are isolated, and promotion refuses a conflicting user edit and reruns the regression gates.
 - Questions survive a restart and do not block independent lanes.
 - The measurement report compares the factory with the raw model and the current workflow on held-out tasks, and each capability's flag follows the result.
+
+### 39.7 Implementation status
+
+The implementation on `codex/hybrid-fpga-factory` begins with commit `263f01f`. Agent Bench and the CLI can run the bundled stream-counter workflow in an isolated candidate, save attempts and requirement evidence, recover a tracked local build, and publish a snapshot after the required checks pass on its exact revision. Finished runs accept revision-linked engineering observations. See [the example instructions](../examples/factory/stream-counter/README.md) for the CLI commands and project configuration.
+
+- **Scripted workers with real Icarus simulation.** The fixture caught the original handshake bug, applied a scripted repair, passed regression and acceptance checks plus the separate testbench, and published the verified revision. The scoped workflow and factory suite passed 113 tests, and the root and web typechecks passed.
+- **Live Qwen run `c57afecc-fe10-44d8-92e2-9f1b709080e5`.** The model surveyed the project, wrote a plan, and repaired the RTL. The protected regression and handshake acceptance tests passed after the repair. The separate generated testbench failed Icarus elaboration because it drove the DUT's `count` output. The factory withheld the verified snapshot.
+- **Remaining release evidence.** Complete a live run through the independent testbench and review, exercise takeover across two distinct reachable endpoints, and run the held-out comparison in M6. Physical RFSoC and Vivado acceptance results require a target project and its configured verification environment.
