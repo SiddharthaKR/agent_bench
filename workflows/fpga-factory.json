@@ -10,7 +10,7 @@
 	"task": "Implement the change recorded in factory/goal.json.",
 	"vars": {
 		"rtl": "rtl/stream_counter.sv",
-		"testbench": "tb/worker_tb.sv"
+		"testbench": "tb/worker_stimulus.json"
 	},
 	"protect": [
 		"project.json",
@@ -91,7 +91,7 @@
 		},
 		{
 			"id": "testbench",
-			"name": "Write an independent testbench",
+			"name": "Design independent simulation stimulus",
 			"agent": "factory-testbench",
 			"type": "agent",
 			"takeover": "default",
@@ -104,11 +104,11 @@
 			"protect": [
 				"{rtl}"
 			],
-			"task": "Read factory/goal.json and the interface of {rtl}. Write a self-checking SystemVerilog testbench called worker_tb at {testbench}. Exercise the required behavior. On success print FACTORY_WORKER_PASS on a line by itself. For any failed check exit with $fatal.",
+			"task": "Write JSON stimulus to {testbench} using write_file. Use only an array of [reset, valid, ready, repetitions] tuples. Schedule initial reset [1,0,0,1], at least 17 consecutive accepted transfers [0,1,1,17], then distinct stall [0,1,0,1] and idle [0,0,1,1] groups before testing reset priority [1,1,1,1]. Choose additional sequences yourself within the 256-cycle limit. The protected simulator computes expected results and checks every cycle.",
 			"outputs": [
 				{
 					"name": "bench",
-					"kind": "hdl_testbench",
+					"kind": "file",
 					"path": "{testbench}",
 					"required": true
 				}
@@ -149,6 +149,7 @@
 			"name": "Review the evidence",
 			"type": "agent",
 			"agent": "verifier",
+			"takeover": "default",
 			"tools": [
 				"read_file"
 			],

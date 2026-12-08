@@ -8,7 +8,7 @@ Install Icarus Verilog with `iverilog` and `vvp` available and configure a model
 npm run workflow -- --workflow workflows/fpga-factory.json --folder examples/factory/stream-counter --task-file examples/factory/stream-counter/TASK.md --server local
 ```
 
-The factory works in a candidate copy. After the survey and baseline, review the plan at the checkpoint. The RTL worker and independent testbench worker have separate outputs. The project checks compile and simulate the candidate RTL against both the original regression and the handshake requirement, then run the worker's bench. All three must pass on the final revision.
+The factory works in a candidate copy. After the survey and baseline, review the plan at the checkpoint. The RTL worker edits the design, and the verification worker writes JSON stimulus. A protected bench drives the clock, checks every cycle, and rejects stimulus that omits stalls, idle cycles, reset priority, or wraparound. The original regression, protected handshake acceptance, and worker stimulus simulation must all pass on the final revision.
 
 Add `--factory-mode yolo` for an unattended run. The CLI prints the run ID and candidate folder. Resume a saved factory run with `npm run workflow -- --resume <run-id>`. An interrupted command resumes in its original round. A failed check with a declared repair step resumes from that step in a fresh round and includes the saved diagnostic. Verified snapshots are published under `runs/factory/<run-id>/promoted/`. The Workflows screen shows the evidence and attempts. Open a finished run in history to attach a board result or engineering correction to its exact revision.
 
@@ -23,3 +23,13 @@ npm test -- test/factory-example.test.ts
 ```
 
 This test deliberately retains the faulty implementation on the first attempt. The protected simulation rejects it. The second attempt fixes the handshake and must pass the same simulation. The integration test skips when Icarus is unavailable.
+
+To compare the public example against the raw and cheap-first paths, run the project-task evaluator with a separate output directory per variant. Use the same configured server and time limit for all three runs. The final Icarus judge lives outside the candidate and enumerates input combinations at every 4-bit count value.
+
+```sh
+node --import tsx examples/eval/scripts/project_tasks.ts --server local --source factory=examples/factory/stream-counter --task factory/stream-counter --split heldout --seconds 300 --mode raw
+node --import tsx examples/eval/scripts/project_tasks.ts --server local --source factory=examples/factory/stream-counter --task factory/stream-counter --split heldout --seconds 300 --mode cheap
+node --import tsx examples/eval/scripts/project_tasks.ts --server local --source factory=examples/factory/stream-counter --task factory/stream-counter --split heldout --seconds 300 --mode harness --workflow fpga-factory
+```
+
+This comparison exercises one development project with a separate judge. It measures the evaluation wiring and gives a per-task cost comparison. A held-out set of distinct projects is needed to decide whether the factory improves outcomes across task classes.

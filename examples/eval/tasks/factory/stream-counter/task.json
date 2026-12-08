@@ -1,0 +1,18 @@
+{
+  "project": "factory",
+  "split": "heldout",
+  "files": ["rtl/stream_counter.sv"],
+  "supportFiles": [
+    "project.json",
+    "factory/goal.json",
+    "checks/run.mjs",
+    "checks/stimulus.mjs",
+    "checks/portable-hdl.mjs",
+    "checks/contract_tb.sv",
+    "checks/worker_tb.sv",
+    "checks/eval-repro.mjs"
+  ],
+  "publicCheck": "checks/eval-repro.mjs",
+  "seconds": 600,
+  "check": { "kind": "icarus", "file": "tb.sv" }
+}

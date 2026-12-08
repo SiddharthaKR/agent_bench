@@ -7,9 +7,13 @@ import { checkHlsTask } from "./hls-check.ts";
 import { checkTimingTask, validateTimingSpec, type TimingSpec } from "./timing-check.ts";
 
 export interface ProjectTask {
-	project: "pyrpl" | "rfsoc" | "rtl-debug" | "timing" | "hls";
+	project: "pyrpl" | "rfsoc" | "rtl-debug" | "timing" | "hls" | "factory";
 	split?: "dev" | "heldout";
 	files: string[];
+	/** Trusted workflow inputs copied into the workspace alongside the files being scored. */
+	supportFiles?: string[];
+	/** Optional public reproducer in supportFiles. Keep the final judge in check/. */
+	publicCheck?: string;
 	seconds: number;
 	check: {kind: "icarus" | "script" | "vivado" | "timing" | "hls"; file: string};
 	/** Required for `timing` checks: Vivado flow, declared latency and resource budget. */
@@ -22,10 +26,13 @@ function safePath(value: unknown): value is string {
 
 export function validateTask(value: unknown): ProjectTask {
 	const task = value as Partial<ProjectTask> | null;
-	if (!task || !["pyrpl","rfsoc","rtl-debug","timing","hls"].includes(String(task.project)) ||
+	if (!task || !["pyrpl","rfsoc","rtl-debug","timing","hls","factory"].includes(String(task.project)) ||
 		(task.split !== undefined && !["dev","heldout"].includes(String(task.split))) ||
 		!Array.isArray(task.files) || !task.files.length || !task.files.every(safePath) ||
 		new Set(task.files).size !== task.files.length || !Number.isInteger(task.seconds) || Number(task.seconds) <= 0 ||
+		(task.supportFiles !== undefined && (!Array.isArray(task.supportFiles) || !task.supportFiles.every(safePath) ||
+			new Set([...task.files, ...task.supportFiles]).size !== task.files.length + task.supportFiles.length)) ||
+		(task.publicCheck !== undefined && (!safePath(task.publicCheck) || !task.supportFiles?.includes(task.publicCheck))) ||
 		!task.check || !["icarus","script","vivado","timing","hls"].includes(task.check.kind) || !safePath(task.check.file) ||
 		(task.check.kind === "timing") !== (task.timing !== undefined) || (task.timing !== undefined && !validateTimingSpec(task.timing,safePath))) {
 		throw Error("Invalid project task manifest.");
@@ -71,7 +78,7 @@ export async function runProjectTask(options: TaskOptions, solve: (workspace: st
 	}
 	if (task.check.kind === "hls" && findVitisBin() === undefined) return {verdict:"skipped: needs Vitis HLS",seconds:0,text:""};
 	await mkdir(workspace);
-	for (const file of task.files) {
+	for (const file of [...task.files, ...(task.supportFiles ?? [])]) {
 		const target = path.join(workspace,file);
 		await mkdir(path.dirname(target),{recursive:true});
 		await copyFile(path.join(source,file),target);
@@ -79,7 +86,10 @@ export async function runProjectTask(options: TaskOptions, solve: (workspace: st
 	}
 	const checks = path.join(taskDir,"check");
 	const build = path.join(folder,"build");
-	await solve(workspace,await readFile(path.join(taskDir,"task.md"),"utf8"),task,() => checkProject(task,workspace,checks,build));
+	const runReproducer = task.publicCheck
+		? () => checkProject({ ...task, check: { kind: "script", file: task.publicCheck! } }, workspace, workspace, build)
+		: () => checkProject(task,workspace,checks,build);
+	await solve(workspace,await readFile(path.join(taskDir,"task.md"),"utf8"),task,runReproducer);
 	const privateCopy = path.join(folder,"check");
 	await cp(checks,privateCopy,{recursive:true,filter:file => path.basename(file) !== "reference"});
 	const result = await checkProject(task,workspace,privateCopy,build);

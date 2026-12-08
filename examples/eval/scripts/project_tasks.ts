@@ -4,6 +4,8 @@ import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, writeFile } fr
 import { loadConfig } from "../../../src/config.ts";
 import { runAgent } from "../../../src/agent.ts";
 import { createWorkflowRun } from "../../../src/workflow.ts";
+import { runWorkflow } from "../../../src/index.ts";
+import { resolveInWorkspace } from "../../../src/tools/paths.ts";
 import { resolveWorkflowServer } from "../../../src/workflow-server.ts";
 import { realExec } from "../../../src/tools/index.ts";
 import type { AgentStep, VerificationSummary, Workflow, WorkflowRunState } from "../../../src/shared/api.ts";
@@ -24,7 +26,7 @@ const evalRoot = path.resolve(import.meta.dirname, "..");
 const {values} = parseArgs({options:{
 	source:{type:"string",multiple:true}, server:{type:"string"}, mode:{type:"string"}, opencodeModel:{type:"string"},
 	agent:{type:"string",default:"fpga"}, ross:{type:"boolean",default:false}, workflow:{type:"string"},
-	task:{type:"string",multiple:true}, repeats:{type:"string",short:"r",default:"1"},
+	task:{type:"string",multiple:true}, repeats:{type:"string",short:"r",default:"1"}, split:{type:"string"},
 	verilog:{type:"string"},seconds:{type:"string",short:"t"},limit:{type:"string",short:"n"},output:{type:"string"},
 }});
 const mode = values.mode;
@@ -54,11 +56,12 @@ const lmStudio = isLmStudioServer(server);
 const openCodeModel = values.opencodeModel ?? `${lmStudio ? "lmstudio" : "ollama"}/${server.model}`;
 if (!Number.isInteger(repeats) || repeats < 1) throw Error("Invalid repeat count.");
 const sources = new Map<string,string>();
+if (values.split !== undefined && values.split !== "dev" && values.split !== "heldout") throw Error("Use --split dev or heldout.");
 sources.set("rtl-debug", path.join(evalRoot,"fixtures","rtl-debug"));
 sources.set("timing", path.join(evalRoot,"fixtures","timing"));
 sources.set("hls", path.join(evalRoot,"fixtures","hls"));
 for (const item of values.source ?? []) {
-	const match = /^(pyrpl|rfsoc|rtl-debug|timing|hls)=(.+)$/.exec(item);
+	const match = /^(pyrpl|rfsoc|rtl-debug|timing|hls|factory)=(.+)$/.exec(item);
 	if (!match) throw Error("Expected --source project=path.");
 	sources.set(match[1]!,path.resolve(match[2]!));
 }
@@ -71,7 +74,7 @@ const agentsDirs = agentDirsFor(root, dataDir);
 const globalSkillDirs = globalSkillDirsForAgents(agentsDirs);
 const agentDirFor = async (id: string) => (await resolveAgentDir(id, root, dataDir)) ?? path.join(root, "agents", id);
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; verification?: VerificationSummary; openCodeStatus?: string }
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; factoryVerified?: boolean; verification?: VerificationSummary; openCodeStatus?: string }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
@@ -131,6 +134,36 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		return {ok:true,text:"Answer saved."};
 	};
 	const runHarnessWorkflow = async (runId: string, workflow: Workflow, includeRaw = false) => {
+		if (workflow.factory) {
+			const state = await runWorkflow({
+				root, configLocalPath, runsDir: path.join(path.dirname(workspace), "factory-runtime"),
+				workflow: { ...workflow, factory: { ...workflow.factory, mode: "yolo" } },
+				folder: workspace, task: prompt, server: serverName, model: server!.model,
+				maxSeconds: seconds, signal: AbortSignal.timeout(Math.max(1, Math.ceil(remaining() * 1000))),
+			});
+			usage.workflowStatus = state.status;
+			usage.factoryVerified = state.verifiedCandidate !== undefined;
+			usage.verification = state.verification;
+			for (const attempt of state.factory?.attempts ?? []) {
+				if (attempt.server && attempt.model) (usage.agentAttempts ??= []).push({ stepId: attempt.stepId, server: attempt.server, model: attempt.model });
+				usedAgents.add(attempt.agent);
+				if (!attempt.traceDir) continue;
+				const summary = await readFile(path.join(attempt.traceDir, "summary.json"), "utf8").then(raw => JSON.parse(raw)).catch(() => undefined);
+				usage.modelCalls += summary?.modelCalls ?? 0;
+				usage.toolCalls += summary?.toolCalls ?? 0;
+				usage.tokens += summary?.outputTokens ?? 0;
+			}
+			usage.agents = [...usedAgents];
+			const candidate = state.factory?.promotedWorkspace ?? state.factory?.workspace;
+			if (candidate) for (const name of files) {
+				const from = resolveInWorkspace(candidate, name);
+				const to = resolveInWorkspace(workspace, name);
+				if (!from.ok || !to.ok) throw Error(`Invalid scoring file ${name}`);
+				await copyFile(from.abs, to.abs);
+			}
+			await writeFile(path.join(path.dirname(workspace), "workflow-state.json"), JSON.stringify(state, null, "\t") + "\n");
+			return;
+		}
 		const handle = createWorkflowRun(runId, workflow, prompt, {
 			workspace, exec: realExec, checkProblem: check,
 			...(includeRaw ? { runSpecial: raw } : {}),
@@ -241,7 +274,7 @@ if (values.verilog) {
 	for (const project of sources.keys()) for (const item of await readdir(path.join(evalRoot,"tasks",project),{withFileTypes:true}).catch(()=>[])) {
 		if (item.isDirectory() && (!values.task || values.task.includes(item.name) || values.task.includes(`${project}/${item.name}`))) {
 			const manifest = JSON.parse(await readFile(path.join(evalRoot,"tasks",project,item.name,"task.json"),"utf8"));
-			ids.push({project,id:item.name,level:manifest.split ?? project});
+			if (!values.split || manifest.split === values.split) ids.push({project,id:item.name,level:manifest.split ?? project});
 		}
 	}
 	if (values.task?.some(id=>!ids.some(item=>item.id === id || `${item.project}/${item.id}` === id))) throw Error("Unknown task or missing --source.");
@@ -255,6 +288,10 @@ if (!ids.length) throw Error("No tasks selected.");
 const tsv = path.join(run,"results.tsv");
 const setup = useRoss ? `${mode}+ross` : mode;
 const workflowLabel = selectedWorkflow ? selectedWorkflow.id : "built-in";
+await writeFile(path.join(run, "setup.json"), JSON.stringify({
+	mode, workflow: selectedWorkflow ?? workflowLabel, server: serverName, model: server.model,
+	seconds: values.seconds ?? null, tasks: ids, repeats, version: process.version,
+}, null, 2) + "\n");
 const columns = ["suite","level","task","server","model","mode","attempt","verdict","modelCalls","seconds","tokens","toolCalls","setup","workflow"] as const;
 await writeFile(tsv,columns.join("\t")+"\n");
 for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt++) {
@@ -282,7 +319,10 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		if (mode === "harness" && !result.verdict.startsWith("skipped:") && (selectedWorkflow || project === "rtl-debug" || project === "pyrpl")) {
 			const privateVerdict = result.verdict;
 			const vars = selectedWorkflow ? (selectedWorkflow.vars ?? {}) : (debugWorkflowForTask({project:project as "rtl-debug"|"pyrpl",files:[],seconds:0,check:{kind:"icarus",file:"tb.sv"}})?.vars ?? {});
-			const claim = workflowClaim(vars,usage.workflowStatus,privateVerdict);
+			const claim = selectedWorkflow?.factory
+				? { claim: usage.workflowStatus !== "done" ? "none" : usage.factoryVerified ? "verified" : "unverified",
+					falseSuccess: usage.workflowStatus === "done" && usage.factoryVerified === true && privateVerdict !== "PASS" }
+				: workflowClaim(vars,usage.workflowStatus,privateVerdict);
 			result = {...result,privateVerdict,claim:claim.claim,falseSuccess:claim.falseSuccess,verdict:gatedWorkflowVerdict(privateVerdict,usage.workflowStatus),text:`WORKFLOW_${usage.workflowStatus?.toUpperCase() ?? "MISSING"}\n${result.text}`};
 		}
 		if (mode === "opencode") {

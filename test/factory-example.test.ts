@@ -8,30 +8,37 @@ import { prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { Workflow } from "../src/shared/api.ts";
 import { realExec } from "../src/tools/exec.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
+import { runProjectTask } from "../examples/eval/src/project-tasks.ts";
 
 const source = resolve("examples/factory/stream-counter");
 const env = withIcarusOnPath();
 const hasSimulator = spawnSync("iverilog", ["-V"], { env }).status === 0;
 
-const bench = `module worker_tb;
-    reg clk = 0, rst = 1, valid = 1, ready = 1;
-    wire [3:0] count;
-    stream_counter dut(clk, rst, valid, ready, count);
-    task edge_check(input [3:0] expected);
-        begin
-            #1 clk = 1; #1;
-            if (count !== expected) $fatal(1, "counter mismatch");
-            clk = 0;
-        end
-    endtask
-    initial begin
-        edge_check(0);
-        rst = 0; edge_check(1);
-        ready = 0; edge_check(1);
-        $display("FACTORY_WORKER_PASS"); $finish;
-    end
-endmodule
-`;
+const stimulus = JSON.stringify([[1, 0, 0, 1], [0, 1, 1, 17], [0, 1, 0, 2], [0, 0, 1, 1], [1, 1, 1, 1]]);
+
+it.skipIf(!hasSimulator)("keeps the separate evaluation judge outside the solver workspace and detects the handshake repair", async () => {
+	const parent = await mkdtemp(join(tmpdir(), "factory-heldout-"));
+	const taskDir = resolve("examples/eval/tasks/factory/stream-counter");
+	const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path")!;
+	vi.stubEnv(pathKey, env[pathKey]);
+	try {
+		const initial = await runProjectTask({ taskDir, source, folder: join(parent, "initial") }, async () => {});
+		expect(initial.verdict).toBe("FAIL");
+		const fixed = await runProjectTask({ taskDir, source, folder: join(parent, "fixed") }, async (workspace, _prompt, task, check) => {
+			await expect(readFile(join(workspace, "check", "tb.sv"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+			await expect(readFile(join(workspace, "checks", "contract_tb.sv"), "utf8")).resolves.toContain("FACTORY_CONTRACT_PASS");
+			expect((await check()).ok).toBe(false);
+			const rtl = join(workspace, task.files[0]!);
+			const original = await readFile(rtl, "utf8");
+			await writeFile(rtl, original.replace("if (valid)", "if (valid && ready)"));
+			expect((await check()).ok).toBe(true);
+		});
+		expect(fixed.verdict).toBe("PASS");
+	} finally {
+		vi.unstubAllEnvs();
+		await rm(parent, { recursive: true, force: true });
+	}
+});
 
 it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candidate, then verifies the repaired revision", async () => {
 	const runsDir = await mkdtemp(join(tmpdir(), "factory-example-"));
@@ -57,7 +64,13 @@ it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candid
 						expect(prompt).toContain("input wire clk, rst, valid, ready");
 						expect(prompt).toContain("output reg [3:0] count");
 						expect(prompt).not.toContain("else if (valid");
-						content = bench;
+						expect(prompt).toContain("[reset, valid, ready, repetitions]");
+						content = stimulus;
+						break;
+					case "review":
+						expect(prompt).toContain("regression: PASS");
+						expect(prompt).toContain("acceptance: PASS");
+						expect(prompt).toContain("worker_sim: PASS");
 						break;
 				}
 				if (content !== undefined) {
@@ -80,6 +93,7 @@ it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candid
 		expect(run.events.some(event => event.type === "state" && event.state.steps.some(step =>
 			step.stepId === "acceptance" && step.status === "failed" && /^FATAL:/m.test(step.text)))).toBe(true);
 		expect(run.state.verifiedCandidate?.checkStepIds).toEqual(["regression", "acceptance", "worker_sim"]);
+		expect(await readFile(join(run.state.factory!.promotedWorkspace!, workflow.vars.testbench!), "utf8")).toBe(stimulus);
 		expect(await readFile(join(source, workflow.vars.rtl!), "utf8")).toBe(initial);
 	} finally {
 		vi.unstubAllEnvs();

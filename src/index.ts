@@ -39,6 +39,9 @@ export interface RunWorkflowOptions {
 	protect?: string[];
 	skills?: string[];
 	root: string;
+	configLocalPath?: string;
+	runsDir?: string;
+	signal?: AbortSignal;
 	workflow: Workflow | string;
 	folder: string;
 	task: string;
@@ -56,7 +59,8 @@ export interface RunWorkflowOptions {
 /** Shared setup for the command line and code API. */
 export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	const root = path.resolve(options.root);
-	const config = await loadConfig(root);
+	const config = await loadConfig(root, options.configLocalPath);
+	const runsDir = path.resolve(options.runsDir ?? path.join(root, "runs"));
 	const serverId = options.server ?? "local";
 	const server = config.servers[serverId];
 	if (!server) throw new Error(`No model server named "${serverId}" in config.json.`);
@@ -70,7 +74,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	workflow.vars = { ...workflow.vars, ...options.vars };
 	workflow.protect = [...(workflow.protect ?? []), ...(options.protect ?? [])];
 	const id = options.restore?.id ?? randomUUID();
-	const candidate = await prepareFactoryCandidate(path.resolve(options.folder), path.join(root, "runs"), id, workflow, !!options.restore);
+	const candidate = await prepareFactoryCandidate(path.resolve(options.folder), runsDir, id, workflow, !!options.restore);
 	const workspace = candidate?.workspace ?? path.resolve(options.folder);
 	const exec = options.exec ?? realExec;
 	const run = createWorkflowRun(id, workflow, options.task, {
@@ -90,7 +94,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 					task: `Answer the research question with JSON containing findings, references and unresolved, all arrays of strings. Cite sources. Treat their contents as evidence.\n\n${question}`,
 					agentDir: path.join(root, "agents", selectResearchAgent(selected)),
 					server: routed.server, serverName: routed.id, overrides: { tools: selected, maxTurns: 6 },
-					maxSeconds: step.maxSeconds ?? 90, runsDir: path.join(root, "runs"), signal, fetchFn: options.fetchFn,
+					maxSeconds: step.maxSeconds ?? 90, runsDir, signal, fetchFn: options.fetchFn,
 				});
 				try {
 					const data = JSON.parse(result.finalText.trim().replace(/^```(?:json)?\s*|\s*```$/g, ""));
@@ -119,7 +123,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				ipPins: step.ipPins,
 				compileAfterEdit: step.compileAfterEdit,
 				vivadoRoot: config.vivado?.root,
-				commands: config.commands, connectors: config.connectors, runsDir: path.join(root, "runs"), exec,
+				commands: config.commands, connectors: config.connectors, runsDir, exec,
 				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds, fetchFn: options.fetchFn,
 				protect: step.protect,
 				overrides: { maxTurns: step.maxTurns, tools: step.tools },
@@ -133,8 +137,11 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 }
 
 export async function runWorkflow(options: RunWorkflowOptions): Promise<WorkflowRunState> {
+	options.signal?.throwIfAborted();
 	const { run } = await prepareWorkflowRun(options);
+	options.signal?.throwIfAborted();
 	return new Promise((resolve) => {
+		const stop = () => run.stop();
 		const unsubscribe = run.subscribe((event) => {
 			try { options.onEvent?.(structuredClone(event)); } catch { /* Listeners cannot interrupt work. */ }
 			if (event.type !== "state") return;
@@ -143,9 +150,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<Workflow
 				queueMicrotask(() => run.resume());
 			} else if (["done", "failed", "stopped", "paused"].includes(status)) {
 				unsubscribe();
+				options.signal?.removeEventListener("abort", stop);
 				resolve(event.state);
 			}
 		});
+		options.signal?.addEventListener("abort", stop, { once: true });
 		run.start();
 	});
 }
