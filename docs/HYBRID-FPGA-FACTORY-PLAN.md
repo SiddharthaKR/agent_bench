@@ -2229,3 +2229,34 @@ The local run folders are `runs/factory-m6-rtl-20261208-212147` and `runs/factor
 To run the supervisor variant, use the project evaluator with `--mode harness --workflow examples/eval/workflows/factory-rtl-repair.json`, `--split heldout`, and the selected `rtl-debug/<task>` IDs. The gates-only variant uses the same workflow with the `takeover` field removed from the worker. Raw uses `--mode raw`, cheap-first uses `--mode cheap`, and the current debug workflow uses `--mode harness` with its default workflow.
 
 **Hardware and remote evidence.** The December 9 read-only Vivado Hardware Manager scan found zero JTAG targets. The office and Mac inference endpoints timed out again. The existing SCU35 build results and same-host endpoint takeover remain the verified evidence for those areas.
+
+### 39.12 SCU35 burst-capture integration benchmark
+
+The [SCU35 capture fixture](../examples/factory/scu35-capture/TASK.md) extends the existing board counter project with a 1024 × 16-bit capture and replay data path. The factory uses one worker for the memory-backed RTL and another for integration with the board clock, synchronized switches, data comparison and LED counter. The existing counter, SCU35 pin constraints, testbenches and Vivado checks are protected project inputs.
+
+An early Icarus simulation gates board integration. After integration, the workflow repeats capture simulation, checks the board wiring in simulation and runs Vivado on the integrated revision. The Vivado gate requires a block RAM after synthesis and routing, nonnegative setup and hold slack at 100 MHz, and successful programming-image source generation. It uses Vivado's exit code and an explicit completion marker because Vivado can log temporary failed nets before routing succeeds. Publication requires all final gates on the same revision. The [independent judge](../examples/eval/scripts/judge-scu35-capture.ts) runs outside the candidate workspace and checks the published revision with separate payload and board oracles, prolonged backpressure, a reset near the end of a burst and a switch-controlled pause during replay.
+
+To reproduce on Windows, point `FACTORY_VIVADO` to the installed `vivado.bat` and run the commands below from the repository root. Linux can use `vivado`, `iverilog`, and `vvp` on PATH. Set `FACTORY_IVERILOG` or `FACTORY_VVP` to override the simulator tools. To compare with gates alone, copy the workflow JSON outside the project directory and remove only the workers' `takeover` fields.
+
+```powershell
+$env:FACTORY_VIVADO = 'C:/AMDDesignTools/2025.2/Vivado/bin/vivado.bat'
+npm run workflow -- --workflow examples/factory/scu35-capture/workflow.json --folder examples/factory/scu35-capture --task 'Integrate the burst capture stage as specified in TASK.md.' --server local --model gemma4-e4b-ctx32768:latest --no-pause
+node --import tsx examples/eval/scripts/judge-scu35-capture.ts 'runs/workflow-runs/<run-id>/run.json' runs/scu35-capture-judge
+```
+
+The benchmark covers synchronous RTL, board-level wiring and Vivado implementation. AXI DMA, processor-driven transfers, DDR and clock-domain crossing are separate acceptance cases.
+
+**December 9 integration pilot.** The initial 12B worker exhausted its 130-second budget before saving either file. A later Gemma 4 E4B run split capture and board work, and repaired an undeclared capture index after the first Icarus failure. The independent 1,024-word judge passed 3,069 replayed words from that model-generated module. It rejected a separate copy with one replay data bit inverted. The board phase of the exploratory run was stopped after it encountered invalid wiring. The measured board comparison started from the same untouched, independently checked model-generated capture core and the original board wrapper in both variants.
+
+| Existing-core board integration variant | Result | Wall time | Model calls |
+| --- | --- | ---: | ---: |
+| Gemma 4 E4B with supervisor takeover | Board simulation failed. No publication. | 104 s | 12 |
+| Gemma 4 E4B with gates and command retries | Board simulation failed. No publication. | 205 s | 22 |
+
+There was one trial per variant. The failures included unbound handshake wires, syntax damage from line edits and a counter advancing outside the tick. Both paths withheld publication. The separate 12B board-only attempt produced no edit within its 270-second budget. A hand-written positive control passed both simulations and Vivado 2025.2, with one block RAM, all 133 routable nets routed, setup slack of +7.027 ns and hold slack of +0.014 ns. The positive control validates the fixture and toolchain.
+
+**Guided factory release.** Two targeted worker assignments repaired the generated wrapper's replay enable and divider width, then the capture RTL's declarations. Icarus had accepted declarations that Vivado rejected, and the final assignment supplied the exact legal enum declaration. The workers applied the edits to isolated candidates. Release run `fa69e450-2c73-4327-b30b-cb7fbd5961a9` reran all three final gates and published revision `bc567a7f76c123cb0afcf558fd940495c41d42cc3f0539b8fc8cdc570922dbbc`. The final repair and verification took 112 seconds and three model calls, excluding the earlier attempts and guided diagnosis. The independent judge passed 3,069 replayed words at full depth and passed the switch pause and replay check on the published board wrapper.
+
+Vivado 2025.2 inferred one block RAM and routed all 133 routable nets. At 100 MHz, setup slack was +7.088 ns and hold slack was +0.022 ns, with zero errors at bitstream generation. Bootgen generated and read the PDI with the SCU35 device ID in the BIF. It emitted the same Spartan UltraScale+/VersalNet architecture warning as the earlier counter run. The local reports and PDI are under `runs/factory/fa69e450-2c73-4327-b30b-cb7fbd5961a9/candidate/runs/vivado`.
+
+This pilot validates the SCU35 build, independent judging and revision-bound publication after guided repair. Unattended integration from the original starter remains open. Both unassisted variants failed on this one task, so the comparison gives no evidence that adding the takeover ladder improved the completion rate.

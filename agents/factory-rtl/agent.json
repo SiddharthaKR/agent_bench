@@ -1,0 +1,6 @@
+{
+	"name": "FPGA factory RTL worker",
+	"tools": ["read_file", "write_file", "replace_lines"],
+	"maxTurns": 12,
+	"maxSeconds": 150
+}

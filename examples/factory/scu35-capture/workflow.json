@@ -1,0 +1,66 @@
+{
+	"id": "scu35-capture-integration",
+	"name": "Integrate burst capture into the SCU35 project",
+	"factory": { "version": 1, "goal": "factory/goal.json", "mode": "yolo" },
+	"protect": ["TASK.md", "workflow.json", "project.json", "factory", "checks", "scu35/scu35.xdc", "rtl/stream_counter.sv"],
+	"steps": [
+		{
+			"id": "develop",
+			"type": "agent",
+			"name": "Implement the block-RAM capture and replay module",
+			"agent": "factory-rtl",
+			"task": "Read rtl/stream_capture.sv and TASK.md. Keep the stub's port directions. Replace the idle tie-offs with a real 16-bit, DEPTH-word array and three states. In FILL, make s_ready high and write the array and advance the index on input handshake. After the last write, reset the index to zero and enter READ. In READ, register the addressed array word on the clock edge and enter PRESENT. Assert m_valid throughout PRESENT, independent of m_ready. Present the registered word until the output handshake, then advance the index and enter READ for another word or FILL at index zero after the last word. Reset state and indices, leaving the array and the synchronous read register unreset. Save this module and finish. {task}",
+			"tools": ["read_file", "write_file", "replace_lines"],
+			"outputs": [
+				{ "name": "capture", "kind": "hdl_source", "path": "rtl/stream_capture.sv", "required": true }
+			],
+			"takeover": "default",
+			"maxSeconds": 150
+		},
+		{
+			"id": "capture_simulation",
+			"type": "command",
+			"name": "Check the capture module before board integration",
+			"projectCommand": "simulate_capture",
+			"timeoutSec": 35,
+			"onFail": { "goTo": "develop", "maxRounds": 4 }
+		},
+		{
+			"id": "integrate",
+			"type": "agent",
+			"name": "Wire capture, replay checking, and the LED counter into the board top",
+			"agent": "factory-rtl",
+			"task": "Read TASK.md, scu35/top.sv and the port declaration at the start of rtl/stream_capture.sv. Edit scu35/top.sv only. Keep the existing IBUFDS and switch synchronizer. Add CAPTURE_DEPTH and TICK_CYCLES parameters, and compare the divider to TICK_CYCLES-1 for tick. Instantiate stream_capture with named ports and connect its depth, clock and reset, s_valid to sync_second[1], s_ready to a wire, s_data to a 16-bit source sequence counter, m_valid to a wire, m_ready to sync_second[2] && tick, and m_data to a wire. Advance the source counter on s_valid && s_ready and a separate expected-word counter on m_valid && m_ready. Reset both counters with sync_second[0]. Feed existing LED counter valid with m_valid && replay payload equality and its ready with m_ready. The capture module already owns all burst sequencing. The top needs no new state machine, extra completion signal, or access to the capture module's internal signals. Save and finish. {task}",
+			"tools": ["read_file", "write_file", "replace_lines"],
+			"outputs": [
+				{ "name": "top", "kind": "hdl_source", "path": "scu35/top.sv", "required": true }
+			],
+			"takeover": "default",
+			"maxSeconds": 150
+		},
+		{
+			"id": "capture_regression",
+			"type": "command",
+			"name": "Recheck capture on the integrated revision",
+			"projectCommand": "simulate_capture",
+			"timeoutSec": 35,
+			"onFail": { "goTo": "develop", "maxRounds": 4 }
+		},
+		{
+			"id": "board_simulation",
+			"type": "command",
+			"name": "Check replay through the board wiring",
+			"projectCommand": "simulate_board",
+			"timeoutSec": 35,
+			"onFail": { "goTo": "integrate", "maxRounds": 4 }
+		},
+		{
+			"id": "implementation",
+			"type": "command",
+			"name": "Synthesize and route for SCU35",
+			"projectCommand": "implementation",
+			"timeoutSec": 240,
+			"onFail": { "goTo": "develop", "maxRounds": 4 }
+		}
+	]
+}
