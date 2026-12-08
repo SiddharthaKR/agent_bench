@@ -44,7 +44,7 @@ it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candid
 		let attempts = 0;
 		const run = createWorkflowRun("example", workflow, await readFile(join(source, "TASK.md"), "utf8"), {
 			...candidate, exec: realExec, knownServers: ["a", "b"], defaultServer: "a",
-			runAgent: async step => {
+			runAgent: async (step, prompt) => {
 				const [output] = candidate.workerOutputs(step);
 				let content: string | undefined;
 				switch (step.id) {
@@ -53,7 +53,12 @@ it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candid
 					case "implement":
 						content = ++attempts === 1 ? initial : initial.replace("if (valid)", "if (valid && ready)");
 						break;
-					case "testbench": content = bench; break;
+					case "testbench":
+						expect(prompt).toContain("input wire clk, rst, valid, ready");
+						expect(prompt).toContain("output reg [3:0] count");
+						expect(prompt).not.toContain("else if (valid");
+						content = bench;
+						break;
 				}
 				if (content !== undefined) {
 					const file = join(candidate.workspace, output!);
@@ -72,6 +77,8 @@ it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candid
 		await finished;
 		expect(run.state.status, run.state.log.join("\n")).toBe("done");
 		expect(run.state.factory?.checks.filter(c => c.stepId === "acceptance").map(c => c.passed)).toEqual([false, true]);
+		expect(run.events.some(event => event.type === "state" && event.state.steps.some(step =>
+			step.stepId === "acceptance" && step.status === "failed" && /^FATAL:/m.test(step.text)))).toBe(true);
 		expect(run.state.verifiedCandidate?.checkStepIds).toEqual(["regression", "acceptance", "worker_sim"]);
 		expect(await readFile(join(source, workflow.vars.rtl!), "utf8")).toBe(initial);
 	} finally {

@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, stat } from "node:fs/promises";
 import { resolveInWorkspace } from "./tools/paths.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
@@ -211,6 +211,18 @@ function hasRepairStep(step: WorkflowStep, steps: WorkflowStep[]): boolean {
 const ZERO_SUMMARY = /\b(?:(?:error(?:s|\(s\))?|fail(?:ed|ure|ures)?|mismatch(?:es)?)(?:\s+count)?\s*[:=]\s*0|0\s+(?:error(?:s|\(s\))?|fail(?:ed|ure|ures)?|mismatch(?:es)?))\b/gi;
 const FAILURE_WORD = /\b(?:FAIL(?:ED|URE|URES)?|ERROR(?:S)?|MISMATCH(?:ES)?)\b/i;
 
+async function verilogInterface(workspace: string, source: string): Promise<string | undefined> {
+	const file = resolveInWorkspace(workspace, source);
+	if (!file.ok || !/\.(?:v|sv)$/i.test(file.rel)) return;
+	const handle = await open(file.abs, "r").catch(() => undefined);
+	if (!handle) return;
+	try {
+		const buffer = Buffer.alloc(4096);
+		const { bytesRead } = await handle.read(buffer);
+		return buffer.toString("utf8", 0, bytesRead).match(/^\s*(module\s+[\w$]+\b[^;]*\)\s*;)/m)?.[1];
+	} finally { await handle.close(); }
+}
+
 function isFailureLine(line: string): boolean {
 	// Strip zero-count summaries (e.g. "Error count: 0", "0 mismatches") before checking for failure words.
 	return FAILURE_WORD.test(line.replace(ZERO_SUMMARY, ""));
@@ -314,7 +326,9 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	const failures = lines.filter(isFailureLine);
 	const normalOk = output.code === 0 && (exitCodeOnly || failures.length === 0);
 	const ok = step.expectFailure ? !normalOk : normalOk;
-	const selected = normalOk ? lines.slice(-5) : failures.length ? failures.slice(0, 10) : lines.slice(-10);
+	const firstFailure = !normalOk ? lines.find((line) => /^(?:%?fatal|assertion)\b/i.test(line) || isFailureLine(line)) : undefined;
+	const diagnostics = job && firstFailure ? [...new Set([firstFailure, ...failures])] : failures;
+	const selected = normalOk ? lines.slice(-5) : diagnostics.length ? diagnostics.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");
 	if (!normalOk && lines.length > selected.length) text += `\n(${lines.length - selected.length} more lines not shown)`;
 	if (step.expectFailure) {
@@ -326,7 +340,6 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	if (!normalOk && !step.expectFailure) text = [text, ...simHints(failures), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
 	observeCheck(deps.errorLibrary, { check: "command", key: `command ${step.id}`, ok, lines: ok ? [] : errorLines });
 	if (ok && !text) text = "Finished with no output.";
-	const firstFailure = !normalOk ? lines.find((line) => /^(?:%?fatal|assertion)\b/i.test(line) || isFailureLine(line)) : undefined;
 	const failureEvidence = firstFailure ? await commandFailureEvidence(deps.workspace, lines, firstFailure) : undefined;
 	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}) };
 }
@@ -481,6 +494,11 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}
 				if (workflow.factory) settings = {...settings, protect:[...(settings.protect ?? []), workflow.factory.goal]};
 				let taskText = fillPlaceholders(settings.task, vars);
+				const rtlSource = workflow.vars.rtl;
+				if (state.factory && settings.agent === "factory-testbench" && rtlSource) {
+					const ports = await verilogInterface(deps.workspace, rtlSource);
+					if (ports) taskText += `\n\nDUT declaration read from ${rtlSource}. Use these exact port names, widths, and directions.\n${ports}`;
+				}
 				if (state.factory) {
 					const evidence = state.steps.filter(previous => previous.round === state.round && previous.research?.status === "found")
 						.map(previous => previous.research).at(-1);
