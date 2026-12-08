@@ -118,7 +118,7 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
 	const ladder = base.takeover ? factoryLadder : ["initial"];
 	const previous = factory.attempts.filter(a => a.stepId === base.id);
-	const start = base.takeover ? previous.length : 0;
+	const start = base.takeover ? previous.filter(attempt => attempt.round >= (factory.repairStartRound ?? 0)).length : 0;
 	let last = previous.at(-1)?.message ?? "";
 	for (let index = start; index < Math.min(ladder.length, factory.maxAttempts); index++) {
 		signal.throwIfAborted();

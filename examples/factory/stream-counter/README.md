@@ -10,7 +10,7 @@ npm run workflow -- --workflow workflows/fpga-factory.json --folder examples/fac
 
 The factory works in a candidate copy. After the survey and baseline, review the plan at the checkpoint. The RTL worker and independent testbench worker have separate outputs. The project checks compile and simulate the candidate RTL against both the original regression and the handshake requirement, then run the worker's bench. All three must pass on the final revision.
 
-Add `--factory-mode yolo` for an unattended run. The CLI prints the run ID and candidate folder. Resume an interrupted factory run with `npm run workflow -- --resume <run-id>`. Verified snapshots are published under `runs/factory/<run-id>/promoted/`. The Workflows screen shows the evidence and attempts. Open a finished run in history to attach a board result or engineering correction to its exact revision.
+Add `--factory-mode yolo` for an unattended run. The CLI prints the run ID and candidate folder. Resume a saved factory run with `npm run workflow -- --resume <run-id>`. An interrupted command resumes in its original round. A failed check with a declared repair step resumes from that step in a fresh round and includes the saved diagnostic. Verified snapshots are published under `runs/factory/<run-id>/promoted/`. The Workflows screen shows the evidence and attempts. Open a finished run in history to attach a board result or engineering correction to its exact revision.
 
 To configure takeover on another server, add the backup server ID to `factory.servers` in the project's `project.json`. Agent Bench must have that server configured. Two profiles that use the same endpoint share the same capacity. `factory.wallSeconds` and `factory.maxAttempts` bound the run and each takeover ladder.
 

@@ -45,6 +45,7 @@ export interface FactoryObservation {
 }
 
 export interface FactoryRunState {
+	repairStartRound?: number;
 	workspace: string;
 	humanInterventions?: number;
 	promotedWorkspace?: string;

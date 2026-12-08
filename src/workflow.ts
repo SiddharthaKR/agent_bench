@@ -1028,6 +1028,18 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			if (index < 0 || validateWorkflow(workflow, deps.knownServers, deps.defaultServer).length) return;
 			controller = new AbortController();
 			failure = undefined;
+			const failedStep = workflow.steps[index]!;
+			const failedResult = state.steps[index];
+			if (state.factory && state.status === "failed" && failedResult?.stepId === failedStep.id && failedResult.status === "failed") {
+				const repair = workflow.steps.findIndex(step => step.id === failedStep.onFail?.goTo && step.enabled !== false);
+				if (repair >= 0 && repair <= index) {
+					rememberFailure(failedStep, failedResult);
+					index = repair;
+					state.round++;
+					state.factory.repairStartRound = state.round;
+					state.log.push(`Resuming at ${workflow.steps[index]!.name} after ${failedStep.name} failed.`);
+				}
+			}
 			pending.clear();
 			delete state.pendingQuestions;
 			state.status = "running";
