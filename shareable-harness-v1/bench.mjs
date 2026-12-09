@@ -33,7 +33,8 @@ Options
   --repeat N          repeats (default 1)       --drafts N  harness drafts (default 3)
   --seconds N         budget per trial (default 120)
   --out DIR           where run folders go (default ./runs)
-  --skills auto|all|NAME,NAME   add skill guides to the prompt of raw and harness (default: none)
+  --skills auto|all|NAME,NAME   preload skill guides into the prompt (raw and harness)
+  --skills ondemand             list the skills; the model asks for the ones it wants
 `;
 
 function int(value, name, fallback, max) {

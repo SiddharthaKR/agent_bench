@@ -100,3 +100,16 @@ test("a tool added to EXTRA_CHECKS runs on each harness draft and its failure go
   assert.equal(row.modelCalls, 2);
   assert.match(seen[1].at(-1).content, /CHECK_FAILED \(no-tabs\)[\s\S]*tabs are not allowed/);
 });
+
+test("--skills ondemand offers a menu, serves the guide the model asks for, then takes the code", async t => {
+  const seen = [];
+  const replies = ["SKILL: reset-and-state", "module TopModule(input clk, input reset, input d, output reg q);\n  always @(posedge clk) q <= reset ? 1'b0 : d;\nendmodule"];
+  const request = async messages => { seen.push(structuredClone(messages)); return replies[seen.length - 1]; };
+  const row = await runTrial({ task: demo("sync-reset"), mode: "harness", request, dir: tmp(t), seconds: 30, skills: "ondemand" });
+  assert.equal(row.verdict, "PASS");
+  assert.equal(row.modelCalls, 2);
+  assert.deepEqual(row.skills, ["reset-and-state"]);
+  assert.match(seen[0][0].content, /- reset-and-state: /);                 // menu offered
+  assert.doesNotMatch(seen[0][0].content, /## Skill: reset-and-state/);    // not preloaded
+  assert.match(seen[1][0].content, /## Skill: reset-and-state/);           // served on request
+});

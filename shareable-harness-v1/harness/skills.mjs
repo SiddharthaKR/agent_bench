@@ -8,10 +8,18 @@
 //   ---
 //   guide text...
 //
-// --skills auto        add every skill whose `match` fits the spec
-// --skills all         add every skill
-// --skills a,b         add exactly these skills
-// (omit --skills)      no skills, the default
+// Two ways to give skills to the model:
+//
+// PRELOADED: the harness puts the guides in the prompt before the model starts.
+//   --skills auto        every skill whose `match` fits the spec
+//   --skills all         every skill
+//   --skills a,b         exactly these skills
+//
+// ON DEMAND: the prompt lists the skills (name + one line); the model may reply
+// "SKILL: <name>" to read one before it writes code (at most 2 per draft).
+//   --skills ondemand    offer every skill in skills/
+//
+// (omit --skills)        no skills, the default
 //
 // The guides come from Agent Bench (agents/fpga/skills/). Picking them from the
 // spec text is how Agent Bench experiment C chose skills. In Agent Bench, skills
@@ -39,15 +47,32 @@ export function loadSkills(dir = SKILLS_DIR) {
 
 // Returns the skills to use for one spec. `choice` is the --skills value.
 export function pickSkills(choice, spec, skills = loadSkills()) {
-  if (!choice) return [];
+  if (!choice || choice === "ondemand") return [];
   if (choice === "all") return skills;
   if (choice === "auto") return skills.filter(s => s.match?.test(spec));
   const names = choice.split(",").map(s => s.trim()).filter(Boolean);
   const unknown = names.filter(n => !skills.some(s => s.name === n));
-  if (unknown.length) throw new Error(`Unknown skill ${unknown.join(", ")}. Available: ${skills.map(s => s.name).join(", ")}, or auto, all.`);
+  if (unknown.length) throw new Error(`Unknown skill ${unknown.join(", ")}. Available: ${skills.map(s => s.name).join(", ")}, or auto, all, ondemand.`);
   return skills.filter(s => names.includes(s.name));
 }
 
 export function skillText(picked) {
   return picked.map(s => `\n## Skill: ${s.name}\n${s.body}\n`).join("");
+}
+
+// On demand: the skills the model may ask for, and how the prompt offers them.
+export function skillMenu(choice, skills = loadSkills()) {
+  return choice === "ondemand" ? skills : [];
+}
+
+export function menuText(menu) {
+  if (!menu.length) return "";
+  return "\nSkill guides you can read before writing code:\n"
+    + menu.map(s => `- ${s.name}: ${s.description}`).join("\n")
+    + "\nTo read one, reply with only the line  SKILL: <name>  and nothing else. Ask only if the task needs it; otherwise answer directly.\n";
+}
+
+// Returns the requested skill name if the reply is a skill request, else "".
+export function skillRequest(reply) {
+  return reply.match(/^\s*SKILL:\s*([\w.-]+)\s*$/m)?.[1] ?? "";
 }

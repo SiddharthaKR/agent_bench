@@ -109,6 +109,7 @@ node bench.mjs harness --server 187 --model <ID> --skills auto            # harn
 node bench.mjs compare --server 187 --model <ID> --skills auto            # both arms with the same guides
 node bench.mjs harness --server 187 --model <ID> --skills reset-and-state # exactly these (comma-separated)
 node bench.mjs harness --server 187 --model <ID> --skills all             # every guide
+node bench.mjs harness --server 187 --model <ID> --skills ondemand        # the model asks for the guides it wants
 ```
 
 | Skill | Picked by `auto` when the spec mentions |
@@ -121,6 +122,24 @@ node bench.mjs harness --server 187 --model <ID> --skills all             # ever
 | `axi-stream-handshake` | tvalid, tready, AXI-Stream, handshake |
 
 `auto` is a plain keyword match, the same idea as Agent Bench experiment C. It can over-match (a spec that says "there is no reset" still gets `reset-and-state`). On all 156 VerilogEval specs it picks `reset-and-state` 67 times, `pipelining` 6, `signed-arithmetic` 3 and `fixed-point` 2. Each run records the skills it used in `trace.jsonl` and `summary.json`.
+
+### Preloaded or on demand?
+
+| | Preloaded (`--skills auto`, `all`, or names) | On demand (`--skills ondemand`) |
+|---|---|---|
+| How | The harness puts the guides in the prompt before the model starts | The prompt lists each skill's name and one line; the model replies `SKILL: <name>` to read one |
+| Who chooses | The harness (spec keywords) or you | The model |
+| Cost | Longer prompt, no extra replies | One extra model reply per skill asked for |
+| Measured in Agent Bench (Gemma 4 E4B) | Picked from the spec: 25.0 vs 24.0 of 39, same score, and the run recorded **about half the time** per problem (median about 17 s) | Model's choice: 18 → 19 solved on the 47 held-out problems where it loaded one; 32 times it asked for a skill named "none" |
+
+For a small local model, **preloaded beat on demand**: the same score, fewer replies, and no wrong skill names. Neither raised the score on VerilogEval. What did help were the **short rules that are always in the prompt** and the **hints after an error**. A larger model may choose skills well, so try both:
+
+```sh
+node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3 --skills auto
+node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3 --skills ondemand
+```
+
+Each run records the skills used in `summary.json` and every on-demand request as a `skill_request` line in `trace.jsonl`.
 
 **A fair skills test** changes only the skills, on the same model and tasks. Run it for raw, harness or compare:
 
@@ -214,7 +233,7 @@ node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --sp
 
 For a skill, the "after" run is the same command plus `--skills <name>`. Keep the change only if it gains more than the run-to-run noise (about 3 of 39), then confirm it once on `--split heldout`. Never tune on held-out: that set is how you show the gain is real.
 
-## The code (about 620 lines)
+## The code (about 650 lines)
 
 ```
 bench.mjs             command line: replay, skills, models, raw, harness, compare

@@ -14,7 +14,7 @@ import { hintsFor } from "./hints.mjs";
 import { firstLine, runExtraChecks } from "./checks.mjs";
 import { compilerLines, simulate } from "./icarus.mjs";
 import { feedbackFor, messagesFor } from "./prompts.mjs";
-import { pickSkills, skillText } from "./skills.mjs";
+import { menuText, pickSkills, skillMenu, skillRequest, skillText } from "./skills.mjs";
 
 export async function runTrial({ task, mode, request, dir, maxDrafts = 3, seconds = 120, skills, log = () => {} }) {
   mkdirSync(dir, { recursive: true });
@@ -25,24 +25,37 @@ export async function runTrial({ task, mode, request, dir, maxDrafts = 3, second
 
   const spec = readFileSync(task.spec, "utf8");
   // Skills (optional) go to whichever arm runs, so compare still differs only by the harness loop.
-  const picked = pickSkills(skills, spec);
-  const messages = messagesFor(spec, mode, skillText(picked));
+  const picked = pickSkills(skills, spec);           // preloaded skills
+  const menu = skillMenu(skills);                     // on-demand skills the model may ask for
+  const messages = messagesFor(spec, mode, skillText(picked) + menuText(menu));
+  const loaded = picked.map(s => s.name);
   const limit = mode === "raw" ? 1 : maxDrafts;
   let final;                                   // path of the RTL that goes to the judge
   let outcome = { verdict: "NO_CODE", detail: "No complete module received." };
   let modelCalls = 0;
-  trace("start", { task: task.id, mode, maxDrafts: limit, seconds, skills: picked.map(s => s.name) });
-  if (picked.length) log(`  skills: ${picked.map(s => s.name).join(", ")}`);
+  trace("start", { task: task.id, mode, maxDrafts: limit, seconds, skills: loaded, onDemand: menu.map(s => s.name) });
+  if (picked.length) log(`  skills (preloaded): ${loaded.join(", ")}`);
+  if (menu.length) log(`  skills (on demand): ${menu.length} offered`);
 
   for (let draft = 1; draft <= limit; draft++) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) { outcome = { verdict: "TIME", detail: "time budget used up" }; final = undefined; break; }
 
-    // 1. Ask the model.
-    modelCalls++;
+    // 1. Ask the model. With on-demand skills it may first ask for a guide.
     let reply;
     try {
-      reply = await request(messages, { draft, signal: AbortSignal.timeout(remaining) });
+      for (let asked = 0; ; asked++) {
+        modelCalls++;
+        reply = await request(messages, { draft, signal: AbortSignal.timeout(Math.max(1, deadline - Date.now())) });
+        const want = menu.length ? skillRequest(reply) : "";
+        if (!want || extractCode(reply) || asked >= 2) break;
+        const skill = menu.find(s => s.name === want);
+        // The guide joins the instructions, then the model is asked again.
+        messages[0].content += skill ? skillText([skill]) : `\n(There is no skill named "${want}". Write the code now.)\n`;
+        if (skill && !loaded.includes(skill.name)) loaded.push(skill.name);
+        trace("skill_request", { draft, name: want, found: Boolean(skill) });
+        log(`  draft ${draft}: model asked for skill ${want}${skill ? "" : " (unknown)"}`);
+      }
     } catch (error) {
       outcome = { verdict: error.name === "TimeoutError" ? "TIME" : "MODEL_ERROR", detail: error.message };
       final = undefined;
@@ -99,5 +112,5 @@ export async function runTrial({ task, mode, request, dir, maxDrafts = 3, second
     outcome = { verdict: verdict.verdict, detail: verdict.detail };
   }
   trace("verdict", outcome);
-  return { task: task.id, mode, skills: picked.map(s => s.name), verdict: outcome.verdict, detail: outcome.detail, modelCalls, elapsedMs: Date.now() - started };
+  return { task: task.id, mode, skills: loaded, verdict: outcome.verdict, detail: outcome.detail, modelCalls, elapsedMs: Date.now() - started };
 }
