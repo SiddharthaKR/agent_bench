@@ -1,0 +1,1 @@
+[["            sum    <= 10'd0;\n            result <= 10'd0;\n        end else if (en) begin", "            sum    <= 10'd0;\n            if (!en) cnt <= 2'd0;\n            result <= 10'd0;\n        end else if (en) begin"]]

@@ -1,0 +1,1 @@
+[["        .en(en),", "        .en(1'b1),"], ["        .tick(tick_core)\n    );", "        .tick(tick_core)\n    );\n\n    assign tick = tick_core;"]]

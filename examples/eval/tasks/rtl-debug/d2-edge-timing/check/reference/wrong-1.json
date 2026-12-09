@@ -1,0 +1,1 @@
+[["            level <= (run >= THRESH);", "            level <= (run >= 4'd2);"]]

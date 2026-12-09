@@ -1,0 +1,1 @@
+[["        if (s_valid) begin\n            m_data <= s_data;\n        end", "        if (s_valid && s_ready) begin\n            m_data <= s_data;\n        end"]]

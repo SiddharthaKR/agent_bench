@@ -1,0 +1,1 @@
+[["        if (s > MAX)\n            y <= MAX;\n        else\n            y <= s[W-1:0];", "        if (s < MIN)\n            y <= MIN;\n        else\n            y <= s[W-1:0];"]]

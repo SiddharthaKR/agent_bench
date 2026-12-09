@@ -1,0 +1,1 @@
+[["                IDLE:  if (arm) state <= ARMED;\n                       else if (start) state <= RUN;", "                IDLE:  if (arm) state <= ARMED;"]]

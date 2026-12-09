@@ -1,0 +1,1 @@
+[["    d2_cnt_core #(.W(W), .DIV(DIV)) u_core (", "    d2_cnt_core #(.W(W), .DIV(4)) u_core ("], ["        .tick(tick_core)\n    );", "        .tick(tick_core)\n    );\n\n    assign tick = tick_core;"]]
