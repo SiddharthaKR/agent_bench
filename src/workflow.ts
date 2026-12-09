@@ -3,7 +3,9 @@ import { resolveInWorkspace } from "./tools/paths.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
 import { runWorkflowResearch } from "./research/workflow-research.ts";
-import { commandFailureEvidence, failureContext, firstCommandDiagnostic } from "./workflow-evidence.ts";
+import { commandFailureEvidence, failureContext, firstCommandDiagnostic, signalOwner, withoutLineNumbers } from "./workflow-evidence.ts";
+import { lineDiff } from "./diff.ts";
+import { readFileSync } from "node:fs";
 import { waveformFailureContext } from "./wave/failure.ts";
 import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
@@ -462,22 +464,36 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const lastAgent = new Map<number, string>();
 	const attempts: string[] = [];
 	const agentRuns = new Map<string, number>();
-	let failure: { stepId: string; name: string; text: string; round: number; repeated?: boolean; repairStepId?: string } | undefined;
-	const lastDiagnostic = new Map<string, string>();
+	let failure: { stepId: string; name: string; text: string; round: number; repeated?: boolean; repairStepId?: string; routed?: boolean } | undefined;
+	/** Every diagnosis a check has reported, so behavior, syntax, behavior counts as a repeat. */
+	const diagnosisCount = new Map<string, Map<string, number>>();
+	const lastEdit = new Map<string, string>();
 	const stalled = new Set<string>();
 	const timedOutAgents = new Set<string>();
 	const granted = new Set<string>();
 	/** A step that saved no change, or whose check reported the same diagnostic twice, must be retried differently. */
-	const ownedFingerprint = async (step: AgentStep): Promise<string | undefined> => {
-		const paths = (step.outputs ?? []).flatMap(port => port.path ? [port.path] : []);
-		if (!paths.length) return undefined;
-		const parts: string[] = [];
-		for (const path of paths) {
-			const file = resolveInWorkspace(deps.workspace, fillPlaceholders(path, vars));
-			parts.push(file.ok ? await readFile(file.abs, "utf8").catch(() => "") : "");
+	const ownedTexts = async (step: AgentStep): Promise<{ path: string; text: string }[]> => {
+		const texts: { path: string; text: string }[] = [];
+		for (const port of step.outputs ?? []) {
+			if (!port.path) continue;
+			const path = fillPlaceholders(port.path, vars);
+			const file = resolveInWorkspace(deps.workspace, path);
+			texts.push({ path, text: file.ok ? await readFile(file.abs, "utf8").catch(() => "") : "" });
 		}
-		return parts.join("\u0000");
+		return texts;
 	};
+	const ownedFingerprint = async (step: AgentStep): Promise<string | undefined> => {
+		const texts = await ownedTexts(step);
+		return texts.length ? texts.map(entry => entry.text).join("\u0000") : undefined;
+	};
+	/** The changed lines of an owner's last edit, so its next attempt sees exactly what did not work. */
+	const editDiff = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap(entry => {
+		const old = before.find(item => item.path === entry.path)?.text ?? "";
+		if (old === entry.text) return [];
+		const changes = lineDiff(old, entry.text, 0).filter(line => line.kind !== "same");
+		const shown = changes.slice(0, 30).map(line => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 200)}`);
+		return [`Your previous edit to ${entry.path}:\n${shown.join("\n")}${changes.length > shown.length ? `\n(${changes.length - shown.length} more changed lines)` : ""}`];
+	}).join("\n");
 	/** Repairs may exceed maxRounds only to give each routed owner one retry beyond the budget, within a fixed extra allowance. */
 	const withinBudget = (failedStep: WorkflowStep, target: number): boolean => {
 		const limit = failedStep.onFail?.maxRounds ?? 0;
@@ -490,10 +506,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const diagnosticKey = (outcome: Pick<StepOutcome, "text" | "failureEvidence">): string => {
 		const evidence = outcome.failureEvidence;
 		const raw = (evidence?.message ?? outcome.text).split(/\r?\n/).find(line => line.trim()) ?? "";
-		const line = raw.replace(/(?:[A-Za-z]:)?[\/](?:[^\s\/:"'\[\]]+[\/])+/g, "")
+		const line = withoutLineNumbers(raw).replace(/(?:[A-Za-z]:)?[\/](?:[^\s\/:"'\[\]]+[\/])+/g, "")
 			.replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b|@\s*\d+(?:\.\d+)?\s*[munpf]?s\b|\b(?:time|round)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*[munpf]?s)?\b/gi, "")
 			.replace(/\s+/g, " ").trim().toLowerCase();
-		return `${line}@${evidence?.source?.path ?? ""}:${evidence?.source?.line ?? ""}`;
+		return `${line}@${evidence?.source?.path ?? ""}`;
 	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();
@@ -502,8 +518,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const report = evidence ? failureContext(evidence) : outcome.text;
 		const text = evidence && evidence.message !== outcome.text ? `${report}\n\nCheck output:\n${outcome.text.slice(0, 1600)}` : report;
 		const key = diagnosticKey(outcome);
-		const repeated = lastDiagnostic.get(step.id) === key;
-		lastDiagnostic.set(step.id, key);
+		const seen = diagnosisCount.get(step.id) ?? new Map<string, number>();
+		diagnosisCount.set(step.id, seen);
+		const repeated = seen.has(key);
+		seen.set(key, (seen.get(key) ?? 0) + 1);
 		if (repeated) {
 			const note = `${step.name}: same failure repeated.`;
 			state.log.push(note);
@@ -511,13 +529,21 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		const repair = target === undefined ? undefined : workflow.steps[target];
 		const repairStepId = workflow.factory && step.onFail?.routeByOutput && repair?.type === "agent" ? repair.id : undefined;
-		failure = { stepId: step.id, name: step.name, text, round: state.round, repeated, repairStepId };
+		failure = { stepId: step.id, name: step.name, text, round: state.round, repeated, repairStepId, routed: target !== undefined && routedOwner.get(step.id) === target };
 	};
 	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence">, fallback: number): number => {
 		const source = outcome.failureEvidence?.source;
 		const failed = workflow.steps[failedIndex]!;
-		if (!failed.onFail?.routeByOutput || !source) return fallback;
-		const repeated = lastDiagnostic.get(failed.id) === diagnosticKey(outcome);
+		if (!failed.onFail?.routeByOutput) return fallback;
+		const key = diagnosticKey(outcome);
+		const seen = diagnosisCount.get(failed.id)?.get(key) ?? 0;
+		if (seen >= 2) {
+			// Two repairs, owner and fallback, did not move this diagnosis: more rounds would only repeat them.
+			const report = (outcome.failureEvidence?.message ?? outcome.text).split(/\r?\n/)[0]!.trim().slice(0, 200);
+			state.log.push(`${failed.name}: the same diagnosis came back ${seen + 1} times with no progress. Stopped. Last report: ${report}`);
+			return -1;
+		}
+		const repeated = seen > 0;
 		if (!repeated) { switched.delete(failed.id); routedOwner.delete(failed.id); }
 		else if (switched.has(failed.id) || routedOwner.has(failed.id)) {
 			// The owner's fix did not clear the diagnostic: let the configured repair step, with wider scope, take the next retry.
@@ -526,17 +552,20 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			switched.add(failed.id);
 			return fallback;
 		}
-		const file = resolveInWorkspace(deps.workspace, source.path);
-		if (!file.ok) return fallback;
-		const owners = workflow.steps.flatMap((step, index) => {
-			if (index < range.fromIndex || index >= failedIndex || step.type !== "agent" || step.enabled === false || step.once) return [];
-			const ownsFile = step.outputs?.some(port => {
-				if (!port.path) return false;
-				const output = resolveInWorkspace(deps.workspace, fillPlaceholders(port.path, vars));
-				return output.ok && relative(output.abs, file.abs) === "";
-			});
-			return ownsFile ? [index] : [];
-		});
+		const file = source ? resolveInWorkspace(deps.workspace, source.path) : undefined;
+		const candidates = workflow.steps.flatMap((step, index) => index < range.fromIndex || index >= failedIndex || step.type !== "agent" || step.enabled === false || step.once ? [] : [index]);
+		const byFile = file?.ok ? candidates.filter(index => (workflow.steps[index] as AgentStep).outputs?.some(port => {
+			if (!port.path) return false;
+			const output = resolveInWorkspace(deps.workspace, fillPlaceholders(port.path, vars));
+			return output.ok && relative(output.abs, file.abs) === "";
+		})) : [];
+		// The location of an assertion (often a testbench) is not the owner: the file declaring the signal it names is.
+		const bySignal = byFile.length === 1 ? undefined : signalOwner(outcome.failureEvidence?.message ?? outcome.text, candidates.flatMap(index => (workflow.steps[index] as AgentStep).outputs?.flatMap(port => {
+			if (!port.path || !/\.(?:s?v|vh|vhd|vhdl)$/i.test(port.path)) return [];
+			const path = resolveInWorkspace(deps.workspace, fillPlaceholders(port.path, vars));
+			try { return path.ok ? [{ key: index, text: readFileSync(path.abs, "utf8") }] : []; } catch { return []; }
+		}) ?? []));
+		const owners = bySignal !== undefined ? [bySignal] : byFile;
 		if (owners.length !== 1) return fallback;
 		const owner = owners[0]!;
 		// A later rewind must still rerun every required check against the repaired revision.
@@ -616,6 +645,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			emitState();
 			return { kept: true };
 		}
+		// A fault routed to one owner does not regenerate other finished work; the checks after it still rerun.
+		if (step.type === "agent" && failure?.routed && failure.repairStepId !== step.id && passed.has(step.id) && step.outputs?.some(port => port.path)) {
+			state.steps[stepIndex] = { stepId: step.id, status: "kept", round: state.round, text: `Kept from round ${passed.get(step.id)}: the repair did not involve it.`, ms: 0 };
+			emitState();
+			return { kept: true };
+		}
 		if (step.afterFailure && !failure) {
 			state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: "Skipped: nothing has failed yet.", ms: 0 };
 			emitState();
@@ -670,6 +705,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const recovering = diagnostic !== undefined;
 				if (stalled.has(step.id)) taskText += "\n\nYour previous attempt saved no change to its output files. Reassess your assigned task and use a different approach if an edit is still needed.";
 				if (diagnostic?.repeated && count > 0) taskText += "\n\nThe same failure repeated after your previous edit. Start from the diagnostic below and change the approach.";
+				const previousEdit = diagnostic && count > 0 ? lastEdit.get(step.id) : undefined;
+				if (previousEdit) taskText += `\n\n${previousEdit}`;
 				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
@@ -723,7 +760,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					}
 					return result;
 				};
-				const before = settings.outputs?.some(port => port.path) ? await ownedFingerprint(settings) : undefined;
+				const beforeTexts = settings.outputs?.some(port => port.path) ? await ownedTexts(settings) : undefined;
+				const before = beforeTexts?.length ? beforeTexts.map(entry => entry.text).join(String.fromCharCode(0)) : undefined;
 				const result = state.factory
 					? await runSupervisedAgent(state.factory, settings, taskText, state.round, state.factory.servers, deps.defaultServer, owner.signal, emitState, dispatch)
 					: await dispatch(settings, taskText);
@@ -753,6 +791,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						}
 					}
 				}
+				if (beforeTexts && !unchanged) lastEdit.set(step.id, editDiff(beforeTexts, await ownedTexts(settings)));
 				if (unchanged) {
 					stalled.add(step.id);
 					const text = `${step.name}: no change saved to its output files.`;
@@ -1250,7 +1289,8 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			delete state.pendingQuestions;
 			passed.clear();
 			agentRuns.clear();
-			lastDiagnostic.clear();
+			diagnosisCount.clear();
+			lastEdit.clear();
 			routedOwner.clear();
 			switched.clear();
 			stalled.clear();

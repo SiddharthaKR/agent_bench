@@ -92,3 +92,29 @@ export function trackRepairEdits(workspace: string) {
 		},
 	};
 }
+
+const assertionLike = /assert|mismatch|expected/i;
+const declaration = (name: string) => new RegExp(String.raw`\b(?:module\s+${name}\b|(?:input|output|inout|reg|wire|logic)\b[^;=]*\b${name}\b)`);
+
+/**
+ * Which owner drives the signal a failing assertion names? A testbench or wrapper can report the assertion
+ * while the signal is declared in another file. Lexical only: identifiers in the message that exactly one
+ * candidate file declares (as a module, port or signal) point to that file. Names declared by several files
+ * (clock, reset) say nothing. Returns the candidate's key, or undefined when unclear.
+ */
+export function signalOwner<T>(message: string, candidates: { key: T; text: string }[]): T | undefined {
+	if (!assertionLike.test(message)) return undefined;
+	const body = message.split(/\r?\n/)[0]!.replace(prefix, "$3");
+	const names = [...new Set(body.match(/[A-Za-z_]\w*/g) ?? [])];
+	const hits = new Map<T, number>();
+	for (const name of names) {
+		const owners = candidates.filter(candidate => declaration(name).test(candidate.text));
+		if (owners.length === 1) hits.set(owners[0]!.key, (hits.get(owners[0]!.key) ?? 0) + 1);
+	}
+	return hits.size === 1 ? [...hits.keys()][0] : undefined;
+}
+
+/** A diagnosis without the line and column numbers, which move when an edit shifts the code. */
+export function withoutLineNumbers(text: string): string {
+	return text.replace(/(\.\w+):\d+(?::\d+)?/g, "$1").replace(/\b(Line|line):?\s*\d+/g, "$1");
+}

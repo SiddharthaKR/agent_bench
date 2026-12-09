@@ -330,7 +330,8 @@ it("gives a routed board step one attempt after repeated RTL failures used the r
 	}, failing(2, n => n === 1 ? "rtl.sv:1: error: bad rtl" : "wrapper.sv:1: error: bad wiring"));
 	const result = await finish(run);
 	expect(result.status, result.log.join("\n")).toBe("done");
-	expect(calls).toEqual(["fix", "integrate", "fix", "integrate", "integrate"]);
+	// The RTL repair does not regenerate the finished wrapper; the wrapper still gets its own routed attempt.
+	expect(calls).toEqual(["fix", "integrate", "fix", "integrate"]);
 });
 
 const edit = (file = "rtl.sv") => { let n = 0; return () => writeFile(join(workspace, file), `module a; // edit ${++n}\nendmodule\n`); };
@@ -434,10 +435,9 @@ it("scopes the routed diagnostic and retry task to the selected repair agent", a
 		return { ok: true, text: "done" };
 	}, failing(1, () => "rtl.sv:1: error: bad core interface")));
 	expect(result.status).toBe("done");
-	expect(seen.map(entry => entry.id)).toEqual(["fix", "integrate", "fix", "integrate"]);
+	expect(seen.map(entry => entry.id)).toEqual(["fix", "integrate", "fix"]);
 	expect(seen[2]?.prompt).toContain("bad core interface");
-	expect(seen[3]?.prompt).not.toContain("bad core interface");
-	expect(seen[3]?.prompt).not.toContain("repair wrapper");
+	expect(seen.map(entry => entry.prompt).join("|")).not.toContain("repair wrapper");
 });
 
 it("merges workflow facts over project.json facts, with the workflow entry winning on id", async () => {
