@@ -1,55 +1,109 @@
-# Agent Bench Verilog harness
+# Verilog harness kit (v1)
 
-A terminal-only demonstration of the draft, compile, feedback and repair loop from Agent Bench. The same simulator and independent testbench score both arms. The optional VerilogEval mode reads your own checkout of the benchmark.
+A small, readable version of the Agent Bench harness. It shows one idea: **the same local model writes more correct Verilog when a program around it compiles every draft and sends the error back with a hint.**
 
-## Run it in two minutes
+It runs from a terminal. You need **Node.js 20+** and **Icarus Verilog** (`iverilog` and `vvp` on PATH, or set `IVERILOG` and `VVP` to their full paths). No `npm install`.
 
-Install Node.js 22.19 or later and Icarus Verilog (`iverilog` and `vvp` on PATH). On Windows you can set the environment variables `IVERILOG` and `VVP` to the full executable paths instead. Unzip the folder, open a terminal in it and run:
+The slides are in [`slides/local-model-fpga-harness.pptx`](slides/local-model-fpga-harness.pptx).
+
+## 1. See it work in 10 seconds (no model server)
 
 ```sh
-node bench.mjs compare --replay
+node bench.mjs replay
 ```
 
-This runs real Icarus with two scripted sets of RTL drafts. Expected results are raw **0/2** and harness **2/2**. The raw mux fails to compile and the raw flip-flop resets between clock edges. The retry fixes those specific errors. Exit code **1** is expected because the raw trials failed. Replay tests the mechanism and requires no model server. Its scores are scripted demonstration results.
+This replays **real answers from Gemma 4 E4B** recorded during the Agent Bench VerilogEval held-out run (2026-11-15): the raw one-shot reply and the harness's drafts for six problems. Each draft is compiled again **now** with your Icarus, the hint comes from this kit's hint library, and the final answer is scored by VerilogEval's hidden testbench.
 
-## Pick a model from server .127 or .187
+```
+Prob026_alwaysblock1
+  raw      judge: COMPILE_ERROR  (TopModule.sv:13: error: out_alwaysblock is not a valid l-value ...)
+  harness:
+    draft 1: COMPILE_ERROR  TopModule.sv:13: error: out_alwaysblock is not a valid l-value in TopModule.
+             hint: only a reg can be assigned in an always block; a wire needs assign.
+    draft 2: PASS
+  harness  judge: PASS           (0 mismatches in 219 samples)
+...
+Result (hidden judge)
+  raw      1/6 passed
+  harness  5/6 passed
+```
 
-Set `HARNESS_SERVER_127` and/or `HARNESS_SERVER_187` to the approved OpenAI-compatible base URL for that server, including `/v1`. For example, in PowerShell:
+The six were picked to show each kind of outcome, including one problem the harness lost (`Prob033`). They are examples, not the score. The full held-out result was raw 49/117, harness 64/117.
+
+## 2. Run a live model from server .127 or .187
+
+Point the kit at the server's OpenAI-compatible URL (LM Studio, Ollama, vLLM):
 
 ```powershell
-$env:HARNESS_SERVER_127 = 'http://<team-server-ending-in-127>:1234/v1'
-$env:HARNESS_SERVER_187 = 'http://<team-server-ending-in-187>:1234/v1'
+$env:HARNESS_SERVER_187 = 'http://<server-187-address>:1234/v1'   # PowerShell
+```
+```sh
+export HARNESS_SERVER_187='http://<server-187-address>:1234/v1'    # bash / zsh
 ```
 
-In Bash or Zsh, use `export HARNESS_SERVER_127='http://<team-server-ending-in-127>:1234/v1'` and the corresponding command for .187. If needed, set the matching `HARNESS_SERVER_127_API_KEY` or `HARNESS_SERVER_187_API_KEY` environment variable. The runner queries that server's `/models` and accepts its exact model IDs. When one model is listed, `--model` can be omitted.
+Use `HARNESS_SERVER_127` for the other server, and `HARNESS_SERVER_187_API_KEY` if it needs a key.
 
 ```sh
-node bench.mjs models --server 127
-node bench.mjs models --server 187
-node bench.mjs raw --server 127 --model "<model ID>"
-node bench.mjs harness --server 127 --model "<model ID>"
-node bench.mjs compare --server 187 --model "<model ID>" --repeat 3
+node bench.mjs models  --server 187                 # list model IDs
+node bench.mjs raw     --server 187 --model <ID>    # raw only
+node bench.mjs harness --server 187 --model <ID>    # harness only
+node bench.mjs compare --server 187 --model <ID>    # both, paired per task
 ```
 
-**Raw** sends the specification once and submits the returned RTL. **Harness** starts with the same prompt, runs Icarus, and sends the latest draft and check failure back for revision. The demos also supply a small public behavioral check. Both modes submit to the same independent judge. Live requests use temperature 0 and a 4,096-token cap per reply. Harness permits up to three drafts by default within a 120-second draft window. Each Icarus invocation has a separate five-second limit. Compare alternates the arm order across tasks and repeats. The additional model calls and latency are part of the comparison.
-
-## Run VerilogEval
-
-Use a separate checkout of NVLabs VerilogEval at the revision used by Agent Bench:
+Without `--verilogeval` these use the two demo tasks in `tasks/`. For the real benchmark:
 
 ```sh
 git clone https://github.com/NVlabs/verilog-eval
 git -C verilog-eval checkout c498220d0a52248f8e3fdffe279075215bde2da6
-node bench.mjs compare --server 187 --model "<model ID>" --verilogeval verilog-eval --split dev --limit 3
+node bench.mjs compare --server 187 --model <ID> --verilogeval verilog-eval --split heldout
 ```
 
-Use `--split heldout` for an evaluation after tuning, or `--split all` for the full set. Remove `--limit` for the whole split. The model receives only each specification and, in harness mode, standalone compilation feedback. The scorer reads the test and reference separately. The standalone runner shares the spec-to-RTL format and judging approach with Agent Bench. It implements a smaller retry loop, with its own code extraction, RTL restrictions and budgets, so expect new measurements.
+`--split dev` (39 problems), `heldout` (117) or `all` (156). Add `--limit 5` for a quick try and `--repeat 3` for a fairer number: one run can be off by 2 to 3 problems.
 
-## Inspect the results
+## What raw and harness mean
 
-- `bench.mjs` handles model selection, repeats and paired scoring. `harness.mjs` contains the repair loop.
-- `tasks/` contains the specs, public smoke tests, independent judges and replay drafts. To compare the RTL, open `first.sv` and `revised.sv` in either task.
-- A run writes `runs/verilog-*/summary.json`, each arm's `trace.jsonl`, the actual drafts and Icarus logs. In the harness trace, look for `preflight`, `feedback` and `verdict`. Keep live run folders local when they contain private specifications or generated RTL.
-- Exit **0** means all trials passed, **1** means at least one valid trial failed, and **2** means setup or infrastructure failed. The report lists infrastructure errors and excludes invalid pairs from the paired counts.
+| | Raw | Harness |
+|---|---|---|
+| Prompt | VerilogEval's own spec-to-RTL prompt | Same prompt + 7 short Verilog rules |
+| Drafts | 1 | up to 3 (`--drafts`) |
+| Checks | none | compile every draft; run the public smoke test if the task has one |
+| Feedback | none | first compiler lines + a one-line hint |
+| Judge | hidden testbench | the same hidden testbench |
 
-The runner accepts self-contained synthesizable RTL and invokes fixed tool commands. Run simulations in an environment appropriate for the generated code and benchmark inputs. The RTL checks are a narrow guard for the supported examples. A simulation pass measures the supplied cases. FPGA synthesis, timing and board behavior require their own checks.
+The model never sees the judge, in either arm. Temperature 0, 4,096 tokens per reply, 120 s per trial (`--seconds`).
+
+## The code (about 500 lines)
+
+```
+bench.mjs             command line: replay, models, raw, harness, compare
+harness/loop.mjs      the loop: draft -> guard -> check -> hint -> revise -> judge
+harness/prompts.mjs   raw prompt, Verilog rules, feedback message
+harness/hints.mjs     compiler error -> hint (Agent Bench's built-in rules)
+harness/icarus.mjs    compile, simulate, judge with Icarus
+harness/guard.mjs     take RTL out of a reply; refuse code that prints or stops the simulation
+harness/model.mjs     OpenAI-compatible client for .127 and .187
+tasks/                two demo tasks: spec, public smoke test, hidden judge
+recorded/             six real held-out runs (spec, VerilogEval test and reference, raw reply, harness drafts)
+slides/               the presentation
+test/                 node --test test/bench.test.mjs
+```
+
+Start with `harness/loop.mjs`: the five numbered steps are the whole idea.
+
+## Reading a run
+
+Every run writes `runs/<command>-<id>/`:
+
+- `summary.json` - every trial's verdict, model calls and time
+- `<task>/repeat-1/<arm>/trace.jsonl` - one line per event: `draft`, `check`, `feedback` (with the hint), `verdict`
+- `draft-N/reply.txt` and `draft-N/TopModule.sv` - what the model wrote
+- `judge/compile.log`, `judge/simulate.log` - the hidden judge's output
+
+Exit code 0 means the run completed; 2 means a setup, server or tool error.
+
+## What this kit is and is not
+
+- It is a **teaching copy** of the Agent Bench loop, kept small enough to read in one sitting. The full harness also has file tools, skills, a port check, repeat detection and project-aware compiles. Numbers you measure here are new measurements, not the deck's.
+- A simulation pass means the supplied tests pass. Synthesis, timing and board behaviour need their own checks.
+- `recorded/` contains VerilogEval files (MIT licence, see `recorded/VERILOG-EVAL-LICENSE`) and model output from our own runs.
+- Keep `runs/` local if your specs or generated RTL are private.

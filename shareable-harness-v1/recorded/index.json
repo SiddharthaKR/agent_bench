@@ -1,0 +1,42 @@
+{
+  "model": "gemma4-e4b (Ollama, thinking off)",
+  "run": "VerilogEval held-out, 2026-11-15, Agent Bench commit b678872",
+  "cases": [
+    {
+      "id": "Prob026_alwaysblock1",
+      "raw": "COMPILE_ERROR",
+      "harness": "PASS",
+      "drafts": 2
+    },
+    {
+      "id": "Prob058_alwaysblock2",
+      "raw": "COMPILE_ERROR",
+      "harness": "PASS",
+      "drafts": 2
+    },
+    {
+      "id": "Prob023_vector100r",
+      "raw": "COMPILE_ERROR",
+      "harness": "PASS",
+      "drafts": 2
+    },
+    {
+      "id": "Prob097_mux9to1v",
+      "raw": "COMPILE_ERROR",
+      "harness": "PASS",
+      "drafts": 1
+    },
+    {
+      "id": "Prob041_dff8r",
+      "raw": "MISMATCH",
+      "harness": "PASS",
+      "drafts": 1
+    },
+    {
+      "id": "Prob033_ece241_2014_q1c",
+      "raw": "PASS",
+      "harness": "MISMATCH",
+      "drafts": 1
+    }
+  ]
+}

@@ -1,183 +1,164 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+#!/usr/bin/env node
+// Command line for the Verilog harness kit. Run with no arguments for help.
+
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { replayRequest, runTool, runTrial } from "./harness.mjs";
+import { checkIcarus } from "./harness/icarus.mjs";
+import { runTrial } from "./harness/loop.mjs";
+import { connect } from "./harness/model.mjs";
 
-const folder = path.dirname(fileURLToPath(import.meta.url));
-const usage = `Usage
-  node bench.mjs compare --replay
-  node bench.mjs models --server 127|187
-  node bench.mjs raw|harness|compare --server 127|187 [--model ID]
-    [--task ID] [--repeat N] [--seconds N] [--drafts N] [--out DIR]
-    [--verilogeval CHECKOUT --split dev|heldout|all] [--limit N]
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+const HELP = `Verilog harness kit
+
+  node bench.mjs replay
+      Re-check real Gemma 4 E4B answers from the Agent Bench benchmark
+      (raw reply vs harness drafts) with Icarus. No model server needed.
+
+  node bench.mjs models  --server 127|187
+  node bench.mjs raw     --server 127|187 --model ID
+  node bench.mjs harness --server 127|187 --model ID
+  node bench.mjs compare --server 127|187 --model ID
+
+Options
+  --verilogeval DIR   use a VerilogEval checkout instead of the two demo tasks
+  --split dev|heldout|all   VerilogEval split (default dev)
+  --limit N           first N tasks only        --task ID   one task
+  --repeat N          repeats (default 1)       --drafts N  harness drafts (default 3)
+  --seconds N         budget per trial (default 120)
+  --out DIR           where run folders go (default ./runs)
 `;
 
-function number(value, option, fallback, max) {
+function int(value, name, fallback, max) {
   if (value === undefined) return fallback;
   const n = Number(value);
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(n) || n < 1 || n > max) {
-    throw new Error(`--${option} must be an integer between 1 and ${max}.`);
-  }
+  if (!/^\d+$/.test(value) || n < 1 || n > max) throw new Error(`--${name} must be a whole number from 1 to ${max}.`);
   return n;
 }
 
-function getTasks(opts) {
-  const demos = path.join(folder, "tasks");
-  let tasks;
-  if (opts.verilogeval) {
-    const dataset = path.resolve(opts.verilogeval, "dataset_spec-to-rtl");
-    const names = readdirSync(dataset).filter(file => file.endsWith("_prompt.txt"))
-      .map(file => file.slice(0, -"_prompt.txt".length)).sort();
-    const split = opts.split ?? "dev";
-    if (!["dev", "heldout", "all"].includes(split)) throw new Error("Unknown VerilogEval split.");
-    tasks = names.filter((_, i) => split === "all" || ((i + 1) % 4 === 0) === (split === "dev"))
-      .map(id => ({
-        id, spec: path.join(dataset, `${id}_prompt.txt`),
-        judge: ["test", "ref"].map(suffix => path.join(dataset, `${id}_${suffix}.sv`)),
-      }));
-  } else {
-    if (opts.split) throw new Error("--split requires --verilogeval.");
-    tasks = readdirSync(demos, { withFileTypes: true }).filter(entry => entry.isDirectory())
-      .map(entry => entry.name).sort().map(id => ({
-        id, spec: path.join(demos, id, "spec.md"), publicTest: path.join(demos, id, "public.sv"),
-        judge: [path.join(demos, id, "judge.sv")],
-      }));
-  }
-  if (opts.task) tasks = tasks.filter(task => task.id === opts.task);
-  tasks = tasks.slice(0, number(opts.limit, "limit", tasks.length, 1000));
-  if (!tasks.length) throw new Error("No matching tasks in the selected suite and split.");
-  for (const task of tasks) {
-    for (const file of [task.spec, task.publicTest, ...task.judge].filter(Boolean)) {
-      if (!existsSync(file)) throw new Error(`Missing task input: ${file}`);
-    }
-  }
-  return tasks;
+function demoTasks() {
+  const dir = path.join(here, "tasks");
+  return readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort().map(id => ({
+    id, spec: path.join(dir, id, "spec.md"), publicTest: path.join(dir, id, "public.sv"), judge: [path.join(dir, id, "judge.sv")],
+  }));
 }
 
-function endpoint(server) {
-  if (!["127", "187"].includes(server)) throw new Error("Select --server 127 or --server 187.");
-  const variable = `HARNESS_SERVER_${server}`;
-  const value = process.env[variable];
-  if (!value) throw new Error(`Set ${variable} to the approved OpenAI-compatible /v1 URL.`);
-  const url = new URL(value);
-  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
-    throw new Error(`${variable} must be an HTTP(S) base URL without credentials, query, or fragment.`);
-  }
-  const key = process.env[`${variable}_API_KEY`];
-  const base = url.toString().replace(/\/+$/, "");
-  return async (route, { body, signal } = {}) => {
-    const response = await fetch(`${base}/${route}`, {
-      method: body ? "POST" : "GET",
-      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) },
-      body: body ? JSON.stringify(body) : undefined,
-      signal: signal ?? AbortSignal.timeout(10_000),
-      redirect: "error",
-    });
-    if (!response.ok) throw new Error(`Server .${server} returned HTTP ${response.status} for /${route}.`);
-    return response.json();
+function verilogEvalTasks(checkout, split = "dev") {
+  if (!["dev", "heldout", "all"].includes(split)) throw new Error("--split must be dev, heldout or all.");
+  const dataset = path.resolve(checkout, "dataset_spec-to-rtl");
+  const ids = readdirSync(dataset).filter(f => f.endsWith("_prompt.txt")).map(f => f.slice(0, -"_prompt.txt".length)).sort();
+  // Agent Bench split: every fourth problem is dev, the rest are held out.
+  return ids.filter((_, i) => split === "all" || ((i + 1) % 4 === 0) === (split === "dev")).map(id => ({
+    id, spec: path.join(dataset, `${id}_prompt.txt`), judge: ["test", "ref"].map(s => path.join(dataset, `${id}_${s}.sv`)),
+  }));
+}
+
+function recordedTasks() {
+  const dir = path.join(here, "recorded");
+  const index = JSON.parse(readFileSync(path.join(dir, "index.json"), "utf8"));
+  return { index, tasks: index.cases.map(c => ({
+    id: c.id, spec: path.join(dir, c.id, "spec.txt"), judge: ["test.sv", "ref.sv"].map(f => path.join(dir, c.id, f)), recorded: c,
+  })) };
+}
+
+// Plays back what the model really answered: raw.sv for raw, harness-N.sv for draft N.
+function playback(task, mode) {
+  const dir = path.dirname(task.spec);
+  return async (_messages, { draft }) => {
+    let file = path.join(dir, mode === "raw" ? "raw.sv" : `harness-${Math.min(draft, task.recorded.drafts)}.sv`);
+    return `[BEGIN]\n${readFileSync(file, "utf8")}[DONE]`;
   };
 }
 
-async function availableModels(api, server) {
-  let result;
-  try { result = await api("models"); }
-  catch (error) { throw new Error(`Cannot list models on .${server}. Check server reachability and its /v1 URL (${error.message}).`); }
-  const ids = Array.isArray(result.data)
-    ? [...new Set(result.data.map(model => model?.id).filter(id => typeof id === "string" && id))].sort()
-    : [];
-  if (!ids.length) throw new Error(`Server .${server} returned no model IDs.`);
-  return ids;
-}
+const pad = (s, n) => String(s).padEnd(n);
 
 async function main(argv) {
-  const { values: opts, positionals } = parseArgs({
-    args: argv, allowPositionals: true,
-    options: Object.fromEntries(
-      ["server", "model", "task", "repeat", "seconds", "drafts", "out", "verilogeval", "split", "limit"]
-        .map(key => [key, { type: "string" }]).concat([["replay", { type: "boolean" }], ["help", { type: "boolean" }]]),
-    ),
-  });
-  const [mode] = positionals;
-  if (opts.help || !argv.length) { console.log(usage); return 0; }
-  if (positionals.length !== 1 || !["raw", "harness", "compare", "models"].includes(mode)) throw new Error(usage);
-  if (opts.replay && (opts.verilogeval || opts.server || opts.model || mode === "models")) {
-    throw new Error("--replay uses the bundled fixtures and takes no server, model, or external benchmark.");
+  const { values: o, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
+    server: { type: "string" }, model: { type: "string" }, task: { type: "string" }, repeat: { type: "string" },
+    seconds: { type: "string" }, drafts: { type: "string" }, out: { type: "string" }, verilogeval: { type: "string" },
+    split: { type: "string" }, limit: { type: "string" }, help: { type: "boolean" },
+  } });
+  const [command] = positionals;
+  if (o.help || !command) { console.log(HELP); return 0; }
+  if (positionals.length !== 1 || !["replay", "models", "raw", "harness", "compare"].includes(command)) throw new Error(HELP);
+
+  if (command === "models") { console.log((await connect(o.server).models()).join("\n")); return 0; }
+
+  checkIcarus();
+  const maxDrafts = int(o.drafts, "drafts", 3, 12);
+  const seconds = int(o.seconds, "seconds", 120, 3600);
+  const repeats = command === "replay" ? 1 : int(o.repeat, "repeat", 1, 50);
+  const arms = command === "raw" ? ["raw"] : command === "harness" ? ["harness"] : ["raw", "harness"];
+
+  let tasks, model, request, header;
+  if (command === "replay") {
+    const rec = recordedTasks();
+    tasks = rec.tasks;
+    model = `${rec.index.model}, recorded`;
+    header = `Replaying real answers from ${rec.index.run}.\nEach draft is re-checked now with Icarus; the judge is VerilogEval's hidden testbench.`;
+  } else {
+    const server = connect(o.server);
+    const ids = await server.models();
+    model = o.model ?? (ids.length === 1 ? ids[0] : undefined);
+    if (!ids.includes(model)) throw new Error(`Pick --model from: ${ids.join(", ")}`);
+    request = server.chat(model);
+    tasks = o.verilogeval ? verilogEvalTasks(o.verilogeval, o.split) : demoTasks();
+    header = `Model ${model} on .${o.server}`;
   }
-  const api = opts.replay ? undefined : endpoint(opts.server);
-  if (mode === "models") {
-    console.log((await availableModels(api, opts.server)).join("\n"));
-    return 0;
-  }
-  const tasks = getTasks(opts);
-  const maxDrafts = number(opts.drafts, "drafts", 3, 12);
-  const seconds = number(opts.seconds, "seconds", 120, 3600);
-  const repeats = number(opts.repeat, "repeat", 1, 50);
-  const tools = { compiler: process.env.IVERILOG || "iverilog", simulator: process.env.VVP || "vvp" };
-  for (const command of Object.values(tools)) {
-    const version = runTool(command, ["-V"], folder);
-    if (version.error || version.status !== 0) throw new Error(`Unable to run ${command}. Install Icarus Verilog and set PATH or IVERILOG and VVP.`);
-  }
-  let model = "scripted replay";
-  if (api) {
-    const ids = await availableModels(api, opts.server);
-    model = opts.model ?? (ids.length === 1 ? ids[0] : "");
-    if (!ids.includes(model)) throw new Error(`Choose an exact --model ID from: ${ids.join(", ")}`);
-  }
-  const destination = path.resolve(opts.out ?? path.join(folder, "runs"));
-  mkdirSync(destination, { recursive: true });
-  const dir = mkdtempSync(path.join(destination, "verilog-"));
+  if (o.task) tasks = tasks.filter(t => t.id === o.task);
+  tasks = tasks.slice(0, int(o.limit, "limit", tasks.length, 1000));
+  if (!tasks.length) throw new Error("No tasks match.");
+  for (const t of tasks) for (const f of [t.spec, t.publicTest, ...t.judge].filter(Boolean)) if (!existsSync(f)) throw new Error(`Missing ${f}`);
+
+  const outRoot = path.resolve(o.out ?? path.join(here, "runs"));
+  mkdirSync(outRoot, { recursive: true });
+  const runDir = mkdtempSync(path.join(outRoot, `${command}-`));
+  console.log(`${header}\nRun folder: ${runDir}\n`);
+
   const rows = [];
-  const pairCounts = { bothPass: 0, harnessOnly: 0, rawOnly: 0, neither: 0, invalid: 0 };
-  const invalid = row => ["MODEL_ERROR", "TOOL_ERROR"].includes(row.verdict);
-  function saveSummary() {
-    const summary = {
-      model, server: opts.server ?? null, mode, replay: Boolean(opts.replay),
-      suite: opts.verilogeval ? `VerilogEval/${opts.split ?? "dev"}` : "demo",
-      seconds, maxDrafts, repeats, planned: tasks.length * repeats * (mode === "compare" ? 2 : 1),
-      ...(mode === "compare" ? { pairCounts } : {}), rows,
-    };
-    writeFileSync(path.join(dir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
-  }
-  console.log(`${model}  |  ${dir}`);
   for (let repeat = 1; repeat <= repeats; repeat++) {
-    for (const [index, task] of tasks.entries()) {
-      const modes = mode === "compare" ? (index + repeat) % 2 ? ["raw", "harness"] : ["harness", "raw"] : [mode];
-      const request = opts.replay ? replayRequest(task) : async (messages, { signal }) => {
-        const reply = await api("chat/completions", { signal, body: {
-          model, messages, temperature: 0, max_tokens: 4096, stream: false,
-        } });
-        const text = reply.choices?.[0]?.message?.content;
-        if (typeof text !== "string") throw new Error("Server returned no text content.");
-        return text;
-      };
-      const pair = {};
-      for (const arm of modes) {
-        const row = await runTrial({ task, mode: arm, request, tools, maxDrafts, seconds, dir: path.join(dir, task.id, `repeat-${repeat}`, arm) });
-        pair[arm] = row;
+    for (const [i, task] of tasks.entries()) {
+      console.log(`${task.id}${repeats > 1 ? `  (repeat ${repeat})` : ""}`);
+      // Alternate arm order so neither arm always gets a warm model.
+      const order = arms.length === 2 && command !== "replay" && (i + repeat) % 2 === 0 ? [...arms].reverse() : arms;
+      for (const mode of order) {
+        if (mode === "harness") console.log("  harness:");
+        const row = await runTrial({
+          task, mode, maxDrafts, seconds, log: line => console.log(`  ${line}`),
+          request: request ?? playback(task, mode),
+          dir: path.join(runDir, task.id, `repeat-${repeat}`, mode),
+        });
         rows.push({ ...row, repeat });
-        console.log(`${task.id}  #${repeat}  ${arm.padEnd(7)}  ${row.verdict.padEnd(15)}  ${row.modelCalls} ${opts.replay ? "replies" : "calls"}  ${(row.elapsedMs / 1000).toFixed(2)} s`);
+        console.log(`  ${pad(mode, 8)} judge: ${pad(row.verdict, 14)} ${row.detail ? `(${row.detail})` : ""}`);
       }
-      if (mode === "compare") {
-        const raw = pair.raw.verdict === "PASS";
-        const harness = pair.harness.verdict === "PASS";
-        if (invalid(pair.raw) || invalid(pair.harness)) pairCounts.invalid++;
-        else if (raw && harness) pairCounts.bothPass++;
-        else if (raw) pairCounts.rawOnly++;
-        else if (harness) pairCounts.harnessOnly++;
-        else pairCounts.neither++;
-      }
-      saveSummary();
+      console.log("");
     }
   }
-  for (const arm of [...new Set(rows.map(row => row.mode))].sort()) {
-    const armRows = rows.filter(row => row.mode === arm);
-    const valid = armRows.filter(row => !invalid(row));
-    console.log(`${arm}: ${valid.filter(row => row.verdict === "PASS").length}/${valid.length} passed, ${armRows.length - valid.length} infrastructure errors`);
+
+  const summary = { model, command, seconds, maxDrafts, repeats, rows };
+  writeFileSync(path.join(runDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
+  const infra = r => ["MODEL_ERROR", "TOOL_ERROR"].includes(r.verdict);
+  console.log("Result (hidden judge)");
+  for (const mode of arms) {
+    const mine = rows.filter(r => r.mode === mode);
+    const ok = mine.filter(r => r.verdict === "PASS").length;
+    const bad = mine.filter(infra).length;
+    console.log(`  ${pad(mode, 8)} ${ok}/${mine.length - bad} passed${bad ? `, ${bad} infrastructure errors (not counted)` : ""}`);
   }
-  if (mode === "compare") console.log(`Pairs: ${JSON.stringify(pairCounts)}`);
-  console.log(path.join(dir, "summary.json"));
-  return rows.some(invalid) ? 2 : rows.some(row => row.verdict !== "PASS") ? 1 : 0;
+  if (arms.length === 2) {
+    const pairs = { harnessOnly: 0, rawOnly: 0, both: 0, neither: 0 };
+    for (const r of rows.filter(r => r.mode === "raw")) {
+      const h = rows.find(x => x.mode === "harness" && x.task === r.task && x.repeat === r.repeat);
+      if (infra(r) || infra(h)) continue;
+      const a = r.verdict === "PASS", b = h.verdict === "PASS";
+      pairs[a && b ? "both" : b ? "harnessOnly" : a ? "rawOnly" : "neither"]++;
+    }
+    console.log(`  pairs    harness only ${pairs.harnessOnly}, raw only ${pairs.rawOnly}, both ${pairs.both}, neither ${pairs.neither}`);
+  }
+  console.log(`\nTraces: ${runDir}${path.sep}<task>${path.sep}repeat-1${path.sep}<arm>${path.sep}trace.jsonl`);
+  return rows.some(infra) ? 2 : 0;
 }
 
 main(process.argv.slice(2)).then(code => { process.exitCode = code; }).catch(error => {

@@ -1,0 +1,66 @@
+// node --test test/   (needs Icarus Verilog on PATH, or IVERILOG and VVP set)
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { extractCode, refuse } from "../harness/guard.mjs";
+import { hintsFor } from "../harness/hints.mjs";
+import { runTrial } from "../harness/loop.mjs";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = t => { const d = mkdtempSync(path.join(os.tmpdir(), "harness-kit-")); t.after(() => rmSync(d, { recursive: true, force: true })); return d; };
+const demo = id => ({ id, spec: path.join(root, "tasks", id, "spec.md"), publicTest: path.join(root, "tasks", id, "public.sv"), judge: [path.join(root, "tasks", id, "judge.sv")] });
+
+test("extracts RTL from marked, fenced and plain replies", () => {
+  const code = "module TopModule; endmodule";
+  for (const reply of [code, `[BEGIN]\n${code}\n[DONE]`, "```verilog\n" + code + "\n```"]) assert.equal(extractCode(reply), code);
+  assert.equal(extractCode(`[BEGIN]\n${code}`), "");
+});
+
+test("generated RTL cannot print its own verdict", () => {
+  assert.match(refuse('module TopModule; initial $display("Mismatches: 0 in 9 samples"); endmodule'), /\$display/);
+  assert.equal(refuse("module TopModule(input a, output b); assign b = $signed(a); endmodule"), "");
+});
+
+test("a compiler l-value error gets the library hint", () => {
+  const log = "TopModule.sv:3: error: y is not a valid l-value in TopModule.\nTopModule.sv:1:      : y is declared here as wire.\n";
+  assert.deepEqual(hintsFor(log, "module TopModule(output y);\nalways @*\n  y = 1;\nendmodule"), ["only a reg can be assigned in an always block; a wire needs assign."]);
+});
+
+test("the harness sends the public failure back and the revision passes the hidden judge", async t => {
+  const seen = [];
+  const drafts = [
+    "module TopModule(input clk, input reset, input d, output reg q);\n  always @(posedge clk or posedge reset) q <= reset ? 1'b0 : d;\nendmodule",
+    "module TopModule(input clk, input reset, input d, output reg q);\n  always @(posedge clk) q <= reset ? 1'b0 : d;\nendmodule",
+  ];
+  const request = async (messages, { draft }) => { seen.push(structuredClone(messages)); return drafts[draft - 1]; };
+  const row = await runTrial({ task: demo("sync-reset"), mode: "harness", request, dir: tmp(t), seconds: 30 });
+  assert.equal(row.verdict, "PASS");
+  assert.equal(row.modelCalls, 2);
+  assert.match(seen[1].at(-1).content, /q changed when reset rose between clock edges/);
+  assert.match(seen[0][0].content, /Synchronous reset/);              // harness prompt carries the rules
+  assert.doesNotMatch(JSON.stringify(seen), /63 samples|judge\.sv/);   // hidden judge never leaks
+});
+
+test("raw mode sends VerilogEval's prompt once and does not check", async t => {
+  const seen = [];
+  const request = async messages => { seen.push(messages); return "module TopModule(input clk, input sel, input [7:0] a, b, output [7:0] q);\n always @(posedge clk) q <= sel ? b : a;\nendmodule"; };
+  const row = await runTrial({ task: demo("registered-mux"), mode: "raw", request, dir: tmp(t), seconds: 30 });
+  assert.equal(row.verdict, "COMPILE_ERROR");
+  assert.equal(seen.length, 1);
+  assert.doesNotMatch(seen[0][0].content, /Rules/);
+});
+
+test("replay re-judges the recorded Gemma answers: raw 1/6, harness 5/6", t => {
+  const out = tmp(t);
+  const run = spawnSync(process.execPath, [path.join(root, "bench.mjs"), "replay", "--out", out], { encoding: "utf8", timeout: 60_000, windowsHide: true });
+  assert.equal(run.status, 0, run.stderr || run.stdout);
+  const summary = JSON.parse(readFileSync(path.join(out, readdirSync(out)[0], "summary.json"), "utf8"));
+  const passed = mode => summary.rows.filter(r => r.mode === mode && r.verdict === "PASS").length;
+  assert.equal(passed("raw"), 1);
+  assert.equal(passed("harness"), 5);
+  assert.match(run.stdout, /hint: only a reg can be assigned in an always block/);
+});
