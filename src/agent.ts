@@ -442,7 +442,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				model: makeModel(currentServer),
 				tools: [...specs.map((spec) => toAgentTool(spec, ctx)), makeInvalidTool(specs)],
 			},
-			streamFn: (model, context, streamOptions) => currentStreamFn(model, context, streamOptions),
+			// Count each request when it is sent, so a request stopped by the time limit still counts.
+			streamFn: (model, context, streamOptions) => { modelCalls++; return currentStreamFn(model, context, streamOptions); },
 			toolExecution: "sequential",
 			transformContext: agentFile.trimContext === false
 				? undefined
@@ -497,7 +498,6 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		agent.subscribe((event) => {
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const message = event.message as AssistantMessage;
-				modelCalls++;
 				if (!firstPromptTokens) firstPromptTokens = message.usage.input;
 				lastPromptTokens = message.usage.input || lastPromptTokens;
 				outputTokens += message.usage.output;
