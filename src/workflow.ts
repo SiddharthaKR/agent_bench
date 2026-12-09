@@ -12,7 +12,7 @@ import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
 import "./workflow-settings.ts";
 import type { WorkflowRun } from "./shared/engine.ts";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Question } from "./types.ts";
 import type { Exec } from "./types.ts";
 import type { HostConfig } from "./config.ts";
@@ -518,14 +518,19 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		return !!failedStep.onFail?.routeByOutput && owner?.type === "agent" && owner.id !== failedStep.onFail.goTo
 			&& !granted.has(owner.id) && state.round < limit + workflow.steps.length && !!granted.add(owner.id);
 	};
-	/** The failing check plus its first error line, without timestamps, absolute paths or round numbers. */
+	/** One failure line without timestamps, absolute paths, line numbers or round numbers. */
+	const normalizedLine = (raw: string): string => withoutLineNumbers(raw).replace(/(?:[A-Za-z]:)?[\/](?:[^\s\/:"'\[\]]+[\/])+/g, "")
+		.replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b|@\s*\d+(?:\.\d+)?\s*[munpf]?s\b|\b(?:time|round)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*[munpf]?s)?\b/gi, "")
+		.replace(/\s+/g, " ").trim().toLowerCase();
+	/**
+	 * The failing check, its first error line and the rest of the visible failure output. Rewriting a design so that
+	 * later mismatches change is progress even when the first mismatch stays the same; identical output is not.
+	 */
 	const diagnosticKey = (outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">): string => {
 		const evidence = outcome.failureEvidence;
 		const raw = (evidence?.message ?? outcome.text).split(/\r?\n/).find(line => line.trim()) ?? "";
-		const line = withoutLineNumbers(raw).replace(/(?:[A-Za-z]:)?[\/](?:[^\s\/:"'\[\]]+[\/])+/g, "")
-			.replace(/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b|@\s*\d+(?:\.\d+)?\s*[munpf]?s\b|\b(?:time|round)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*[munpf]?s)?\b/gi, "")
-			.replace(/\s+/g, " ").trim().toLowerCase();
-		return `${line}@${evidence?.source?.path ?? ""}`;
+		const rest = outcome.text.split(/\r?\n/).filter(line => line.trim() && !/^\(\d+ more lines? not shown\)$|^hint:/i.test(line.trim())).slice(0, 12).map(normalizedLine).join("\n");
+		return `${normalizedLine(raw)}@${evidence?.source?.path ?? ""}#${createHash("sha1").update(rest).digest("hex").slice(0, 12)}`;
 	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();

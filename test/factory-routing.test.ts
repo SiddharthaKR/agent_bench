@@ -115,3 +115,22 @@ it("gives the routed owner its previous edit as a diff", async () => {
 	expect(calls[1]!.prompt).toMatch(/\+.*edit \d+/);
 	expect(calls[0]!.prompt).not.toContain("Your previous edit");
 });
+
+it("does not call a failure stalled while the later mismatches change, even if the first line is the same", async () => {
+	const calls: { step: AgentStep; prompt: string }[] = [];
+	const steps = [owned("fix", "rtl.sv"), sim("fix", 20)];
+	const rounds = [1, 2, 3, 4, 5].map(n => `tb.sv:7: assertion failed: count expected 1, got 0\ntb.sv:7: assertion failed: count expected 2, got ${n}`);
+	const result = await finish(create(steps, record(calls, { fix: "rtl.sv" }), failWith(...rounds)));
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(result.log.join("\n")).not.toMatch(/no progress/);
+});
+
+it("still stops when the whole failure output is identical three times", async () => {
+	const calls: { step: AgentStep; prompt: string }[] = [];
+	const steps = [owned("fix", "rtl.sv"), sim("fix", 20)];
+	const same = "tb.sv:7: assertion failed: count expected 1, got 0\ntb.sv:7: assertion failed: count expected 2, got 1";
+	const result = await finish(create(steps, record(calls, { fix: "rtl.sv" }), failWith(...Array(9).fill(same))));
+	expect(result.status).toBe("failed");
+	expect(calls.length).toBe(3);
+	expect(result.log.join("\n")).toMatch(/no progress/);
+});
