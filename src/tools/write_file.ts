@@ -4,6 +4,7 @@ import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
 import { joinLines, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
+import { hdlContentRefusal } from "./hdl_check.ts";
 
 export const writeFile: ToolSpec = {
 	name: "write_file",
@@ -22,6 +23,9 @@ export const writeFile: ToolSpec = {
 		if (/^\s*\(file text omitted; the current file is on disk\)\s*$/.test(args.content)) {
 			return { ok: false, text: `That is a placeholder from an earlier call, not file text. Read ${p.rel} and send the complete file contents.` };
 		}
+
+		const malformed = hdlContentRefusal(p.rel, args.content, ctx);
+		if (malformed) return { ok: false, text: malformed };
 
 		// Collapse trailing blank lines so the file ends in exactly one newline.
 		const repaired = /\.(v|sv|vh|svh)$/i.test(p.rel) ? autofixVerilog(args.content) : { text: args.content, notes: [] };

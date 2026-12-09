@@ -151,3 +151,28 @@ describe("LoopGuard", () => {
 		});
 	});
 });
+
+describe("repeated denials", () => {
+	const write = (path: string, content: string): GuardCall => ({ name: "write_file", args: { path, content } });
+	it("counts by tool, normalized path and reason, ignoring payload and digits", () => {
+		const g = new LoopGuard({ maxDenials: 3 });
+		expect(g.noteDenial(write("rtl/x.sv", "a"), "Factory step cannot edit undeclared output rtl/x.sv.")).toEqual({ stop: false });
+		expect(g.noteDenial(write("./rtl\\x.sv", "b"), "Factory step cannot edit undeclared output rtl/x.sv.")).toEqual({ stop: false });
+		const third = g.noteDenial(write("rtl/x.sv", "c"), "Factory step cannot edit undeclared output rtl/x.sv.", "Permitted: a.sv.");
+		expect(third.stop).toBe(false);
+		expect(third.text).toContain("Permitted: a.sv.");
+		const fourth = g.noteDenial(write("rtl/x.sv", "d"), "Factory step cannot edit undeclared output rtl/x.sv.");
+		expect(fourth.stop).toBe(true);
+		expect(fourth.text).toContain("refused 4 times");
+	});
+	it("keeps other paths and reasons separate and resets on a successful edit", () => {
+		const g = new LoopGuard({ maxDenials: 2 });
+		const reason = "Refused: a.sv was not changed. Structure problem (extra-end) at line 3: \"endmodule\".";
+		g.noteDenial(write("a.sv", "1"), reason);
+		expect(g.noteDenial(write("b.sv", "1"), reason).text).toBeUndefined();
+		g.clearDenials("a.sv");
+		expect(g.noteDenial(write("a.sv", "2"), reason.replace("line 3", "line 9")).text).toBeUndefined();
+		expect(g.noteDenial(write("a.sv", "3"), reason.replace("line 3", "line 4")).stop).toBe(false);
+		expect(g.noteDenial(write("a.sv", "4"), reason).stop).toBe(true);
+	});
+});

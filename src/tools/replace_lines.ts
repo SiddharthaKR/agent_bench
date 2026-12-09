@@ -4,6 +4,7 @@ import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
 import { isNotFound, joinLines, lineNumber, numbered, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
+import { hdlContentRefusal } from "./hdl_check.ts";
 
 const CONTEXT = 2;
 const ECHO_CAP = 40;
@@ -54,6 +55,8 @@ export const replaceLines: ToolSpec = {
 		const body = typeof args.content === "string" ? args.content : "";
 		const added = body === "" ? [] : splitLines(body.endsWith("\n") || body.endsWith("\r") ? body : body + "\n");
 		const combined = joinLines([...lines.slice(0, from - 1), ...added, ...lines.slice(to)]);
+		const malformed = hdlContentRefusal(p.rel, combined, ctx, "replace_lines");
+		if (malformed) return { ok: false, text: malformed };
 		const repaired = /\.(v|sv|vh|svh)$/i.test(p.rel) ? autofixVerilog(combined) : { text: combined, notes: [] };
 		const next = splitLines(repaired.text);
 		try {

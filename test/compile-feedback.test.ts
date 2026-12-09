@@ -80,7 +80,7 @@ describe("one resolver for compile after edit", () => {
 
 describe("factory worker compile feedback", () => {
 	it.each([{ label: "app route (global true)", global: true }, { label: "CLI and evaluator route (unset)", global: undefined }])("reports a broken edit, then a corrected edit: $label", async ({ global }) => {
-		const run = await worker({ global, execs: [syntax, pass], replies: [WRITE("m.v", "module m(;"), WRITE("m.v", "module m; endmodule"), "Done."] });
+		const run = await worker({ global, execs: [syntax, pass], replies: [WRITE("m.v", "module m(;\nendmodule"), WRITE("m.v", "module m; endmodule"), "Done."] });
 		expect(run.fed(1)).toContain("Compile: FAIL");
 		expect(run.fed(1)).toContain("m.v:2: syntax error");
 		expect(run.fed(2)).toContain("Compile: PASS");
@@ -92,7 +92,7 @@ describe("factory worker compile feedback", () => {
 	});
 
 	it("does not need, and is not, permission to call a compile tool", async () => {
-		const run = await worker({ global: true, execs: [syntax], replies: [WRITE("m.v", "module m(;"), "@tool compile\nfiles: m.v\n@end", "Done."] });
+		const run = await worker({ global: true, execs: [syntax], replies: [WRITE("m.v", "module m(;\nendmodule"), "@tool compile\nfiles: m.v\n@end", "Done."] });
 		const start = run.trace.find(event => event.type === "run_start")!;
 		expect(start.tools).not.toContain("compile");
 		expect(String(start.systemPrompt)).not.toMatch(/\b(run_sim|compile)\b/);
@@ -102,7 +102,7 @@ describe("factory worker compile feedback", () => {
 
 	it("honours an explicit opt-out from the run, the agent file and a step", async () => {
 		for (const options of [{ global: false }, { file: { compileAfterEdit: false } }, { global: true, file: { compileAfterEdit: false } }]) {
-			const run = await worker({ ...options, execs: [syntax], replies: [WRITE("m.v", "module m(;"), "Done."] });
+			const run = await worker({ ...options, execs: [syntax], replies: [WRITE("m.v", "module m(;\nendmodule"), "Done."] });
 			expect(run.calls()).toBe(0);
 			expect(run.fed(1)).not.toMatch(/Compile/);
 		}
@@ -128,7 +128,7 @@ describe("factory worker compile feedback", () => {
 	});
 
 	it("leaves other profiles alone when the run switch is on", async () => {
-		const run = await worker({ id: "general", global: true, outputs: null, execs: [syntax], replies: [WRITE("m.v", "module m(;"), "Done."] });
+		const run = await worker({ id: "general", global: true, outputs: null, execs: [syntax], replies: [WRITE("m.v", "module m(;\nendmodule"), "Done."] });
 		expect(run.calls()).toBe(0);
 		expect(run.fed(1)).not.toMatch(/Compile/);
 	});
@@ -148,7 +148,7 @@ describe("factory worker compile feedback", () => {
 	it("a compile pass on an earlier edit cannot certify a later failing edit", async () => {
 		const run = await worker({
 			id: "fpga", outputs: null, file: { tools: ["read_file", "write_file", "replace_lines", "compile"] }, global: true, execs: [pass, syntax, syntax, syntax, syntax],
-			replies: [WRITE("m.v", "module m; endmodule"), WRITE("m.v", "module m(;"), "Done."],
+			replies: [WRITE("m.v", "module m; endmodule"), WRITE("m.v", "module m(;\nendmodule"), "Done."],
 		});
 		expect(run.fed(1)).toContain("Compile: PASS");
 		expect(run.fed(2)).toContain("Compile: FAIL");
@@ -174,7 +174,7 @@ describe("same fixture through the CLI and app routes", () => {
 		let n = 0;
 		const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {
 			bodies.push(JSON.parse(String(init?.body)));
-			const content = ++n === 1 ? WRITE("m.v", "module m(;") : "Done.";
+			const content = ++n === 1 ? WRITE("m.v", "module m(;\nendmodule") : "Done.";
 			return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }] }), { status: 200, headers: { "content-type": "application/json" } });
 		}) as unknown as typeof fetch;
 		const exec: Exec = async (cmd, args, options) => /iverilog/i.test(cmd) ? compileExec(cmd, args, options) : (await import("../src/tools/index.ts")).realExec(cmd, args, options);

@@ -5,6 +5,8 @@ export interface GuardOptions {
 	maxRepeats?: number;
 	maxBlocks?: number;
 	maxCalls?: number;
+	/** Refusals of the same action, path and reason before the run is stopped. */
+	maxDenials?: number;
 	checkTools?: string[];
 }
 
@@ -25,12 +27,25 @@ export function signature(call: GuardCall): string {
 	return JSON.stringify([call.name, entries]);
 }
 
+function normalizePath(value: unknown): string {
+	const p = String(value ?? "").trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/{2,}/g, "/");
+	return process.platform === "win32" ? p.toLowerCase() : p;
+}
+
+/** Same tool, path and reason; digits and quoted text in the reason (lines, constructs) are ignored. */
+function denialKey(call: GuardCall, reason: string): string {
+	const shape = reason.replace(/"[^"]*"/g, '"_"').replace(/\d+/g, "#");
+	return JSON.stringify([call.name, normalizePath(call.args.path), shape]);
+}
+
 export class LoopGuard {
 	private readonly maxRepeats: number;
 	private readonly maxBlocks: number;
 	private readonly maxCalls: number;
 	private readonly history: string[] = [];
 	private blockedCount = 0;
+	private readonly maxDenials: number;
+	private readonly denials = new Map<string, number>();
 	private readonly checkTools: Set<string>;
 	private readonly results = new Map<string, { text: string; count: number }>();
 
@@ -38,6 +53,7 @@ export class LoopGuard {
 		this.maxRepeats = options.maxRepeats ?? 2;
 		this.maxBlocks = options.maxBlocks ?? 3;
 		this.maxCalls = options.maxCalls ?? 40;
+		this.maxDenials = options.maxDenials ?? 3;
 		this.checkTools = new Set(options.checkTools ?? ["compile", "run_sim"]);
 	}
 
@@ -48,6 +64,32 @@ export class LoopGuard {
 		this.results.set(call.name, { text, count });
 		if (count >= 3) return "Same result 3 times. Your edits are not fixing it. Read the whole file, then rewrite it completely with write_file.";
 		return undefined;
+	}
+
+	/**
+	 * Call when an edit was refused by policy. Refusals are counted by tool, path and reason,
+	 * whatever the payload text, so rewording the same wrong write does not reset the count.
+	 * At the limit the reply is redirected to `permitted`; one more refusal ends the run.
+	 */
+	noteDenial(call: GuardCall, reason: string, permitted = ""): { text?: string; stop: boolean } {
+		const key = denialKey(call, reason);
+		const count = (this.denials.get(key) ?? 0) + 1;
+		this.denials.set(key, count);
+		const where = permitted ? ` ${permitted}` : "";
+		if (count > this.maxDenials) {
+			this.blockedCount++;
+			return { stop: true, text: `Stopped: ${call.name} on ${normalizePath(call.args.path)} was refused ${count} times for the same reason (${reason.split("\n")[0]}).${where}` };
+		}
+		if (count === this.maxDenials) {
+			return { stop: false, text: `Refused ${count} times for the same reason, whatever the file text. Do not retry this call.${where} One more refusal ends the run.` };
+		}
+		return { stop: false };
+	}
+
+	/** A successful edit of a path clears its refusal counts, so a corrected call is never penalised. */
+	clearDenials(path: unknown): void {
+		const where = normalizePath(path);
+		for (const key of [...this.denials.keys()]) if (JSON.parse(key)[1] === where) this.denials.delete(key);
 	}
 
 	/** Call BEFORE running a tool. Records the call when it is allowed. */

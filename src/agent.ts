@@ -426,6 +426,14 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const uncompiled = new Set<string>();
 		const touched = new Set<string>();
 		const compiledByEdit = new Map<string, string[]>();
+		/** Counts a refused edit by tool, path and reason; points at the permitted files, then ends the run. */
+		const denyEdit = (name: string, callArgs: Record<string, unknown>, reason: string): { text?: string; stop: boolean } => {
+			const permitted = options.factoryOutputs ? `Permitted files for this step: ${options.factoryOutputs.join(", ") || "none"}. Write only those, or finish with a summary of what is blocked.` : "";
+			const denial = guard.noteDenial({ name, args: callArgs as Record<string, string | number> }, reason, permitted);
+			if (denial.text) { trace.write({ type: "guard", tool: name, reason: denial.text, stop: denial.stop }); say(`     guard: ${denial.text}`); }
+			if (denial.stop) stoppedBy = "loop";
+			return denial;
+		};
 		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit, options.factoryOutputs);
 		let reminded = 0;
 		const say = options.onStep ?? (() => {});
@@ -494,6 +502,17 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 						if (compiled.ok) compiledByEdit.set(toolCall.id, compiled.compiledFiles);
 					}
 				}
+				let terminate: boolean | undefined;
+				if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
+					const callArgs = (args ?? {}) as Record<string, unknown>;
+					if (!isError) guard.clearDenials(callArgs.path);
+					else if (text.startsWith("Refused:")) {
+						const denial = denyEdit(toolCall.name, callArgs, text);
+						if (denial.text) { text = `${text}
+${denial.text}`; changed = true; }
+						if (denial.stop) terminate = true;
+					}
+				}
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
 				if (hint) {
 					text = `${text}\n${hint}`;
@@ -508,7 +527,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 					trace.write({ type: "escalate", fromServer: move.fromServer, fromModel: move.fromModel, toServer: move.toServer, toModel: move.toModel, failedChecks: ESCALATE_AFTER_FAILS });
 					say(move.message);
 				}
-				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
+				return changed || terminate ? { ...(changed ? { content: [{ type: "text" as const, text }, ...result.content.filter((block) => block.type !== "text")] } : {}), ...(terminate ? { terminate } : {}) } : undefined;
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
 				const verdict = guard.check({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> });
@@ -517,7 +536,11 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 					if (ctx.noTestbench && (toolCall.name === "tb_skeleton" || toolCall.name === "tb_checks")) return { block: true, reason: NO_TESTBENCH };
 					if (ctx.noTestbench && toolCall.name === "ask_agent" && /tests?bench|^tb/i.test(String((args as Record<string, unknown> | undefined)?.agent ?? ""))) return { block: true, reason: NO_TESTBENCH };
 					const refusal = protectedRefusal(toolCall.name, (args ?? {}) as Record<string, unknown>, ctx) ?? await smallFileRefusal(toolCall.name, (args ?? {}) as Record<string, unknown>, ctx.workspace, agentFile.smallFileLines);
-					if (refusal) return { block: true, reason: refusal };
+					if (refusal) {
+						const denial = denyEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, refusal);
+						return { block: true, reason: denial.text ? `${refusal}
+${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
+					}
 					if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
 						await repairEdits?.beforeWrite((args as Record<string, unknown> | undefined)?.path);
 					}
