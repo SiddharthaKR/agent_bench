@@ -40,7 +40,7 @@ function stringList(values: unknown): string[] {
 	return [...new Set(values)];
 }
 
-export async function initializeFactory(workspace: string, workflow: Workflow, restored?: FactoryRunState, defaultServer?: string, endpoints?: Readonly<Record<string,string>>): Promise<FactoryRunState> {
+export async function initializeFactory(workspace: string, workflow: Workflow, restored?: FactoryRunState, defaultServer?: string, endpoints?: Readonly<Record<string,string>>, timeScale = 1): Promise<FactoryRunState> {
 	const file = resolveInWorkspace(workspace, workflow.factory!.goal);
 	if (!file.ok) throw new Error(file.text);
 	const content = await readFile(file.abs, "utf8");
@@ -83,10 +83,22 @@ export async function initializeFactory(workspace: string, workflow: Workflow, r
 		servers.add(id);
 		addresses.add(endpoint);
 	}
-	const wallSeconds = config.wallSeconds ?? 8 * 3600;
+	const wallSeconds = Math.ceil((config.wallSeconds ?? 8 * 3600) * timeScale);
 	const maxAttempts = config.maxAttempts ?? factoryLadder.length;
 	if (!Number.isSafeInteger(wallSeconds) || wallSeconds <= 0 || !Number.isSafeInteger(maxAttempts) || maxAttempts <= 0) throw new Error("Factory wallSeconds and maxAttempts must be positive integers.");
-	return {workspace, revision, servers:[...servers], deadline:Date.now() + wallSeconds*1000, maxAttempts, goalHash, requirements, requiredChecks:[...requiredChecks], checks:[], attempts:[]};
+	const facts = Array.isArray(project.facts) ? project.facts : [];
+	const resolvedFacts: {id:string; value:string; source:string}[] = [];
+	const missingFacts: string[] = [];
+	for (const fact of facts) {
+		if (!fact || typeof fact.id !== "string" || typeof fact.source !== "string" || typeof fact.pattern !== "string") throw new Error("Each project fact needs id, source, and pattern strings.");
+		const source = resolveInWorkspace(workspace, fact.source);
+		if (!source.ok) { missingFacts.push(fact.id); continue; }
+		const text = await readFile(source.abs, "utf8").catch(() => "");
+		const match = new RegExp(fact.pattern).exec(text);
+		const value = match?.[1]?.trim();
+		if (value) resolvedFacts.push({id:fact.id,value,source:fact.source}); else missingFacts.push(fact.id);
+	}
+	return {workspace, revision, servers:[...servers], deadline:Date.now() + wallSeconds*1000, maxAttempts, goalHash, requirements, requiredChecks:[...requiredChecks], checks:[], attempts:[], facts:resolvedFacts, missingFacts};
 }
 
 export function missingFactoryChecks(factory: FactoryRunState, round: number): string[] {
@@ -116,11 +128,21 @@ interface AgentResult { ok: boolean; text: string; server?: string; model?: stri
 
 export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string) => Promise<T>): Promise<T | AgentResult> {
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
-	const ladder = base.takeover ? factoryLadder : ["initial"];
+	const ladder = base.takeover || base.cheapFirst ? factoryLadder : ["initial"];
 	const previous = factory.attempts.filter(a => a.stepId === base.id);
 	const limit = Math.min(ladder.length, factory.maxAttempts);
 	// Each workflow round gives the step its own bounded ladder; the run stays bounded by the workflow's round budget.
-	const start = base.takeover ? Math.min(previous.filter(attempt => attempt.round === round && attempt.round >= (factory.repairStartRound ?? 0)).length, limit - 1) : 0;
+	let start = base.cheapFirst ? 0 : base.takeover ? Math.min(previous.filter(attempt => attempt.round === round && attempt.round >= (factory.repairStartRound ?? 0)).length, limit - 1) : 0;
+	if (base.cheapFirst) {
+		const attempt = beginAttempt(factory, {...base, takeover:undefined}, task, round, "cheap first");
+		changed();
+		const cheap = await dispatch({...base, takeover:undefined}, task);
+		attempt.endedAt = new Date().toISOString(); attempt.status = cheap.ok ? "passed" : "failed"; attempt.message = cheap.text.slice(0,3000);
+		attempt.server = cheap.server ?? base.server; attempt.model = cheap.model ?? base.model; attempt.modelCalls = cheap.modelCalls ?? 0;
+		factory.modelCalls = factory.attempts.reduce((sum,item)=>sum+(item.modelCalls??0),0); changed();
+		if (cheap.ok || cheap.limit) return cheap;
+		start = 1;
+	}
 	let last = previous.at(-1)?.message ?? "";
 	for (let index = start; index < limit; index++) {
 		signal.throwIfAborted();

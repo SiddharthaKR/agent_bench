@@ -28,6 +28,10 @@ export interface ServerConfig {
 	contextTokens?: number;
 	/** Extra fields added to every chat request, for server-specific settings such as reasoning_effort. */
 	extra?: Record<string, unknown>;
+	/** Per-model budget multiplier; applied to workflow and factory limits. */
+	timeScale?: number;
+	/** Explicitly disable Ollama-style reasoning when supported. */
+	think?: boolean;
 }
 
 export interface ChatMessage {
@@ -366,6 +370,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			// empty (seen with Gemma 4 on Ollama). Text after @end is ignored by the parser instead.
 			const body: Record<string, unknown> = {
 				...server.extra,
+				...(server.think === false ? { think: false } : {}),
 				...(replyTokenLimit(server) !== undefined ? { max_tokens: replyTokenLimit(server) } : {}),
 				model: server.model,
 				messages,

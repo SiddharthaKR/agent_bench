@@ -64,6 +64,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	const serverId = options.server ?? "local";
 	const server = config.servers[serverId];
 	if (!server) throw new Error(`No model server named "${serverId}" in config.json.`);
+	const timeScale = server.timeScale ?? 1;
 	let workflow = typeof options.workflow === "string"
 		? JSON.parse(await readFile(options.workflow, "utf8")) as Workflow
 		: structuredClone(options.workflow);
@@ -85,6 +86,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 		exec,
 		knownServers: Object.keys(config.servers),
 		defaultServer: serverId,
+		timeScale,
 		runResearch: candidate ? async (step, query, requested, signal) => {
 			const tools = filterResearchTools(requested).filter(tool => tool === "read_file" || tool === "knowledge_search");
 			const routed = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers);
@@ -124,7 +126,8 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				compileAfterEdit: step.compileAfterEdit,
 				vivadoRoot: config.vivado?.root,
 				commands: config.commands, connectors: config.connectors, runsDir, exec,
-				onQuestion, skills: step.skills, signal, onStep: onLine, maxSeconds: step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds, fetchFn: options.fetchFn,
+				onQuestion, skills: step.skills, signal, onStep: onLine,
+				maxSeconds: (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds) === undefined ? undefined : (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds)! * (stepServer.timeScale ?? timeScale), fetchFn: options.fetchFn,
 				protect: step.protect,
 				overrides: { maxTurns: step.maxTurns, tools: step.tools },
 			});

@@ -232,6 +232,8 @@ export interface AgentStep extends StepBase {
 	maxTurns?: number;
 	/** Time limit for this step, in seconds. */
 	maxSeconds?: number;
+	/** Try the cheap one-pass worker before the supervised factory ladder. */
+	cheapFirst?: boolean;
 	/** Extra request fields for this step, merged over the server's own `extra`. */
 	extra?: Record<string, unknown>;
 	/** Settings used instead when this step runs again after a failed check. */
@@ -256,6 +258,8 @@ export interface CommandStep extends StepBase {
 	/** The command is a reproducer: a normal semantic failure passes, while an unexpected success fails. Infrastructure failures never pass. */
 	expectFailure?: boolean;
 	timeoutSec?: number;
+	/** VCD path to inspect after an assertion failure (opt-in). */
+	vcd?: string;
 }
 
 export type CsvPlotType = "line" | "step" | "scatter";

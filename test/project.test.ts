@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { parseProjectConfig, projectTemplateJson } from "../src/project.ts";
 
 describe("parseProjectConfig", () => {
+	it("parses required source facts and an optional command VCD", () => {
+		const parsed=parseProjectConfig(JSON.stringify({commands:{sim:{run:"node sim.mjs",vcd:"sim.vcd"}},facts:[{id:"part",source:"checks/build.tcl",pattern:"-part\\s+(\\S+)"}]}));
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) { expect(parsed.config.commands[0]?.vcd).toBe("sim.vcd"); expect(parsed.config.facts).toEqual([{id:"part",source:"checks/build.tcl",pattern:"-part\\s+(\\S+)"}]); }
+	});
+
+	it("rejects an invalid required fact pattern", () => {
+		const parsed=parseProjectConfig(JSON.stringify({facts:[{id:"part",source:"build.tcl",pattern:"("}]}));
+		expect(parsed.ok).toBe(false);
+	});
+
 	it("parses both object and shorthand command forms", () => {
 		const raw = JSON.stringify({
 			commands: {

@@ -236,6 +236,17 @@ describe("createStreamFn speculative decoding", () => {
 		expect(bodies[0]).not.toHaveProperty("draft_model");
 	});
 
+	it("sends think false only when the model profile opts out", async () => {
+		const bodies: Record<string, unknown>[] = [];
+		const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+			bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+			return sse([delta({ content: "ok" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]);
+		}) as unknown as typeof fetch;
+		const server = { baseUrl: "http://localhost:1234/v1", model: "qwen3", think: false };
+		await drain(createStreamFn({ server, serverId: "local", speculativeDecoding: false, tools: [], trace, fetchFn })(makeModel(server), ctx));
+		expect(bodies[0]).toMatchObject({think:false});
+	});
+
 	it("sends draft_model only when compatible and reports status once when incompatible", async () => {
 		clearSpeculativeCache();
 		const bodies: Record<string, unknown>[] = [];

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentStep, Workflow, WorkflowStep } from "../src/shared/api.ts";
 import { createWorkflowRun, type WorkflowDeps } from "../src/workflow.ts";
+import { initializeFactory } from "../src/factory/supervisor.ts";
 
 let workspace: string;
 const goal = {requirements:[{id:"data",text:"Preserve every input sample",checks:["sim"]}]};
@@ -32,12 +33,53 @@ it("takes over after a failed focused retry, isolates diagnosis, and requires co
 		return {ok:step.server === "backup",text:"test failure",server:step.server,model:step.server === "backup" ? "B" : "A",modelCalls:2};
 	});
 	const result = await finish(run);
-	expect(result.status).toBe("done");
+	expect(result.status,result.log.join("\n")).toBe("done");
 	expect(calls.map(server => server ?? "primary")).toEqual(["primary","primary","primary","backup","backup"]);
 	expect(result.factory?.attempts.map(a=>a.strategy)).toEqual(["initial","focused retry","fresh replica","independent diagnosis","alternate model"]);
 	expect(result.factory?.attempts.map(a => a.modelCalls)).toEqual([2, 2, 2, 2, 2]);
 	expect(result.factory?.modelCalls).toBe(10);
 	expect(result.verifiedCandidate?.checkStepIds).toEqual(["sim"]);
+});
+
+it("records resolved project facts and tries the cheap worker before its supervised fallback", async () => {
+	await writeFile(join(workspace, "checks.tcl"), "synth_design -part xc-test\n");
+	await writeFile(join(workspace, "project.json"), JSON.stringify({ factory:{servers:["alias","backup"]}, facts:[{id:"part",source:"checks.tcl",pattern:"-part\\s+(\\S+)"}] }));
+	const calls:string[]=[];
+	const step={...worker,cheapFirst:true};
+	const result=await finish(create([step,check],async(_step,_task)=>{calls.push(_step.server??"primary"); return {ok:calls.length>1,text:"attempt",server:"primary",modelCalls:1};}));
+	expect(result.status).toBe("done");
+	expect(result.factory?.facts).toEqual([{id:"part",value:"xc-test",source:"checks.tcl"}]);
+	expect(result.factory?.attempts[0]?.strategy).toBe("cheap first");
+	expect(result.factory?.attempts[1]?.strategy).toBe("focused retry");
+});
+
+it("scales the factory wall budget from the selected model profile", async () => {
+	await writeFile(join(workspace,"project.json"), JSON.stringify({factory:{wallSeconds:30,servers:["alias","backup"]}}));
+	const workflow:Workflow={id:"factory",name:"Factory",task:"test",vars:{},factory:{version:1,mode:"yolo",goal:"goal.json"},steps:[worker,check]};
+	const state=await initializeFactory(workspace,workflow,undefined,"primary",{primary:"one",alias:"one/",backup:"two"},2);
+	expect(state.deadline-Date.now()).toBeGreaterThan(55_000);
+});
+
+it("stops before workers when a required project fact cannot be resolved", async () => {
+	await writeFile(join(workspace, "project.json"), JSON.stringify({ factory:{servers:["alias","backup"]}, facts:[{id:"part",source:"missing.tcl",pattern:"-part\\s+(\\S+)"}] }));
+	const runAgent=vi.fn(async()=>({ok:true,text:"should not run"}));
+	const result=await finish(create([worker,check],runAgent));
+	expect(result.status).toBe("failed");
+	expect(result.log.join(" ")).toContain("Missing required project facts: part");
+	expect(result.factory?.missingFacts).toEqual(["part"]);
+	expect(runAgent).not.toHaveBeenCalled();
+});
+
+it("adds a bounded VCD trace to an assertion repair prompt when opted in", async () => {
+	await writeFile(join(workspace,"sim.vcd"), "$timescale 1ns $end\n$scope module tb $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n#6\n0!\n");
+	const prompts:string[]=[];
+	const steps:WorkflowStep[]=[worker,{...check,vcd:"sim.vcd",onFail:{goTo:"fix",maxRounds:2}}];
+	let calls=0;
+	const run=create(steps,async(_step,prompt)=>{prompts.push(prompt);return {ok:true,text:"repaired"};},async()=>({code:++calls===1?1:0,stdout:"",stderr:calls===1?"ERROR: Assertion failed at time 5":"",timedOut:false,notFound:false}));
+	const result=await finish(run);
+	expect(result.status,result.log.join("\n")).toBe("done");
+	expect(prompts.at(-1)).toContain("VCD trace near time 5");
+	expect(prompts.at(-1)).toContain("clk=1");
 });
 it("invalidates a passing gate when a later step edits candidate source", async () => {
 	const run = create([check,worker],async()=>{await writeFile(join(workspace,"counter.sv"),"new implementation"); return {ok:true,text:"written"};});

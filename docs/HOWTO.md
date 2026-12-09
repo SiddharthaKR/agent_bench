@@ -268,27 +268,32 @@ The shared runner is board-neutral. Everything about one board lives in one proj
    		"simulate": "node checks/simulate.mjs",
    		"implementation": { "run": "node checks/implementation.mjs", "exitCodeOnly": true }
    	},
-   	"factory": { "wallSeconds": 900, "maxAttempts": 5 }
+   "factory": { "wallSeconds": 900, "maxAttempts": 5 },
+   "facts": [{ "id": "part", "source": "checks/build.tcl", "pattern": "-part\\s+(\\S+)" }]
    }
    ```
    Factory checks are project-owned `node checks/<driver>.mjs` drivers with literal arguments. To add a backup model for takeover, add `factory.servers` (see `examples/factory/stream-counter/README.md`).
+   `facts` is optional. Each entry names a required project fact, its source file and a regular expression whose first capture group is the value. Unresolved facts pause for an answer in checkpointed mode and otherwise fail before workers start; the run records values and sources.
 5. **`workflow.json`.** Set `"factory": { "version": 1, "goal": "factory/goal.json", "mode": "yolo" }` and list everything the agents must not edit in `protect` (`TASK.md`, `workflow.json`, `project.json`, `factory`, `checks`, the constraints file).
    - **Agent steps** (`"type": "agent"`) declare the files they own in `outputs`, for example `{ "name": "wrapper", "kind": "hdl_source", "path": "board/top.sv", "required": true }`. Failure routing matches an error's source file to these `outputs[].path` values, so declare every file the step may change. Set `tools` and `maxSeconds` per step.
    - **Command steps** (`"type": "command"`) use `projectCommand`, `timeoutSec` and `onFail`:
      ```json
      "onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
      ```
+     Add `vcd: "checks/dump.vcd"` to a command step, or to its `project.json` command definition, to include a bounded trace near the first assertion time when that check fails.
      With `routeByOutput`, a failure is sent to the agent that owns the file named in the first error. `goTo` is the fallback when ownership is missing or ambiguous.
    - **`retry`** on an agent step overrides its settings on later attempts (`task`, `skills`, `protect`, `model`, `temperature`, `maxTurns`, `maxSeconds`, `extra`). `retry.model` is used only after a no-progress round, meaning the step saved no change to its declared outputs or the check repeated the same diagnostic. Other retries keep the step's own model.
    - **HDL compile-after-edit.** Factory steps with an `hdl_source` output enable the existing compile-after-edit switch by default. Set `compileAfterEdit: false` on a step to turn it off; the run-wide false switch also takes precedence. This lets the worker see syntax failures immediately after saving HDL.
    - **Unsaved reply recovery.** If the worker made no saved edit and its reply contains one complete HDL module whose name matches an owned HDL output filename, the runner saves that module and records `recovered code from the reply`. Any saved edit disables this recovery. The project's checks still decide whether the result is accepted.
    - **Run accounting.** `run.json` stores model-call counts on each factory attempt and a `factory.modelCalls` run total.
+   - Set `cheapFirst: true` on an agent step to try it once before the supervised fallback ladder. The default is off.
 6. **`factory/goal.json`:** `goalChecks` lists the command step ids that must pass on the published revision. `requirements` maps each plain-language requirement to the checks that prove it:
    ```json
    { "goalChecks": ["simulation", "implementation"],
      "requirements": [{ "id": "filter", "text": "...", "checks": ["simulation"] }] }
    ```
 7. **Budgets.** Size `maxSeconds` (agent step), `timeoutSec` (command step) and `factory.wallSeconds` (whole run) for the model and machine you run on. A slow local model or a Vivado run that shares the GPU or CPU with inference can exceed a budget that a fast server meets. Measure a known-good run first, then set the limits above it.
+   In `config.json`, a server may set `timeScale` (for example `0.5` or `1.5`) to multiply agent, command and factory wall budgets when that model is selected. Project values remain the base values. Set `think: false` to send the Ollama-compatible `think: false` request option. Both fields are optional and default to current behavior.
 8. **Tool paths.** The check drivers read `FACTORY_VIVADO`, `FACTORY_IVERILOG` and `FACTORY_VVP`, and fall back to `vivado`, `iverilog` and `vvp` on `PATH`:
    ```powershell
    $env:FACTORY_VIVADO = 'C:/AMDDesignTools/2025.2/Vivado/bin/vivado.bat'
