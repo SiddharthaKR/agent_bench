@@ -33,7 +33,7 @@ import { writeFile as writeFileTool } from "./tools/write_file.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 import { buildWorkflowVerification } from "./fpga/evidence.ts";
 import { dependencyIssues } from "./shared/workflow-dependencies.ts";
-import { guardCheck, guardRepair } from "./factory/best.ts";
+import { guardCheck, guardRepair, restoreBlocked, saveBaseline } from "./factory/best.ts";
 import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent, type DispatchHooks } from "./factory/supervisor.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
@@ -787,6 +787,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					}
 					return result;
 				};
+				// The starting files are a recovery point (no passing evidence) in case the first edit damages them.
+				if (state.factory && deps.factoryCheckpointDir) await saveBaseline(deps.factoryCheckpointDir, deps.workspace, allOwned(), state.factory.revision).catch(() => {});
 				const beforeTexts = settings.outputs?.some(port => port.path) ? await ownedTexts(settings) : undefined;
 				const before = beforeTexts?.length ? beforeTexts.map(entry => entry.text).join(String.fromCharCode(0)) : undefined;
 				const result = state.factory
@@ -867,13 +869,16 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					if (factory.revision !== revision && factory.requiredChecks.includes(step.id)) outcome = {ok:false, text:`Project inputs changed while required check ${step.id} ran.`};
 					factory.checks.push({stepId:step.id, round:state.round, command:step.projectCommand ?? JSON.stringify(step.command), revision, passed:outcome.ok, finishedAt:new Date().toISOString()});
 					if (deps.factoryCheckpointDir) {
-						const passedHere = factory.checks.filter(c => c.revision === revision && c.passed).map(c => c.stepId);
-						const verdict = await guardCheck(deps.factoryCheckpointDir, deps.workspace, allOwned(), { stepId: step.id, passed: outcome.ok, revision, passedHere: [...new Set(passedHere)], repaired: lastRepaired });
+						// Only the latest result of each check on this revision counts: a later failure withdraws an earlier pass.
+						const latest = new Map<string, boolean>();
+						for (const c of factory.checks) if (c.revision === revision) latest.set(c.stepId, c.passed);
+						const passedHere = [...latest].filter(([, ok]) => ok).map(([stepId]) => stepId);
+						const verdict = await guardCheck(deps.factoryCheckpointDir, deps.workspace, allOwned(), { stepId: step.id, passed: outcome.ok, revision, passedHere, repaired: lastRepaired, current: factory.revision });
 						if (verdict.rolledBack) {
 							factory.revision = await candidateRevision(deps.workspace);
 							rejectRevision(revision, `lost passing check ${verdict.lost}`);
 							outcome = { ...outcome, text: `${outcome.text}
-Rolled back to the best revision: this repair lost check ${verdict.lost}, which it had passed. Restored: ${verdict.restored.join(", ") || "nothing"}.` };
+Rolled back to the best revision: this repair lost check ${verdict.lost}, which it had passed. Restored: ${verdict.restored.join(", ") || "nothing"}.${verdict.blocked ? ` The restore is incomplete (${verdict.blocked}); nothing will be promoted until it finishes.` : ""}` };
 						}
 					}
 				}
@@ -1295,6 +1300,12 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 		if (!active(owner)) return false;
 		state.factory = final;
 		const missing = missingFactoryChecks(final, state.round);
+		if (!missing.length && deps.factoryCheckpointDir && await restoreBlocked(deps.factoryCheckpointDir)) {
+			state.status = "failed";
+			state.log.push("Factory cannot promote: a rollback to the best revision did not finish.");
+			emitState();
+			return false;
+		}
 		if (!missing.length) {
 			if (deps.promoteFactoryCandidate) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
 			return active(owner);

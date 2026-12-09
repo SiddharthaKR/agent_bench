@@ -37,8 +37,7 @@ async function readOrUndefined(file: string) {
 	});
 }
 
-export async function saveBest(dir: string, workspace: string, owned: readonly string[], revision: string, passed: readonly string[]): Promise<BestCheckpoint> {
-	await mkdir(path.join(dir, "blobs"), { recursive: true });
+async function snapshot(dir: string, workspace: string, owned: readonly string[]): Promise<Record<string, string | null>> {
 	const files: Record<string, string | null> = {};
 	for (const name of owned) {
 		const { rel, abs } = locate(workspace, name);
@@ -48,6 +47,12 @@ export async function saveBest(dir: string, workspace: string, owned: readonly s
 		await atomicWrite(path.join(dir, "blobs", hash), data);
 		files[rel] = hash;
 	}
+	return files;
+}
+
+export async function saveBest(dir: string, workspace: string, owned: readonly string[], revision: string, passed: readonly string[]): Promise<BestCheckpoint> {
+	await mkdir(path.join(dir, "blobs"), { recursive: true });
+	const files = await snapshot(dir, workspace, owned);
 	const best: BestCheckpoint = { revision, files, passed: [...passed], savedAt: new Date().toISOString() };
 	await atomicWrite(path.join(dir, "best.json"), JSON.stringify(best));
 	return best;
@@ -226,17 +231,123 @@ export async function guardRepair(dir: string, workspace: string, owned: readonl
 	return { ok: false, problems, restored: await restoreOwned(dir, workspace, best, owned) };
 }
 
-export interface CheckOutcome { stepId: string; passed: boolean; revision: string; /** Every check that has passed on this revision, including this one. */ passedHere: readonly string[]; /** The files the last repair owned; defaults to all owned files. */ repaired?: readonly string[] }
-export type CheckVerdict = { rolledBack: false } | { rolledBack: true; lost: string; restored: string[] };
+export interface CheckOutcome {
+	stepId: string; passed: boolean; revision: string;
+	/** The latest result per check on this revision that passed, including this one. */
+	passedHere: readonly string[];
+	/** Retained for callers; a rollback now restores every owned file that differs from the checkpoint, whoever edited it. */
+	repaired?: readonly string[];
+	/** The candidate revision right after the check ran. A pass on a revision that has since changed is stale and never promoted. */
+	current?: string;
+}
+export type CheckVerdict =
+	| { rolledBack: false; promoted?: boolean; /** Why a pass was not promoted, or why evidence was invalidated. */ note?: string }
+	| { rolledBack: true; lost: string; restored: string[]; /** The restore did not complete; promotion stays blocked until it does. */ blocked?: string };
 
-/** After a check: a revision passing at least as many checks becomes the best; losing a check the best passed rolls the repair back. */
-export async function guardCheck(dir: string, workspace: string, allOwned: readonly string[], check: CheckOutcome): Promise<CheckVerdict> {
-	const best = await loadBest(dir);
-	if (check.passed) {
-		if (!best || check.passedHere.length >= best.passed.length) await saveBest(dir, workspace, allOwned, check.revision, check.passedHere);
-		return { rolledBack: false };
+// An interrupted or failed restore is journaled so a restart finishes it and nothing is promoted meanwhile.
+const journalFile = (dir: string) => path.join(dir, "restore.json");
+
+/** True while a rollback has started and not finished. Nothing may be promoted or certified in that state. */
+export async function restoreBlocked(dir: string): Promise<boolean> {
+	return (await readOrUndefined(journalFile(dir))) !== undefined;
+}
+
+async function runRestore(dir: string, workspace: string, best: BestCheckpoint, names: readonly string[]): Promise<string[]> {
+	await mkdir(dir, { recursive: true });
+	await atomicWrite(journalFile(dir), JSON.stringify({ revision: best.revision, names }));
+	const restored = await restoreOwned(dir, workspace, best, names);
+	await rm(journalFile(dir), { force: true });
+	return restored;
+}
+
+/** Finish a restore that was cut off. Returns the reason when it still cannot complete. */
+export async function recoverPending(dir: string, workspace: string): Promise<string | undefined> {
+	const raw = await readOrUndefined(journalFile(dir));
+	if (!raw) return undefined;
+	try {
+		const journal = JSON.parse(raw.toString("utf8")) as { revision: string; names: string[] };
+		const best = await loadBest(dir);
+		if (!best || best.revision !== journal.revision) throw new Error("the checkpoint named by the interrupted restore is gone");
+		await runRestore(dir, workspace, best, journal.names);
+		return undefined;
+	} catch (error) {
+		return `interrupted restore not finished: ${error instanceof Error ? error.message : String(error)}`;
 	}
-	if (!best || best.revision === check.revision || !best.passed.includes(check.stepId)) return { rolledBack: false };
-	const restored = await restoreOwned(dir, workspace, best, check.repaired ?? allOwned);
-	return { rolledBack: true, lost: check.stepId, restored };
+}
+
+/** The best checkpoint, or undefined when any of its blobs is missing or does not match its hash (its evidence no longer describes recoverable files). */
+async function verifiedBest(dir: string): Promise<BestCheckpoint | undefined> {
+	const best = await loadBest(dir);
+	if (!best) return undefined;
+	try { for (const hash of Object.values(best.files)) if (hash) await blob(dir, hash); } catch {
+		await rm(path.join(dir, "best.json"), { force: true });
+		return undefined;
+	}
+	return best;
+}
+
+/**
+ * The starting owned files, kept apart from verified progress. It carries no passing evidence, so it can never be promoted;
+ * it only lets a first edit that damages the project be undone. Written once.
+ */
+export async function saveBaseline(dir: string, workspace: string, owned: readonly string[], revision: string): Promise<void> {
+	if (await readOrUndefined(path.join(dir, "baseline.json"))) return;
+	await mkdir(path.join(dir, "blobs"), { recursive: true });
+	const files = await snapshot(dir, workspace, owned);
+	await atomicWrite(path.join(dir, "baseline.json"), JSON.stringify({ revision, files, passed: [], savedAt: new Date().toISOString() } satisfies BestCheckpoint));
+}
+
+export async function loadBaseline(dir: string): Promise<BestCheckpoint | undefined> {
+	const text = await readOrUndefined(path.join(dir, "baseline.json"));
+	if (!text) return undefined;
+	try { return JSON.parse(text.toString("utf8")) as BestCheckpoint; } catch { return undefined; }
+}
+
+/** Put the owned files back to how they were before any edit. Only for recovery when no verified best exists. */
+export async function restoreBaseline(dir: string, workspace: string, names: readonly string[]): Promise<string[]> {
+	const base = await loadBaseline(dir);
+	return base ? restoreOwned(dir, workspace, base, names) : [];
+}
+
+async function differing(dir: string, workspace: string, best: BestCheckpoint, extra: readonly string[]): Promise<string[]> {
+	const names = new Set<string>(Object.keys(best.files));
+	for (const name of extra) names.add(locate(workspace, name).rel);
+	const out: string[] = [];
+	for (const rel of names) {
+		if (!Object.hasOwn(best.files, rel)) continue;
+		const now = await readOrUndefined(locate(workspace, rel).abs);
+		if ((now ? sha(now) : null) !== best.files[rel]) out.push(rel);
+	}
+	return out;
+}
+
+/**
+ * After a check. A revision becomes the best only when every check the best passed is still passed on it, by identity
+ * (never by count), and the result is not stale. Losing a check the best passed rolls back every owned file that differs from
+ * the checkpoint, whichever owner edited it. A check that fails on the best revision itself withdraws that evidence.
+ */
+export async function guardCheck(dir: string, workspace: string, allOwned: readonly string[], check: CheckOutcome): Promise<CheckVerdict> {
+	const stuck = await recoverPending(dir, workspace);
+	if (stuck) return check.passed ? { rolledBack: false, promoted: false, note: stuck } : { rolledBack: true, lost: check.stepId, restored: [], blocked: stuck };
+	if (check.passed) {
+		if (check.current !== undefined && check.current !== check.revision) return { rolledBack: false, promoted: false, note: "stale result: the project changed while the check ran" };
+		const best = await verifiedBest(dir);
+		const keeps = !best || best.passed.every(id => check.passedHere.includes(id));
+		if (!keeps) return { rolledBack: false, promoted: false, note: `would drop ${best!.passed.filter(id => !check.passedHere.includes(id)).join(", ")}` };
+		await saveBest(dir, workspace, allOwned, check.revision, check.passedHere);
+		return { rolledBack: false, promoted: true };
+	}
+	const best = await loadBest(dir);
+	if (!best || !best.passed.includes(check.stepId)) return { rolledBack: false };
+	if (best.revision === check.revision) {
+		// Pass then fail on the same revision: the earlier pass is not evidence any more.
+		await atomicWrite(path.join(dir, "best.json"), JSON.stringify({ ...best, passed: best.passed.filter(id => id !== check.stepId) }));
+		return { rolledBack: false, note: `withdrew ${check.stepId} from the best revision` };
+	}
+	try {
+		const restored = await runRestore(dir, workspace, best, await differing(dir, workspace, best, allOwned));
+		return { rolledBack: true, lost: check.stepId, restored };
+	} catch (error) {
+		return { rolledBack: true, lost: check.stepId, restored: [], blocked: `restore failed: ${error instanceof Error ? error.message : String(error)}` };
+	}
 }

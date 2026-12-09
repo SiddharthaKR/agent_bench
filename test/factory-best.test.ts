@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { guardCheck, guardRepair, interfaceProblems, loadBest, restoreOwned, saveBest } from "../src/factory/best.ts";
+import { guardCheck, guardRepair, interfaceProblems, loadBaseline, loadBest, recoverPending, restoreBaseline, restoreBlocked, restoreOwned, saveBaseline, saveBest } from "../src/factory/best.ts";
 import { candidateRevision, missingFactoryChecks } from "../src/factory/supervisor.ts";
 import { createWorkflowRun, type WorkflowDeps } from "../src/workflow.ts";
 import type { Workflow, WorkflowStep } from "../src/shared/api.ts";
@@ -235,4 +235,152 @@ it("restores the wrapper when a worker swaps the clock buffer for an assign", as
 	const verdict = await guardRepair(store, workspace, ["rtl/top.v"]);
 	expect(verdict.ok).toBe(false);
 	expect(await readFile(join(workspace, "rtl", "top.v"), "utf8")).toBe(wrapper);
+});
+
+// R3: promotion by identity of passing requirements, first-edit recovery, two-owner rollback, restore recovery.
+const core = "module core(input clk, output q); assign q = clk; endmodule\n";
+const coreNew = "module core(input clk, output q); assign q = ~clk; endmodule\n";
+const both = ["rtl/top.v", "rtl/core.v"];
+
+it("R3.1 equal count does not let a revision that passes board displace one that passes core", async () => {
+	const a = await revisionOf();
+	await saveBest(store, workspace, ["rtl/top.v"], a, ["core"]);
+	await writeFile(join(workspace, "rtl", "top.v"), good.replace("c + 1", "c + 2"));
+	const b = await revisionOf();
+	const verdict = await guardCheck(store, workspace, ["rtl/top.v"], { stepId: "board", passed: true, revision: b, passedHere: ["board"], current: b });
+	expect(verdict).toMatchObject({ rolledBack: false });
+	expect((await loadBest(store))!.revision).toBe(a);
+	// core now fails on B: A is still there to go back to.
+	const lost = await guardCheck(store, workspace, ["rtl/top.v"], { stepId: "core", passed: false, revision: b, passedHere: ["board"], current: b });
+	expect(lost.rolledBack).toBe(true);
+	expect(await readFile(join(workspace, "rtl", "top.v"), "utf8")).toBe(good);
+	expect(await revisionOf()).toBe(a);
+});
+
+it("R3.2 promotes a revision that keeps every earlier pass and adds one, and a stale pass is never promoted", async () => {
+	const a = await revisionOf();
+	await saveBest(store, workspace, ["rtl/top.v"], a, ["core"]);
+	await writeFile(join(workspace, "rtl", "top.v"), good.replace("c + 1", "c + 2"));
+	const b = await revisionOf();
+	await guardCheck(store, workspace, ["rtl/top.v"], { stepId: "core", passed: true, revision: b, passedHere: ["core"], current: "other" });
+	expect((await loadBest(store))!.revision).toBe(a);
+	await guardCheck(store, workspace, ["rtl/top.v"], { stepId: "board", passed: true, revision: b, passedHere: ["core", "board"], current: b });
+	const promoted = (await loadBest(store))!;
+	expect(promoted.revision).toBe(b);
+	expect(promoted.passed).toEqual(["core", "board"]);
+});
+
+it("R3.3 a pass then a failure of the same check on the best revision withdraws that evidence", async () => {
+	const a = await revisionOf();
+	await saveBest(store, workspace, ["rtl/top.v"], a, ["core", "board"]);
+	await guardCheck(store, workspace, ["rtl/top.v"], { stepId: "core", passed: false, revision: a, passedHere: ["board"], current: a });
+	expect((await loadBest(store))!.passed).toEqual(["board"]);
+});
+
+it("R3.4 captures the starting owned files as a recovery point without any passing evidence", async () => {
+	await saveBaseline(store, workspace, both, await revisionOf());
+	await writeFile(join(workspace, "rtl", "top.v"), damaged);
+	await writeFile(join(workspace, "rtl", "core.v"), core);
+	await writeFile(join(workspace, "notes.txt"), "user edit\n");
+	expect(await loadBest(store)).toBeUndefined();
+	expect((await loadBaseline(store))!.passed).toEqual([]);
+	// A later save of the baseline never overwrites the true starting point.
+	await saveBaseline(store, workspace, both, "later");
+	expect(await restoreBaseline(store, workspace, both)).toEqual(both);
+	expect(await readFile(join(workspace, "rtl", "top.v"), "utf8")).toBe(good);
+	await expect(readFile(join(workspace, "rtl", "core.v"))).rejects.toThrow();
+	expect(await readFile(join(workspace, "notes.txt"), "utf8")).toBe("user edit\n");
+	// A failure with no verified best does not invent a rollback.
+	expect(await guardCheck(store, workspace, both, { stepId: "core", passed: false, revision: "x", passedHere: [] })).toEqual({ rolledBack: false });
+});
+
+it("R3.5 a rollback restores every owner's files, not only the last repairer's", async () => {
+	await writeFile(join(workspace, "rtl", "core.v"), core);
+	const a = await revisionOf();
+	await saveBest(store, workspace, both, a, ["sim"]);
+	await writeFile(join(workspace, "rtl", "top.v"), good.replace("c + 1", "c + 3"));
+	await writeFile(join(workspace, "rtl", "core.v"), coreNew);
+	await writeFile(join(workspace, "notes.txt"), "user edit\n");
+	const b = await revisionOf();
+	const verdict = await guardCheck(store, workspace, both, { stepId: "sim", passed: false, revision: b, passedHere: [], repaired: ["rtl/core.v"], current: b });
+	expect(verdict).toMatchObject({ rolledBack: true, restored: ["rtl/top.v", "rtl/core.v"] });
+	expect(await readFile(join(workspace, "rtl", "top.v"), "utf8")).toBe(good);
+	expect(await readFile(join(workspace, "rtl", "core.v"), "utf8")).toBe(core);
+	expect(await readFile(join(workspace, "notes.txt"), "utf8")).toBe("user edit\n");
+});
+
+it("R3.6 a failed restore blocks promotion; an interrupted restore finishes after a restart", async () => {
+	await writeFile(join(workspace, "rtl", "core.v"), core);
+	const a = await revisionOf();
+	const saved = await saveBest(store, workspace, both, a, ["sim"]);
+	await writeFile(join(workspace, "rtl", "top.v"), good.replace("c + 1", "c + 3"));
+	await writeFile(join(workspace, "rtl", "core.v"), coreNew);
+	const b = await revisionOf();
+	// The core blob is damaged, so the restore stops after the first file.
+	await writeFile(join(store, "blobs", saved.files["rtl/core.v"]!), "corrupt");
+	const failed = await guardCheck(store, workspace, both, { stepId: "sim", passed: false, revision: b, passedHere: [], current: b });
+	expect(failed).toMatchObject({ rolledBack: true });
+	expect((failed as { blocked?: string }).blocked).toMatch(/hash/);
+	expect(await restoreBlocked(store)).toBe(true);
+	// Even a superset of passes is not promoted while the restore is unfinished.
+	const c = await revisionOf();
+	await guardCheck(store, workspace, both, { stepId: "board", passed: true, revision: c, passedHere: ["sim", "board"], current: c });
+	expect((await loadBest(store))!.revision).toBe(a);
+	// Restart with the blob repaired: the pending restore completes from disk alone.
+	await writeFile(join(store, "blobs", saved.files["rtl/core.v"]!), core);
+	expect(await recoverPending(store, workspace)).toBeUndefined();
+	expect(await restoreBlocked(store)).toBe(false);
+	expect(await revisionOf()).toBe(a);
+	await guardCheck(store, workspace, both, { stepId: "board", passed: true, revision: a, passedHere: ["sim", "board"], current: a });
+	expect((await loadBest(store))!.passed).toEqual(["sim", "board"]);
+});
+
+it("R3.7 drops a checkpoint whose blobs no longer match, so its evidence cannot block a valid pass", async () => {
+	const saved = await saveBest(store, workspace, ["rtl/top.v"], await revisionOf(), ["core"]);
+	await writeFile(join(store, "blobs", saved.files["rtl/top.v"]!), "corrupt");
+	await writeFile(join(workspace, "rtl", "top.v"), good.replace("c + 1", "c + 2"));
+	const b = await revisionOf();
+	await guardCheck(store, workspace, ["rtl/top.v"], { stepId: "board", passed: true, revision: b, passedHere: ["board"], current: b });
+	expect((await loadBest(store))!.revision).toBe(b);
+});
+
+it("R3.8 workflow: a two-owner regression restores both files and leaves the evidence on the best revision", async () => {
+	await writeFile(join(workspace, "goal.json"), JSON.stringify(goal));
+	await writeFile(join(workspace, "project.json"), JSON.stringify({}));
+	await rm(join(workspace, "rtl", "top.v"));
+	const coreGood = "module core(input clk, output q); assign q = clk; // GOOD BOARDBAD\nendmodule\n";
+	const coreBad = "module core(input clk, output q); assign q = 1'b0;\nendmodule\n";
+	const topBad = "module top(input clk, input rst_n, output [3:0] led);\n  reg [3:0] c;\n  assign led = 4'd0;\nendmodule\n";
+	const corePort = { name: "core", kind: "hdl_source" as const, path: "rtl/core.v" };
+	const a: WorkflowStep = { id: "top", type: "agent", name: "Top", agent: "fpga", task: "top", outputs: [port] };
+	const b: WorkflowStep = { id: "core", type: "agent", name: "Core", agent: "fpga", task: "core", outputs: [corePort] };
+	const sim: WorkflowStep = { id: "sim", type: "command", name: "Simulate", command: ["sim"] };
+	const board: WorkflowStep = { id: "board", type: "command", name: "Board", command: ["board"], onFail: { goTo: "top", maxRounds: 3 } };
+	let round = 0;
+	const workflow: Workflow = { id: "factory", name: "Factory", task: "test", vars: {}, factory: { version: 1, mode: "yolo", goal: "goal.json" }, steps: [a, b, sim, board] };
+	const read = (file: string) => readFileSync(join(workspace, "rtl", file), "utf8");
+	const run = createWorkflowRun("test", workflow, "test", {
+		workspace, factoryCandidate: true, factoryCheckpointDir: store,
+		workerOutputs: step => (step.outputs ?? []).flatMap(p => p.path ? [p.path] : []), knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" },
+		runAgent: async step => {
+			await mkdir(join(workspace, "rtl"), { recursive: true });
+			if (step.id === "top") { round++; await writeFile(join(workspace, "rtl", "top.v"), round === 1 ? good : topBad); }
+			else await writeFile(join(workspace, "rtl", "core.v"), round === 1 ? coreGood : coreBad);
+			return { ok: true, text: "written" };
+		},
+		exec: async (command: string) => {
+			const ok = command === "sim" ? /assign led = c/.test(read("top.v")) && /GOOD/.test(read("core.v")) : !/BOARDBAD/.test(read("core.v"));
+			return { code: ok ? 0 : 1, stdout: "", stderr: "", timedOut: false, notFound: false };
+		},
+	});
+	const state = await finish(run);
+	expect(state.status).toBe("failed");
+	expect(read("top.v")).toBe(good);
+	expect(read("core.v")).toBe(coreGood);
+	const rejected = state.factory?.rejectedRevisions ?? [];
+	expect(rejected).toHaveLength(1);
+	expect(state.factory?.revision).toBe(await revisionOf());
+	expect(state.factory?.checks.some(check => check.revision === rejected[0]!.revision)).toBe(false);
+	expect((await loadBest(store))!.passed).toEqual(["sim"]);
+	expect(state.factory?.promotedWorkspace).toBeUndefined();
 });
