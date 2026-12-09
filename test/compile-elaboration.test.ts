@@ -78,7 +78,9 @@ describe("project-aware compile after an edit (real Icarus, project fixtures)", 
 		const coreResult = await compileAfterEdit("replace_lines", edit(core), false, ctxFor(workspace, realExec, { factoryOutputs: [core] }));
 		expect(coreResult).toMatchObject({ ok: true, status: "passed" });
 		expect(coreResult!.text).toContain("Compile: PASS");
-		expect(coreResult!.text).not.toContain(board);
+		// R4: the wrapper is verified with the edit, with its public model, and reported as a dependent rather than as an error.
+		if (name.startsWith("kcu116")) expect(coreResult!.text).toContain(`Dependents: ${board} elaborates with this edit`);
+		expect(coreResult!.text).not.toMatch(/Unknown module type/);
 		expect(coreResult!.compiledFiles).not.toContain(board);
 
 		const boardResult = await compileAfterEdit("replace_lines", edit(board), false, ctxFor(workspace, realExec, { factoryOutputs: [board] }));

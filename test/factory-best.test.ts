@@ -195,7 +195,8 @@ it("a wrapper rewrite that removes the clock cannot replace the passing LED assi
 	expect(await readFile(join(workspace, "rtl", "top.v"), "utf8")).toBe(good);
 	expect(state.log.join("\n")).toMatch(/clk/);
 	const rejected = state.factory?.rejectedRevisions ?? [];
-	expect(rejected).toHaveLength(1);
+	// R4: the owner is told why and gets one more attempt; this agent repeats the damage, so the run stops with both rejected.
+	expect(rejected).toHaveLength(2);
 	expect(rejected[0]!.revision).not.toBe(state.factory?.revision);
 	expect(state.factory?.revision).toBe(await revisionOf());
 	expect(state.factory?.checks.some(check => check.revision === rejected[0]!.revision)).toBe(false);
@@ -350,7 +351,8 @@ it("R3.8 workflow: a two-owner regression restores both files and leaves the evi
 	await rm(join(workspace, "rtl", "top.v"));
 	const coreGood = "module core(input clk, output q); assign q = clk; // GOOD BOARDBAD\nendmodule\n";
 	const coreBad = "module core(input clk, output q); assign q = 1'b0;\nendmodule\n";
-	const topBad = "module top(input clk, input rst_n, output [3:0] led);\n  reg [3:0] c;\n  assign led = 4'd0;\nendmodule\n";
+	// Keeps the clocked process: a functional regression the check finds, not a structural one.
+	const topBad = "module top(input clk, input rst_n, output [3:0] led);\n  reg [3:0] c;\n  always @(posedge clk) c <= c + 1;\n  assign led = 4'd0;\nendmodule\n";
 	const corePort = { name: "core", kind: "hdl_source" as const, path: "rtl/core.v" };
 	const a: WorkflowStep = { id: "top", type: "agent", name: "Top", agent: "fpga", task: "top", outputs: [port] };
 	const b: WorkflowStep = { id: "core", type: "agent", name: "Core", agent: "fpga", task: "core", outputs: [corePort] };

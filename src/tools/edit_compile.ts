@@ -10,7 +10,7 @@ const EDIT_TOOLS = new Set(["write_file", "replace_lines", "tb_skeleton", "tb_ch
 const SKIP_DIRS = new Set([".build", ".git", ".agentbench", "node_modules", "runs", "build", "out", "dist"]);
 const MAX_FILES = 200;
 
-async function collectHdlFiles(workspace: string, keep: (rel: string) => boolean): Promise<string[]> {
+export async function collectHdlFiles(workspace: string, keep: (rel: string) => boolean): Promise<string[]> {
 	const files: string[] = [];
 	async function walk(dir: string, relDir: string): Promise<void> {
 		if (files.length >= MAX_FILES) return;
@@ -55,6 +55,7 @@ const skipped = (reason: string): EditCompileResult => ({ ok: false, status: "sk
 const DEFINITION = /\b(module|macromodule|interface|program|primitive|package)\s+(?:automatic\s+|static\s+)?([A-Za-z_][\w$]*)/g;
 const escape = (name: string) => name.replace(/\$/g, "\\$");
 const MAX_PROBES = 8;
+const MAX_DEPENDENTS = 4;
 const MODEL_DIR = ".build/models";
 
 interface Definitions {
@@ -195,40 +196,72 @@ export async function compileAfterEdit(
 		for (const name of own.packages) known.packages.add(name);
 		for (const [file, text] of own.text) known.text.set(file, text);
 	}));
-	let design = closure(seeds, known);
-
 	// Public simulation models: files the step may not edit, outside the design source set.
-	const modelFiles = everything.filter((rel) => !design.includes(rel) && !designs.includes(rel) && isGiven(rel, ctx));
+	const modelFiles = everything.filter((rel) => !designs.includes(rel) && isGiven(rel, ctx));
 	const models = await readDefinitions(ctx.workspace, modelFiles);
-	const used: string[] = [];
-	const supplied = new Map<string, string>();
-	let outcome: Awaited<ReturnType<typeof compileFiles>> | undefined;
-	for (let probe = 0; probe < MAX_PROBES; probe++) {
-		const files = [...design, ...used];
-		outcome = await compileFiles(files, ctx, false, false);
-		if (outcome.unavailable) return { ok: false, status: "unavailable", text: `Compile: UNAVAILABLE - ${outcome.text} The edit was saved but not checked.`, compiledFiles: [] };
-		if (outcome.ok || !outcome.errorLines) break;
-		const unresolved = unresolvedModules(outcome.errorLines);
-		if (unresolved.size === 0 || otherErrors(outcome.errorLines).length > 0) break;
-		let progress = false;
-		for (const name of unresolved.keys()) {
-			const inDesign = known.owner.get(name);
-			const inModels = models.owner.get(name);
-			if (inDesign && !design.includes(inDesign)) { design = closure([...design, inDesign], known); progress = true; }
-			else if (!inDesign && inModels && !supplied.has(name)) {
-				const extracted = await extractModel(ctx.workspace, inModels, name);
-				if (extracted) { used.push(extracted); supplied.set(name, inModels); progress = true; }
+
+	/** Elaborates the files a seed set needs, adding public simulation models for modules no design file defines. */
+	async function elaborate(seedFiles: string[]) {
+		let design = closure(seedFiles, known);
+		const used: string[] = [];
+		const supplied = new Map<string, string>();
+		let outcome: Awaited<ReturnType<typeof compileFiles>> | undefined;
+		for (let probe = 0; probe < MAX_PROBES; probe++) {
+			outcome = await compileFiles([...design, ...used], ctx, false, false);
+			if (outcome.unavailable || outcome.ok || !outcome.errorLines) break;
+			const unresolved = unresolvedModules(outcome.errorLines);
+			if (unresolved.size === 0 || otherErrors(outcome.errorLines).length > 0) break;
+			let progress = false;
+			for (const name of unresolved.keys()) {
+				const inDesign = known.owner.get(name);
+				const inModels = models.owner.get(name);
+				if (inDesign && !design.includes(inDesign)) { design = closure([...design, inDesign], known); progress = true; }
+				else if (!inDesign && inModels && !supplied.has(name)) {
+					const extracted = await extractModel(ctx.workspace, inModels, name);
+					if (extracted) { used.push(extracted); supplied.set(name, inModels); progress = true; }
+				}
 			}
+			if (!progress) break;
 		}
-		if (!progress) break;
+		return { design, used, supplied, outcome: outcome! };
 	}
-	if (!outcome) return undefined;
+	const { design, used, supplied, outcome } = await elaborate(seeds);
+	if (outcome.unavailable) return { ok: false, status: "unavailable", text: `Compile: UNAVAILABLE - ${outcome.text} The edit was saved but not checked.`, compiledFiles: [] };
 	const scope = design.join(", ");
 	const modelNote = supplied.size ? ` with public simulation model ${[...supplied].map(([name, file]) => `${name} from ${file}`).join(", ")}` : "";
 	const unresolved = outcome.errorLines ? unresolvedModules(outcome.errorLines) : new Map<string, string | undefined>();
 	if (outcome.ok) {
+		// The edit compiles alone. The files that instantiate what it defines must still elaborate with it, public models included.
+		const defined = new Set([...known.owner].filter(([, file]) => file === resolved.rel).map(([name]) => name));
+		const dependents = editedDesign ? designs.filter((file) => file !== resolved.rel && known.text.has(file)
+			&& usedNames(known.text.get(file)!, known, file).some((name) => defined.has(name))).slice(0, MAX_DEPENDENTS) : [];
+		const notes: string[] = [];
+		for (const file of dependents) {
+			const dep = await elaborate([file]);
+			if (dep.outcome.unavailable) break;
+			const via = usedNames(known.text.get(file)!, known, file).filter((name) => defined.has(name)).join(", ");
+			const depModels = dep.supplied.size ? ` with public simulation model ${[...dep.supplied].map(([name, from]) => `${name} from ${from}`).join(", ")}` : "";
+			if (dep.outcome.ok) { notes.push(`Dependents: ${file} elaborates with this edit${depModels}.`); continue; }
+			const lost = dep.outcome.errorLines ? unresolvedModules(dep.outcome.errorLines) : new Map<string, string | undefined>();
+			if (lost.size > 0 && otherErrors(dep.outcome.errorLines ?? []).length === 0) {
+				notes.push(`Dependents not checked: ${file} stopped at module ${[...lost.keys()].join(", ")}, which no project file or public simulation model defines.`);
+				continue;
+			}
+			observeCompile([...dep.design, ...dep.used], ctx, dep.outcome);
+			return {
+				ok: false,
+				status: "failed",
+				text: [
+					"Compile: FAIL",
+					`${resolved.rel} elaborates on its own, but ${file}, which instantiates ${via}, does not elaborate with this edit${depModels}:`,
+					dep.outcome.text,
+					`Keep the ports and parameters of ${via} that ${file} uses. Do not change ${file} unless it is yours to edit.`,
+				].join("\n"),
+				compiledFiles: [],
+			};
+		}
 		observeCompile([...design, ...used], ctx, outcome);
-		return { ok: true, status: "passed", text: `Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, compiledFiles: [...new Set([...design, resolved.rel])] };
+		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
 	}
 	if (unresolved.size > 0 && otherErrors(outcome.errorLines ?? []).length === 0) {
 		const names = [...unresolved.keys()];

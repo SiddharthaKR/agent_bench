@@ -487,6 +487,9 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const stalled = new Set<string>();
 	const timedOutAgents = new Set<string>();
 	const granted = new Set<string>();
+	/** Steps whose last edit was rejected for damaging the best revision, with the full reason, and the retries each has had. */
+	const damaged = new Map<string, string>();
+	const damageRetries = new Map<string, number>();
 	/** A step that saved no change, or whose check reported the same diagnostic twice, must be retried differently. */
 	const ownedTexts = async (step: AgentStep): Promise<{ path: string; text: string }[]> => {
 		const texts: { path: string; text: string }[] = [];
@@ -842,11 +845,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					lastRepaired = owned;
 					const verdict = await guardRepair(deps.factoryCheckpointDir, deps.workspace, owned);
 					if (!verdict.ok) {
-						const damaged = state.factory.revision;
+						const damagedRevision = state.factory.revision;
 						state.factory.revision = await candidateRevision(deps.workspace);
-						rejectRevision(damaged, verdict.problems.join("; "));
-						outcome = { ...outcome, ok: false, text: `Rejected: this edit changed the declared interface of the best revision (${verdict.problems.join("; ")}). The previous files were restored: ${verdict.restored.join(", ")}.` };
-					}
+						rejectRevision(damagedRevision, verdict.problems.join("; "));
+						const reason = `Rejected: this edit damaged the best revision (${verdict.problems.join("; ")}). The previous files were restored: ${verdict.restored.join(", ")}. Make your change without altering these ports, clock buffers, clock and reset connections or synchronizers.`;
+						damaged.set(step.id, reason.slice(0, 1800));
+						outcome = { ...outcome, ok: false, text: reason };
+					} else damaged.delete(step.id);
 				}
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
@@ -1155,6 +1160,18 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 						return;
 					}
 					index++;
+				} else if (workflow.factory && damaged.has(step.id) && (damageRetries.get(step.id) ?? 0) < 1) {
+					// The edit was undone because it damaged the best revision. Its owner, and only its owner, gets the exact reason and one more attempt;
+					// the checks that passed on the restored revision stay valid and the other owners' files are not regenerated.
+					damageRetries.set(step.id, (damageRetries.get(step.id) ?? 0) + 1);
+					const reason = damaged.get(step.id)!;
+					damaged.delete(step.id);
+					state.log.push(`Round ${state.round}: ${step.name} was rejected for damaging the best revision. Giving it the reason for one more attempt.`);
+					rememberFailure(step, { text: reason }, index);
+					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} rejected`);
+					state.round++;
+					waiting(index);
+					emitState();
 				} else {
 					const fallback = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo));
 					const target = repairTarget(index, res.outcome, fallback);
@@ -1341,6 +1358,8 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			stalled.clear();
 			timedOutAgents.clear();
 			granted.clear();
+			damaged.clear();
+			damageRetries.clear();
 			lastAgent.clear();
 			attempts.length = 0;
 			failure = undefined;
