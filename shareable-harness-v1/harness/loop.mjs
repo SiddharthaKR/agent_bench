@@ -13,20 +13,25 @@ import { extractCode, refuse } from "./guard.mjs";
 import { hintsFor } from "./hints.mjs";
 import { compilerLines, simulate } from "./icarus.mjs";
 import { feedbackFor, messagesFor } from "./prompts.mjs";
+import { pickSkills, skillText } from "./skills.mjs";
 
-export async function runTrial({ task, mode, request, dir, maxDrafts = 3, seconds = 120, log = () => {} }) {
+export async function runTrial({ task, mode, request, dir, maxDrafts = 3, seconds = 120, skills, log = () => {} }) {
   mkdirSync(dir, { recursive: true });
   const started = Date.now();
   const deadline = started + seconds * 1000;
   const trace = (type, fields = {}) => appendFileSync(path.join(dir, "trace.jsonl"),
     JSON.stringify({ type, ms: Date.now() - started, ...fields }) + "\n");
 
-  const messages = messagesFor(readFileSync(task.spec, "utf8"), mode);
+  const spec = readFileSync(task.spec, "utf8");
+  // Skills (optional) go to whichever arm runs, so compare still differs only by the harness loop.
+  const picked = pickSkills(skills, spec);
+  const messages = messagesFor(spec, mode, skillText(picked));
   const limit = mode === "raw" ? 1 : maxDrafts;
   let final;                                   // path of the RTL that goes to the judge
   let outcome = { verdict: "NO_CODE", detail: "No complete module received." };
   let modelCalls = 0;
-  trace("start", { task: task.id, mode, maxDrafts: limit, seconds });
+  trace("start", { task: task.id, mode, maxDrafts: limit, seconds, skills: picked.map(s => s.name) });
+  if (picked.length) log(`  skills: ${picked.map(s => s.name).join(", ")}`);
 
   for (let draft = 1; draft <= limit; draft++) {
     const remaining = deadline - Date.now();
@@ -88,5 +93,5 @@ export async function runTrial({ task, mode, request, dir, maxDrafts = 3, second
     outcome = { verdict: verdict.verdict, detail: verdict.detail };
   }
   trace("verdict", outcome);
-  return { task: task.id, mode, verdict: outcome.verdict, detail: outcome.detail, modelCalls, elapsedMs: Date.now() - started };
+  return { task: task.id, mode, skills: picked.map(s => s.name), verdict: outcome.verdict, detail: outcome.detail, modelCalls, elapsedMs: Date.now() - started };
 }

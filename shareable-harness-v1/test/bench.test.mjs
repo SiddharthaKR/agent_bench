@@ -64,3 +64,22 @@ test("replay re-judges the recorded Gemma answers: raw 1/6, harness 5/6", t => {
   assert.equal(passed("harness"), 5);
   assert.match(run.stdout, /hint: only a reg can be assigned in an always block/);
 });
+
+test("--skills picks guides from the spec and both arms get them", async t => {
+  const { pickSkills } = await import("../harness/skills.mjs");
+  assert.deepEqual(pickSkills("auto", "an 8-bit counter with synchronous reset").map(s => s.name), ["reset-and-state"]);
+  assert.deepEqual(pickSkills(undefined, "counter with reset"), []);
+  assert.equal(pickSkills("all", "").length, readdirSync(path.join(root, "skills")).length);
+  assert.throws(() => pickSkills("nope", ""), /Unknown skill nope/);
+
+  const prompts = {};
+  const request = mode => async messages => { prompts[mode] = messages[0].content; return "module TopModule(input clk, input reset, input d, output reg q);\n always @(posedge clk) q <= reset ? 1'b0 : d;\nendmodule"; };
+  for (const mode of ["raw", "harness"]) {
+    const row = await runTrial({ task: demo("sync-reset"), mode, request: request(mode), dir: tmp(t), seconds: 30, skills: "auto" });
+    assert.equal(row.verdict, "PASS");
+    assert.deepEqual(row.skills, ["reset-and-state"]);
+  }
+  assert.match(prompts.harness, /## Skill: reset-and-state/);
+  assert.match(prompts.raw, /## Skill: reset-and-state/);
+  assert.doesNotMatch(prompts.raw, /Rules that avoid/);   // raw still has no harness rules
+});

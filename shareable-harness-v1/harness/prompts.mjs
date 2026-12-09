@@ -22,8 +22,8 @@ Rules that avoid the most common mistakes:
 - In a concatenation the first item is the most significant. Size every constant, for example 4'd9 or 1'b0.
 `;
 
-export function messagesFor(spec, mode) {
-  const system = mode === "harness" ? SYSTEM + VERILOG_RULES : SYSTEM;
+export function messagesFor(spec, mode, skills = "") {
+  const system = (mode === "harness" ? SYSTEM + VERILOG_RULES : SYSTEM) + skills;
   return [
     { role: "system", content: system },
     { role: "user", content: `\nQuestion:\n${spec.replace(/\r\n?/g, "\n").trim()}\n${SUFFIX}\nAnswer:\n` },

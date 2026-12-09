@@ -8,6 +8,7 @@ import { parseArgs } from "node:util";
 import { checkIcarus } from "./harness/icarus.mjs";
 import { runTrial } from "./harness/loop.mjs";
 import { connect } from "./harness/model.mjs";
+import { loadSkills, pickSkills } from "./harness/skills.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -16,6 +17,9 @@ const HELP = `Verilog harness kit
   node bench.mjs replay
       Re-check real Gemma 4 E4B answers from the Agent Bench benchmark
       (raw reply vs harness drafts) with Icarus. No model server needed.
+
+  node bench.mjs skills
+      List the skill guides in skills/ and when each is picked.
 
   node bench.mjs models  --server 127|187
   node bench.mjs raw     --server 127|187 --model ID
@@ -29,6 +33,7 @@ Options
   --repeat N          repeats (default 1)       --drafts N  harness drafts (default 3)
   --seconds N         budget per trial (default 120)
   --out DIR           where run folders go (default ./runs)
+  --skills auto|all|NAME,NAME   add skill guides to the prompt of raw and harness (default: none)
 `;
 
 function int(value, name, fallback, max) {
@@ -78,11 +83,22 @@ async function main(argv) {
   const { values: o, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     server: { type: "string" }, model: { type: "string" }, task: { type: "string" }, repeat: { type: "string" },
     seconds: { type: "string" }, drafts: { type: "string" }, out: { type: "string" }, verilogeval: { type: "string" },
-    split: { type: "string" }, limit: { type: "string" }, help: { type: "boolean" },
+    split: { type: "string" }, limit: { type: "string" }, skills: { type: "string" }, help: { type: "boolean" },
   } });
   const [command] = positionals;
   if (o.help || !command) { console.log(HELP); return 0; }
-  if (positionals.length !== 1 || !["replay", "models", "raw", "harness", "compare"].includes(command)) throw new Error(HELP);
+  if (positionals.length !== 1 || !["replay", "skills", "models", "raw", "harness", "compare"].includes(command)) throw new Error(HELP);
+
+  if (command === "skills") {
+    for (const s of loadSkills()) console.log(`${s.name.padEnd(22)} ${s.description}
+${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/i
+`);
+    return 0;
+  }
+  if (o.skills !== undefined) {
+    if (command === "replay") throw new Error("--skills does not apply to replay: it plays back recorded answers.");
+    pickSkills(o.skills, "");   // fails early on an unknown skill name
+  }
 
   if (command === "models") { console.log((await connect(o.server).models()).join("\n")); return 0; }
 
@@ -105,7 +121,7 @@ async function main(argv) {
     if (!ids.includes(model)) throw new Error(`Pick --model from: ${ids.join(", ")}`);
     request = server.chat(model);
     tasks = o.verilogeval ? verilogEvalTasks(o.verilogeval, o.split) : demoTasks();
-    header = `Model ${model} on .${o.server}`;
+    header = `Model ${model} on .${o.server}${o.skills ? `, skills: ${o.skills}` : ""}`;
   }
   if (o.task) tasks = tasks.filter(t => t.id === o.task);
   tasks = tasks.slice(0, int(o.limit, "limit", tasks.length, 1000));
@@ -127,7 +143,7 @@ async function main(argv) {
         if (mode === "harness") console.log("  harness:");
         const row = await runTrial({
           task, mode, maxDrafts, seconds, log: line => console.log(`  ${line}`),
-          request: request ?? playback(task, mode),
+          request: request ?? playback(task, mode), skills: o.skills,
           dir: path.join(runDir, task.id, `repeat-${repeat}`, mode),
         });
         rows.push({ ...row, repeat });
@@ -137,7 +153,7 @@ async function main(argv) {
     }
   }
 
-  const summary = { model, command, seconds, maxDrafts, repeats, rows };
+  const summary = { model, command, skills: o.skills ?? null, seconds, maxDrafts, repeats, rows };
   writeFileSync(path.join(runDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   const infra = r => ["MODEL_ERROR", "TOOL_ERROR"].includes(r.verdict);
   console.log("Result (hidden judge)");

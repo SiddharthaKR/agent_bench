@@ -98,28 +98,63 @@ The hints are Agent Bench's built-in compiler rules, with the wording unchanged:
 | `syntax error` on a declaration inside `always` | declare localparam, parameter, wire, reg and integer at module level. |
 | `Include file ... not found` | do not use `include; write one self-contained module. |
 
-## What is not in the harness, and why
+## Optional: skills
+
+Skills are short Verilog guides from Agent Bench, in `skills/`. `--skills` works with `raw`, `harness` and `compare`: the chosen guides are added to the prompt of whichever arm runs. In `compare` both arms get the same guides, so the only difference is still the harness loop. Skills are **off by default** because on Gemma 4 E4B they gave no clear gain (see below). A different model on .127 or .187 may use them better, so measure it.
+
+```sh
+node bench.mjs skills                                        # list the guides and when each is picked
+node bench.mjs raw     --server 187 --model <ID> --skills auto            # one answer + matching guides
+node bench.mjs harness --server 187 --model <ID> --skills auto            # harness + matching guides
+node bench.mjs compare --server 187 --model <ID> --skills auto            # both arms with the same guides
+node bench.mjs harness --server 187 --model <ID> --skills reset-and-state # exactly these (comma-separated)
+node bench.mjs harness --server 187 --model <ID> --skills all             # every guide
+```
+
+| Skill | Picked by `auto` when the spec mentions |
+|---|---|
+| `reset-and-state` | reset, counter, state machine, FSM, states |
+| `pipelining` | pipeline, latency, stages, valid |
+| `signed-arithmetic` | signed, two's complement, overflow, sign extend |
+| `fixed-point` | fixed point, saturation, rounding, Q formats, scaling |
+| `bus-registers` | address map, register bank or map, read-back, AXI-Lite |
+| `axi-stream-handshake` | tvalid, tready, AXI-Stream, handshake |
+
+`auto` is a plain keyword match, the same idea as Agent Bench experiment C. It can over-match (a spec that says "there is no reset" still gets `reset-and-state`). On all 156 VerilogEval specs it picks `reset-and-state` 67 times, `pipelining` 6, `signed-arithmetic` 3 and `fixed-point` 2. Each run records the skills it used in `trace.jsonl` and `summary.json`.
+
+**A fair skills test** changes only the skills, on the same model and tasks. Run it for raw, harness or compare:
+
+```sh
+node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3
+node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3 --skills auto
+```
+
+Compare the pass counts of the two runs. Count it as a gain only if it is larger than the run-to-run noise (about 3 of 39), then confirm it on `--split heldout`. **To add your own skill,** copy one file in `skills/`, change `name`, `description` and the `match` regex, and write the guide below the header.
+
+## What is not in the harness by default, and why
 
 | Left out | What we measured in Agent Bench |
 |---|---|
-| **Skills** (short guides loaded on demand) | No clear gain. Auto-picked skills scored 25.0 vs 24.0 of 39 (noise is about ±3). On the 47 held-out problems where the model loaded a skill, the harness solved 19 vs raw 18. The model also asked 32 times for a skill named "none". One case did help (a reset guide), so skills may matter on real projects; not shown yet. |
+| **Skills** (optional, `--skills`) | No clear gain on Gemma 4 E4B. Auto-picked skills scored 25.0 vs 24.0 of 39 (noise is about ±3). On the 47 held-out problems where the model loaded a skill, the harness solved 19 vs raw 18. The model also asked 32 times for a skill named "none". One case did help (a reset guide), so skills may matter for other models or real projects: try them with `--skills`. |
 | **RAG** (retrieving documents, e.g. AMD Ross) | Not measured. A fair 2×2 test is designed but not run. VerilogEval specs are self-contained, so there is little to retrieve. |
 | **Model-written testbenches** | Hurt. Small models write wrong expected values, then "fix" correct code. Blocking them took dev from 19 to 24 of 39 and the time per problem from 115 s to 18 s. |
 | **Several drafts and voting** | Hurt on one GPU: 5 drafts with a simulation vote scored 23 vs 28.5 of 39 (Gemma 4 12B), because the extra replies queue up and time out. |
 | **File tools, port check, repeat detection** | They exist in full Agent Bench for multi-file projects. A single-module benchmark does not need them. |
 
-To try skills or RAG yourself, add the text to `VERILOG_RULES` in `harness/prompts.mjs` (or a new message in `messagesFor`) and run `compare` with `--repeat 3` before and after. Keep a change only if it wins by more than the noise.
+To try RAG yourself, put the retrieved text into a skill file (or a new message in `messagesFor` in `harness/prompts.mjs`) and run the fair test above. Keep a change only if it wins by more than the noise.
 
-## The code (about 500 lines)
+## The code (about 570 lines)
 
 ```
-bench.mjs             command line: replay, models, raw, harness, compare
+bench.mjs             command line: replay, skills, models, raw, harness, compare
 harness/loop.mjs      the loop: draft -> guard -> check -> hint -> revise -> judge
 harness/prompts.mjs   raw prompt, Verilog rules, feedback message
 harness/hints.mjs     compiler error -> hint (Agent Bench's built-in rules)
 harness/icarus.mjs    compile, simulate, judge with Icarus
 harness/guard.mjs     take RTL out of a reply; refuse code that prints or stops the simulation
+harness/skills.mjs    optional skills: load skills/*.md and pick them for a spec
 harness/model.mjs     OpenAI-compatible client for .127 and .187
+skills/               six Verilog guides from Agent Bench (used only with --skills)
 tasks/                two demo tasks: spec, public smoke test, hidden judge
 recorded/             six real held-out runs (spec, VerilogEval test and reference, raw reply, harness drafts)
 slides/               the presentation
