@@ -386,6 +386,45 @@ newSection("What helped");
   s.addNotes("Dev measurements are one run per change (rounds 2026-11-14 to 11-16) except where noted. Skill auto-selection: experiment C, 2026-11-17, 3 runs each (22, 28, 25 vs baseline about 24). The 0 of 16 to 6 of 6 compares a general agent on the old FPGA set with the harness on our own 3 FPGA tasks, 2 runs each: different sets, so a direction, not a ratio.\n\nSources: docs/rounds/2026-11-17-experiments.md; old deck slide 17");
 }
 
+// ---------------------------------------------------------------- 17b Tools / skills / RAG verdict
+{
+  const s = slide("Tools, skills and RAG: did each one help?", "Gemma 4 E4B on VerilogEval. Verdicts come from measured runs, not single examples");
+  const cols = [
+    ["Tools", "compiler + hints", "helped", "29 → 2", "raw answers that do not compile vs harness answers (117 held-out)", C.green,
+      ["Worked: 28 problems failed a compile inside the loop and recovered.", "Failed: 151 of 655 tool calls wasted (testbenches it was told not to write, files that do not exist).", "Failed: 41 designs compile but are wrong. A compiler cannot see logic."]],
+    ["Skills", "short guides loaded on demand", "noise", "+1", "harness gain on the 47 problems where a real skill was loaded (18 → 19)", C.amber,
+      ["Worked once: the reset guide fixed Prob041 (sync vs async reset).", "Controlled test: auto-picked skills 25.0 vs 24.0 of 39, inside noise (±3).", "Failed: 32 calls asked for a skill named \"none\"; plan-first guide 22.3 (worse)."]],
+    ["RAG", "retrieval of documents (AMD Ross)", "open", "—", "no measured run yet", C.soft,
+      ["A fair 2×2 test is designed: OpenCode and Agent Bench, each with and without Ross.", "VerilogEval specs are self-contained, so RAG has little to retrieve there.", "Where it should matter: vendor docs, IP and Vivado versions on real projects."]],
+  ];
+  cols.forEach(([h, sub, kind, big, bigSub, color, bullets], i) => {
+    const x = 0.6 + i * 4.1, w = 3.9;
+    s.addShape(pres.shapes.RECTANGLE, { x, y: 1.6, w, h: 5.1, fill: { color: C.card }, line: { color: C.card } });
+    text(s, h, { x: x + 0.25, y: 1.75, w: 2.0, h: 0.45, fontSize: 22, bold: true });
+    chip(s, x + w - 1.85, 1.8, 1.6, kind);
+    text(s, sub, { x: x + 0.25, y: 2.2, w: w - 0.5, h: 0.3, fontSize: 13, color: C.muted });
+    text(s, big, { x: x + 0.25, y: 2.6, w: w - 0.5, h: 0.8, fontSize: 44, bold: true, color });
+    text(s, bigSub, { x: x + 0.25, y: 3.4, w: w - 0.5, h: 0.6, fontSize: 12, color: C.muted });
+    text(s, bullets.map((b, j) => ({ text: b, options: { bullet: true, breakLine: j < bullets.length - 1 } })), { x: x + 0.25, y: 4.1, w: w - 0.5, h: 2.5, fontSize: 13, paraSpaceAfter: 5 });
+  });
+  s.addNotes("Tools: compile failures 29 (raw) to 2 (harness) on held-out; in 28 problems a failed compile was followed by a successful one in the same run. Wasted calls: 90 refused testbench calls, 32 use_skill 'none', 21 run_sim on a missing file, 5 compile of a missing file, 3 nonexistent tools. Removing the model's own testbench (a tool) took dev from 19 to 24 of 39.\nSkills: held-out trace census; experiment C 2026-11-17 (3 runs each); plan-first experiment E 22.3. Skills did cut median time to about 17 s in experiment C.\nRAG: docs/plan-ross-fair-test.md; no results recorded yet, so no claim either way.\n\nSources: docs/rounds/2026-11-15-raw-vs-harness-heldout.md; docs/rounds/2026-11-17-experiments.md; held-out trace census");
+}
+
+// ---------------------------------------------------------------- 17c Skill chart
+{
+  const s = slide("The gain came from problems where no skill was used", "Gemma 4 E4B, 117 held-out problems, grouped by what the model did with the skill tool");
+  const labels = ["Loaded a real skill\n(47 problems)", "Asked for skill \"none\"\n(32 problems)", "Made no skill call\n(38 problems)"];
+  s.addChart(pres.charts.BAR, [
+    { name: "Raw, one answer", labels, values: [18, 18, 13] },
+    { name: "With harness", labels, values: [19, 26, 19] },
+  ], { x: 0.5, y: 1.6, w: 7.6, h: 5.1, barDir: "col", barGrouping: "clustered", barGapWidthPct: 60, chartColors: ["A5A5A5", C.blue],
+    valAxisMinVal: 0, valAxisMaxVal: 30, valAxisMajorUnit: 10, showLegend: true, legendPos: "t", dataLabelPosition: "outEnd", ...chartBase });
+  stat(s, 8.6, 1.75, 4.1, "+1", "where a skill was loaded (mostly counters, resets, state machines)", C.amber);
+  stat(s, 8.6, 3.25, 4.1, "+14", "where no real skill was loaded: compiler, hints and rules did the work", C.green);
+  text(s, "Caution: problems that load a skill are the harder clocked ones, so this is a correlation. The controlled on/off test agrees: no clear skill gain.", { x: 8.6, y: 4.95, w: 4.1, h: 1.6, fontSize: 13, italic: true, color: C.muted });
+  s.addNotes("Grouping by the main agent's use_skill results in each held-out trace. Loaded a real skill: reset-and-state 43 calls, bus-registers 3, fixed-point 1. 'none' is not a skill: the prompt says 'Load none for plain combinational logic' and the model took it literally, so those are combinational problems where the rules and compiler mattered. Next: reword that prompt line and test skills on real project tasks where guides carry knowledge the model lacks.\n\nSource: trace census of runs/verilog-eval/2026-11-15T13-41-26-591Z-39272");
+}
+
 // ---------------------------------------------------------------- 18 What didn't
 {
   const s = slide("What we tried that did not help", "Kept only if it beats the baseline by 3 or more of 39; identical runs differ by up to 5");
