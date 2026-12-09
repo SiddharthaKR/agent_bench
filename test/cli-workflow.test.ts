@@ -177,3 +177,59 @@ it.each([
 		await rm(root, { recursive: true, force: true });
 	}
 }, 20_000);
+
+async function factoryFixture(prefix: string, project: object, check: string) {
+	const root = await mkdtemp(path.join(os.tmpdir(), prefix));
+	const folder = path.join(root, "project");
+	await mkdir(path.join(root, "agents", "fpga"), { recursive: true });
+	await mkdir(path.join(folder, "checks"), { recursive: true });
+	const files = {
+		"config.json": JSON.stringify({ servers: { local: { baseUrl: "http://model.example/v1", model: "test-model", timeScale: 1 } } }),
+		"agents/fpga/agent.json": JSON.stringify({ name: "FPGA", tools: ["read_file"] }),
+		"agents/fpga/prompt.md": "Inspect the project.",
+		"project/project.json": JSON.stringify(project),
+		"project/goal.json": JSON.stringify({ requirements: [{ id: "check", text: "Acceptance passes", checks: ["acceptance"] }] }),
+		"project/checks/check.mjs": check,
+	};
+	await Promise.all(Object.entries(files).map(([file, text]) => writeFile(path.join(root, file), text)));
+	return { root, folder };
+}
+const factorySteps = [{ id: "repair", name: "Repair", type: "agent" as const, agent: "fpga", task: "{task}" }, { id: "acceptance", name: "Acceptance", type: "command" as const, projectCommand: "acceptance", onFail: { goTo: "repair", maxRounds: 1 } }];
+const hintCheck = "for (const [t, e, g] of [[85, 1, 0], [95, 2, 1], [105, 3, 2]]) console.log(`time ${t} ns: q expected ${e}, got ${g}`); process.exitCode = 1;";
+
+it.each([
+	{ label: "workflow errorHints false turns hints off", factory: { errorHints: false }, flags: {}, hinted: false },
+	{ label: "workflow errorHints unset keeps hints on", factory: {}, flags: {}, hinted: true },
+	{ label: "the CLI switch wins over the workflow", factory: { errorHints: false }, flags: { errorLibraryHints: true }, hinted: true },
+])("$label", async ({ factory, flags, hinted }) => {
+	const { root, folder } = await factoryFixture("factory-hints-override-", { commands: { acceptance: "node checks/check.mjs" } }, hintCheck);
+	try {
+		const fetchFn: typeof fetch = async () => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
+		const state = await runWorkflow({
+			root, folder, task: "Drive q.", fetchFn, ...flags,
+			workflow: { id: "test", name: "Hints", task: "", vars: {}, factory: { version: 1, mode: "yolo", goal: "goal.json", ...factory }, steps: factorySteps },
+		});
+		expect(JSON.stringify(state).includes("late by 1 clock cycle")).toBe(hinted);
+	} finally { await rm(root, { recursive: true, force: true }); }
+}, 20_000);
+
+it("lets the workflow disable thinking and scale time over the server profile", async () => {
+	const { root, folder } = await factoryFixture("factory-model-override-", { factory: { wallSeconds: 30 }, commands: { acceptance: "node checks/check.mjs" } }, "console.log('PASS');");
+	try {
+		const bodies: Record<string, unknown>[] = [];
+		const fetchFn: typeof fetch = async (_url, init) => {
+			bodies.push(JSON.parse(String(init?.body)));
+			return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
+		};
+		const run = (factory: object) => runWorkflow({
+			root, folder, task: "Go", fetchFn,
+			workflow: { id: "test", name: "Model", task: "", vars: {}, factory: { version: 1, mode: "yolo", goal: "goal.json", ...factory }, steps: factorySteps.slice(0, 2) },
+		});
+		const scaled = await run({ think: false, timeScale: 4 });
+		expect(bodies[0]).toMatchObject({ think: false });
+		expect(scaled.factory!.deadline - Date.now()).toBeGreaterThan(100_000);
+		const plain = await run({});
+		expect(bodies.at(-1)).not.toHaveProperty("think");
+		expect(plain.factory!.deadline - Date.now()).toBeLessThan(40_000);
+	} finally { await rm(root, { recursive: true, force: true }); }
+}, 20_000);

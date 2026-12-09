@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { AgentStep, Workflow, WorkflowStep } from "../src/shared/api.ts";
 import { createWorkflowRun, type WorkflowDeps } from "../src/workflow.ts";
 import { initializeFactory } from "../src/factory/supervisor.ts";
+import { validateWorkflow } from "../src/workflow.ts";
 
 let workspace: string;
 const goal = {requirements:[{id:"data",text:"Preserve every input sample",checks:["sim"]}]};
@@ -437,4 +438,28 @@ it("scopes the routed diagnostic and retry task to the selected repair agent", a
 	expect(seen[2]?.prompt).toContain("bad core interface");
 	expect(seen[3]?.prompt).not.toContain("bad core interface");
 	expect(seen[3]?.prompt).not.toContain("repair wrapper");
+});
+
+it("merges workflow facts over project.json facts, with the workflow entry winning on id", async () => {
+	await writeFile(join(workspace, "a.tcl"), "-part project-part\n-clock 100\n");
+	await writeFile(join(workspace, "b.tcl"), "-part workflow-part\n");
+	await writeFile(join(workspace, "project.json"), JSON.stringify({ facts:[{id:"part",source:"a.tcl",pattern:"-part ([a-z-]+)"},{id:"clock",source:"a.tcl",pattern:"-clock ([0-9]+)"}] }));
+	const workflow:Workflow={id:"factory",name:"Factory",task:"test",vars:{},factory:{version:1,mode:"yolo",goal:"goal.json",facts:[{id:"part",source:"b.tcl",pattern:"-part ([a-z-]+)"},{id:"extra",source:"nope.tcl",pattern:"(x)"}]},steps:[worker,check]};
+	const state=await initializeFactory(workspace,workflow);
+	expect(state.facts).toEqual([{id:"clock",value:"100",source:"a.tcl"},{id:"part",value:"workflow-part",source:"b.tcl"}]);
+	expect(state.missingFacts).toEqual(["extra"]);
+});
+
+it("validates the factory panel fields with clear errors", () => {
+	const base:Workflow={id:"factory",name:"Factory",task:"t",vars:{},factory:{version:1,goal:"goal.json"},steps:[worker,check]};
+	expect(validateWorkflow({...base,factory:{version:1,goal:"goal.json",errorHints:false,think:false,timeScale:0.25,facts:[{id:"p",source:"a.tcl",pattern:"(x)"}]}})).toEqual([]);
+	const problems=(factory:object, steps=base.steps)=>validateWorkflow({...base,factory:{...base.factory!,...factory} as Workflow["factory"],steps}).join(" | ");
+	expect(problems({timeScale:0.1})).toMatch(/time scale/i);
+	expect(problems({errorHints:"no"})).toMatch(/errorHints must be true or false/);
+	expect(problems({think:1})).toMatch(/think must be true or false/);
+	expect(problems({facts:[{id:"p",source:"a",pattern:"("}]})).toMatch(/invalid pattern/);
+	expect(problems({facts:[{id:"p",source:"a",pattern:"(x)"},{id:"p",source:"b",pattern:"(y)"}]})).toMatch(/duplicated/);
+	expect(problems({facts:[{id:"",source:"a",pattern:"(x)"}]})).toMatch(/needs an id/);
+	expect(problems({},[{...worker,cheapFirst:"yes"} as unknown as WorkflowStep,check])).toMatch(/cheapFirst/);
+	expect(problems({},[worker,{...check,vcd:" "} as WorkflowStep])).toMatch(/waveform/);
 });

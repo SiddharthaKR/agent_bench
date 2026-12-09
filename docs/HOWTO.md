@@ -298,6 +298,11 @@ To try the populated example, choose **KCU116 press counter (Factory)** in the s
    ```
 7. **Budgets.** Size `maxSeconds` (agent step), `timeoutSec` (command step) and `factory.wallSeconds` (whole run) for the model and machine you run on. A slow local model or a Vivado run that shares the GPU or CPU with inference can exceed a budget that a fast server meets. Measure a known-good run first, then set the limits above it.
    In `config.json`, a server may set `timeScale` (for example `0.5` or `1.5`) to multiply agent, command and factory wall budgets when that model is selected. Project values remain the base values. Set `think: false` to send the Ollama-compatible `think: false` request option. Both fields are optional and default to current behavior.
+   **Factory panel.** Open the workflow on the **Workflows** screen: a workflow with a `factory` block shows a **Factory** panel below the workflow card. It edits these `workflow.json` fields, so you do not need to hand-edit them:
+   - **Mode** (`factory.mode`), **Error hints** (`factory.errorHints`; off stores `false`, and `--error-hints` / `--no-error-hints` on the CLI still win).
+   - **Time scale** (`factory.timeScale`, at least 0.25) and **Disable thinking** (`factory.think: false`). They replace the server profile's `timeScale` / `think` for this workflow's factory runs; leave them unset to follow the profile.
+   - Per step: **Try one plain attempt first** (`cheapFirst`) and the fallback server/model options for agent steps; **Send failures to the file's owner** (`onFail.routeByOutput`) and **Waveform file (VCD)** (`vcd`, preferred over the project command's) for command steps. These controls live only in the panel for factory workflows.
+   - **Board facts** (`factory.facts`: `id`, `source`, `pattern`), merged with `project.json` `facts`; a workflow entry wins on id. After a run each fact shows its value or "missing".
 8. **Tool paths.** The check drivers read `FACTORY_VIVADO`, `FACTORY_IVERILOG` and `FACTORY_VVP`, and fall back to `vivado`, `iverilog` and `vvp` on `PATH`:
    ```powershell
    $env:FACTORY_VIVADO = 'C:/AMDDesignTools/2025.2/Vivado/bin/vivado.bat'

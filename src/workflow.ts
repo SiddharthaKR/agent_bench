@@ -102,7 +102,26 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 	const problems = dependencyIssues(workflow.steps).map(issue => issue.message);
 	if (workflow.factory) {
 		if (workflow.factory.version !== 1 || !workflow.factory.goal?.trim() || !["checkpointed", "yolo"].includes(workflow.factory.mode ?? "checkpointed")) problems.push("Invalid factory version, goal path, or mode.");
+		const factory = workflow.factory;
+		for (const key of ["errorHints", "think"] as const) {
+			if (factory[key] !== undefined && typeof factory[key] !== "boolean") problems.push(`Factory ${key} must be true or false.`);
+		}
+		if (factory.timeScale !== undefined && (typeof factory.timeScale !== "number" || !Number.isFinite(factory.timeScale) || factory.timeScale < 0.25)) problems.push("Factory time scale must be a number of at least 0.25.");
+		if (factory.facts !== undefined) {
+			if (!Array.isArray(factory.facts)) problems.push("Factory facts must be a list.");
+			else {
+				const ids = new Set<string>();
+				for (const fact of factory.facts) {
+					if (!fact || [fact.id, fact.source, fact.pattern].some(v => typeof v !== "string" || !v.trim())) { problems.push("Each factory fact needs an id, a source file and a pattern."); continue; }
+					if (ids.has(fact.id)) problems.push(`Factory fact "${fact.id}" is duplicated.`);
+					ids.add(fact.id);
+					try { new RegExp(fact.pattern); } catch { problems.push(`Factory fact "${fact.id}" has an invalid pattern.`); }
+				}
+			}
+		}
 		for (const step of workflow.steps) {
+			if (step.type === "agent" && step.cheapFirst !== undefined && typeof step.cheapFirst !== "boolean") problems.push(`Step "${step.id}" cheapFirst must be true or false.`);
+			if (step.type === "command" && step.vcd !== undefined && (typeof step.vcd !== "string" || !step.vcd.trim())) problems.push(`Step "${step.id}" needs a non-blank waveform file.`);
 			if (step.type === "agent" && step.escalate !== undefined) problems.push(`Factory supervisor owns escalation for step "${step.id}".`);
 			if (step.type === "agent" && step.takeover !== undefined && step.takeover !== "default") problems.push(`Unknown takeover ladder in step "${step.id}".`);
 		}

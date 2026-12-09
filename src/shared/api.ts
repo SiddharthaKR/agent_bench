@@ -343,8 +343,25 @@ export type WorkflowStep = AgentStep | CommandStep | CsvPlotStep | ResearchStep 
 
 export type WorkflowGroup = "yours" | "starters" | "examples" | "evaluation";
 
+/** A project value read from a file, e.g. an FPGA part number. */
+export interface FactoryFact { id: string; source: string; pattern: string }
+
+export interface WorkflowFactory {
+	version: 1;
+	goal: string;
+	mode?: "checkpointed" | "yolo";
+	/** false turns error-library hints off for this workflow; unset keeps the factory default (on). */
+	errorHints?: boolean;
+	/** Replaces the server profile's time scale for factory runs. */
+	timeScale?: number;
+	/** false disables model thinking for factory runs; unset follows the server profile. */
+	think?: boolean;
+	/** Project facts added to project.json `facts`; an entry here wins on id. */
+	facts?: FactoryFact[];
+}
+
 export interface Workflow {
-	factory?: { version: 1; goal: string; mode?: "checkpointed" | "yolo" };
+	factory?: WorkflowFactory;
 	protect?: string[];
 	id: string;
 	name: string;

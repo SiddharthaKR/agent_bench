@@ -86,7 +86,8 @@ export async function initializeFactory(workspace: string, workflow: Workflow, r
 	const wallSeconds = Math.ceil((config.wallSeconds ?? 8 * 3600) * timeScale);
 	const maxAttempts = config.maxAttempts ?? factoryLadder.length;
 	if (!Number.isSafeInteger(wallSeconds) || wallSeconds <= 0 || !Number.isSafeInteger(maxAttempts) || maxAttempts <= 0) throw new Error("Factory wallSeconds and maxAttempts must be positive integers.");
-	const facts = Array.isArray(project.facts) ? project.facts : [];
+	const workflowFacts = workflow.factory!.facts ?? [];
+	const facts = [...(Array.isArray(project.facts) ? project.facts : []).filter((f: {id?: unknown}) => !workflowFacts.some(w => w.id === f?.id)), ...workflowFacts];
 	const resolvedFacts: {id:string; value:string; source:string}[] = [];
 	const missingFacts: string[] = [];
 	for (const fact of facts) {

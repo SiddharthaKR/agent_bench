@@ -398,12 +398,13 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }) {
 			const libraryRunId = runId ?? randomUUID();
 			// Factory runs show library hints unless the switch is explicitly false.
-			const errorHints = switches?.errorLibraryHints ?? Boolean(workflow.factory);
+			const errorHints = switches?.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
 			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore));
 			workspace = candidate?.workspace ?? workspace;
 			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(libraryRunId, workflow, task, {
 				...candidate,
+				...(workflow.factory?.timeScale === undefined ? {} : { timeScale: workflow.factory.timeScale }),
 				serverEndpoints: Object.fromEntries(Object.entries(servers).map(([id, config]) => [id, config.baseUrl])),
 				errorLibrary: makeLibraryContext({ hints: errorHints, collect: switches?.collectErrorCandidates, runId: libraryRunId }),
 				// A VerilogEval run has nobody to answer questions.
@@ -462,7 +463,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				},
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
-					const { id: serverId, server: stepServer } = resolveWorkflowServer(step, defaultServerId, defaultServer, servers);
+					const { id: serverId, server: stepServer } = resolveWorkflowServer(step, defaultServerId, defaultServer, servers, workflow.factory);
 					const config = await readConfig();
 					const result = await runAgent({
 						factoryOutputs: candidate?.workerOutputs(step),
@@ -494,7 +495,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						servers,
 						escalate: !candidate && Boolean(switches?.escalate),
 						escalateList: step.escalate,
-						maxSeconds: step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds,
+						maxSeconds: (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds) === undefined ? undefined : (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds)! * (workflow.factory?.timeScale ?? 1),
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
 						commands,

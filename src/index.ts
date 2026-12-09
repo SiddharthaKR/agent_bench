@@ -67,10 +67,10 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	const serverId = options.server ?? "local";
 	const server = config.servers[serverId];
 	if (!server) throw new Error(`No model server named "${serverId}" in config.json.`);
-	const timeScale = server.timeScale ?? 1;
 	let workflow = typeof options.workflow === "string"
 		? JSON.parse(await readFile(options.workflow, "utf8")) as Workflow
 		: structuredClone(options.workflow);
+	const timeScale = workflow.factory?.timeScale ?? server.timeScale ?? 1;
 	workflow = await prepareWorkflowSkills(workflow, options.skills, async (id) => {
 		if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("Invalid agent name.");
 		return path.join(root, "agents", id);
@@ -81,7 +81,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	const candidate = await prepareFactoryCandidate(path.resolve(options.folder), runsDir, id, workflow, !!options.restore);
 	const workspace = candidate?.workspace ?? path.resolve(options.folder);
 	const exec = options.exec ?? realExec;
-	const errorHints = options.errorLibraryHints ?? Boolean(workflow.factory);
+	const errorHints = options.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
 	const run = createWorkflowRun(id, workflow, options.task, {
 		...candidate,
 		serverEndpoints: Object.fromEntries(Object.entries(config.servers).map(([id, config]) => [id, config.baseUrl])),
@@ -94,7 +94,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 		timeScale,
 		runResearch: candidate ? async (step, query, requested, signal) => {
 			const tools = filterResearchTools(requested).filter(tool => tool === "read_file" || tool === "knowledge_search");
-			const routed = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers);
+			const routed = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers, workflow.factory);
 			return runWorkflowResearch({ policy: "explicit", query, tools, search: async (question, selected) => {
 				const result = await runAgent({
 					factoryOutputs: [], workspace, commands: config.commands, connectors: config.connectors,
@@ -114,7 +114,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 		} : undefined,
 		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
 			if (!/^[A-Za-z0-9_-]+$/.test(step.agent)) throw new Error("Invalid agent name.");
-			const { id: stepServerId, server: stepServer } = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers);
+			const { id: stepServerId, server: stepServer } = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers, workflow.factory);
 			const result = await runAgent({
 				factoryOutputs: candidate?.workerOutputs(step),
 				captureEdits,

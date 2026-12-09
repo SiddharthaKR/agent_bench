@@ -8,6 +8,7 @@ import { applyRunEvent, canResumePastRun, countRuns, nextId, removeStep, runStat
 import type { RunView } from "./logic.ts";
 import { runsApi, type SavedRunDetail, type SavedRunSummary } from "./runs-api.ts";
 import { StepCard } from "./StepCard.tsx";
+import { FactoryPanel } from "./FactoryPanel.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
 import { TutorialTour } from "./TutorialTour.tsx";
 import { freeTutorialFolder, TUTORIAL_FILES, TUTORIAL_WORKFLOW_ID, tutorialWorkflow, type TutorialStep } from "./tutorial.ts";
@@ -661,12 +662,6 @@ export function WorkflowsScreen(props: ScreenProps) {
 		{state?.verifiedCandidate && state.verification?.overall !== "pass" && <div className="wf-row"><span className="pill ok">Verified prior candidate: Round {state.verifiedCandidate.round} ({state.verifiedCandidate.checkStepIds.join(", ")})</span></div>}
 		<section className="card wf-workflow">
 			<div className="wf-row wf-between"><div className="wf-row wf-choices"><span className="label">Workflow</span><div data-tutorial-target="workflow-selector"><WorkflowSelector workflows={workflows} starters={starters} selectedId={selected} evalLoaded={!!evalPlugin} disabled={loading || busy || isDraft} onSelect={selectWorkflow} onAddStarter={addStarter} /></div><button type="button" className="btn btn-dashed small" disabled={loading || busy || isDraft} onClick={createWorkflow}>+ New workflow</button><button type="button" className="btn btn-dashed small" disabled={loading || busy || designBusy} aria-expanded={draftOpen} onClick={() => setDraftOpen((v) => !v)}>Plan with AI</button></div>{workflow && <span className={`pill ${!isDraft && saved[selected] === JSON.stringify(workflow) ? "" : "warn"}`}>{isDraft ? "Draft — not saved" : saved[selected] === JSON.stringify(workflow) ? "Saved" : "Unsaved"}</span>}</div>
-			{workflow?.factory && <label className="wf-row">Factory mode
-				<select className="input" value={workflow.factory.mode ?? "checkpointed"} disabled={!canEditGraph} onChange={event => {
-					if (!workflow.factory) return;
-					edit({ ...workflow, factory: { ...workflow.factory, mode: event.target.value === "yolo" ? "yolo" : "checkpointed" } });
-				}}><option value="checkpointed">Checkpointed</option><option value="yolo">Unattended</option></select>
-			</label>}
 			{draftNotice && <div role="status" className="small muted">{draftNotice}</div>}
 			{openNotice && <div role="status" className="small tone-bad">{openNotice}</div>}
 			{draftOpen && (
@@ -727,6 +722,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			</>}
 			{!workflow && errors[""] && <div role="alert" className="tone-bad">{errors[""]}</div>}
 		</section>
+		{workflow?.factory && <FactoryPanel workflow={workflow} run={state?.factory} servers={props.config.servers} runServer={props.server} disabled={!canEditGraph} change={edit} />}
 		{evalPlugin && workflow && showsEvalPanel(workflow) && <evalPlugin.EvalPanel key={workflow.id} workflow={workflow} server={props.server} model={props.model} busy={busy || isDraft || saved[selected] !== JSON.stringify(workflow)} show={(view) => {
 			if (!mounted.current) return;
 			setRuns((previous) => {
@@ -777,7 +773,7 @@ export function WorkflowsScreen(props: ScreenProps) {
 			{workflowView === "steps" && workflow.steps.length > 0 && <WorkflowGraph steps={workflow.steps} results={state?.steps ?? []} open={showStep} />}
 			{(() => {
 				const renderStepCard = (step: WorkflowStep, index: number, isOpen: boolean, toggle: () => void) => (
-					<StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} runServer={props.server} result={state?.steps.find((result) => result.stepId === step.id)} showResult={workflowView === "steps"} folder={run?.folder ?? props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} line={run?.lines[step.id]} open={isOpen} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={toggle} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
+					<StepCard key={`${workflow.id}/${step.id}`} step={step} index={index} steps={workflow.steps} agents={props.config.agents} servers={props.config.servers} runServer={props.server} result={state?.steps.find((result) => result.stepId === step.id)} showResult={workflowView === "steps"} folder={run?.folder ?? props.folder} taskText={workflow.task} wiresharkButton={props.settings.wiresharkButton} factory={!!workflow.factory} line={run?.lines[step.id]} open={isOpen} canResume={!!canResume} busy={busy} register={(element) => { if (element) { element.dataset.tutorialTarget = `step:${step.id}`; cards.current.set(step.id, element); } else cards.current.delete(step.id); }} toggle={toggle} change={(next) => edit({ ...workflow, steps: workflow.steps.map((item) => item.id === next.id ? next : item) })} move={(direction) => {
 						const steps = [...workflow.steps];
 						const other = steps[index + direction];
 						if (!other) return;
