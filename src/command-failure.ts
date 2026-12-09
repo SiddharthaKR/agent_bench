@@ -1,11 +1,12 @@
 /** Why a command check failed, from what it printed. Used to name the failure and to pick the line that explains it. */
-export type CommandFailureKind = "tool-protocol" | "checker" | "compiler" | "elaboration" | "behavior" | "timeout" | "infrastructure" | "unknown";
+export type CommandFailureKind = "tool-protocol" | "checker" | "compiler" | "elaboration" | "implementation" | "behavior" | "timeout" | "infrastructure" | "unknown";
 
 export const FAILURE_KIND_LABEL: Record<CommandFailureKind, string> = {
 	"tool-protocol": "tool or command protocol error",
 	checker: "check script rejected the design",
 	compiler: "compile error",
 	elaboration: "elaboration error",
+	implementation: "implementation error (synthesis, placement, routing, timing or design rules)",
 	behavior: "behavior mismatch",
 	timeout: "timeout",
 	infrastructure: "infrastructure problem, not a design fault",
@@ -28,10 +29,11 @@ export function isJsError(line: string): boolean {
 const INFRASTRUCTURE = /\b(?:ENOENT|EACCES|EPERM|ENOMEM|EMFILE|spawn(?:Sync)?\b[^\n]*\b(?:E[A-Z]+)|not installed|could not be started|cancelled or terminated|connection refused|ECONNRESET)\b/i;
 const TIMEOUT = /\bETIMEDOUT\b|\btimed out\b/i;
 const PROTOCOL = /\b(?:unknown tool|invalid arguments?|malformed (?:tool|json)|missing project\.json|staging path escapes|tool is not available|not allowed|permission denied by)\b/i;
-const CHECKER = /\b(?:fixture hdl must|unsupported simulator task|must be standalone|checker rejected|check script)\b/i;
+const CHECKER = /\b(?:fixture hdl must|unsupported simulator (?:task|construct)|must be standalone|checker rejected|check script)\b/i;
 const ELABORATION = /\b(?:unknown module type|unable to bind|is not a port of|port[^\n]*not found|no such port|unresolved|not found in module|failed to elaborate|elaborat\w+ (?:error|failed)|has no port|too many (?:port|parameter)|instantiation)\b/i;
 const COMPILER = /\bsyntax error\b|\bi give up\b|(?:^|\s)error:\s|^%error\b|\b(?:malformed|unexpected token|undeclared|not a valid l-value|cannot be assigned|is not declared)\b/i;
-const BEHAVIOR = /\b(?:expected\b[^\n]*\b(?:got|but)|assertion|mismatch|\$error|\$fatal|stopping after|FAIL(?:ED)?\b|ERROR:\s)/i;
+const IMPLEMENTATION = /\b(?:ERROR|CRITICAL WARNING):\s*\[(?:DRC|Common|Place|Route|Synth|Opt|Vivado|Constraints|Netlist|Timing|Power|Project|Device|Pwropt|Physopt)\b|\b(?:setup|hold)\s+timing\s+failed\b|\btiming\s+failed\s*\(|\bwrite_bitstream\b[^\n]*\bfail/i;
+const BEHAVIOR = /\bFATAL:\s|\b(?:expected\b[^\n]*\b(?:got|but)|assertion|mismatch|\$error|\$fatal|stopping after|FAIL(?:ED)?\b|ERROR:\s)/i;
 
 /** Class of the failure plus the line that decided it. `lines` are the command's output lines. */
 export function classifyCommandFailure(input: { lines: string[]; timedOut?: boolean; notFound?: boolean }): { kind: CommandFailureKind; diagnostic?: string } {
@@ -40,10 +42,17 @@ export function classifyCommandFailure(input: { lines: string[]; timedOut?: bool
 	if (input.timedOut) return { kind: "timeout", diagnostic: pick(TIMEOUT) };
 	if (input.notFound) return { kind: "infrastructure", diagnostic: pick(INFRASTRUCTURE) };
 	// A tool-protocol or checker rejection is stated outright; simulator problems come next, most specific first.
-	for (const [kind, pattern] of [["tool-protocol", PROTOCOL], ["infrastructure", INFRASTRUCTURE], ["checker", CHECKER], ["elaboration", ELABORATION], ["compiler", COMPILER], ["behavior", BEHAVIOR]] as const) {
+	for (const [kind, pattern] of [["tool-protocol", PROTOCOL], ["infrastructure", INFRASTRUCTURE], ["checker", CHECKER], ["implementation", IMPLEMENTATION]] as const) {
 		const hit = pick(pattern);
-		if (hit) return { kind: kind === "compiler" && /^ERROR:/.test(hit) ? "behavior" : kind, diagnostic: hit };
+		if (hit) return { kind, diagnostic: hit };
 	}
+	// A syntax error is followed by messages that mention instantiation; the earliest line names the cause.
+	const elaboration = lines.findIndex((line) => ELABORATION.test(line));
+	const compiler = lines.findIndex((line) => COMPILER.test(line));
+	if (elaboration >= 0 && (compiler < 0 || elaboration <= compiler)) return { kind: "elaboration", diagnostic: lines[elaboration] };
+	if (compiler >= 0) return { kind: /^ERROR:/.test(lines[compiler]!) ? "behavior" : "compiler", diagnostic: lines[compiler] };
+	const behavior = pick(BEHAVIOR);
+	if (behavior) return { kind: "behavior", diagnostic: behavior };
 	if (pick(TIMEOUT)) return { kind: "timeout", diagnostic: pick(TIMEOUT) };
 	const js = lines.find(isJsError);
 	return js ? { kind: "checker", diagnostic: js } : { kind: "unknown" };

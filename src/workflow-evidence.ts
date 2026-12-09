@@ -23,7 +23,9 @@ export function firstCommandDiagnostic(lines: string[]): string | undefined {
 		return !!location?.[3] && !nonError.test(location[3]);
 	};
 	const candidates = lines.filter(line => !isJsSourceEcho(line));
-	return candidates.find(line => !isJsError(line) && diagnostic(line)) ?? candidates.find(diagnostic);
+	// Vivado ends with a summary that only says an earlier error stopped it; the earlier error is the cause.
+	const summary = /\[Common 17-39\]|failed due to earlier errors/i;
+	return candidates.find(line => !isJsError(line) && !summary.test(line) && diagnostic(line)) ?? candidates.find(line => !isJsError(line) && diagnostic(line)) ?? candidates.find(diagnostic);
 }
 
 export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string): Promise<WorkflowFailureEvidence | undefined> {
