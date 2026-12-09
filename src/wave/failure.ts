@@ -86,3 +86,28 @@ export async function waveformFailureContext(workspace: string, vcdPath: string,
 	].join(" | "));
 	return [headerText, columns, ...body].join("\n");
 }
+
+/**
+ * The period of the waveform's single clock in nanoseconds, from the first three rising edges, or undefined when
+ * there is no unique clock, the edges are not evenly spaced, or the file is too large. Lets a hint tell whether
+ * mismatch timestamps are consecutive clock edges.
+ */
+export async function vcdClockPeriodNs(workspace: string, vcdPath: string): Promise<number | undefined> {
+	const file = await resolveProjectFile(workspace, vcdPath);
+	if (!(await stat(file)).isFile() || (await stat(file)).size > MAX_FAILURE_VCD_BYTES) return undefined;
+	const header = await readVcdHeader(file);
+	const clocks = header.signals.filter(signal => signal.type !== "parameter" && signal.width === 1 && clockName.test(leaf(signal.name)));
+	if (new Set(clocks.map(signal => signal.id)).size !== 1) return undefined;
+	const clock = clocks[0]!;
+	const rises: number[] = [];
+	let level: string | undefined;
+	for await (const frame of streamFrames(file, [clock], undefined)) {
+		const next = frame.changes.get(clock.id);
+		if (next !== undefined && level === "0" && next === "1") rises.push(frame.time);
+		if (next !== undefined) level = next;
+		if (rises.length === 3) break;
+	}
+	if (rises.length < 3 || rises[1]! - rises[0]! !== rises[2]! - rises[1]!) return undefined;
+	const perNs = toTicks("1ns", header.timescale);
+	return perNs > 0 && Number.isFinite(perNs) ? (rises[1]! - rises[0]!) / perNs : undefined;
+}

@@ -414,6 +414,8 @@ export interface StepRun {
 
 export interface WorkflowFailureEvidence {
 	message: string;
+	/** What kind of failure this was: tool-protocol, checker, compiler, elaboration, behavior, timeout, infrastructure or unknown. */
+	kind?: string;
 	source?: { path: string; line: number; startLine: number; lines: string[] };
 }
 
@@ -473,6 +475,8 @@ export interface WorkflowRunState {
 	log: string[];
 	/** Structured tool evidence derived from command steps; missing checks remain NOT RUN. */
 	verification?: VerificationSummary;
+	/** Error-hint funnel for this run, present only when hints were on: checks whose output the detectors could read, hints produced, hints given to a repair worker, and workers that then saved an edit. */
+	hintFunnel?: { eligible: number; generated: number; delivered: number; relevantEdit: number };
 	/** Latest round where all required check/goal steps passed, preserved if a later attempt fails. */
 	verifiedCandidate?: { round: number; checkStepIds: string[] };
 }

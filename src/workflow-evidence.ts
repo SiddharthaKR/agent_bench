@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import { lineDiff } from "./diff.ts";
 import type { WorkflowFailureEvidence, WorkflowRepairEdit } from "./shared/api.ts";
+import { FAILURE_KIND_LABEL, isJsError, isJsSourceEcho, type CommandFailureKind } from "./command-failure.ts";
 import { resolveInWorkspace } from "./tools/paths.ts";
 
 const MAX_FILE_BYTES = 512 * 1024;
@@ -14,12 +15,15 @@ const diagnosticSeverity = /^(?:error|fatal|failure|assertion(?: failed)?)\s*:/i
 /** Ignore command echoes and aggregate failure counts when choosing a repair location. */
 export function firstCommandDiagnostic(lines: string[]): string | undefined {
 	const nonError = /^(?:%?(?:warning|note|info|remark|hint)\b|[#>])/i;
-	return lines.find(line => {
+	// A JavaScript runtime's `Error:` line and the statement it echoes come after any simulator diagnostic.
+	const diagnostic = (line: string): boolean => {
 		if (diagnosticSeverity.test(line) || /^%(?:error|fatal)(?:-[\w-]+)?(?:\s|:)/i.test(line)) return true;
 		if (nonError.test(line)) return false;
 		const location = prefix.exec(line);
 		return !!location?.[3] && !nonError.test(location[3]);
-	});
+	};
+	const candidates = lines.filter(line => !isJsSourceEcho(line));
+	return candidates.find(line => !isJsError(line) && diagnostic(line)) ?? candidates.find(diagnostic);
 }
 
 export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string): Promise<WorkflowFailureEvidence | undefined> {
@@ -45,10 +49,12 @@ export async function commandFailureEvidence(workspace: string, lines: string[],
 }
 
 export function failureContext(evidence: WorkflowFailureEvidence): string {
+	// Behavior is the usual case and needs no label; the others change what a repair should look at.
 	const { message, source } = evidence;
-	if (!source) return message;
+	const type = evidence.kind && evidence.kind !== "unknown" && evidence.kind !== "behavior" ? `Failure type: ${FAILURE_KIND_LABEL[evidence.kind as CommandFailureKind] ?? evidence.kind}.\n` : "";
+	if (!source) return type + message;
 	const excerpt = source.lines.map((text, index) => `${source.startLine + index}: ${text}`).join("\n");
-	return `${message}\nReported source: ${source.path}:${source.line}\nNearby code at the time of failure:\n${excerpt}`;
+	return `${type}${message}\nReported source: ${source.path}:${source.line}\nNearby code at the time of failure:\n${excerpt}`;
 }
 
 async function readSnapshot(file: string): Promise<string | undefined> {

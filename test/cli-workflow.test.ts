@@ -159,7 +159,7 @@ it.each([
 			"agents/fpga/prompt.md": "Inspect the project.",
 			"project/project.json": JSON.stringify({ commands: { acceptance: "node checks/fail.mjs" } }),
 			"project/goal.json": JSON.stringify({ requirements: [{ id: "check", text: "Acceptance passes", checks: ["acceptance"] }] }),
-			"project/checks/fail.mjs": "for (const [t, e, g] of [[85, 1, 0], [95, 2, 1], [105, 3, 2]]) console.log(`time ${t} ns: q expected ${e}, got ${g}`); process.exitCode = 1;",
+			"project/checks/fail.mjs": "for (const [t, e, g] of [[5, 1, 0], [6, 2, 1], [7, 3, 2]]) console.log(`cycle ${t}: q expected ${e}, got ${g}`); process.exitCode = 1;",
 		};
 		await Promise.all(Object.entries(files).map(([file, text]) => writeFile(path.join(root, file), text)));
 		const fetchFn: typeof fetch = async () => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
@@ -195,7 +195,7 @@ async function factoryFixture(prefix: string, project: object, check: string) {
 	return { root, folder };
 }
 const factorySteps = [{ id: "repair", name: "Repair", type: "agent" as const, agent: "fpga", task: "{task}" }, { id: "acceptance", name: "Acceptance", type: "command" as const, projectCommand: "acceptance", onFail: { goTo: "repair", maxRounds: 1 } }];
-const hintCheck = "for (const [t, e, g] of [[85, 1, 0], [95, 2, 1], [105, 3, 2]]) console.log(`time ${t} ns: q expected ${e}, got ${g}`); process.exitCode = 1;";
+const hintCheck = "for (const [t, e, g] of [[5, 1, 0], [6, 2, 1], [7, 3, 2]]) console.log(`cycle ${t}: q expected ${e}, got ${g}`); process.exitCode = 1;";
 
 it.each([
 	{ label: "workflow errorHints false turns hints off", factory: { errorHints: false }, flags: {}, hinted: false },

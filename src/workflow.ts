@@ -1,12 +1,13 @@
 import { copyFile, mkdir, open, readFile, stat } from "node:fs/promises";
 import { resolveInWorkspace } from "./tools/paths.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
+import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowFailureEvidence, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
 import { runWorkflowResearch } from "./research/workflow-research.ts";
 import { commandFailureEvidence, failureContext, firstCommandDiagnostic, signalOwner, withoutLineNumbers } from "./workflow-evidence.ts";
 import { lineDiff } from "./diff.ts";
 import { readFileSync } from "node:fs";
-import { waveformFailureContext } from "./wave/failure.ts";
+import { vcdClockPeriodNs, waveformFailureContext } from "./wave/failure.ts";
+import { classifyCommandFailure, isJsSourceEcho, primaryDiagnostic } from "./command-failure.ts";
 import { buildCsvPlotData } from "./calc/csv.ts";
 import type { NetResult } from "./shared/net.ts";
 import "./workflow-settings.ts";
@@ -17,6 +18,7 @@ import type { Exec } from "./types.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { commandSimHints } from "./tools/sim_hints.ts";
+import { parseMismatches } from "./error-library/timing.ts";
 import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
 import { agentSkillEnabled, loadAgentSkillCatalog, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
@@ -66,6 +68,8 @@ interface StepOutcome {
 	agentContext?: AgentContextEvidence;
 	failureEvidence?: StepRun["failureEvidence"];
 	repairEdits?: StepRun["repairEdits"];
+	/** Failed command checks only: could the hint detectors read this output, and how many hints were produced. */
+	hintStats?: { eligible: boolean; generated: number };
 }
 
 export interface WorkflowDeps {
@@ -290,7 +294,7 @@ async function stageStepInputs(step: WorkflowStep, vars: Record<string, string>,
 	return undefined;
 }
 
-async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob): Promise<{ ok: boolean; text: string }> {
+async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number } }> {
 	const stageError = await stageStepInputs(step, vars, deps.workspace);
 	if (stageError) return { ok: false, text: stageError };
 	if (!step.projectCommand && step.command?.length === 1) {
@@ -361,14 +365,16 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		output = await execute(program, args);
 		if (output.notFound) return { ok: false, text: `The program "${program}" is not installed on this machine.` };
 	}
-	if (output.timedOut) return { ok: false, text: `Timed out after ${seconds} s.` };
-	if (output.code === null) return { ok: false, text: "The command was cancelled or terminated before it completed." };
+	if (output.timedOut) { const text = `Timed out after ${seconds} s.`; return { ok: false, text, failureEvidence: { message: text, kind: "timeout" } }; }
+	if (output.code === null) { const text = "The command was cancelled or terminated before it completed."; return { ok: false, text, failureEvidence: { message: text, kind: "infrastructure" } }; }
 	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
-	const failures = lines.filter(isFailureLine);
-	const normalOk = output.code === 0 && (exitCodeOnly || failures.length === 0);
+	const allFailures = lines.filter(isFailureLine);
+	const normalOk = output.code === 0 && (exitCodeOnly || allFailures.length === 0);
+	// The statement a JavaScript runtime echoes next to its error only repeats the message; leave it out of what the model reads.
+	const failures = allFailures.some(line => !isJsSourceEcho(line)) ? allFailures.filter(line => !isJsSourceEcho(line)) : allFailures;
 	const ok = step.expectFailure ? !normalOk : normalOk;
 	const causal = !ok && step.onFail?.routeByOutput ? firstCommandDiagnostic(lines) : undefined;
-	const firstFailure = !normalOk ? causal ?? lines.find((line) => /^(?:%?fatal|assertion)\b/i.test(line) || isFailureLine(line)) : undefined;
+	const firstFailure = !normalOk ? causal ?? primaryDiagnostic(lines, isFailureLine) : undefined;
 	const diagnostics = job && firstFailure ? [...new Set([firstFailure, ...failures])] : failures;
 	const selected = normalOk ? lines.slice(-5) : diagnostics.length ? diagnostics.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");
@@ -379,7 +385,16 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			: ["Observed the expected reproducer failure.", text].filter(Boolean).join("\n");
 	}
 	const errorLines = failures.length ? failures : lines.slice(-10);
-	if (!normalOk && !step.expectFailure) text = [text, ...commandSimHints(lines, failures, deps.errorLibrary?.hints === true), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
+	// Cycle distance needs consecutive edges; the waveform's clock period is the evidence the printed rows lack.
+	const clockPeriodNs = !normalOk && !step.expectFailure && deps.errorLibrary?.hints === true && vcdPath
+		? await vcdClockPeriodNs(deps.workspace, fillPlaceholders(vcdPath, vars)).catch(() => undefined) : undefined;
+	let hintStats: { eligible: boolean; generated: number } | undefined;
+	if (!normalOk && !step.expectFailure) {
+		const hints = [...commandSimHints(lines, failures, deps.errorLibrary?.hints === true, { ...(clockPeriodNs ? { clockPeriodNs } : {}) }), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)];
+		text = [text, ...hints].join("\n");
+		// Eligible: hints are on and the output holds expected/got rows or an unknown value the detectors can read.
+		if (deps.errorLibrary?.hints === true) hintStats = { eligible: parseMismatches(lines).length > 0, generated: hints.length };
+	}
 	observeCheck(deps.errorLibrary, { check: "command", key: `command ${step.id}`, ok, lines: ok ? [] : errorLines });
 	if (ok && !text) text = "Finished with no output.";
 	let failureEvidence = step.onFail?.routeByOutput && !causal
@@ -395,7 +410,8 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			.catch(() => undefined);
 		if (waveform) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${waveform}` };
 	}
-	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}) };
+	if (failureEvidence && !normalOk) failureEvidence = { ...failureEvidence, kind: classifyCommandFailure({ lines: [firstFailure ?? "", ...lines].filter(Boolean) }).kind };
+	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}), ...(hintStats ? { hintStats } : {}) };
 }
 
 export interface WorkflowRunOptions {
@@ -449,7 +465,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			...structuredClone(options.restore),
 			status: options.restore.status === "running" || options.restore.status === "waiting" ? "stopped" : options.restore.status,
 		}
-		: { status: "idle", round: 0, current: null, steps: [], log: [] };
+		: { status: "idle", round: 0, current: null, steps: [], log: [], ...(deps.errorLibrary?.hints === true ? { hintFunnel: { eligible: 0, generated: 0, delivered: 0, relevantEdit: 0 } } : {}) };
 	const events: WorkflowEvent[] = [];
 	const listeners = new Set<(event: WorkflowEvent) => void>();
 	const passed = new Map<string, number>();
@@ -464,7 +480,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const lastAgent = new Map<number, string>();
 	const attempts: string[] = [];
 	const agentRuns = new Map<string, number>();
-	let failure: { stepId: string; name: string; text: string; round: number; repeated?: boolean; repairStepId?: string; routed?: boolean } | undefined;
+	let failure: { stepId: string; name: string; text: string; round: number; repeated?: boolean; repairStepId?: string; routed?: boolean; /** Hints in this report, and whether an agent has already been given it. */ hinted?: number; delivered?: boolean } | undefined;
 	/** Every diagnosis a check has reported, so behavior, syntax, behavior counts as a repeat. */
 	const diagnosisCount = new Map<string, Map<string, number>>();
 	const lastEdit = new Map<string, string>();
@@ -503,7 +519,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			&& !granted.has(owner.id) && state.round < limit + workflow.steps.length && !!granted.add(owner.id);
 	};
 	/** The failing check plus its first error line, without timestamps, absolute paths or round numbers. */
-	const diagnosticKey = (outcome: Pick<StepOutcome, "text" | "failureEvidence">): string => {
+	const diagnosticKey = (outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">): string => {
 		const evidence = outcome.failureEvidence;
 		const raw = (evidence?.message ?? outcome.text).split(/\r?\n/).find(line => line.trim()) ?? "";
 		const line = withoutLineNumbers(raw).replace(/(?:[A-Za-z]:)?[\/](?:[^\s\/:"'\[\]]+[\/])+/g, "")
@@ -513,7 +529,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();
-	const rememberFailure = (step: WorkflowStep, outcome: Pick<StepOutcome, "text" | "failureEvidence">, target?: number) => {
+	const rememberFailure = (step: WorkflowStep, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, target?: number) => {
 		const evidence = outcome.failureEvidence;
 		const report = evidence ? failureContext(evidence) : outcome.text;
 		const text = evidence && evidence.message !== outcome.text ? `${report}\n\nCheck output:\n${outcome.text.slice(0, 1600)}` : report;
@@ -529,9 +545,9 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 		const repair = target === undefined ? undefined : workflow.steps[target];
 		const repairStepId = workflow.factory && step.onFail?.routeByOutput && repair?.type === "agent" ? repair.id : undefined;
-		failure = { stepId: step.id, name: step.name, text, round: state.round, repeated, repairStepId, routed: target !== undefined && routedOwner.get(step.id) === target };
+		failure = { stepId: step.id, name: step.name, text, round: state.round, repeated, repairStepId, routed: target !== undefined && routedOwner.get(step.id) === target, hinted: outcome.hintStats?.generated ?? 0 };
 	};
-	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence">, fallback: number): number => {
+	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, fallback: number): number => {
 		const source = outcome.failureEvidence?.source;
 		const failed = workflow.steps[failedIndex]!;
 		if (!failed.onFail?.routeByOutput) return fallback;
@@ -707,6 +723,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (diagnostic?.repeated && count > 0) taskText += "\n\nThe same failure repeated after your previous edit. Start from the diagnostic below and change the approach.";
 				const previousEdit = diagnostic && count > 0 ? lastEdit.get(step.id) : undefined;
 				if (previousEdit) taskText += `\n\n${previousEdit}`;
+				const hintedReport = diagnostic && !diagnostic.delivered && diagnostic.hinted ? diagnostic : undefined;
+				if (hintedReport) {
+					hintedReport.delivered = true;
+					const funnel = state.hintFunnel ??= { eligible: 0, generated: 0, delivered: 0, relevantEdit: 0 };
+					funnel.delivered += hintedReport.hinted!;
+				}
 				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
@@ -798,6 +820,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					state.log.push(text);
 					emit({ type: "line", stepId: step.id, text });
 				} else stalled.delete(step.id);
+				// A worker that was given a hinted report and then saved an edit to its outputs.
+				if (hintedReport && !unchanged && state.hintFunnel) state.hintFunnel.relevantEdit++;
 				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
 				if (checksDecide) {
 					const text = "Stopped at the time limit; the checks decide.";
@@ -828,6 +852,11 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const factory = state.factory;
 				const revision = factory ? await candidateRevision(deps.workspace) : undefined;
 				outcome = await runCommand(step, vars, deps, owner.signal, revision ? {runId:id, stepId:step.id, round:state.round, revision} : undefined);
+				if (outcome.hintStats && active(owner)) {
+					const funnel = state.hintFunnel ??= { eligible: 0, generated: 0, delivered: 0, relevantEdit: 0 };
+					if (outcome.hintStats.eligible) funnel.eligible++;
+					funnel.generated += outcome.hintStats.generated;
+				}
 				if (factory && revision && active(owner)) {
 					factory.revision = await candidateRevision(deps.workspace);
 					if (factory.revision !== revision && factory.requiredChecks.includes(step.id)) outcome = {ok:false, text:`Project inputs changed while required check ${step.id} ran.`};
@@ -935,7 +964,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 		};
 		if (startIndex > 0) invalidateDownstream(workflow.steps[startIndex]!.id);
 		const first = nextEnabled(0);
-		const inFlight = new Map<string, Promise<Pick<StepOutcome, "text" | "failureEvidence"> & { idx: number; ok: boolean; kept: boolean }>>();
+		const inFlight = new Map<string, Promise<Pick<StepOutcome, "text" | "failureEvidence" | "hintStats"> & { idx: number; ok: boolean; kept: boolean }>>();
 		const finishedStatus = (id: string) => {
 			const idx = indexById.get(id);
 			return idx === undefined ? undefined : state.steps[idx]?.status;

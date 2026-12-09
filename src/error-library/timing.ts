@@ -6,12 +6,22 @@ export interface Mismatch {
 	got: string;
 	signal: string;
 	time?: number;
+	/** Unit printed next to the time, when there was one. */
+	unit?: string;
+	/** Clock-cycle number printed by the bench ("cycle 12"), not derived. */
+	cycle?: number;
 }
 
+/** What established that the rows are consecutive clock edges; absent when nothing did. */
+export type CycleBasis = "cycle-numbers" | "waveform";
+
+/** Evidence from outside the printed rows: the clock period read from a waveform, and whether reset was seen released. */
+export interface TimingEvidence { clockPeriodNs?: number; resetReleased?: boolean }
+
 export type TimingVerdict =
-	| { kind: "late" | "early"; cycles: number; matched: number; rows: number }
+	| { kind: "late" | "early"; /** Clock cycles; undefined unless the rows are shown to be consecutive edges. */ cycles?: number; basis?: CycleBasis; /** Printed rows between a value and its copy. */ rowShift: number; matched: number; rows: number; first: Mismatch }
 	| { kind: "stuck"; value: string; possibly: boolean }
-	| { kind: "x-after-reset"; value: string };
+	| { kind: "unknown-value"; value: string; afterReset: boolean; first: Mismatch };
 
 const VALUE = String.raw`[^\s,;()]+`;
 const EXPECTED = String.raw`\b(?:expected|exp|wanted|want)\b\s*[=:]?\s*`;
@@ -19,6 +29,10 @@ const GOT = String.raw`\b(?:got|actual|act|observed)\b\s*[=:]?\s*`;
 const EXPECTED_FIRST = new RegExp(`${EXPECTED}(${VALUE})[\\s,;]*(?:but\\s+)?${GOT}(${VALUE})`, "i");
 const GOT_FIRST = new RegExp(`${GOT}(${VALUE})[\\s,;]*${EXPECTED}(${VALUE})`, "i");
 const TIME = /\btime\s*[:=]?\s*(\d+(?:\.\d+)?)|@\s*(\d+(?:\.\d+)?)|\bat\s+(\d+(?:\.\d+)?)\s*(?:fs|ps|ns|us|ms)\b|\bt\s*=\s*(\d+(?:\.\d+)?)/i;
+const CYCLE = /\b(?:cycle|cyc|edge)s?\s*[#:=]?\s*(\d+)\b/i;
+const UNIT = /^\s*(fs|ps|ns|us|ms)\b/i;
+/** Reset shown released: "after reset", "reset released/deasserted", or a reset signal printed at its inactive level. */
+const RESET_RELEASED = /\b(?:after|post)[- ]reset\b|\breset\s+(?:was\s+)?(?:released|deasserted|done|complete)\b|\b(?:rst|reset)\s*=\s*(?:1'b)?0\b|\b(?:rst_?n|resetn|reset_n)\s*=\s*(?:1'b)?1\b/i;
 const NOT_A_SIGNAL = new Set(["error", "fail", "failed", "mismatch", "ns", "ps", "us", "time", "at", "but", "was", "is", "value", "output", "result", "check"]);
 
 /** Lower-case; Verilog/hex/decimal numbers become one decimal string, x/z digits are kept. */
@@ -56,12 +70,14 @@ export function parseMismatches(lines: string[]): Mismatch[] {
 		const signal = name && !NOT_A_SIGNAL.has(name.toLowerCase()) ? name : "";
 		const stamp = TIME.exec(line);
 		const time = stamp ? Number(stamp[1] ?? stamp[2] ?? stamp[3] ?? stamp[4]) : undefined;
-		rows.push({ expected, got, signal, ...(time !== undefined && Number.isFinite(time) ? { time } : {}) });
+		const unit = stamp ? (stamp[3] ? /fs|ps|ns|us|ms/i.exec(stamp[0])?.[0] : UNIT.exec(line.slice(stamp.index + stamp[0].length))?.[1])?.toLowerCase() : undefined;
+		const cycle = CYCLE.exec(line)?.[1];
+		rows.push({ expected, got, signal, ...(time !== undefined && Number.isFinite(time) ? { time } : {}), ...(unit && time !== undefined ? { unit } : {}), ...(cycle !== undefined ? { cycle: Number(cycle) } : {}) });
 	}
 	return rows;
 }
 
-function shifted(rows: Mismatch[], direction: 1 | -1): { cycles: number; matched: number } | undefined {
+function shifted(rows: Mismatch[], direction: 1 | -1): { rowShift: number; matched: number } | undefined {
 	for (let n = 1; n <= 4; n++) {
 		const pairs = rows.length - n;
 		if (pairs < 2) return undefined;
@@ -70,16 +86,28 @@ function shifted(rows: Mismatch[], direction: 1 | -1): { cycles: number; matched
 			const [actual, source] = direction === 1 ? [rows[i + n]!, rows[i]!] : [rows[i]!, rows[i + n]!];
 			if (actual.got === source.expected) matched++;
 		}
-		if (matched === pairs) return { cycles: n, matched };
+		if (matched === pairs) return { rowShift: n, matched };
 	}
 	return undefined;
 }
 
+/**
+ * Are the rows consecutive clock edges? Only printed cycle numbers that each advance by one, or timestamps
+ * that each advance by exactly one clock period read from a waveform, say so. Row order alone does not.
+ */
+function consecutiveEdges(rows: Mismatch[], evidence: TimingEvidence): CycleBasis | undefined {
+	if (rows.length < 2) return undefined;
+	if (rows.every((row) => row.cycle !== undefined)) return rows.every((row, i) => i === 0 || row.cycle! - rows[i - 1]!.cycle! === 1) ? "cycle-numbers" : undefined;
+	const period = evidence.clockPeriodNs;
+	if (!period || period <= 0 || !rows.every((row) => row.time !== undefined && row.unit === "ns")) return undefined;
+	return rows.every((row, i) => i === 0 || Math.abs((row.time! - rows[i - 1]!.time!) / period - 1) < 0.01) ? "waveform" : undefined;
+}
+
 /** What the mismatch sequence says about the output, or undefined when it shows no clear pattern. */
-export function timingVerdict(lines: string[]): TimingVerdict | undefined {
+export function timingVerdict(lines: string[], evidence: TimingEvidence = {}): TimingVerdict | undefined {
 	const all = parseMismatches(lines);
 	const unknown = all.find((row) => unknownValue(row.got));
-	if (unknown) return { kind: "x-after-reset", value: unknown.got };
+	if (unknown) return { kind: "unknown-value", value: unknown.got, first: unknown, afterReset: evidence.resetReleased === true || lines.some((line) => RESET_RELEASED.test(line)) };
 	// Judge one signal at a time: the busiest named signal, or all unnamed rows together.
 	const bySignal = new Map<string, Mismatch[]>();
 	for (const row of all) bySignal.set(row.signal, [...(bySignal.get(row.signal) ?? []), row]);
@@ -87,24 +115,38 @@ export function timingVerdict(lines: string[]): TimingVerdict | undefined {
 	if (!rows.length) return undefined;
 	const first = rows[0]!;
 	if (rows.length >= 2 && rows.every((row) => row.got === first.got)) return { kind: "stuck", value: first.got, possibly: false };
+	const basis = consecutiveEdges(rows, evidence);
 	const late = shifted(rows, 1);
-	if (late) return { kind: "late", ...late, rows: rows.length };
+	if (late) return { kind: "late", ...late, ...(basis ? { cycles: late.rowShift, basis } : {}), rows: rows.length, first };
 	const early = shifted(rows, -1);
-	if (early) return { kind: "early", ...early, rows: rows.length };
+	if (early) return { kind: "early", ...early, ...(basis ? { cycles: early.rowShift, basis } : {}), rows: rows.length, first };
 	if (rows.length === 1 && zeroValue(first.got) && !zeroValue(first.expected)) return { kind: "stuck", value: first.got, possibly: true };
 	return undefined;
 }
 
+const describeRow = (row: Mismatch): string => `${row.signal ? `${row.signal} ` : ""}expected ${row.expected}, got ${row.got}${row.cycle !== undefined ? ` at cycle ${row.cycle}` : row.time !== undefined ? ` at time ${row.time}${row.unit ? ` ${row.unit}` : ""}` : ""}`;
+
 /** One short hint line for the verdict, wording from the sim-* entries of the error library. */
-export function timingHint(lines: string[]): { id: "sim-late-output" | "sim-early-output" | "sim-stuck-output" | "sim-x-after-reset"; text: string } | undefined {
-	const verdict = timingVerdict(lines);
+export function timingHint(lines: string[], evidence: TimingEvidence = {}): { id: "sim-late-output" | "sim-early-output" | "sim-stuck-output" | "sim-x-after-reset" | "sim-x-value"; text: string } | undefined {
+	const verdict = timingVerdict(lines, evidence);
 	if (!verdict) return undefined;
 	const body = (id: Parameters<typeof simRuleHint>[0], value?: string) => simRuleHint(id, value).replace(/^Hint:\s*/, "");
 	const plural = (n: number) => `${n} clock cycle${n === 1 ? "" : "s"}`;
 	switch (verdict.kind) {
-		case "late": return { id: "sim-late-output", text: `Hint: the output is late by ${plural(verdict.cycles)} (each wrong value equals the expected value from ${plural(verdict.cycles)} earlier). ${body('sim-late-output')}` };
-		case "early": return { id: "sim-early-output", text: `Hint: the output is early by ${plural(verdict.cycles)} (each wrong value equals the expected value from ${plural(verdict.cycles)} later). ${body('sim-early-output')}` };
+		case "late":
+		case "early": {
+			const id = verdict.kind === "late" ? "sim-late-output" : "sim-early-output";
+			const word = verdict.kind === "late" ? "earlier" : "later";
+			if (verdict.cycles === undefined) {
+				const rowsText = `${verdict.rowShift} printed mismatch row${verdict.rowShift === 1 ? "" : "s"}`;
+				return { id, text: `Hint: each wrong value equals the expected value from ${rowsText} ${word}, so the output may be ${verdict.kind}. These rows are not shown to be consecutive clock edges (no consecutive cycle numbers or waveform clock period), so the distance in cycles is unknown; first mismatch: ${describeRow(verdict.first)}. Check the waveform around it before changing latency.` };
+			}
+			return { id, text: `Hint: the output is ${verdict.kind} by ${plural(verdict.cycles)} (each wrong value equals the expected value from ${plural(verdict.cycles)} ${word}, on consecutive ${verdict.basis === "waveform" ? "edges at the waveform clock period" : "numbered cycles"}). ${body(id)}` };
+		}
 		case "stuck": return { id: "sim-stuck-output", text: `Hint: ${verdict.possibly ? "the output may be stuck. " : ""}${body("sim-stuck-output", verdict.value)}` };
-		case "x-after-reset": return { id: "sim-x-after-reset", text: `Hint: ${body("sim-x-after-reset")}` };
+		case "unknown-value":
+			return verdict.afterReset
+				? { id: "sim-x-after-reset", text: `Hint: the output is x or z after reset was released (${describeRow(verdict.first)}). ${body("sim-x-after-reset")}` }
+				: { id: "sim-x-value", text: `Hint: the output is x or z (${describeRow(verdict.first)}), but the output does not show that reset was applied and released before it, so it is not shown to be an after-reset fault. ${body("sim-x-value")}` };
 	}
 }

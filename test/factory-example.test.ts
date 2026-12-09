@@ -1,9 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
+import { makeLibraryContext } from "../src/error-library/index.ts";
 import { prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { Workflow } from "../src/shared/api.ts";
 import { realExec } from "../src/tools/exec.ts";
@@ -75,3 +76,107 @@ it.skipIf(!hasSimulator)("simulates the factory example, rejects a faulty candid
 		await rm(runsDir, { recursive: true, force: true });
 	}
 }, 60000);
+
+const dev = resolve("examples/factory/kcu116-press-counter-dev");
+const lateCounter = (extra: number) => `module press_counter #(parameter integer STABLE_CYCLES = 300000) (input wire clk, input wire rst, input wire pressed, output reg [3:0] count);
+    reg accepted;
+    integer stable;
+    always @(posedge clk) begin
+        if (rst) begin accepted <= 0; stable <= 0; count <= 0; end
+        else if (pressed == accepted) stable <= 0;
+        else if (stable + 1 >= STABLE_CYCLES + ${extra}) begin
+            accepted <= pressed; stable <= 0;
+            if (pressed && count != 15) count <= count + 1;
+        end else stable <= stable + 1;
+    end
+endmodule
+`;
+
+/** Runs the dev counter's core simulation on the given RTL and returns the model-visible step. */
+async function runDevCore(rtl: string, hints: boolean) {
+	const dir = await mkdtemp(join(tmpdir(), "press-dev-"));
+	const library = await mkdtemp(join(tmpdir(), "press-lib-"));
+	const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path")!;
+	vi.stubEnv(pathKey, env[pathKey]);
+	try {
+		await cp(dev, dir, { recursive: true });
+		await writeFile(join(dir, "rtl/press_counter.sv"), rtl);
+		const workflow: Workflow = { id: "w", name: "W", task: "", vars: {}, steps: [{ id: "core", type: "command", name: "Core", projectCommand: "simulate_core", timeoutSec: 35, vcd: "runs/simulation/core.vcd" }] };
+		const run = createWorkflowRun("press", workflow, "", { workspace: dir, exec: realExec, errorLibrary: makeLibraryContext({ hints, dir: library }), runAgent: async () => ({ ok: true, text: "" }) });
+		await new Promise<void>(done => run.subscribe(event => { if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) done(); }) && run.start());
+		return run.state.steps.find(step => step.stepId === "core")!;
+	} finally {
+		vi.unstubAllEnvs();
+		await rm(dir, { recursive: true, force: true });
+		await rm(library, { recursive: true, force: true });
+	}
+}
+
+it.skipIf(!hasSimulator)("counter case: the first wrong edge shows threshold, previous stability count, sampled input and accepted level, and sparse rows get no cycle claim", async () => {
+	const step = await runDevCore(lateCounter(1), true);
+	expect(step.status).toBe("failed");
+	const first = step.text.split("\n")[0]!;
+	expect(first).toContain("count expected 1, got 0");
+	expect(first).toContain("sampled=1");
+	expect(first).toContain("stable 3 samples now and 2 on the edge before");
+	expect(first).toContain("threshold=3");
+	expect(first).toContain("accepted level should be 1");
+	expect(step.failureEvidence?.kind).toBe("behavior");
+	// The mismatch rows are several edges apart, so no distance in cycles may be stated.
+	expect(step.text).not.toMatch(/late by \d+ clock cycle|early by \d+ clock cycle/);
+}, 60000);
+
+it.skipIf(!hasSimulator)("a correct counter gives no failure and no hint; a check-script rejection names the real error, not the throw line", async () => {
+	expect((await runDevCore(lateCounter(0), true)).status).toBe("passed");
+	const step = await runDevCore("module press_counter #(parameter integer STABLE_CYCLES = 3) (input clk, rst, pressed, output [3:0] count);\n`include \"x.vh\"\nendmodule\n", true);
+	expect(step.status).toBe("failed");
+	expect(step.failureEvidence?.message).toMatch(/^Error: Fixture HDL must be standalone/);
+	expect(step.failureEvidence?.kind).toBe("checker");
+	expect(step.text).not.toContain("throw new Error");
+	expect(step.text).not.toMatch(/Hint:/);
+}, 60000);
+
+it.skipIf(!hasSimulator)("counts the hint funnel: eligible, generated, delivered to a repair worker, then an edit saved", async () => {
+	const dir = await mkdtemp(join(tmpdir(), "press-funnel-"));
+	const library = await mkdtemp(join(tmpdir(), "press-lib-"));
+	const pathKey = Object.keys(env).find(key => key.toLowerCase() === "path")!;
+	vi.stubEnv(pathKey, env[pathKey]);
+	try {
+		await cp(dev, dir, { recursive: true });
+		const workflow: Workflow = { id: "w", name: "W", task: "", vars: {}, steps: [
+			{ id: "develop", type: "agent", name: "Develop", agent: "factory-rtl", task: "t", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl/press_counter.sv", required: true }] },
+			{ id: "core", type: "command", name: "Core", projectCommand: "simulate_core", timeoutSec: 35, vcd: "runs/simulation/core.vcd", onFail: { goTo: "develop", maxRounds: 2 } },
+		] };
+		const prompts: string[] = [];
+		let calls = 0;
+		const run = createWorkflowRun("funnel", workflow, "", {
+			workspace: dir, exec: realExec, errorLibrary: makeLibraryContext({ hints: true, dir: library }),
+			runAgent: async (_step, prompt) => {
+				prompts.push(prompt);
+				// First worker leaves the stub (count is always 0), the second saves a different, still wrong design.
+				if (++calls === 2) await writeFile(join(dir, "rtl/press_counter.sv"), lateCounter(1));
+				return { ok: true, text: "done" };
+			},
+		});
+		await new Promise<void>(done => { run.subscribe(event => { if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) done(); }); run.start(); });
+		const funnel = run.state.hintFunnel!;
+		expect(funnel.eligible).toBeGreaterThanOrEqual(2);
+		expect(funnel.generated).toBeGreaterThanOrEqual(1);
+		expect(funnel.delivered).toBeGreaterThanOrEqual(1);
+		expect(funnel.delivered).toBeLessThanOrEqual(funnel.generated);
+		expect(funnel.relevantEdit).toBe(1);
+		expect(prompts[1]).toContain("Hint:");
+		expect(prompts[1]).toContain("every result is 0");
+	} finally {
+		vi.unstubAllEnvs();
+		await rm(dir, { recursive: true, force: true });
+		await rm(library, { recursive: true, force: true });
+	}
+}, 60000);
+
+it("leaves the funnel out when hints are off", async () => {
+	const workflow: Workflow = { id: "w", name: "W", task: "", vars: {}, steps: [{ id: "c", type: "command", name: "C", command: ["x"] }] };
+	const run = createWorkflowRun("off", workflow, "", { workspace: tmpdir(), exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }), runAgent: async () => ({ ok: true, text: "" }) });
+	await new Promise<void>(done => { run.subscribe(event => { if (event.type === "state" && ["done", "failed", "stopped", "passed"].includes(event.state.status)) done(); }); run.start(); });
+	expect(run.state.hintFunnel).toBeUndefined();
+});

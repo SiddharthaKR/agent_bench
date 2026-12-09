@@ -6,13 +6,22 @@ module press_tb;
     reg rst = 1, pressed = 0;
     wire [3:0] count;
     press_counter #(.STABLE_CYCLES(QUALIFY)) dut (.*);
+    // Reference view of the specification, printed at a wrong edge: the sampled input, how many consecutive
+    // samples it had before and at this edge, and the level the specification says is accepted.
     integer consecutive_samples = 0;
+    integer previous_samples = 0;
+    integer edge_number = 0;
     reg last_sample = 0;
+    reg accepted_level = 0;
     always @(posedge clk) begin
+        edge_number = edge_number + 1;
+        previous_samples = consecutive_samples;
         if (rst) consecutive_samples = 0;
         else if (last_sample == pressed) consecutive_samples = consecutive_samples + 1;
         else consecutive_samples = 1;
         last_sample = pressed;
+        if (rst) accepted_level = 0;
+        else if (consecutive_samples >= QUALIFY) accepted_level = pressed;
     end
 
     task sample(input bit reset, input bit level, input int cycles, input [3:0] expected);
@@ -24,8 +33,8 @@ module press_tb;
         if (count !== expected) begin
             // Format: time <t> ns: <signal> expected <v>, got <v>. Keep going so the pattern over several mismatches is visible.
             errors = errors + 1;
-            $error("time %0d ns: count expected %0d, got %0d (button=%0b, stable for %0d cycles, threshold=%0d)",
-                   $time - 1, expected, count, level, consecutive_samples, QUALIFY);
+            $error("time %0d ns: count expected %0d, got %0d (edge=%0d, sampled=%0b, stable %0d samples now and %0d on the edge before, threshold=%0d, accepted level should be %0b)",
+                   $time - 1, expected, count, edge_number, pressed, consecutive_samples, previous_samples, QUALIFY, accepted_level);
             if (errors >= 8) $fatal(1, "stopping after %0d mismatches", errors);
         end
     endtask

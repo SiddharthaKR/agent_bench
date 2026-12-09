@@ -79,7 +79,7 @@ const agentsDirs = agentDirsFor(root, dataDir);
 const globalSkillDirs = globalSkillDirsForAgents(agentsDirs);
 const agentDirFor = async (id: string) => (await resolveAgentDir(id, root, dataDir)) ?? path.join(root, "agents", id);
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; factoryVerified?: boolean; verification?: VerificationSummary; openCodeStatus?: string;
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; hintFunnel?: WorkflowRunState["hintFunnel"]; factoryVerified?: boolean; verification?: VerificationSummary; openCodeStatus?: string;
 	/** Where each request count comes from: a worker trace when there is one. Feeds the run record. */
 	requestSources?: (RequestAttempt & { strategy?: string })[]; requestsIncomplete?: boolean; requestFlags?: string[];
 	gates?: GateResult[]; requiredChecks?: string[]; deliveredRevision?: string; terminalReason?: string; promptHash?: string; maxSeconds?: number }
@@ -155,6 +155,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 				maxSeconds: seconds, signal: AbortSignal.timeout(Math.max(1, Math.ceil(remaining() * 1000))),
 			});
 			usage.workflowStatus = state.status;
+			usage.hintFunnel = state.hintFunnel;
 			usage.terminalReason = state.status;
 			usage.verification = state.verification;
 			const sources = (state.factory?.attempts ?? []).map(attempt => ({ id: attempt.stepId + "/" + attempt.strategy, traceDir: attempt.traceDir, modelCalls: attempt.modelCalls, strategy: attempt.strategy }));
@@ -199,6 +200,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 				recorded = true;
 				const state: WorkflowRunState = event.state;
 				usage.workflowStatus = state.status;
+				usage.hintFunnel = state.hintFunnel;
 				if (state.verification) usage.verification = state.verification;
 				void writeFile(path.join(path.dirname(workspace), "workflow-state.json"), JSON.stringify(state, null, "\t") + "\n").then(() => resolve(), reject);
 			});
@@ -386,6 +388,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		flags:{cheapFirst:mode === "cheap" || !!selectedWorkflow?.steps.some(step=>step.type === "agent" && step.cheapFirst)},
 		attempts:usage.requestSources ?? [],
 		terminalReason:usage.terminalReason ?? usage.openCodeStatus ?? (result.verdict.startsWith("skipped:") ? "skipped" : "completed"),
+		hintFunnel:usage.workflowStatus && usage.hintFunnel ? {...usage.hintFunnel,publicPass:usage.workflowStatus === "done" && (selectedWorkflow?.factory ? usage.factoryVerified === true : true),independentPass:"privateVerdict" in result ? result.privateVerdict === "PASS" : null} : undefined,
 		claimed, requiredChecks:usage.requiredChecks, gates:usage.gates, deliveredRevision:usage.deliveredRevision,
 		artifacts:["result.json","workflow-state.json","traces"],
 	});

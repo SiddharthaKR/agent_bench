@@ -26,6 +26,25 @@ export function gatedVerdict(input: { claimed: boolean; required: readonly strin
 
 export interface FeatureDelivery { enabled: boolean; /** Lines or checks actually delivered; null when a run's trace cannot say. */ delivered: number | null }
 
+/**
+ * How far error hints got in one run, stage by stage. A null count or result is unknown, not zero: an evaluator
+ * fills the two pass stages, and a run whose hints were off has no funnel.
+ */
+export interface HintFunnel {
+	/** Failed checks whose output the detectors could read. */
+	eligible: number | null;
+	/** Hints produced. */
+	generated: number | null;
+	/** Hints given to a repair worker in its prompt. */
+	delivered: number | null;
+	/** Workers given a hinted report that then saved an edit to their outputs. */
+	relevantEdit: number | null;
+	/** The workflow finished with its own checks passing. */
+	publicPass: boolean | null;
+	/** The separate judge passed. */
+	independentPass: boolean | null;
+}
+
 export interface RunRecordInput {
 	runId: string;
 	startedAt: string;
@@ -51,6 +70,8 @@ export interface RunRecordInput {
 	deliveredRevision?: string;
 	/** Paths to the raw artifacts (traces, workflow state, results) that back this record. */
 	artifacts?: string[];
+	/** Counts from the workflow run state, and the two pass results when the caller knows them. */
+	hintFunnel?: Partial<HintFunnel>;
 }
 
 export interface RunRecord {
@@ -66,6 +87,8 @@ export interface RunRecord {
 	configHash?: string;
 	budgets: NonNullable<RunRecordInput["budgets"]>;
 	features: Record<string, FeatureDelivery>;
+	/** Present when error hints were on or counted. */
+	hintFunnel?: HintFunnel;
 	requests: { total: number; incomplete: boolean; outputTokens: number | null; flags: string[] };
 	terminalReason: string;
 	verdict: { claimed: boolean; verified: boolean; reasons: string[]; requiredChecks: string[]; deliveredRevision?: string; checkedRevisions: string[] };
@@ -99,6 +122,7 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
 		configHash: input.configHash,
 		budgets: input.budgets ?? {},
 		features,
+		...(flags.errorHints === true || input.hintFunnel ? { hintFunnel: { eligible: null, generated: null, delivered: null, relevantEdit: null, publicPass: null, independentPass: null, ...input.hintFunnel } } : {}),
 		requests: { total: requests.total, incomplete: requests.incomplete, outputTokens: requests.outputTokens, flags: requests.flags },
 		terminalReason: input.terminalReason,
 		verdict: { claimed: input.claimed === true, verified: verdict.verified, reasons: verdict.reasons, requiredChecks: required, deliveredRevision: input.deliveredRevision, checkedRevisions: [...new Set((input.gates ?? []).map(g => g.revision).filter((r): r is string => !!r))] },

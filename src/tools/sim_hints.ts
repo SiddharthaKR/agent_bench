@@ -1,5 +1,5 @@
 import { simRuleHint } from "../error-library/match.ts";
-import { timingHint } from "../error-library/timing.ts";
+import { timingHint, type TimingEvidence } from "../error-library/timing.ts";
 
 /** The hint wording lives in the built-in entries of library/errors/; the detection of the pattern stays here. */
 export function simHints(lines: string[]): string[] {
@@ -27,8 +27,8 @@ export function simHints(lines: string[]): string[] {
  * Hints for a failing command: the timing verdict from the whole mismatch sequence first (any
  * "expected X, got Y" style line, not only failure-word lines), then the older hints it does not repeat.
  */
-export function commandSimHints(lines: string[], failures: string[], timingOn: boolean): string[] {
-	const timing = timingOn ? timingHint(lines) : undefined;
+export function commandSimHints(lines: string[], failures: string[], timingOn: boolean, evidence: TimingEvidence = {}): string[] {
+	const timing = timingOn ? timingHint(lines, evidence) : undefined;
 	const repeats = timing ? new Set([simRuleHint("sim-late-output"), simRuleHint("sim-x-value")]) : new Set<string>();
 	return [...(timing ? [timing.text] : []), ...simHints(failures).filter((hint) => !repeats.has(hint))].slice(0, 2);
 }

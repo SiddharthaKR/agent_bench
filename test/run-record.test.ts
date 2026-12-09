@@ -50,6 +50,14 @@ describe("buildRunRecord", () => {
 		expect(killed.features.errorHints).toEqual({ enabled: true, delivered: null });
 	});
 
+	it("records the hint funnel with unknown stages left null", () => {
+		const base2 = { ...base, attempts: [{ traceDir: worker({ hints: 0 }) }] };
+		expect(buildRunRecord({ ...base2, flags: { errorHints: false } }).hintFunnel).toBeUndefined();
+		expect(buildRunRecord({ ...base2, flags: { errorHints: true } }).hintFunnel).toEqual({ eligible: null, generated: null, delivered: null, relevantEdit: null, publicPass: null, independentPass: null });
+		const counted = buildRunRecord({ ...base2, flags: { errorHints: true }, hintFunnel: { eligible: 2, generated: 1, delivered: 1, relevantEdit: 0, publicPass: true } });
+		expect(counted.hintFunnel).toEqual({ eligible: 2, generated: 1, delivered: 1, relevantEdit: 0, publicPass: true, independentPass: null });
+	});
+
 	it("carries identity, hashes, budgets and the gated verdict, and counts requests from traces", () => {
 		const record = buildRunRecord({
 			...base, sourceHash: "s", fixtureHash: "f", promptHash: "p", configHash: "c", modelDigest: null,
