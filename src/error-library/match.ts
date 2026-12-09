@@ -172,7 +172,7 @@ export function lineRuleHint(message: string): string | undefined {
 }
 
 /** Text of a built-in simulation hint; "{value}" is replaced when given. */
-export function simRuleHint(id: "sim-late-output" | "sim-x-value" | "sim-saturation", value?: string): string {
+export function simRuleHint(id: "sim-late-output" | "sim-x-value" | "sim-saturation" | "sim-early-output" | "sim-stuck-output" | "sim-x-after-reset", value?: string): string {
 	const text = builtinHint(id) ?? "";
 	return value === undefined ? text : text.split("{value}").join(value);
 }

@@ -169,8 +169,13 @@ endmodule
 	{
 		path: "checks/top_tb.sv",
 		content: `// Placeholder bench. It instantiates nothing yet.
-// Add: instantiate top_core (or top), drive clk/rst, compare outputs, and print
-// "FAIL: <reason>" for any mismatch. Print PASS only when every check held.
+// Add: instantiate top_core (or top), drive clk/rst and compare outputs.
+// Report every mismatch with $error in this format, and keep running for a few
+// cycles (stop after about eight) so the runner can see whether the output is
+// late, early, stuck or x:
+//     $error("time %0d ns: <signal> expected %0d, got %0d", $time, expected, actual);
+// End with: if (errors > 0) $fatal(1, "%0d mismatches", errors);
+// Print PASS only when every check held.
 \`timescale 1ns/1ps
 module top_tb;
     initial begin

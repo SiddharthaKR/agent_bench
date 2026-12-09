@@ -14,7 +14,7 @@ import type { Question } from "./types.ts";
 import type { Exec } from "./types.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
-import { simHints } from "./tools/sim_hints.ts";
+import { commandSimHints } from "./tools/sim_hints.ts";
 import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
 import { agentSkillEnabled, loadAgentSkillCatalog, validateSkillNames } from "./skills.ts";
 import { loadProjectConfig } from "./project.ts";
@@ -355,7 +355,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			: ["Observed the expected reproducer failure.", text].filter(Boolean).join("\n");
 	}
 	const errorLines = failures.length ? failures : lines.slice(-10);
-	if (!normalOk && !step.expectFailure) text = [text, ...simHints(failures), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
+	if (!normalOk && !step.expectFailure) text = [text, ...commandSimHints(lines, failures, deps.errorLibrary?.hints === true), ...libraryHints({ check: "command", text: errorLines }, deps.errorLibrary)].join("\n");
 	observeCheck(deps.errorLibrary, { check: "command", key: `command ${step.id}`, ok, lines: ok ? [] : errorLines });
 	if (ok && !text) text = "Finished with no output.";
 	let failureEvidence = step.onFail?.routeByOutput && !causal

@@ -137,7 +137,7 @@ describe("shipped library", () => {
 
 	it("holds the old built-in hints as confirmed entries and keeps every external seed a candidate", () => {
 		const builtin = shipped.filter((item) => item.builtin);
-		expect(builtin).toHaveLength(12);
+		expect(builtin).toHaveLength(15);
 		expect(builtin.every((item) => item.status === "confirmed")).toBe(true);
 		// Runtime candidates may exist in a developer's working tree; this check is
 		// about the shipped manual seed entries, not those untracked observations.

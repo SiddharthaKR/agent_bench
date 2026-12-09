@@ -21,6 +21,8 @@ export interface WorkflowArgs {
 	maxSeconds?: number;
 	noPause: boolean;
 	factoryMode?: "yolo" | "checkpointed";
+	/** Library hints under failing checks; unset means on for factory workflows. */
+	errorLibraryHints?: boolean;
 	vars: Record<string, string>;
 }
 
@@ -29,9 +31,12 @@ export function parseWorkflowArgs(argv: string[]): WorkflowArgs {
 	const vars: Record<string, string> = {};
 	let noPause = false;
 	let ask = false;
+	let errorLibraryHints: boolean | undefined;
 	for (let i = 0; i < argv.length; i++) {
 		const key = argv[i] === "-t" ? "--max-seconds" : argv[i]!;
 		if (key === "--ask") { ask = true; continue; }
+		if (key === "--error-hints") { errorLibraryHints = true; continue; }
+		if (key === "--no-error-hints") { errorLibraryHints = false; continue; }
 		if (key === "--no-pause") { noPause = true; continue; }
 		if (!["--workflow", "--folder", "--task", "--task-file", "--server", "--model", "--var", "--max-seconds", "--skills", "--protect", "--factory-mode"].includes(key)) throw new Error(`Unknown option ${key}.`);
 		const value = argv[++i];
@@ -49,13 +54,13 @@ export function parseWorkflowArgs(argv: string[]): WorkflowArgs {
 	if (factoryMode !== undefined && factoryMode !== "yolo" && factoryMode !== "checkpointed") throw new Error("Use factory mode yolo or checkpointed.");
 	const maxSeconds = values["max-seconds"] === undefined ? undefined : Number(values["max-seconds"]);
 	if (maxSeconds !== undefined && (!Number.isFinite(maxSeconds) || maxSeconds <= 0)) throw new Error("--max-seconds must be a positive number.");
-	return { ...(factoryMode ? { factoryMode } : {}), ...(ask ? { ask: true } : {}), workflow: values.workflow!, folder: values.folder!, task: values.task!, server: values.server ?? "local", model: values.model, skills: values.skills?.split(",").map((name) => name.trim()).filter(Boolean), maxSeconds, noPause, vars, ...(values.protect === undefined ? {} : { protect: values.protect.split(",").map((entry) => entry.trim()).filter(Boolean) }) };
+	return { ...(factoryMode ? { factoryMode } : {}), ...(errorLibraryHints === undefined ? {} : { errorLibraryHints }), ...(ask ? { ask: true } : {}), workflow: values.workflow!, folder: values.folder!, task: values.task!, server: values.server ?? "local", model: values.model, skills: values.skills?.split(",").map((name) => name.trim()).filter(Boolean), maxSeconds, noPause, vars, ...(values.protect === undefined ? {} : { protect: values.protect.split(",").map((entry) => entry.trim()).filter(Boolean) }) };
 }
 
 export async function workflowMain(argv: string[], reader?: (prompt: string) => Promise<string | undefined>): Promise<number> {
 	Object.assign(process.env, withIcarusOnPath(process.env));
 	if (argv.includes("--help")) {
-		console.log("Usage: workflow --workflow file.json --folder path (--task text | --task-file path) [--server name] [--model name] [--var name=value] [--no-pause] [--ask] [--max-seconds seconds] [--skills a,b] [--protect a,b] [--factory-mode checkpointed|yolo]\nResume a saved factory run with workflow --resume <run-id>.\n--max-seconds limits each agent step.");
+		console.log("Usage: workflow --workflow file.json --folder path (--task text | --task-file path) [--server name] [--model name] [--var name=value] [--no-pause] [--ask] [--max-seconds seconds] [--skills a,b] [--protect a,b] [--factory-mode checkpointed|yolo] [--error-hints | --no-error-hints]\nResume a saved factory run with workflow --resume <run-id>.\n--max-seconds limits each agent step. Error-library hints are on by default for factory workflows.");
 		return 0;
 	}
 	const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");

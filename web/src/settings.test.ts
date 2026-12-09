@@ -46,3 +46,10 @@ it("renders a compact settings panel with initially collapsed categories", () =>
 	// AGENT_BENCH_GUIDES=off removes the guides switch.
 	expect(renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: false, initiallyOpen: true }))).not.toContain("Beginner guides");
 });
+
+it("keeps error library hints on unless the user saved an explicit off", () => {
+	expect(parseSettings(null, null).errorLibraryHints).toBe(true);
+	expect(parseSettings("{}", null).errorLibraryHints).toBe(true);
+	expect(parseSettings('{"errorLibraryHints":"no"}', null).errorLibraryHints).toBe(true);
+	expect(parseSettings('{"errorLibraryHints":false}', null).errorLibraryHints).toBe(false);
+});

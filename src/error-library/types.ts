@@ -20,7 +20,7 @@ export interface EntryPattern {
 	/** Built-in rules only: extra conditions on the source around that line. */
 	context?: ("testbench" | "in-body" | "in-always")[];
 	/** Built-in rules only: named detector in code that looks at several simulation lines together. */
-	detector?: "late-output" | "x-value" | "saturation";
+	detector?: "late-output" | "x-value" | "saturation" | "timing";
 	/** Built-in rules only: the message alone decides (no source line needed). */
 	messageOnly?: boolean;
 	/** Built-in rules only: also applies to any message line, not just the ones shown with source. */

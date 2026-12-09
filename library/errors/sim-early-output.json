@@ -1,0 +1,20 @@
+{
+	"id": "sim-early-output",
+	"title": "Output is early by one or more clocks",
+	"check": "sim",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"detector": "timing"
+	},
+	"cause": "Each failing result equals a later expected value.",
+	"fix": "Hint: each result equals a later expected value, so the output is early by one or more clocks. Register the output (assign it with <= in the clocked block) instead of driving it from the next-state value, and check the enable or start condition is not applied a clock too soon.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/error-library/timing.ts (mismatch-sequence detector, unit tested)"
+	},
+	"status": "confirmed",
+	"date": "2026-12-09",
+	"builtin": true,
+	"order": 100
+}

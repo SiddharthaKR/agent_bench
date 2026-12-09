@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
 import { loadConfig } from "./config.ts";
+import { makeLibraryContext } from "./error-library/index.ts";
 import type { Workflow, WorkflowEvent, WorkflowRunState } from "./shared/api.ts";
 import { realExec } from "./tools/index.ts";
 import type { Exec } from "./types.ts";
@@ -54,6 +55,8 @@ export interface RunWorkflowOptions {
 	fetchFn?: typeof fetch;
 	maxSeconds?: number;
 	escalate?: boolean;
+	/** Library hints under failing checks; default on for factory workflows. */
+	errorLibraryHints?: boolean;
 }
 
 /** Shared setup for the command line and code API. */
@@ -78,10 +81,12 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 	const candidate = await prepareFactoryCandidate(path.resolve(options.folder), runsDir, id, workflow, !!options.restore);
 	const workspace = candidate?.workspace ?? path.resolve(options.folder);
 	const exec = options.exec ?? realExec;
+	const errorHints = options.errorLibraryHints ?? Boolean(workflow.factory);
 	const run = createWorkflowRun(id, workflow, options.task, {
 		...candidate,
 		serverEndpoints: Object.fromEntries(Object.entries(config.servers).map(([id, config]) => [id, config.baseUrl])),
 		onQuestion: options.onQuestion,
+		errorLibrary: makeLibraryContext({ hints: errorHints, runId: id }),
 		workspace,
 		exec,
 		knownServers: Object.keys(config.servers),
@@ -124,6 +129,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				escalateList: step.escalate,
 				ipPins: step.ipPins,
 				compileAfterEdit: step.compileAfterEdit,
+				errorLibraryHints: errorHints,
 				vivadoRoot: config.vivado?.root,
 				commands: config.commands, connectors: config.connectors, runsDir, exec,
 				onQuestion, skills: step.skills, signal, onStep: onLine,

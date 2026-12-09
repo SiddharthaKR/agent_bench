@@ -1,0 +1,20 @@
+{
+	"id": "sim-stuck-output",
+	"title": "Output stays at one value",
+	"check": "sim",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"detector": "timing"
+	},
+	"cause": "Every failing result is the same constant while the expected values change.",
+	"fix": "Hint: every result is {value}, typically the reset value, so the output never updates. Check the clocked block assigns the output after reset is released, the enable or start condition can become true, and reset polarity and clock edge match the testbench.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/error-library/timing.ts (mismatch-sequence detector, unit tested)"
+	},
+	"status": "confirmed",
+	"date": "2026-12-09",
+	"builtin": true,
+	"order": 100
+}

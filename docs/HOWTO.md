@@ -316,6 +316,8 @@ To try the populated example, choose **KCU116 press counter (Factory)** in the s
     node --import tsx examples/eval/scripts/judge-kcu116-press.ts 'runs/workflow-runs/<run-id>/run.json' runs/<judge-output>
     ```
 
+Bench output the error hints can use: report each mismatch on its own line as `time <t> ns: <signal> expected <v>, got <v>` using `$error`, keep running for a few cycles (stop after about eight mismatches), and end with `$fatal` if the error count is above zero. From the sequence of mismatches the runner tells the model when the output is late or early by N clocks, stuck at one value, or x/z after reset. A bench that stops at the first mismatch gives only one line, so the pattern stays hidden. These error-library hints are on by default for factory runs; turn them off with `--no-error-hints` (or `--error-hints` to turn them on for a non-factory workflow).
+
 Rules:
 - Keep board-specific facts, prompts and repair hints in the project folder, never in shared code.
 - Before trusting a failing run, run a positive control (a known-good solution through the same checks and tool paths). A failure may be the fixture or the toolchain, not the model.

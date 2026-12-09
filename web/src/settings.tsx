@@ -161,7 +161,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 					{toggle("ipPins", "IP pins up front", "Include IP pinouts in the first prompt for the fpga agent when Vivado is configured.")}
 					{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file. Off by default; it did not help in a quick measurement.")}
 					{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}
-					{toggle("errorLibraryHints", "Error library hints", "Add up to two short hints from the error library (known error patterns and fixes collected from earlier runs) under a failing check. Off: no library hints; the built-in compile and simulation hints stay.")}
+					{toggle("errorLibraryHints", "Error library hints", "Add up to two short hints from the error library (known error patterns and fixes collected from earlier runs) under a failing check. On by default, including for factory workflows, where timing hints (late, early, stuck, x after reset) are read from the bench's mismatch lines. Off: no library hints; the built-in compile and simulation hints stay.")}
 					{toggle("collectErrorCandidates", "Collect error candidates", "When a failed check is followed by a passing one, save a candidate entry in the error library. Candidates are never shown as hints until a fresh run confirms them.")}
 					{toggle("gtkwaveButton", "GTKWave button", "Show the Open in GTKWave button in the wave viewer when GTKWave is installed.")}
 				</div>

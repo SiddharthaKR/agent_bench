@@ -16,6 +16,11 @@ it("parses required arguments and defaults", () => {
 it("parses repeated overrides, optional settings and a time limit", () => {
 	expect(parseWorkflowArgs([...required, "--var", "design=old", "--var", "design=rtl/a=b.v", "--var", "empty=", "--server", "lab", "--model", "small", "--no-pause", "--max-seconds", "2.5"])).toMatchObject({ server: "lab", model: "small", noPause: true, maxSeconds: 2.5, vars: { design: "rtl/a=b.v", empty: "" } });
 });
+it("parses the error hint switches and leaves them unset by default", () => {
+	expect(parseWorkflowArgs(required)).not.toHaveProperty("errorLibraryHints");
+	expect(parseWorkflowArgs([...required, "--error-hints"]).errorLibraryHints).toBe(true);
+	expect(parseWorkflowArgs([...required, "--no-error-hints"]).errorLibraryHints).toBe(false);
+});
 it("rejects missing values, malformed variables, unknown options and invalid limits", () => {
 	for (const args of [[], [...required, "--model"], [...required, "--var", "bad"], [...required, "--var", "=x"], [...required, "--wrong", "x"], ...["0", "-1", "NaN", "Infinity"].map((value) => [...required, "--max-seconds", value])]) expect(() => parseWorkflowArgs(args)).toThrow();
 });
@@ -138,3 +143,37 @@ it("carries model request counts into factory evidence through the CLI adapter",
 		expect(state.factory?.modelCalls).toBe(1);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it.each([
+	{ label: "by default", flags: {}, hinted: true },
+	{ label: "unless errorLibraryHints is false", flags: { errorLibraryHints: false }, hinted: false },
+])("shows the timing hint under a failing factory check $label", async ({ flags, hinted }) => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "factory-cli-hints-"));
+	try {
+		const folder = path.join(root, "project");
+		await mkdir(path.join(root, "agents", "fpga"), { recursive: true });
+		await mkdir(path.join(folder, "checks"), { recursive: true });
+		const files = {
+			"config.json": JSON.stringify({ servers: { local: { baseUrl: "http://model.example/v1", model: "test-model" } } }),
+			"agents/fpga/agent.json": JSON.stringify({ name: "FPGA", tools: ["read_file"] }),
+			"agents/fpga/prompt.md": "Inspect the project.",
+			"project/project.json": JSON.stringify({ commands: { acceptance: "node checks/fail.mjs" } }),
+			"project/goal.json": JSON.stringify({ requirements: [{ id: "check", text: "Acceptance passes", checks: ["acceptance"] }] }),
+			"project/checks/fail.mjs": "for (const [t, e, g] of [[85, 1, 0], [95, 2, 1], [105, 3, 2]]) console.log(`time ${t} ns: q expected ${e}, got ${g}`); process.exitCode = 1;",
+		};
+		await Promise.all(Object.entries(files).map(([file, text]) => writeFile(path.join(root, file), text)));
+		const fetchFn: typeof fetch = async () => new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] }));
+		const state = await runWorkflow({
+			root, folder, task: "Drive q.", fetchFn, ...flags,
+			workflow: {
+				id: "test", name: "Factory hints", task: "", vars: {}, factory: { version: 1, mode: "yolo", goal: "goal.json" },
+				steps: [{ id: "repair", name: "Repair", type: "agent", agent: "fpga", task: "{task}" }, { id: "acceptance", name: "Acceptance", type: "command", projectCommand: "acceptance", onFail: { goTo: "repair", maxRounds: 1 } }],
+			},
+		});
+		const text = JSON.stringify(state);
+		expect(text.includes("late by 1 clock cycle")).toBe(hinted);
+		expect(text).toContain("expected 1, got 0");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+}, 20_000);

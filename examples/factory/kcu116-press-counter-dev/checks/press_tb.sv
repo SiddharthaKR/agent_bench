@@ -21,12 +21,17 @@ module press_tb;
         pressed = level;
         repeat (cycles) @(posedge clk);
         #1;
-        if (count !== expected)
-            $fatal(1, "time %0d ns: at the sampled edge with button=%0b, stable for %0d cycles (threshold=%0d), expected count %0d, got %0d",
-                   $time - 1, level, consecutive_samples, QUALIFY, expected, count);
+        if (count !== expected) begin
+            // Format: time <t> ns: <signal> expected <v>, got <v>. Keep going so the pattern over several mismatches is visible.
+            errors = errors + 1;
+            $error("time %0d ns: count expected %0d, got %0d (button=%0b, stable for %0d cycles, threshold=%0d)",
+                   $time - 1, expected, count, level, consecutive_samples, QUALIFY);
+            if (errors >= 8) $fatal(1, "stopping after %0d mismatches", errors);
+        end
     endtask
 
     integer i;
+    integer errors = 0;
     initial begin
         $dumpfile("runs/simulation/core.vcd");
         $dumpvars(0, press_tb);
@@ -45,6 +50,7 @@ module press_tb;
         sample(1, 1, 1, 0);
         sample(0, 1, 2, 0);
         sample(0, 1, 1, 1);
+        if (errors > 0) $fatal(1, "%0d mismatches", errors);
         $display("PRESS_COUNTER_PASS");
         $finish;
     end

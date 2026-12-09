@@ -1,0 +1,20 @@
+{
+	"id": "sim-x-after-reset",
+	"title": "Output is x or z after reset",
+	"check": "sim",
+	"tool": "any",
+	"language": "Verilog/SystemVerilog",
+	"pattern": {
+		"detector": "timing"
+	},
+	"cause": "A got value contains x or z.",
+	"fix": "Hint: the output is x or z, so a register is read before it is assigned or is never reset. Give every register a value in the reset branch of its clocked block, drive every input the design reads, and check reset polarity and that reset lasts at least one clock edge.",
+	"source": {
+		"kind": "builtin",
+		"ref": "src/error-library/timing.ts (mismatch-sequence detector, unit tested)"
+	},
+	"status": "confirmed",
+	"date": "2026-12-09",
+	"builtin": true,
+	"order": 100
+}
