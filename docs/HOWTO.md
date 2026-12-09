@@ -254,6 +254,62 @@ AMD Ross (`github.com/Xilinx/ross-ai-assistant`, MIT licence) adds Vivado and Vi
 5. **Policy:** `cloudPolicy` in `project.json`: `never` (the tool refuses), `ask` (default; preview with Send, Edit, Cancel) or `auto` (no preview, still redacted and logged).
 6. **Log:** `.agentbench/cloud-log.jsonl` in the project. **Tests:** `test/cloud-*.test.ts`; they use a fake runner and fake HTTP, never the real service.
 
+## Set up the FPGA factory for a new board
+
+The shared runner is board-neutral. Everything about one board lives in one project folder. Copy [`examples/factory/kcu116-press-counter/`](../examples/factory/kcu116-press-counter/) (or [`scu35-capture/`](../examples/factory/scu35-capture/)) and change the files below. Do not edit `src/` or `workflows/` for a board.
+
+1. **Folder layout** (as in the KCU116 example): `TASK.md`, `project.json`, `workflow.json`, `factory/goal.json`, `board/` (wrapper and constraints), `rtl/` (the starter stubs the agents edit), `checks/` (the executable gates).
+2. **`TASK.md`:** state the behavior, the module and port contract to preserve, and the board facts the agents may not change (clock, reset, pins, synchronizers). Cite where each fact came from.
+3. **Board files.** `board/board.xdc` holds the pin and clock constraints, taken from the vendor board definition for the exact board revision. `board/top.sv` is the wrapper with the clock buffer, synchronizers and a disconnected output the agent must connect. The target part is not a `project.json` field in the examples. It is set in the Vivado script `checks/build.tcl` (`synth_design -part ...`), so set it there.
+4. **`project.json`:** `commands` names each check. A string is run as written. `{ "run": "...", "exitCodeOnly": true }` uses only the exit code. The `factory` block sets the run's wall-time budget and ladder size:
+   ```json
+   {
+   	"commands": {
+   		"simulate": "node checks/simulate.mjs",
+   		"implementation": { "run": "node checks/implementation.mjs", "exitCodeOnly": true }
+   	},
+   	"factory": { "wallSeconds": 900, "maxAttempts": 5 }
+   }
+   ```
+   Factory checks are project-owned `node checks/<driver>.mjs` drivers with literal arguments. To add a backup model for takeover, add `factory.servers` (see `examples/factory/stream-counter/README.md`).
+5. **`workflow.json`.** Set `"factory": { "version": 1, "goal": "factory/goal.json", "mode": "yolo" }` and list everything the agents must not edit in `protect` (`TASK.md`, `workflow.json`, `project.json`, `factory`, `checks`, the constraints file).
+   - **Agent steps** (`"type": "agent"`) declare the files they own in `outputs`, for example `{ "name": "wrapper", "kind": "hdl_source", "path": "board/top.sv", "required": true }`. Failure routing matches an error's source file to these `outputs[].path` values, so declare every file the step may change. Set `tools` and `maxSeconds` per step.
+   - **Command steps** (`"type": "command"`) use `projectCommand`, `timeoutSec` and `onFail`:
+     ```json
+     "onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+     ```
+     With `routeByOutput`, a failure is sent to the agent that owns the file named in the first error. `goTo` is the fallback when ownership is missing or ambiguous.
+   - **`retry`** on an agent step overrides its settings on later attempts (`task`, `skills`, `protect`, `model`, `temperature`, `maxTurns`, `maxSeconds`, `extra`). `retry.model` is used only after a no-progress round, meaning the step saved no change to its declared outputs or the check repeated the same diagnostic. Other retries keep the step's own model.
+6. **`factory/goal.json`:** `goalChecks` lists the command step ids that must pass on the published revision. `requirements` maps each plain-language requirement to the checks that prove it:
+   ```json
+   { "goalChecks": ["simulation", "implementation"],
+     "requirements": [{ "id": "filter", "text": "...", "checks": ["simulation"] }] }
+   ```
+7. **Budgets.** Size `maxSeconds` (agent step), `timeoutSec` (command step) and `factory.wallSeconds` (whole run) for the model and machine you run on. A slow local model or a Vivado run that shares the GPU or CPU with inference can exceed a budget that a fast server meets. Measure a known-good run first, then set the limits above it.
+8. **Tool paths.** The check drivers read `FACTORY_VIVADO`, `FACTORY_IVERILOG` and `FACTORY_VVP`, and fall back to `vivado`, `iverilog` and `vvp` on `PATH`:
+   ```powershell
+   $env:FACTORY_VIVADO = 'C:/AMDDesignTools/2025.2/Vivado/bin/vivado.bat'
+   ```
+   ```bash
+   export FACTORY_VIVADO=/tools/Xilinx/Vivado/2025.2/bin/vivado
+   ```
+9. **Run it** from the repo root:
+   ```powershell
+   $fixture = 'examples/factory/<your-board-project>'
+   npm run workflow -- --workflow "$fixture/workflow.json" --folder $fixture --task-file "$fixture/TASK.md" --server local --model <model-name> --no-pause
+   ```
+   `--server` and `--model` are the model server and model to use. `--no-pause` passes pauses automatically. Resume a saved run with `npm run workflow -- --resume <run-id>`.
+10. **Write an independent judge** outside the project folder, so the agents never see it. Use [`examples/eval/scripts/judge-kcu116-press.ts`](../examples/eval/scripts/judge-kcu116-press.ts) as the model: it reads the saved `run.json`, requires an intact published revision with passing gate evidence, then simulates the published files against its own stimulus.
+    ```powershell
+    node --import tsx examples/eval/scripts/judge-kcu116-press.ts 'runs/workflow-runs/<run-id>/run.json' runs/<judge-output>
+    ```
+
+Rules:
+- Keep board-specific facts, prompts and repair hints in the project folder, never in shared code.
+- Before trusting a failing run, run a positive control (a known-good solution through the same checks and tool paths). A failure may be the fixture or the toolchain, not the model.
+
+Background: [HYBRID-FPGA-FACTORY-PLAN.md](HYBRID-FPGA-FACTORY-PLAN.md) sections 39.13 (cross-board acceptance and diagnostic routing) and 39.14 (the KCU116 acceptance run).
+
 ## Run the tests and build the desktop app
 
 ### Run the tests
@@ -290,3 +346,41 @@ Notes for the desktop app on Linux:
 - **Tools:** an app started from the menu does not read your shell profile. It adds Icarus from `/usr/local/bin`, `/opt/iverilog/bin` and `/snap/bin`, and the newest Vivado under `/tools/Xilinx` or `/opt/Xilinx` (sets `XILINX_VIVADO`), when they are not already on `PATH`. Anything else must be on the `PATH` your desktop session has.
 - **Terminal panel:** opens `$SHELL` (bash if unset) as a login shell.
 - Never commit `dist-desktop/`.
+
+### Check the Linux desktop app from Windows (WSL)
+
+Use this to see the Linux app on a Windows PC without a Linux machine. It needs Windows 11 (or Windows 10 with WSLg) and Ubuntu 22.04 in WSL.
+
+1. Install Ubuntu once (PowerShell): `wsl --install -d Ubuntu-22.04`. Open it with `wsl -d Ubuntu-22.04`.
+2. Install the libraries the desktop app needs (inside WSL):
+   ```bash
+   sudo apt update
+   sudo apt install -y build-essential libnss3 libasound2 libfuse2
+   ```
+3. Install Node 22.19 or newer **inside WSL**, not the Windows one (`setup.sh` ignores programs under `/mnt/c`). For example with nvm:
+   ```bash
+   curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
+   source ~/.nvm/nvm.sh && nvm install 22
+   node -v
+   ```
+   Or unpack a Linux tarball from https://nodejs.org/ into your WSL home and add its `bin` to `PATH`.
+4. Copy the repo into the WSL home, not `/mnt/c`, so the Windows `node_modules` stays untouched:
+   ```bash
+   mkdir -p ~/Harness
+   rsync -a --exclude node_modules --exclude .git --exclude dist-desktop /mnt/c/Users/<you>/Documents/Personal/Harness/ ~/Harness/
+   cd ~/Harness
+   ```
+   Install `rsync` with `sudo apt install -y rsync` if it is missing. Repeat the `rsync` to pick up later edits.
+5. Check and prepare (installs packages, builds the web UI):
+   ```bash
+   bash scripts/linux/setup.sh
+   ```
+6. Start the app, either:
+   ```bash
+   npm run desktop                                # dev launch; the window appears through WSLg
+   bash scripts/linux/build-desktop.sh            # AppImage and .deb into dist-desktop/
+   bash scripts/linux/build-desktop.sh --with-evals   # test build with the Evals tab (needs external/verilog-eval)
+   ```
+   `--with-evals` needs `external/verilog-eval/dataset_spec-to-rtl`, which the `rsync` above copies only if it exists in your Windows checkout.
+
+If Electron stops with a sandbox error, see the sandbox note under [Install on Linux](#install-on-linux-office-servers-linux-desktop).
