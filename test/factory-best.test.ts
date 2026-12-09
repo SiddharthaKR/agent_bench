@@ -202,3 +202,37 @@ it("a wrapper rewrite that removes the clock cannot replace the passing LED assi
 	expect(state.factory?.promotedWorkspace).toBeUndefined();
 	expect((await loadBest(store))?.passed).toEqual(["sim"]);
 });
+
+const wrapper = [
+	"module top (input clk_p, input clk_n, input btn, output [3:0] led);",
+	"  wire clk;",
+	"  IBUFDS #(.DIFF_TERM(\"FALSE\")) clock_input (.I(clk_p), .IB(clk_n), .O(clk));",
+	"  BUFG gbuf (.I(clk), .O());",
+	"  press_counter #(.STABLE_CYCLES(8)) core (.clk(clk), .rst(1'b0), .pressed(btn), .count(led));",
+	"  // IBUFDS in a comment is not an instance",
+	"endmodule",
+	"",
+].join("\n");
+
+it("rejects a repair that removes a primitive or module instance the best revision had, whatever its name", () => {
+	expect(interfaceProblems([wrapper], [wrapper])).toEqual([]);
+	const replaced = wrapper.replace(/ {2}IBUFDS .*\n/, "  assign clk = clk_p;\n");
+	expect(interfaceProblems([wrapper], [replaced]).join()).toMatch(/module top: instance of IBUFDS removed/);
+	const dropped = wrapper.replace(/ {2}press_counter .*\n/, "  assign led = 4'd0;\n");
+	expect(interfaceProblems([wrapper], [dropped]).join()).toMatch(/instance of press_counter removed/);
+	// Renaming the instance, changing parameters or adding another instance is fine.
+	expect(interfaceProblems([wrapper], [wrapper.replace("clock_input", "ibuf0").replace('"FALSE"', '"TRUE"')])).toEqual([]);
+	expect(interfaceProblems([wrapper], [wrapper.replace("endmodule", "  BUFG extra (.I(clk), .O());\nendmodule")])).toEqual([]);
+	// Keywords, control flow and function calls are not instances.
+	const logic = "module m(input clk, output reg q);\n  always @(posedge clk or negedge clk) if (clk) q <= f(q); else q <= 0;\n  assign #1 z = 1;\nendmodule";
+	expect(interfaceProblems([logic], [logic.replace("f(q)", "1")])).toEqual([]);
+});
+
+it("restores the wrapper when a worker swaps the clock buffer for an assign", async () => {
+	await writeFile(join(workspace, "rtl", "top.v"), wrapper);
+	await saveBest(store, workspace, ["rtl/top.v"], await revisionOf(), ["sim"]);
+	await writeFile(join(workspace, "rtl", "top.v"), wrapper.replace(/ {2}IBUFDS .*\n/, "  assign clk = clk_p;\n"));
+	const verdict = await guardRepair(store, workspace, ["rtl/top.v"]);
+	expect(verdict.ok).toBe(false);
+	expect(await readFile(join(workspace, "rtl", "top.v"), "utf8")).toBe(wrapper);
+});
