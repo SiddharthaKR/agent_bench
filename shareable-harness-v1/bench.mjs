@@ -11,6 +11,8 @@ import { connect } from "./harness/model.mjs";
 import { loadSkills, pickSkills } from "./harness/skills.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_DRAFTS = 3;
+const MAX_DRAFTS = 12;
 
 const HELP = `Verilog harness kit
 
@@ -30,17 +32,20 @@ Options
   --verilogeval DIR   use a VerilogEval checkout instead of the two demo tasks
   --split dev|heldout|all   VerilogEval split (default dev)
   --limit N           first N tasks only        --task ID   one task
-  --repeat N          repeats (default 1)       --drafts N  harness drafts (default 3)
-  --seconds N         budget per trial (default 120)
+  --repeat N          repeats (default 1)
+  --time N            drafting budget in seconds per task and arm (default 120)
+  --retries N         harness drafts after the first (default 2, 0 disables retries)
+  --seconds N         same as --time
+  --drafts N          total harness drafts including the first (default 3)
   --out DIR           where run folders go (default ./runs)
   --skills auto|all|NAME,NAME   preload skill guides into the prompt (raw and harness)
   --skills ondemand             list the skills; the model asks for the ones it wants
 `;
 
-function int(value, name, fallback, max) {
+function int(value, name, fallback, max, min = 1) {
   if (value === undefined) return fallback;
   const n = Number(value);
-  if (!/^\d+$/.test(value) || n < 1 || n > max) throw new Error(`--${name} must be a whole number from 1 to ${max}.`);
+  if (!/^\d+$/.test(value) || n < min || n > max) throw new Error(`--${name} must be a whole number from ${min} to ${max}.`);
   return n;
 }
 
@@ -83,7 +88,8 @@ const pad = (s, n) => String(s).padEnd(n);
 async function main(argv) {
   const { values: o, positionals } = parseArgs({ args: argv, allowPositionals: true, options: {
     server: { type: "string" }, model: { type: "string" }, task: { type: "string" }, repeat: { type: "string" },
-    seconds: { type: "string" }, drafts: { type: "string" }, out: { type: "string" }, verilogeval: { type: "string" },
+    time: { type: "string" }, seconds: { type: "string" }, retries: { type: "string" }, drafts: { type: "string" },
+    out: { type: "string" }, verilogeval: { type: "string" },
     split: { type: "string" }, limit: { type: "string" }, skills: { type: "string" }, help: { type: "boolean" },
   } });
   const [command] = positionals;
@@ -103,11 +109,15 @@ ${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/
 
   if (command === "models") { console.log((await connect(o.server).models()).join("\n")); return 0; }
 
-  checkIcarus();
-  const maxDrafts = int(o.drafts, "drafts", 3, 12);
-  const seconds = int(o.seconds, "seconds", 120, 3600);
+  if (o.time !== undefined && o.seconds !== undefined) throw new Error("Choose either --time or --seconds.");
+  if (o.retries !== undefined && o.drafts !== undefined) throw new Error("Choose either --retries or --drafts.");
+  const seconds = o.time === undefined ? int(o.seconds, "seconds", 120, 3600) : int(o.time, "time", 120, 3600);
+  const maxDrafts = o.retries === undefined
+    ? int(o.drafts, "drafts", DEFAULT_DRAFTS, MAX_DRAFTS)
+    : 1 + int(o.retries, "retries", DEFAULT_DRAFTS - 1, MAX_DRAFTS - 1, 0);
   const repeats = command === "replay" ? 1 : int(o.repeat, "repeat", 1, 50);
   const arms = command === "raw" ? ["raw"] : command === "harness" ? ["harness"] : ["raw", "harness"];
+  checkIcarus();
 
   let tasks, model, request, header;
   if (command === "replay") {

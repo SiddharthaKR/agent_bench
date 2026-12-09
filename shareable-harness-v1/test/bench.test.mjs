@@ -65,6 +65,35 @@ test("replay re-judges the recorded Gemma answers: raw 1/6, harness 5/6", t => {
   assert.match(run.stdout, /hint: only a reg can be assigned in an always block/);
 });
 
+test("--time sets the draft budget and --retries counts drafts after the first", t => {
+  const out = tmp(t);
+  const replay = ["replay", "--task", "Prob026_alwaysblock1", "--time", "30"];
+  for (const [retries, expected] of [[0, "COMPILE_ERROR"], [1, "PASS"]]) {
+    const runOut = path.join(out, String(retries));
+    const run = spawnSync(process.execPath, [path.join(root, "bench.mjs"), ...replay, "--retries", String(retries), "--out", runOut], { encoding: "utf8", timeout: 30_000, windowsHide: true });
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const summary = JSON.parse(readFileSync(path.join(runOut, readdirSync(runOut)[0], "summary.json"), "utf8"));
+    assert.equal(summary.seconds, 30);
+    assert.equal(summary.maxDrafts, retries + 1);
+    assert.equal(summary.rows.find(r => r.mode === "raw").modelCalls, 1);
+    const harness = summary.rows.find(r => r.mode === "harness");
+    assert.equal(harness.modelCalls, retries + 1);
+    assert.equal(harness.verdict, expected);
+  }
+});
+
+test("the budget options reject conflicting aliases and invalid retry counts", () => {
+  for (const [args, expected] of [
+    [["--time", "30", "--seconds", "30"], /--time.*--seconds/],
+    [["--retries", "1", "--drafts", "2"], /--retries.*--drafts/],
+    [["--retries", "12"], /whole number from 0 to 11/],
+  ]) {
+    const run = spawnSync(process.execPath, [path.join(root, "bench.mjs"), "replay", ...args], { encoding: "utf8", timeout: 30_000, windowsHide: true });
+    assert.equal(run.status, 2);
+    assert.match(run.stderr, expected);
+  }
+});
+
 test("--skills picks guides from the spec and both arms get them", async t => {
   const { pickSkills } = await import("../harness/skills.mjs");
   assert.deepEqual(pickSkills("auto", "an 8-bit counter with synchronous reset").map(s => s.name), ["reset-and-state"]);

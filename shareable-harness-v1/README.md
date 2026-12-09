@@ -60,17 +60,28 @@ node bench.mjs compare --server 187 --model <ID> --verilogeval verilog-eval --sp
 
 `--split dev` (39 problems), `heldout` (117) or `all` (156). Add `--limit 5` for a quick try and `--repeat 3` for a fairer number: one run can be off by 2 to 3 problems.
 
+### Set time and retry limits
+
+```sh
+node bench.mjs compare --server 187 --model "<ID>" --time 180 --retries 2
+```
+
+- `--time N` gives each task and arm a drafting window in seconds (1–3,600, default 120). The final judge runs separately with its own tool timeouts. `--seconds` is the equivalent option.
+- `--retries N` allows up to N additional harness drafts after the first (0–11, default 2). Use `--retries 0` for one harness draft with checks. Raw mode still submits one draft. `--drafts N` sets the total including the first draft.
+
+Use one spelling for each limit. `--repeat N` runs more independent trials.
+
 ## What raw and harness mean
 
 | | Raw | Harness |
 |---|---|---|
 | Prompt | VerilogEval's own spec-to-RTL prompt | Same prompt + 7 short Verilog rules |
-| Drafts | 1 | up to 3 (`--drafts`) |
+| Drafts | 1 | up to 3 by default (`--retries 2`) |
 | Checks | none | compile every draft; run the public smoke test if the task has one |
 | Feedback | none | first compiler lines + a one-line hint |
 | Judge | hidden testbench | the same hidden testbench |
 
-The model never sees the judge, in either arm. Temperature 0, 4,096 tokens per reply, 120 s per trial (`--seconds`).
+The model never sees the judge in either arm. Both arms use temperature 0, up to 4,096 tokens per reply and a 120-second drafting window by default.
 
 ## What is in the harness, and why
 
