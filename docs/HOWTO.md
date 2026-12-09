@@ -318,6 +318,71 @@ Rules:
 
 Background: [HYBRID-FPGA-FACTORY-PLAN.md](HYBRID-FPGA-FACTORY-PLAN.md) sections 39.13 (cross-board acceptance and diagnostic routing) and 39.14 (the KCU116 acceptance run).
 
+## Run the factory on the private RFSoC project
+
+This applies the section above to the private target RFSoC design. The example task adds a register; replace it with your own change.
+
+Before you start:
+- Use a local model or a server you control. Do not send this design to cloud models or AMD's cloud search.
+- Synthesis and timing need a valid Vivado Synthesis license (an expired one stops at `synth_design` with `Common 17-345`). XSim and block-design validation work without it.
+- The factory never programs hardware. Board tests stay manual, on a published revision.
+
+1. **Copy the project.** Work on a copy, for example `designs/asg_scope_factory/`, not your working folder. The factory edits its own candidate under `runs/factory/<id>/candidate`; copy a published revision back yourself.
+2. **Write the task** in `TASK.md`. Example:
+   ```markdown
+   # Add a capture-count register to the scope
+
+   Add a 32-bit read-only register CAPTURE_COUNT to the scope's AXI-Lite block at the next
+   free offset. It counts completed captures, clears on reset, and wraps at 2^32.
+
+   Keep unchanged: every existing register offset and reset value, the top-level ports,
+   the block design, the clocks and the constraints.
+   Board facts (do not change): part and clocks as set in the block-design script.
+   Done when: tb_scope reads CAPTURE_COUNT = 3 after three captures, every existing
+   register still reads its reset value, validate_bd passes, and out-of-context timing
+   meets the scope clock.
+   ```
+   Add a matching check to the scope bench (three captures, then read the new offset and the old ones). Run it on the original design first: it must fail, and every other check must pass.
+3. **Wrap the checks for the factory.** Factory checks must be `node checks/<driver>.mjs` with plain arguments. Save `checks/run.mjs`, which calls the existing driver from [the RFSoC example](../examples/rfsoc/README.md#asg-and-oscilloscope-example):
+   ```js
+   import { spawnSync } from "node:child_process";
+   const result = spawnSync("python", ["scripts/asg_check.py", ...process.argv.slice(2)], { stdio: "inherit" });
+   process.exit(result.status ?? 1);
+   ```
+4. **`project.json`:** keep `part`, `top`, `rtl`, `testbenches`, `constraints` and `bd_script`, and set:
+   ```json
+   "commands": {
+   	"xsim_scope": "node checks/run.mjs tb_scope",
+   	"xsim_asg": "node checks/run.mjs tb_asg",
+   	"validate_bd": "node checks/run.mjs validate_bd",
+   	"ooc_timing": { "run": "node checks/run.mjs ooc_timing", "exitCodeOnly": true, "seconds": 1800 }
+   },
+   "factory": { "wallSeconds": 7200, "maxAttempts": 5 },
+   "facts": [{ "id": "part", "source": "<your block-design .tcl>", "pattern": "-part\\s+(\\S+)" }]
+   ```
+5. **`workflow.json`:** start from [`examples/factory/kcu116-press-counter/workflow.json`](../examples/factory/kcu116-press-counter/workflow.json).
+   - `"factory": { "version": 1, "goal": "factory/goal.json", "mode": "checkpointed" }`, so missing facts and stuck runs ask you. Switch to `"yolo"` once runs are stable.
+   - `protect`: `TASK.md`, `project.json`, `workflow.json`, `factory`, `checks`, the testbenches, the constraints and the block-design script.
+   - One agent step that owns the scope RTL, for example `"outputs": [{ "name": "scope", "kind": "hdl_source", "path": "rtl/scope.sv", "required": true }]`.
+   - Command steps in order `xsim_scope`, `xsim_asg`, `validate_bd`, `ooc_timing`, each with `"onFail": { "goTo": "<agent step id>", "maxRounds": 4, "routeByOutput": true }`.
+   - Size `maxSeconds` and `timeoutSec` from a timed run of the original design; RFSoC timing runs take far longer than the KCU116 example.
+6. **`factory/goal.json`:**
+   ```json
+   { "goalChecks": ["xsim_scope", "xsim_asg", "validate_bd", "ooc_timing"],
+     "requirements": [
+       { "id": "register", "text": "CAPTURE_COUNT reads the number of completed captures.", "checks": ["xsim_scope"] },
+       { "id": "unchanged", "text": "Existing registers, the ASG and the block design are unchanged.", "checks": ["xsim_scope", "xsim_asg", "validate_bd"] },
+       { "id": "timing", "text": "The scope meets timing out of context.", "checks": ["ooc_timing"] } ] }
+   ```
+7. **Positive control.** Apply a hand-written version of the change to another copy and run every command. All must pass; otherwise fix the project or tools before involving a model.
+8. **Run it:**
+   ```powershell
+   $p = 'designs/asg_scope_factory'
+   npm run workflow -- --workflow "$p/workflow.json" --folder $p --task-file "$p/TASK.md" --server local --model <model-name>
+   ```
+   Without `--no-pause` the run stops at pauses and questions for you.
+9. **Judge it** with a separate script outside the project (modelled on [`judge-kcu116-press.ts`](../examples/eval/scripts/judge-kcu116-press.ts)) that reads the published revision and checks the new register with its own stimulus. Then copy the published files into your real project and test on the board.
+
 ## Run the tests and build the desktop app
 
 ### Run the tests
