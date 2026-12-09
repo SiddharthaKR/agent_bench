@@ -1,0 +1,57 @@
+{
+	"id": "kcu116-press-counter",
+	"name": "Integrate a debounced press counter on KCU116",
+	"task": "Implement the changes specified in TASK.md.",
+	"vars": {},
+	"factory": { "version": 1, "goal": "factory/goal.json", "mode": "yolo" },
+	"protect": ["TASK.md", "workflow.json", "project.json", "factory", "checks", "board/board.xdc"],
+	"steps": [
+		{
+			"id": "develop",
+			"type": "agent",
+			"name": "Implement debounce and counting",
+			"agent": "factory-rtl",
+			"task": "Read TASK.md and rtl/press_counter.sv. Implement the synchronous press filter and saturating counter in rtl/press_counter.sv only. Preserve the stub's STABLE_CYCLES parameter and ports clk, rst, pressed and count[3:0]. On the exact clock edge that qualifies a low-to-high transition, both the stored level and count update. Reset clears qualification. Count saturates at 15. If a waveform shows a wrong output and its source is unclear, use trace_drivers at depth 1 and read the surrounding RTL to confirm the clock and condition. On a narrow repair, read the reported lines and use replace_lines. Use write_file for a complete module. Save your edit and finish so the workflow can check it. {task}",
+			"tools": ["read_file", "write_file", "replace_lines", "wave_signals", "wave_window", "trace_drivers"],
+			"outputs": [{"name": "filter", "kind": "hdl_source", "path": "rtl/press_counter.sv", "required": true}],
+			"takeover": "default",
+			"maxSeconds": 180
+		},
+		{
+			"id": "core_simulation",
+			"type": "command",
+			"name": "Check core behavior before integrating the board",
+			"projectCommand": "simulate_core",
+			"timeoutSec": 35,
+			"vcd": "runs/simulation/core.vcd",
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+		},
+		{
+			"id": "integrate",
+			"type": "agent",
+			"name": "Connect the counter to the KCU116 LEDs",
+			"agent": "factory-rtl",
+			"task": "Read board/top.sv. Connect the existing press_count bus to led[3:0] by editing the LED assignment. Preserve the module and port names, parameter defaults, clock, synchronizers, and counter instance. This step owns board/top.sv only. Finish once the assignment is saved. {task}",
+			"tools": ["read_file", "replace_lines"],
+			"outputs": [{"name": "wrapper", "kind": "hdl_source", "path": "board/top.sv", "required": true}],
+			"takeover": "default",
+			"maxSeconds": 150
+		},
+		{
+			"id": "simulation",
+			"type": "command",
+			"name": "Check the filter and synchronized board wrapper",
+			"projectCommand": "simulate",
+			"timeoutSec": 35,
+			"onFail": { "goTo": "integrate", "maxRounds": 4, "routeByOutput": true }
+		},
+		{
+			"id": "implementation",
+			"type": "command",
+			"name": "Implement and time the KCU116 target at 300 MHz",
+			"projectCommand": "implementation",
+			"timeoutSec": 420,
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+		}
+	]
+}

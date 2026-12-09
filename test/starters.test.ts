@@ -3,6 +3,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseProjectConfig } from "../src/project.ts";
@@ -16,6 +17,8 @@ import {
 	detectStarter,
 	listStarters,
 	PART_PRESETS,
+	type ApplyStarterResult,
+	type StarterInfo,
 } from "../src/starters/index.ts";
 import { validateWorkflow } from "../src/workflow.ts";
 
@@ -58,7 +61,7 @@ afterEach(async () => {
 });
 
 describe("starters", () => {
-	it("lists all seven starters and exposes board presets as a data list", () => {
+	it("lists the starters and exposes board presets as a data list", () => {
 		const ids = listStarters().map((s) => s.id);
 		expect(ids).toEqual([
 			"vivado-new",
@@ -68,12 +71,52 @@ describe("starters", () => {
 			"vitis-app",
 			"git-hdl-repo",
 			"factory-project",
+			"factory-kcu116-press",
 		]);
 		expect(BOARD_PRESETS.some((b) => b.part === "xczu48dr-fsvg1517-2-e")).toBe(true);
 		expect(PART_PRESETS.map((p) => p.value)).toEqual([
 			...BOARD_PRESETS.map((b) => b.part),
 			"custom",
 		]);
+	});
+
+	it("previews and applies the same KCU116 fixture with a valid workflow and preserves existing files", async () => {
+		const dir = await makeTempDir("starter-kcu116-");
+		const starter = "factory-kcu116-press";
+		const base = await startServer();
+		const listed = await fetch(`${base}/api/starters?folder=${encodeURIComponent(dir)}`).then(response => response.json()) as { starters: StarterInfo[] };
+		expect(listed.starters).toContainEqual(expect.objectContaining({ id: starter, label: "KCU116 press counter (Factory)" }));
+		const apply = (dryRun: boolean) => fetch(`${base}/api/starters/apply`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ folder: dir, starter, dryRun }),
+		});
+		const preview = await apply(true);
+		expect(preview.ok).toBe(true);
+		expect((await preview.json() as ApplyStarterResult).files).toContainEqual({ path: "workflow.json", status: "create" });
+		await expect(stat(path.join(dir, "workflow.json"))).rejects.toMatchObject({ code: "ENOENT" });
+
+		await writeFile(path.join(dir, "TASK.md"), "Keep the local task\n");
+		const applied = await apply(false);
+		expect(applied.ok).toBe(true);
+		const { files } = await applied.json() as ApplyStarterResult;
+		expect(files).toContainEqual({ path: "TASK.md", status: "skipped" });
+		expect(await readFile(path.join(dir, "TASK.md"), "utf8")).toBe("Keep the local task\n");
+		const text = await readFile(path.join(dir, "workflow.json"), "utf8");
+		expect(text).toBe(await readFile("examples/factory/kcu116-press-counter-dev/workflow.json", "utf8"));
+		expect(validateWorkflow(JSON.parse(text) as Workflow)).toEqual([]);
+		expect(await readFile(path.join(dir, "board/board.xdc"), "utf8")).toContain("create_clock -name board_clk -period 3.333");
+		expect(files.every(file => !/judge|^runs\//.test(file.path))).toBe(true);
+	});
+
+	it("checks KCU116 RTL tokens while ignoring verification words inside comments", async () => {
+		const checker = pathToFileURL(path.resolve("examples/factory/kcu116-press-counter-dev/checks/portable-hdl.mjs")).href;
+		await execFileAsync(process.execPath, ["--input-type=module", "-e", `
+			import assert from "node:assert/strict";
+			import { checkPortableHdl } from ${JSON.stringify(checker)};
+			checkPortableHdl("module rtl; // count does not increment on release\\n/* force and $finish are comments */\\nendmodule");
+			assert.throws(() => checkPortableHdl("module rtl; release sample; endmodule"), /standalone/);
+			assert.throws(() => checkPortableHdl("module rtl; initial $finish; endmodule"), /Unsupported simulator task/);
+		`]);
 	});
 
 	it("vivado-new dryRun lists files without writing, apply writes valid Verilog+TB and project.json, and never overwrites", async () => {
@@ -372,7 +415,7 @@ describe("starter HTTP routes", () => {
 			starters: { id: string }[];
 		};
 		expect(info.suggested).toBe("vitis-hls-new");
-		expect(info.starters.length).toBe(7);
+		expect(info.starters).toHaveLength(listStarters().length);
 
 		const dryRes = await fetch(`${base}/api/starters/apply`, {
 			method: "POST",

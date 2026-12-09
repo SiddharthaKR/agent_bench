@@ -1,11 +1,12 @@
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { AgentInfo, AgentStep, CommandStep, CsvPlotStep, ResearchStep, ServerInfo, SpecialStep, StepRun, WorkflowStep } from "../../../src/shared/api.ts";
 import type { NetResult } from "../../../src/shared/net.ts";
 import { PlotChart } from "../work/PlotChart.tsx";
 import { NetResultCard } from "../work/NetResultCard.tsx";
 import { getEvalPlugin } from "../eval-plugin.ts";
+import { api } from "../api.ts";
 import { WorkflowStepEvidence } from "./WorkflowStepEvidence.tsx";
-import { changeStepType, commandToText, parseCommand, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
+import { changeStepType, commandToText, parseCommand, setAgentRetrySetting, setAgentSetting, setStepSwitch, setStepTools, stepDetail, stepKind, stepStatus } from "./logic.ts";
 import { formatOnFail } from "./uses.ts";
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
 	steps: WorkflowStep[];
 	agents: AgentInfo[];
 	servers: ServerInfo[];
+	runServer?: string;
 	result?: StepRun;
 	showResult?: boolean;
 	folder?: string;
@@ -39,6 +41,44 @@ function CommandField({ command, change }: { command: string[]; change: (command
 			change(parseCommand(event.target.value));
 		}} onBlur={() => setText(commandToText(command))} />
 	</label>;
+}
+
+function RetryOptions({ step, servers, runServer, busy, change }: Pick<Props, "servers" | "runServer" | "busy" | "change"> & { step: AgentStep }) {
+	const modelListId = useId();
+	const [open, setOpen] = useState(false);
+	const [catalog, setCatalog] = useState<{ server: string; models: string[] }>();
+	const primaryServer = step.server ?? runServer;
+	const server = step.retry?.server ?? primaryServer;
+	const configuredModel = servers.find(entry => entry.id === server)?.model;
+	useEffect(() => {
+		if (!open || !server || busy) return;
+		let active = true;
+		void api.serverModels(server).then(result => {
+			if (active) setCatalog({ server, models: result.models });
+		}, () => {
+			if (active) setCatalog({ server, models: configuredModel ? [configuredModel] : [] });
+		});
+		return () => { active = false; };
+	}, [server, configuredModel, open, busy]);
+	const models = catalog?.server === server ? catalog?.models ?? [] : configuredModel ? [configuredModel] : [];
+	return <details className="wf-wide" onToggle={event => setOpen(event.currentTarget.open)}>
+		<summary className="small muted">Retry &amp; fallback options</summary>
+		<div className="wf-editor">
+			<label>Fallback server<select className="input" value={step.retry?.server ?? ""} onChange={event => {
+				const choice = event.target.value;
+				const next = setAgentRetrySetting(step, "server", choice);
+				change((choice || primaryServer) === server ? next : setAgentRetrySetting(next, "model", ""));
+			}}>
+				<option value="">Same as primary</option>
+				{step.retry?.server && !servers.some(entry => entry.id === step.retry?.server) && <option value={step.retry.server}>{step.retry.server}</option>}
+				{servers.map(entry => <option key={entry.id} value={entry.id}>{entry.id}</option>)}
+			</select></label>
+			<label>Fallback model<input className="input" list={modelListId} placeholder={step.retry?.server ? "Fallback server default" : "Same as primary"} value={step.retry?.model ?? ""} onChange={event => change(setAgentRetrySetting(step, "model", event.target.value))} /></label>
+			<datalist id={modelListId}>{models.map(model => <option key={model} value={model} />)}</datalist>
+			<label>Retry time limit, seconds<input className="input" type="number" min={1} placeholder="Use step limit" value={step.retry?.maxSeconds ?? ""} onChange={event => change(setAgentRetrySetting(step, "maxSeconds", event.target.value))} /></label>
+			<p className="small muted wf-wide">When a failure route retries this step, use the fallback after a timeout, no saved change, or a repeated check failure.</p>
+		</div>
+	</details>;
 }
 
 export function StepCard(props: Props) {
@@ -114,6 +154,7 @@ export function StepCard(props: Props) {
 								else change({ ...agentStep, research: { policy: "when_needed", tools: agentStep.research?.tools ?? ["read_file", "repo_map"] } });
 							}}><option value="off">Off (default)</option><option value="when_needed">When needed (read-only)</option></select></label>
 						</div>
+						<RetryOptions step={agentStep} servers={props.servers} runServer={props.runServer} busy={props.busy} change={change} />
 					</details>
 				</>; })() : step.type === "research" ? (() => {
 					const rStep = step as ResearchStep;

@@ -4,6 +4,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pickTools, realExec } from "../src/tools/index.ts";
+import { waveformFailureContext } from "../src/wave/failure.ts";
+import { factoryToolSelection } from "../src/factory/candidate.ts";
 
 let dir: string;
 beforeEach(async () => { dir = await mkdtemp(path.join(tmpdir(), "wave-")); });
@@ -72,4 +74,25 @@ it("says the file's time unit in window and find results, so ticks are not mista
 	await vcd("#0\n0!\nb0 @\n#3\n1!");
 	expect((await run("wave_window", { signals: "clk", from: "0", to: "5" })).text.split("\n")[0]).toContain("x 10 ps");
 	expect((await run("wave_find", { expr: "rose(clk)" })).text).toMatch(/#t=3.*30 ps/);
+});
+
+it("keeps the failed edge and neighboring cycles even when initialization is noisy", async () => {
+	const startup = Array.from({ length: 40 }, (_, i) => `$var reg 1 n${i} unused_${i} $end`).join("\n");
+	const initial = Array.from({ length: 40 }, (_, i) => `0n${i}`).join("\n");
+	await writeFile(path.join(dir, "sim.vcd"), header.replace("! clk", "! s_axi_aclk").replace("$enddefinitions", startup + "\n$enddefinitions")
+		+ `#0\n0!\nb0 @\n${initial}\n#6500\n1!\n#7000\n0!\n#7500\n1!\nb1 @\n#8000\n0!\n#8500\n1!\nb10 @\n#8600\nb11 @\n`);
+	const context = await waveformFailureContext(dir, "sim.vcd", "85 ns", "Expected bus to increment");
+	expect(context).toContain("one tick = 10ps");
+	expect(context).toContain("6500 | 1 | 0");
+	expect(context).toContain("7500 | 1 | 1");
+	expect(context).toContain("8000 | 0 | 1");
+	expect(context).toContain("8500 (failure) | 1 | 0x2");
+	expect(context).toContain("8600 | 1 | 0x3");
+	expect(context).not.toMatch(/^0 \|/m);
+	await expect(waveformFailureContext(dir, "sim.vcd", "100 ns", "Expected bus")).resolves.toBeUndefined();
+});
+
+it("allows read-only waveform tools in factory workers without expanding shell access", () => {
+	expect(factoryToolSelection([], ["wave_signals", "wave_window", "wave_find", "wave_diff", "run_shell"]))
+		.toEqual(["wave_signals", "wave_window", "wave_find", "wave_diff"]);
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { changeStepType, setAgentSetting, setStepSwitch, setStepTools, stepStatus } from "./logic.ts";
+import { changeStepType, setAgentRetrySetting, setAgentSetting, setStepSwitch, setStepTools, stepStatus } from "./logic.ts";
 import type { AgentStep } from "../../../src/shared/api.ts";
 const step: AgentStep = { id: "one", name: "One", type: "agent", agent: "fpga", task: "Work" };
 it("stores only off switches and preserves the disabled state across step types", () => {
@@ -36,6 +36,19 @@ it("sets overrides and removes empty values instead of storing defaults", () => 
 	expect(setAgentSetting(step, "maxSeconds", "300").maxSeconds).toBe(300);
 	expect(setAgentSetting({ ...step, maxSeconds: 120 }, "maxSeconds", "")).not.toHaveProperty("maxSeconds");
 	expect(setAgentSetting({ ...step, temperature: 1 }, "temperature", "")).not.toHaveProperty("temperature");
+});
+it("saves and clears fallback settings independently of the primary route and other retry settings", () => {
+	const primary = { ...step, server: "main", model: "small", retry: { task: "Repair {design}" } };
+	const withServer = setAgentRetrySetting(primary, "server", " backup ");
+	const withModel = setAgentRetrySetting(withServer, "model", "larger");
+	const withTime = setAgentRetrySetting(withModel, "maxSeconds", "90");
+	expect(JSON.parse(JSON.stringify(withTime))).toMatchObject({
+		server: "main", model: "small",
+		retry: { task: "Repair {design}", server: "backup", model: "larger", maxSeconds: 90 },
+	});
+	expect(setAgentRetrySetting(withTime, "model", "").retry).toEqual({ task: "Repair {design}", server: "backup", maxSeconds: 90 });
+	expect(setAgentRetrySetting(withTime, "server", "").retry).toEqual({ task: "Repair {design}", model: "larger", maxSeconds: 90 });
+	expect(setAgentRetrySetting(setAgentRetrySetting(step, "model", "larger"), "model", "")).not.toHaveProperty("retry");
 });
 it("removes tools for the agent default when all are unchecked", () => {
 	expect(setStepTools(step, ["read_file"]).tools).toEqual(["read_file"]);

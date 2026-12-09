@@ -1,6 +1,8 @@
 import { expect, it, vi } from "vitest";
 import { parseWorkflowArgs, workflowMain } from "../src/cli-workflow.ts";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { runWorkflow } from "../src/index.ts";
+import type { AgentStep } from "../src/shared/api.ts";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -37,3 +39,102 @@ it("runs command steps, applies vars, and automatically continues pauses", async
 		expect(log.mock.calls.some((call) => String(call[0]).includes("Paused."))).toBe(true);
 	} finally { log.mockRestore(); await rm(folder, { recursive: true, force: true }); }
 }, 30_000);
+
+it.each([
+	{ label: "another model on the same endpoint", retry: { model: "larger" }, server: "local", model: "larger" },
+	{ label: "a specific model on the backup endpoint", retry: { server: "backup", model: "larger" }, server: "backup", model: "larger" },
+	{ label: "the backup endpoint's default model", retry: { server: "backup" }, server: "backup", model: "backup-default" },
+])("uses $label after a worker times out without a reply", async ({ retry, server, model }) => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "factory-cli-fallback-"));
+	try {
+		const folder = path.join(root, "project");
+		const primaryUrl = "http://primary.example/v1";
+		const backupUrl = "http://backup.example/v1";
+		await mkdir(path.join(root, "agents", "fpga"), { recursive: true });
+		await mkdir(path.join(folder, "checks"), { recursive: true });
+		const files = {
+			"config.json": JSON.stringify({ servers: { local: { baseUrl: primaryUrl, model: "primary-default" }, backup: { baseUrl: backupUrl, model: "backup-default" } } }),
+			"agents/fpga/agent.json": JSON.stringify({ name: "FPGA", tools: ["write_file"] }),
+			"agents/fpga/prompt.md": "Implement the change.",
+			"project/counter.sv": "module counter; endmodule",
+			"project/project.json": JSON.stringify({ commands: { acceptance: "node checks/pass.mjs" } }),
+			"project/goal.json": JSON.stringify({ requirements: [{ id: "check", text: "Acceptance passes", checks: ["acceptance"] }] }),
+			"project/checks/pass.mjs": "import { readFileSync } from 'node:fs'; process.exitCode = readFileSync('counter.sv','utf8').includes('assign count = 1;') ? 0 : 1;",
+		};
+		await Promise.all(Object.entries(files).map(([file, text]) => writeFile(path.join(root, file), text)));
+		const requests: Array<{ url: string; model: string }> = [];
+		const fetchFn: typeof fetch = async (url, init) => {
+			const route = { url: String(url), model: JSON.parse(String(init?.body)).model as string };
+			requests.push(route);
+			if (route.model === "small") {
+				const signal = init!.signal!;
+				await new Promise<never>((_, reject) => {
+					if (signal.aborted) reject(signal.reason);
+					else signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+				});
+			}
+			return new Response(JSON.stringify({
+				choices: [{ message: { role: "assistant", content: "module counter(output wire count); assign count = 1; endmodule" }, finish_reason: "stop" }],
+			}));
+		};
+		const worker: AgentStep = {
+			id: "repair", name: "Repair", type: "agent", agent: "fpga", task: "{task}", model: "small",
+			maxSeconds: 0.4, retry: { ...retry, maxSeconds: 5 },
+			outputs: [{ name: "design", kind: "hdl_source", path: "counter.sv", required: true }], takeover: "default",
+		};
+		const state = await runWorkflow({
+			root, folder, task: "Drive the count output.", fetchFn,
+			workflow: {
+				id: "test", name: "Factory fallback", task: "", vars: {}, factory: { version: 1, mode: "yolo", goal: "goal.json" },
+				steps: [worker, { id: "acceptance", name: "Acceptance", type: "command", projectCommand: "acceptance", onFail: { goTo: "repair", maxRounds: 2 } }],
+			},
+		});
+		expect(state.status, state.log.join("\n")).toBe("done");
+		expect(requests[0]).toEqual({ url: primaryUrl + "/chat/completions", model: "small" });
+		expect(requests.length).toBeGreaterThan(1);
+		for (const request of requests.slice(1)) {
+			expect(request).toEqual({ url: (server === "local" ? primaryUrl : backupUrl) + "/chat/completions", model });
+		}
+		expect(state.factory?.attempts.map(attempt => [attempt.server, attempt.model])).toEqual([["local", "small"], [server, model]]);
+		expect(state.factory?.checks.map(check => check.passed)).toEqual([false, true]);
+		expect(state.verifiedCandidate?.checkStepIds).toEqual(["acceptance"]);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+}, 20_000);
+
+it("carries model request counts into factory evidence through the CLI adapter", async () => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "factory-cli-count-"));
+	try {
+		const folder = path.join(root, "project");
+		const agent = path.join(root, "agents", "fpga");
+		await mkdir(agent, { recursive: true });
+		await mkdir(path.join(folder, "checks"), { recursive: true });
+		const files = {
+			"config.json": JSON.stringify({ servers: { local: { baseUrl: "http://model.example/v1", model: "test-model" } } }),
+			"agents/fpga/agent.json": JSON.stringify({ name: "FPGA", tools: ["read_file"] }),
+			"agents/fpga/prompt.md": "Inspect the project.",
+			"project/project.json": JSON.stringify({ commands: { acceptance: "node checks/pass.mjs" } }),
+			"project/goal.json": JSON.stringify({ requirements: [{ id: "check", text: "Acceptance passes", checks: ["acceptance"] }] }),
+			"project/checks/pass.mjs": "console.log('PASS');",
+		};
+		await Promise.all(Object.entries(files).map(([file, text]) => writeFile(path.join(root, file), text)));
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({
+			choices: [{ message: { role: "assistant", content: "Done" }, finish_reason: "stop" }],
+		})));
+		const state = await runWorkflow({
+			root, folder, task: "Inspect the project", fetchFn,
+			workflow: {
+				id: "test", name: "Factory CLI", task: "", vars: {}, factory: { version: 1, mode: "yolo", goal: "goal.json" },
+				steps: [
+					{ id: "inspect", name: "Inspect", type: "agent", agent: "fpga", task: "{task}" },
+					{ id: "acceptance", name: "Acceptance", type: "command", projectCommand: "acceptance" },
+				],
+			},
+		});
+		expect(state.status, state.log.join("\n")).toBe("done");
+		expect(fetchFn).toHaveBeenCalledTimes(1);
+		expect(state.factory?.attempts[0]?.modelCalls).toBe(1);
+		expect(state.factory?.modelCalls).toBe(1);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});

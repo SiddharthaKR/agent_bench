@@ -3,6 +3,7 @@ import type { ServerConfig } from "../src/model.ts";
 import {
 	clearSpeculativeCache,
 	fetchLmStudioModelCatalog,
+	fetchOpenAiModelCatalog,
 	fetchLoadedContextTokens,
 	fetchLoadedLmStudioModels,
 	fetchLmStudioModels,
@@ -72,6 +73,14 @@ describe("loaded LM Studio context length", () => {
 });
 
 describe("speculative decoding helper", () => {
+	it("lists advertised models on a non-LM Studio endpoint with its configured credentials", async () => {
+		const fetchFn = vi.fn(async () => new Response(JSON.stringify({ data: [{ id: "small" }, { id: "larger" }] })));
+		const server = { baseUrl: "http://localhost:11434/v1/", model: "small", apiKey: "test-token" };
+		await expect(fetchOpenAiModelCatalog(server, fetchFn)).resolves.toEqual({ reachable: true, models: ["small", "larger"] });
+		expect(fetchFn).toHaveBeenCalledWith("http://localhost:11434/v1/models", expect.objectContaining({
+			method: "GET", headers: { authorization: "Bearer test-token" },
+		}));
+	});
 	it("discovers exactly the models LM Studio currently advertises", async () => {
 		const fetchFn = vi.fn(async () => new Response(JSON.stringify({
 			data: [{ id: "loaded-a" }, { id: "loaded-b" }, { id: 7 }, {}],

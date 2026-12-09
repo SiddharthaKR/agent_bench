@@ -18,7 +18,7 @@ const worker: WorkflowStep = {id:"fix", type:"agent", name:"Fix", agent:"fpga", 
 const check: WorkflowStep = {id:"sim", type:"command", name:"Simulate", command:["sim"]};
 function create(steps: WorkflowStep[], runAgent: WorkflowDeps["runAgent"], exec?: WorkflowDeps["exec"], restore?: import("../src/shared/api.ts").WorkflowRunState) {
 	const workflow: Workflow = {id:"factory",name:"Factory",task:"test",vars:{},factory:{version:1,mode:"yolo",goal:"goal.json"},steps};
-	return createWorkflowRun("test",workflow,"test",{workspace,factoryCandidate:true,knownServers:["primary","alias","backup"],defaultServer:"primary",serverEndpoints:{primary:"one",alias:"one/",backup:"two"},runAgent,exec:exec ?? (async()=>({code:0,stdout:"passed",stderr:"",timedOut:false,notFound:false}))},{restore});
+	return createWorkflowRun("test",workflow,"test",{workspace,factoryCandidate:true,workerOutputs:step=>(step.outputs ?? []).flatMap(port=>port.path ? [port.path] : []),knownServers:["primary","alias","backup"],defaultServer:"primary",serverEndpoints:{primary:"one",alias:"one/",backup:"two"},runAgent,exec:exec ?? (async()=>({code:0,stdout:"passed",stderr:"",timedOut:false,notFound:false}))},{restore});
 }
 async function finish(run: ReturnType<typeof create>) {
 	run.start();
@@ -70,16 +70,26 @@ it("stops before workers when a required project fact cannot be resolved", async
 	expect(runAgent).not.toHaveBeenCalled();
 });
 
-it("adds a bounded VCD trace to an assertion repair prompt when opted in", async () => {
-	await writeFile(join(workspace,"sim.vcd"), "$timescale 1ns $end\n$scope module tb $end\n$var wire 1 ! clk $end\n$upscope $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n#6\n0!\n");
+it("includes opt-in VCD evidence without treating a trace change as a new diagnostic", async () => {
+	await mkdir(join(workspace, "runs"));
+	const wave = join(workspace, "runs", "sim.vcd");
 	const prompts:string[]=[];
-	const steps:WorkflowStep[]=[worker,{...check,vcd:"sim.vcd",onFail:{goTo:"fix",maxRounds:2}}];
+	const steps:WorkflowStep[]=[worker,{...check,vcd:"runs/sim.vcd",onFail:{goTo:"fix",maxRounds:3}}];
 	let calls=0;
-	const run=create(steps,async(_step,prompt)=>{prompts.push(prompt);return {ok:true,text:"repaired"};},async()=>({code:++calls===1?1:0,stdout:"",stderr:calls===1?"ERROR: Assertion failed at time 5":"",timedOut:false,notFound:false}));
+	const run = create(steps, async (_step, prompt) => {
+		prompts.push(prompt);
+		return { ok: true, text: "repaired" };
+	}, async () => {
+		const failed = ++calls < 3;
+		await writeFile(wave, `$timescale 1ns $end\n$var wire 1 ! clk $end\n$enddefinitions $end\n#5\n${calls === 1 ? 1 : 0}!\n`);
+		return { code: failed ? 1 : 0, stdout: "", stderr: failed ? "ERROR: Assertion failed at time 5" : "", timedOut: false, notFound: false };
+	});
 	const result=await finish(run);
 	expect(result.status,result.log.join("\n")).toBe("done");
+	expect(prompts[1]).toContain("5 (failure) | 1");
 	expect(prompts.at(-1)).toContain("VCD trace near time 5");
-	expect(prompts.at(-1)).toContain("clk=1");
+	expect(prompts.at(-1)).toContain("5 (failure) | 0");
+	expect(prompts.at(-1)).toContain("same failure repeated");
 });
 it("invalidates a passing gate when a later step edits candidate source", async () => {
 	const run = create([check,worker],async()=>{await writeFile(join(workspace,"counter.sv"),"new implementation"); return {ok:true,text:"written"};});
@@ -103,6 +113,15 @@ it("recovers one matching complete HDL module from an unsaved reply", async () =
 	expect(result.status).toBe("done");
 	expect(await import("node:fs/promises").then(fs => fs.readFile(join(workspace, "counter.sv"), "utf8"))).toContain("input logic clk");
 	expect(result.log.join("\n")).toContain("recovered code from the reply");
+});
+
+it.each([{ protect: ["counter.sv"] }, { tools: ["read_file"] }])("honors edit permissions when recovering an unsaved HDL reply (%j)", async permissions => {
+	const original = "module counter; endmodule\n";
+	await writeFile(join(workspace, "counter.sv"), original);
+	const step = { ...worker, ...permissions, outputs: [{ name: "counter", kind: "hdl_source" as const, path: "counter.sv" }] };
+	const result = await finish(create([step, check], async () => ({ ok: true, text: "module counter(input logic clk); endmodule" })));
+	expect(await import("node:fs/promises").then(fs => fs.readFile(join(workspace, "counter.sv"), "utf8"))).toBe(original);
+	expect(result.log.join("\n")).not.toContain("recovered code from the reply");
 });
 
 it("resumes an exhausted check at its declared repair with the failure and a fresh round", async () => {
@@ -268,6 +287,21 @@ it("keeps the same model when no alternate is configured", async () => {
 	expect(models).toEqual(["primary-model", "primary-model"]);
 });
 
+it("moves the next repair to the fallback server if a timed-out worker saved an incomplete edit", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const attempts: AgentStep[] = [];
+	const worker = owned("fix", "rtl.sv", { server: "primary", model: "small", retry: { server: "backup" } });
+	const run = create([worker, { ...check, onFail: { goTo: "fix", maxRounds: 2 } }], async step => {
+		attempts.push(step);
+		await writeFile(join(workspace, "rtl.sv"), `module a; // attempt ${attempts.length}\nendmodule\n`);
+		return attempts.length === 1 ? { ok: false, text: "Time limit", limit: "time" } : { ok: true, text: "Repaired" };
+	}, failing(1, () => "rtl.sv:1: error: incomplete edit"));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(result.log.join("\n")).not.toContain("no change saved");
+	expect(attempts.map(step => [step.server, step.model])).toEqual([["primary", "small"], ["backup", undefined]]);
+});
+
 it("treats an identical diagnostic from the previous round as no progress even when the worker saved changes", async () => {
 	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
 	const prompts: string[] = [];
@@ -383,4 +417,24 @@ it("switches from the routed owner to the configured fallback once the owner's f
 	expect(result.status, result.log.join("\n")).toBe("done");
 	expect(calls).toEqual(["fix", "integrate", "integrate", "fix", "integrate"]);
 	expect(result.log.filter(line => line.includes("same diagnostic"))).toHaveLength(1);
+});
+
+it("scopes the routed diagnostic and retry task to the selected repair agent", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	await writeFile(join(workspace, "wrapper.sv"), "module w; endmodule\n");
+	const seen: {id: string; prompt: string}[] = [];
+	const steps = [
+		owned("fix", "rtl.sv"),
+		owned("integrate", "wrapper.sv", { task: "Wire the module", retry: { task: "repair wrapper" } }),
+		{ ...check, onFail: { goTo: "fix", maxRounds: 2, routeByOutput: true } },
+	];
+	const result = await finish(create(steps, async (step, prompt) => {
+		seen.push({ id: step.id, prompt });
+		return { ok: true, text: "done" };
+	}, failing(1, () => "rtl.sv:1: error: bad core interface")));
+	expect(result.status).toBe("done");
+	expect(seen.map(entry => entry.id)).toEqual(["fix", "integrate", "fix", "integrate"]);
+	expect(seen[2]?.prompt).toContain("bad core interface");
+	expect(seen[3]?.prompt).not.toContain("bad core interface");
+	expect(seen[3]?.prompt).not.toContain("repair wrapper");
 });

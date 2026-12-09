@@ -764,7 +764,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			}
 			const dryRun = body.dryRun === true;
 			try {
-				return sendJson(response, await applyStarter(folder, starter, answers, { dryRun }));
+				return sendJson(response, await applyStarter(folder, starter, answers, { dryRun, root: options.root }));
 			} catch (error) {
 				throw new HttpError(400, error instanceof Error ? error.message : String(error));
 			}

@@ -237,7 +237,7 @@ export interface AgentStep extends StepBase {
 	/** Extra request fields for this step, merged over the server's own `extra`. */
 	extra?: Record<string, unknown>;
 	/** Settings used instead when this step runs again after a failed check. */
-	retry?: { task?: string; skills?: string[]; protect?: string[]; model?: string; temperature?: number; maxTurns?: number; maxSeconds?: number; extra?: Record<string, unknown> };
+	retry?: { task?: string; skills?: string[]; protect?: string[]; server?: string; model?: string; temperature?: number; maxTurns?: number; maxSeconds?: number; extra?: Record<string, unknown> };
 	/** Tool names this step may use; a subset of the agent's tools. */
 	tools?: string[];
 	/** Ordered list of fallback servers to escalate to after 2 failed checks. */

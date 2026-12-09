@@ -38,12 +38,11 @@ export async function fetchLmStudioModels(
 }
 
 /** Distinguishes an empty, reachable LM Studio server from a failed probe. */
-export async function fetchLmStudioModelCatalog(
+export async function fetchOpenAiModelCatalog(
 	server: ServerConfig,
 	fetchFn: typeof fetch = fetch,
 	timeoutMs = 5000,
 ): Promise<{ reachable: boolean; models: string[] }> {
-	if (!isLmStudioServer(server)) return { reachable: false, models: [] };
 	const base = server.baseUrl.replace(/\/+$/, "");
 	try {
 		const res = await fetchFn(`${base}/models`, {
@@ -58,6 +57,11 @@ export async function fetchLmStudioModelCatalog(
 	} catch {
 		return { reachable: false, models: [] };
 	}
+}
+
+export async function fetchLmStudioModelCatalog(server: ServerConfig, fetchFn?: typeof fetch, timeoutMs?: number) {
+	if (!isLmStudioServer(server)) return { reachable: false, models: [] };
+	return fetchOpenAiModelCatalog(server, fetchFn, timeoutMs);
 }
 
 /**

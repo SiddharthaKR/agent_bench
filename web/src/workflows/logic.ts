@@ -150,6 +150,18 @@ export function setAgentSetting(step: AgentStep, key: "model" | "temperature" | 
 	return next;
 }
 
+export function setAgentRetrySetting(step: AgentStep, key: "server" | "model" | "maxSeconds", raw: string): AgentStep {
+	const value = raw.trim();
+	const retry = { ...step.retry };
+	if (!value) delete retry[key];
+	else if (key === "maxSeconds") retry.maxSeconds = Number(value);
+	else retry[key] = value;
+	const next = { ...step };
+	if (Object.keys(retry).length) next.retry = retry;
+	else delete next.retry;
+	return next;
+}
+
 export function setStepTools(step: AgentStep, tools: string[]): AgentStep {
 	const next = { ...step };
 	if (tools.length) next.tools = tools;

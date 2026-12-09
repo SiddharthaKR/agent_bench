@@ -224,6 +224,10 @@ export function preflightWorkflowGraph(
 				if (!step.agent.trim()) add(`Choose an agent for “${name}”.`, step.id);
 				else if (agents && !agents.has(step.agent)) add(`“${name}” references a missing agent “${step.agent}”.`, step.id);
 				if (!step.task.trim()) add(`Enter a task for “${name}”.`, step.id);
+				const fallbackServer = step.retry?.server;
+				if (fallbackServer !== undefined && (!fallbackServer.trim() || (servers && !servers.has(fallbackServer)))) {
+					add(`“${name}” uses an unavailable fallback server “${fallbackServer}”.`, step.id);
+				}
 				for (const server of step.escalate ?? []) {
 					if (!server.trim() || (servers && !servers.has(server))) {
 						add(`“${name}” uses an unavailable fallback server “${server}”.`, step.id);

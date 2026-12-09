@@ -133,7 +133,16 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");
-			return { ok: result.reason === "done", text: result.finalText || result.error || `The agent ended with: ${result.reason}.`, limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined, server: result.server ?? stepServerId, model: result.model ?? stepServer.model, repairEdits: result.repairEdits, agentContext: { traceDir: result.traceDir, skills: result.skillEvidence ?? [] } };
+			return {
+				ok: result.reason === "done",
+				text: result.finalText || result.error || `The agent ended with: ${result.reason}.`,
+				limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
+				server: result.server ?? stepServerId,
+				model: result.model ?? stepServer.model,
+				modelCalls: result.modelCalls,
+				repairEdits: result.repairEdits,
+				agentContext: { traceDir: result.traceDir, skills: result.skillEvidence ?? [] },
+			};
 		},
 	}, options.restore && { restore: options.restore.state });
 	return { workflow, run };

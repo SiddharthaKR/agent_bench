@@ -65,6 +65,11 @@
 		],
 		"extraResources": [
 			{
+				"from": "examples/factory/kcu116-press-counter-dev",
+				"to": "examples/factory/kcu116-press-counter-dev",
+				"filter": ["TASK.md", "project.json", "workflow.json", "factory/**", "rtl/**", "board/**", "checks/**"]
+			},
+			{
 				"from": "bin",
 				"to": "bin"
 			},

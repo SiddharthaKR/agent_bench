@@ -1,5 +1,6 @@
-import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { detectStarter } from "./detect.ts";
 import {
 	buildFactoryProject,
@@ -134,6 +135,20 @@ const STARTERS: StarterInfo[] = [
 			{ name: "customPart", label: "Custom part (if selected)", kind: "text", defaultValue: "", placeholder: "e.g. xczu7ev-ffvc1156-2-e" },
 		],
 	},
+	{
+		id: "factory-kcu116-press",
+		label: "KCU116 press counter (Factory)",
+		summary: "KCU116 v1.5 project with a 300 MHz constraint, an unfinished press counter, and factory simulation and Vivado checks.",
+		fields: [],
+	},
+];
+
+// Match the runnable fixture, excluding run outputs and the separate judge.
+const KCU116_FILES = [
+	"TASK.md", "project.json", "workflow.json", "factory/goal.json",
+	"rtl/press_counter.sv", "board/top.sv", "board/board.xdc", "checks/build.tcl",
+	"checks/board_tb.sv", "checks/press_tb.sv", "checks/portable-hdl.mjs",
+	"checks/simulate.mjs", "checks/implementation.mjs",
 ];
 
 export function listStarters(): StarterInfo[] {
@@ -168,7 +183,7 @@ export async function applyStarter(
 	folder: string,
 	starter: StarterId,
 	answers: Record<string, string> = {},
-	options: { dryRun?: boolean } = {},
+	options: { dryRun?: boolean; root?: string } = {},
 ): Promise<ApplyStarterResult> {
 	const dryRun = Boolean(options.dryRun);
 	let planned: PlannedFile[];
@@ -201,6 +216,15 @@ export async function applyStarter(
 		case "factory-project":
 			planned = buildFactoryProject(answers);
 			break;
+		case "factory-kcu116-press": {
+			const root = options.root ?? fileURLToPath(new URL("../../", import.meta.url));
+			const fixture = path.join(root, "examples", "factory", "kcu116-press-counter-dev");
+			planned = await Promise.all(KCU116_FILES.map(async file => ({
+				path: file,
+				content: await readFile(path.join(fixture, file), "utf8"),
+			})));
+			break;
+		}
 	}
 
 	const files: StarterFileEntry[] = [];
