@@ -1,4 +1,4 @@
-import { copyFile, mkdir, open, readFile, stat } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
 import { resolveInWorkspace } from "./tools/paths.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
@@ -53,6 +53,7 @@ interface StepOutcome {
 	text: string;
 	server?: string;
 	model?: string;
+	modelCalls?: number;
 	netResults?: NetResult[];
 	plotData?: import("./shared/api.ts").CsvPlotData;
 	research?: ResearchEvidencePacket;
@@ -457,6 +458,11 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const key = diagnosticKey(outcome);
 		const repeated = lastDiagnostic.get(step.id) === key;
 		lastDiagnostic.set(step.id, key);
+		if (repeated) {
+			const note = `${step.name}: same failure repeated.`;
+			state.log.push(note);
+			emit({ type: "line", stepId: step.id, text: note });
+		}
 		failure = { stepId: step.id, name: step.name, text, round: state.round, ...(repeated ? { repeated: true } : {}) };
 	};
 	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence">, fallback: number): number => {
@@ -590,7 +596,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						+ JSON.stringify({findings:evidence.findings, references:evidence.references, unresolved:evidence.unresolved}).slice(0, 3200);
 				}
 				const recovering = failure !== undefined;
-				if (noProgress) taskText += "\n\nYour previous attempt saved no change to your output files, or the same failure repeated. Start from the diagnostic below with a different approach, and save an edit.";
+				if (stalled.has(step.id)) taskText += "\n\nYour previous attempt saved no change to its output files. Start from the diagnostic below with a different approach, and save an edit.";
+				if (failure?.repeated && count > 0) taskText += "\n\nThe same failure repeated after your previous edit. Start from the diagnostic below and change the approach.";
 				if (failure) taskText += `\n\nThe check "${failure.name}" failed in round ${failure.round}:\n${failure.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
@@ -647,12 +654,37 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					? await runSupervisedAgent(state.factory, settings, taskText, state.round, state.factory.servers, deps.defaultServer, owner.signal, emitState, dispatch)
 					: await dispatch(settings, taskText);
 				if (!active(owner)) return { kept: false, outcome: { ok: false, text: "Stopped." }, special: false };
-				if (before !== undefined && before === await ownedFingerprint(settings)) {
+				let unchanged = before !== undefined && before === await ownedFingerprint(settings);
+				if (unchanged) {
+					const modules = [...result.text.matchAll(/\bmodule\s+(?:automatic\s+)?([A-Za-z_$][\w$]*)\b[\s\S]*?\bendmodule\b/g)];
+					if (modules.length === 1) {
+						const moduleName = modules[0]![1]!;
+						const owner = (settings.outputs ?? []).find(port => port.path && /\.s?v$/i.test(port.path)
+							&& port.path.split(/[\\/]/).at(-1)!.replace(/\.s?v$/i, "") === moduleName);
+						if (owner?.path) {
+							const file = resolveInWorkspace(deps.workspace, fillPlaceholders(owner.path, vars));
+							const code = modules[0]![0].trim() + "\n";
+							if (file.ok) {
+								await writeFile(file.abs, code, "utf8");
+								const note = `${step.name}: recovered code from the reply into ${owner.path}.`;
+								state.log.push(note);
+								emit({ type: "line", stepId: step.id, text: note });
+								unchanged = false;
+							}
+						}
+					}
+				}
+				if (unchanged) {
 					stalled.add(step.id);
 					const text = `${step.name}: no change saved to its output files.`;
 					state.log.push(text);
 					emit({ type: "line", stepId: step.id, text });
 				} else stalled.delete(step.id);
+				if (state.factory) {
+					const attempt = [...state.factory.attempts].reverse().find(item => item.stepId === step.id && item.round === state.round);
+					if (attempt) attempt.modelCalls = result.modelCalls ?? 0;
+					state.factory.modelCalls = state.factory.attempts.reduce((sum, item) => sum + (item.modelCalls ?? 0), 0);
+				}
 				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
 				if (checksDecide) {
 					const text = "Stopped at the time limit; the checks decide.";

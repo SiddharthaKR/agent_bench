@@ -29,12 +29,14 @@ it("takes over after a failed focused retry, isolates diagnosis, and requires co
 	const run = create([worker,check],async (step) => {
 		calls.push(step.server!);
 		if (step.agent === "verifier") expect(step.tools).toEqual(["read_file"]);
-		return {ok:step.server === "backup",text:"test failure",server:step.server,model:step.server === "backup" ? "B" : "A"};
+		return {ok:step.server === "backup",text:"test failure",server:step.server,model:step.server === "backup" ? "B" : "A",modelCalls:2};
 	});
 	const result = await finish(run);
 	expect(result.status).toBe("done");
 	expect(calls.map(server => server ?? "primary")).toEqual(["primary","primary","primary","backup","backup"]);
 	expect(result.factory?.attempts.map(a=>a.strategy)).toEqual(["initial","focused retry","fresh replica","independent diagnosis","alternate model"]);
+	expect(result.factory?.attempts.map(a => a.modelCalls)).toEqual([2, 2, 2, 2, 2]);
+	expect(result.factory?.modelCalls).toBe(10);
 	expect(result.verifiedCandidate?.checkStepIds).toEqual(["sim"]);
 });
 it("invalidates a passing gate when a later step edits candidate source", async () => {
@@ -49,6 +51,16 @@ it("refuses a silently weakened protected goal", async () => {
 	const result = await finish(run);
 	expect(result.status).toBe("failed");
 	expect(result.log.join(" ")).toContain("protected factory goal changed");
+});
+
+it("recovers one matching complete HDL module from an unsaved reply", async () => {
+	await writeFile(join(workspace, "counter.sv"), "module counter; endmodule\n");
+	const step = { ...worker, outputs: [{ name: "counter", kind: "hdl_source" as const, path: "counter.sv" }] };
+	const run = create([step, check], async () => ({ ok: true, text: "Here is the module:\nmodule counter(input logic clk);\nendmodule" }));
+	const result = await finish(run);
+	expect(result.status).toBe("done");
+	expect(await import("node:fs/promises").then(fs => fs.readFile(join(workspace, "counter.sv"), "utf8"))).toContain("input logic clk");
+	expect(result.log.join("\n")).toContain("recovered code from the reply");
 });
 
 it("resumes an exhausted check at its declared repair with the failure and a fresh round", async () => {
@@ -226,6 +238,7 @@ it("treats an identical diagnostic from the previous round as no progress even w
 	const result = await finish(run);
 	expect(result.status, result.log.join("\n")).toBe("done");
 	expect(result.log.join("\n")).not.toContain("no change saved");
+	expect(result.log.join("\n")).toContain("same failure repeated");
 	expect(prompts.map(prompt => prompt.includes("same failure repeated"))).toEqual([false, false, true]);
 	expect(prompts[2]).toContain("rtl.sv:1: error: same");
 });

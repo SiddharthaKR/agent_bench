@@ -391,7 +391,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const uncompiled = new Set<string>();
 		const touched = new Set<string>();
 		const compiledByEdit = new Map<string, string[]>();
-		const autoCompile = !options.factoryOutputs && compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit);
+		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit);
 		let reminded = 0;
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;

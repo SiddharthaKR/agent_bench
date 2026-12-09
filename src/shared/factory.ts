@@ -20,6 +20,7 @@ export interface FactoryAttempt {
 	startedAt: string;
 	endedAt?: string;
 	traceDir?: string;
+	modelCalls?: number;
 	status: "running" | "interrupted" | "passed" | "failed";
 	message?: string;
 	failureClass?: "engineering" | "infrastructure" | "specification";
@@ -57,5 +58,6 @@ export interface FactoryRunState {
 	requiredChecks: string[];
 	revision: string;
 	attempts: FactoryAttempt[];
+	modelCalls?: number;
 	checks: FactoryCheck[];
 }

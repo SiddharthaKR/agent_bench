@@ -465,7 +465,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						captureEdits,
 						globalSkillDirs,
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
-						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),
+						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? (candidate && step.outputs?.some(output => output.kind === "hdl_source") ? true : switches?.compileAfterEdit)),
 						vivadoLogDigest: switches?.vivadoLogDigest,
 						errorLibraryHints: switches?.errorLibraryHints,
 						collectErrorCandidates: switches?.collectErrorCandidates,
@@ -508,6 +508,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
 						server: result.server ?? serverId,
 						model: result.model ?? stepServer.model,
+						modelCalls: result.modelCalls,
 						agentContext: {
 							traceDir: result.traceDir,
 							skills: result.skillEvidence ?? [],

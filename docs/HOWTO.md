@@ -280,6 +280,9 @@ The shared runner is board-neutral. Everything about one board lives in one proj
      ```
      With `routeByOutput`, a failure is sent to the agent that owns the file named in the first error. `goTo` is the fallback when ownership is missing or ambiguous.
    - **`retry`** on an agent step overrides its settings on later attempts (`task`, `skills`, `protect`, `model`, `temperature`, `maxTurns`, `maxSeconds`, `extra`). `retry.model` is used only after a no-progress round, meaning the step saved no change to its declared outputs or the check repeated the same diagnostic. Other retries keep the step's own model.
+   - **HDL compile-after-edit.** Factory steps with an `hdl_source` output enable the existing compile-after-edit switch by default. Set `compileAfterEdit: false` on a step to turn it off; the run-wide false switch also takes precedence. This lets the worker see syntax failures immediately after saving HDL.
+   - **Unsaved reply recovery.** If the worker made no saved edit and its reply contains one complete HDL module whose name matches an owned HDL output filename, the runner saves that module and records `recovered code from the reply`. Any saved edit disables this recovery. The project's checks still decide whether the result is accepted.
+   - **Run accounting.** `run.json` stores model-call counts on each factory attempt and a `factory.modelCalls` run total.
 6. **`factory/goal.json`:** `goalChecks` lists the command step ids that must pass on the published revision. `requirements` maps each plain-language requirement to the checks that prove it:
    ```json
    { "goalChecks": ["simulation", "implementation"],

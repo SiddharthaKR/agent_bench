@@ -112,7 +112,7 @@ export function beginAttempt(state: FactoryRunState, step: AgentStep, task: stri
 	return attempt;
 }
 
-interface AgentResult { ok: boolean; text: string; server?: string; model?: string; agentContext?: {traceDir: string}; limit?: "time" | "turns" }
+interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns" }
 
 export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string) => Promise<T>): Promise<T | AgentResult> {
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
@@ -157,6 +157,8 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		attempt.server = result.server ?? settings.server;
 		attempt.model = result.model ?? settings.model;
 		attempt.traceDir = result.agentContext?.traceDir;
+		attempt.modelCalls = result.modelCalls ?? 0;
+		factory.modelCalls = factory.attempts.reduce((sum, item) => sum + (item.modelCalls ?? 0), 0);
 		if (!result.ok) attempt.failureClass = classifyFailure(result.text);
 		changed();
 		last = attempt.message;
