@@ -1,7 +1,8 @@
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext } from "../types.ts";
-import { compileFiles } from "./compile.ts";
+import { compileFiles, observeCompile } from "./compile.ts";
+import { blank } from "./hdl_check.ts";
 import { looksLikeTestbench } from "./edit_policy.ts";
 import { resolveInWorkspace } from "./paths.ts";
 
@@ -9,7 +10,7 @@ const EDIT_TOOLS = new Set(["write_file", "replace_lines", "tb_skeleton", "tb_ch
 const SKIP_DIRS = new Set([".build", ".git", ".agentbench", "node_modules", "runs", "build", "out", "dist"]);
 const MAX_FILES = 200;
 
-async function collectDesignFiles(workspace: string): Promise<string[]> {
+async function collectHdlFiles(workspace: string, keep: (rel: string) => boolean): Promise<string[]> {
 	const files: string[] = [];
 	async function walk(dir: string, relDir: string): Promise<void> {
 		if (files.length >= MAX_FILES) return;
@@ -27,7 +28,7 @@ async function collectDesignFiles(workspace: string): Promise<string[]> {
 				await walk(path.join(dir, entry.name), relDir ? `${relDir}/${entry.name}` : entry.name);
 			} else if (entry.isFile() && /\.(?:v|sv)$/i.test(entry.name)) {
 				const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
-				if (!looksLikeTestbench(rel)) files.push(rel);
+				if (keep(rel)) files.push(rel);
 			}
 		}
 	}
@@ -35,8 +36,10 @@ async function collectDesignFiles(workspace: string): Promise<string[]> {
 	return files;
 }
 
-/** passed and failed are checks; unavailable and skipped say why no check ran. */
-export type EditCompileStatus = "passed" | "failed" | "unavailable" | "skipped";
+const collectDesignFiles = (workspace: string) => collectHdlFiles(workspace, (rel) => !looksLikeTestbench(rel));
+
+/** passed and failed are checks; incomplete, unavailable and skipped say why no pass was possible. */
+export type EditCompileStatus = "passed" | "failed" | "incomplete" | "unavailable" | "skipped";
 
 export interface EditCompileResult {
 	ok: boolean;
@@ -45,14 +48,131 @@ export interface EditCompileResult {
 	compiledFiles: string[];
 }
 
+type EditContext = ToolContext & { smallFileLines?: number; protect?: string[]; factoryOutputs?: string[] };
+
 const skipped = (reason: string): EditCompileResult => ({ ok: false, status: "skipped", text: `Compile skipped: ${reason}`, compiledFiles: [] });
 
-/** Runs the project compile on design files after saving a Verilog/SystemVerilog/header file. */
+const DEFINITION = /\b(module|macromodule|interface|program|primitive|package)\s+(?:automatic\s+|static\s+)?([A-Za-z_][\w$]*)/g;
+const escape = (name: string) => name.replace(/\$/g, "\\$");
+const MAX_PROBES = 8;
+const MODEL_DIR = ".build/models";
+
+interface Definitions {
+	/** Defining file for each module-like name, and the blanked source of every file read. */
+	owner: Map<string, string>;
+	packages: Set<string>;
+	text: Map<string, string>;
+}
+
+async function readDefinitions(workspace: string, files: string[]): Promise<Definitions> {
+	const found: Definitions = { owner: new Map(), packages: new Set(), text: new Map() };
+	for (const rel of files) {
+		let source: string;
+		try { source = blank(await readFile(path.join(workspace, rel), "utf8")); } catch { continue; }
+		found.text.set(rel, source);
+		for (const m of source.matchAll(DEFINITION)) {
+			if (!found.owner.has(m[2]!)) found.owner.set(m[2]!, rel);
+			if (m[1] === "package") found.packages.add(m[2]!);
+		}
+	}
+	return found;
+}
+
+/** Modules and packages a source file instantiates or imports, restricted to names defined in the project. */
+function usedNames(source: string, known: Definitions, self: string): string[] {
+	const used: string[] = [];
+	for (const name of known.owner.keys()) {
+		if (known.owner.get(name) === self) continue;
+		const id = escape(name);
+		const pattern = known.packages.has(name)
+			? new RegExp(`(?<![\\w$])${id}\\s*::`)
+			: new RegExp(`(?<!\\b(?:module|macromodule|interface|program|primitive|package)\\s+)(?<![\\w$.])${id}\\s*(?:#\\s*\\(|[A-Za-z_][\\w$]*\\s*[\\(\\[])`);
+		if (pattern.test(source)) used.push(name);
+	}
+	return used;
+}
+
+/** The files a source needs: itself and what it instantiates, transitively. Packages come first. */
+function closure(seeds: string[], known: Definitions): string[] {
+	const files = new Set<string>(seeds);
+	const queue = [...seeds];
+	while (queue.length > 0) {
+		const rel = queue.shift()!;
+		for (const name of usedNames(known.text.get(rel) ?? "", known, rel)) {
+			const owner = known.owner.get(name)!;
+			if (!files.has(owner)) { files.add(owner); queue.push(owner); }
+		}
+	}
+	const all = [...files];
+	const isPackage = (rel: string) => [...known.owner].some(([name, file]) => file === rel && known.packages.has(name));
+	return [...all.filter(isPackage), ...all.filter((rel) => !isPackage(rel))];
+}
+
+const CHECKED_NOISE = /Unknown module type|error\(s\) during elaboration|These modules were missing|referenced \d+ times?|^\*+$|Cannot find file containing module|Looked in:|Exiting due to|Module <[\w$]+> not found/i;
+
+/** Module names the compiler could not find, with the file that used each. */
+export function unresolvedModules(lines: string[]): Map<string, string | undefined> {
+	const found = new Map<string, string | undefined>();
+	let listed = false;
+	for (const line of lines) {
+		const unknown = /^(?:(.+?):\d+:\s*)?(?:error:\s*)?Unknown module type:\s*([\w$]+)/i.exec(line);
+		const verilator = /Cannot find file containing module:\s*'?([\w$]+)'?/i.exec(line);
+		const other = /Module <([\w$]+)> not found/i.exec(line);
+		const name = unknown?.[2] ?? verilator?.[1] ?? other?.[1];
+		if (name && !found.has(name)) found.set(name, unknown?.[1]?.replace(/\\/g, "/"));
+		if (/These modules were missing/i.test(line)) listed = true;
+		else if (listed) {
+			const entry = /^\s*([\w$]+) referenced \d+ times?/i.exec(line);
+			if (entry && !found.has(entry[1]!)) found.set(entry[1]!, undefined);
+		}
+	}
+	return found;
+}
+
+/** Error lines that are about something other than a module that could not be found. */
+const otherErrors = (lines: string[]) => lines.filter((line) => /\berror\b/i.test(line) && !/\bwarning\b/i.test(line) && !CHECKED_NOISE.test(line));
+
+/** Writes just one module of a given model file, so the model's testbench is not elaborated with the design. */
+async function extractModel(workspace: string, from: string, name: string): Promise<string | undefined> {
+	try {
+		const raw = (await readFile(path.join(workspace, from), "utf8")).replace(/\r\n?/g, "\n");
+		const flat = blank(raw);
+		const start = new RegExp(String.raw`\b(?:module|macromodule)\s+(?:automatic\s+|static\s+)?${escape(name)}(?![\w$])`).exec(flat);
+		const end = start ? /\bendmodule\b/.exec(flat.slice(start.index)) : undefined;
+		if (!start || !end) return undefined;
+		const directives = raw.split("\n").filter((line) => /^\s*`(?:timescale|default_nettype)\b/.test(line));
+		const body = raw.slice(start.index, start.index + end.index + end[0].length);
+		const rel = `${MODEL_DIR}/${name}.sv`;
+		await mkdir(path.join(workspace, MODEL_DIR), { recursive: true });
+		await writeFile(path.join(workspace, rel), [...directives, body, ""].join("\n"));
+		return rel;
+	} catch { return undefined; }
+}
+
+/** A file the step cannot edit: the project's own given file, so a model in it is a public simulation model. */
+function isGiven(rel: string, ctx: EditContext): boolean {
+	const fold = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
+	const target = fold(rel);
+	if (ctx.factoryOutputs) return !ctx.factoryOutputs.some((name) => fold(name.replace(/\\/g, "/")) === target);
+	return (ctx.protect ?? []).some((entry) => {
+		const given = resolveInWorkspace(ctx.workspace, entry);
+		if (!given.ok) return false;
+		const name = fold(given.rel);
+		return target === name || target.startsWith(`${name.replace(/\/+$/, "")}/`);
+	});
+}
+
+/**
+ * Runs the project compile after saving a Verilog/SystemVerilog/header file.
+ * The edited file is compiled with the project files it instantiates. A module those do not define is looked up in the
+ * project's public simulation models: HDL files this step cannot edit. If a module is still missing the result is
+ * incomplete, never a pass, and it names the module and the files that were elaborated.
+ */
 export async function compileAfterEdit(
 	toolName: string,
 	args: Record<string, unknown>,
 	isError: boolean,
-	ctx: ToolContext & { smallFileLines?: number },
+	ctx: EditContext,
 ): Promise<EditCompileResult | undefined> {
 	if (isError || !EDIT_TOOLS.has(toolName)) return undefined;
 	const rawPath = String(args.path ?? args.out ?? "").trim();
@@ -65,12 +185,67 @@ export async function compileAfterEdit(
 	const designs = await collectDesignFiles(ctx.workspace);
 	if (designs.length === 0) return skipped(`${resolved.rel} is a testbench, or there is no design file to compile yet.`);
 
-	const checked = await compileFiles(designs, ctx);
-	if (checked.unavailable) return { ok: false, status: "unavailable", text: `Compile: UNAVAILABLE - ${checked.text} The edit was saved but not checked.`, compiledFiles: [] };
-	return {
-		ok: checked.ok,
-		status: checked.ok ? "passed" : "failed",
-		text: checked.ok ? "Compile: PASS" : `Compile: FAIL\n${checked.text}`,
-		compiledFiles: checked.ok ? [...new Set([...designs, resolved.rel])] : [],
-	};
+	const everything = await collectHdlFiles(ctx.workspace, () => true);
+	const known = await readDefinitions(ctx.workspace, designs);
+	const editedDesign = /\.(?:v|sv)$/i.test(resolved.rel) && !looksLikeTestbench(resolved.rel);
+	const seeds = editedDesign ? [resolved.rel] : designs;
+	if (editedDesign) await Promise.all([resolved.rel].filter((rel) => !known.text.has(rel)).map(async (rel) => {
+		const own = await readDefinitions(ctx.workspace, [rel]);
+		for (const [name, file] of own.owner) known.owner.set(name, file);
+		for (const name of own.packages) known.packages.add(name);
+		for (const [file, text] of own.text) known.text.set(file, text);
+	}));
+	let design = closure(seeds, known);
+
+	// Public simulation models: files the step may not edit, outside the design source set.
+	const modelFiles = everything.filter((rel) => !design.includes(rel) && !designs.includes(rel) && isGiven(rel, ctx));
+	const models = await readDefinitions(ctx.workspace, modelFiles);
+	const used: string[] = [];
+	const supplied = new Map<string, string>();
+	let outcome: Awaited<ReturnType<typeof compileFiles>> | undefined;
+	for (let probe = 0; probe < MAX_PROBES; probe++) {
+		const files = [...design, ...used];
+		outcome = await compileFiles(files, ctx, false, false);
+		if (outcome.unavailable) return { ok: false, status: "unavailable", text: `Compile: UNAVAILABLE - ${outcome.text} The edit was saved but not checked.`, compiledFiles: [] };
+		if (outcome.ok || !outcome.errorLines) break;
+		const unresolved = unresolvedModules(outcome.errorLines);
+		if (unresolved.size === 0 || otherErrors(outcome.errorLines).length > 0) break;
+		let progress = false;
+		for (const name of unresolved.keys()) {
+			const inDesign = known.owner.get(name);
+			const inModels = models.owner.get(name);
+			if (inDesign && !design.includes(inDesign)) { design = closure([...design, inDesign], known); progress = true; }
+			else if (!inDesign && inModels && !supplied.has(name)) {
+				const extracted = await extractModel(ctx.workspace, inModels, name);
+				if (extracted) { used.push(extracted); supplied.set(name, inModels); progress = true; }
+			}
+		}
+		if (!progress) break;
+	}
+	if (!outcome) return undefined;
+	const scope = design.join(", ");
+	const modelNote = supplied.size ? ` with public simulation model ${[...supplied].map(([name, file]) => `${name} from ${file}`).join(", ")}` : "";
+	const unresolved = outcome.errorLines ? unresolvedModules(outcome.errorLines) : new Map<string, string | undefined>();
+	if (outcome.ok) {
+		observeCompile([...design, ...used], ctx, outcome);
+		return { ok: true, status: "passed", text: `Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, compiledFiles: [...new Set([...design, resolved.rel])] };
+	}
+	if (unresolved.size > 0 && otherErrors(outcome.errorLines ?? []).length === 0) {
+		const names = [...unresolved.keys()];
+		const rel = (file: string) => (path.isAbsolute(file) ? path.relative(ctx.workspace, file) : file).replace(/\\/g, "/");
+		const where = [...unresolved].map(([name, file]) => file ? `${name} (used in ${rel(file)})` : name).join(", ");
+		return {
+			ok: false,
+			status: "incomplete",
+			text: [
+				`Compile: INCOMPLETE - not a pass, nothing was certified. Elaboration of ${scope}${modelNote} stopped: module ${where} is not defined in the project sources or in a public simulation model (a project file you cannot edit).`,
+				`Syntax only: no syntax errors were reported for these files; this does not check ${names.join(", ")}.`,
+				`If ${names.length > 1 ? "they are vendor primitives" : "it is a vendor primitive"}, keep the instance and let the project's simulation model supply it. If it is your own module, define it or fix the name.`,
+			].join("\n"),
+			compiledFiles: [],
+		};
+	}
+	observeCompile([...design, ...used], ctx, outcome);
+	const extra = unresolved.size > 0 ? `\nAlso unresolved, not yet checked: module ${[...unresolved.keys()].join(", ")}.` : "";
+	return { ok: false, status: "failed", text: `Compile: FAIL\n${outcome.text}${extra}`, compiledFiles: [] };
 }

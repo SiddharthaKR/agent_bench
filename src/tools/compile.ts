@@ -54,10 +54,15 @@ function parseFileArgs(filesArg: unknown): string[] {
 }
 
 /** Shared by compile and run_sim. Also tells the error library whether the check failed or passed. */
-export async function compileFiles(filesArg: unknown, ctx: ToolContext & { smallFileLines?: number }, diagnosticsOnly = false): Promise<CompileOutcome> {
+export async function compileFiles(filesArg: unknown, ctx: ToolContext & { smallFileLines?: number }, diagnosticsOnly = false, observe = true): Promise<CompileOutcome> {
 	const outcome = await compileCore(filesArg, ctx, diagnosticsOnly);
-	if (!diagnosticsOnly) observeCheck(ctx.errorLibrary, { check: "compile", key: `compile ${parseFileArgs(filesArg).join(" ")}`, ok: outcome.ok, lines: outcome.errorLines ?? [], tool: compilerTool(ctx.commands.compile[0]) });
+	if (!diagnosticsOnly && observe) observeCompile(filesArg, ctx, outcome);
 	return outcome;
+}
+
+/** Tells the error library about a decisive compile result. Probes that only look for dependencies are not reported. */
+export function observeCompile(filesArg: unknown, ctx: ToolContext, outcome: CompileOutcome): void {
+	observeCheck(ctx.errorLibrary, { check: "compile", key: `compile ${parseFileArgs(filesArg).join(" ")}`, ok: outcome.ok, lines: outcome.errorLines ?? [], tool: compilerTool(ctx.commands.compile[0]) });
 }
 
 /** Names the tool behind a compile command, for matching library entries. */
