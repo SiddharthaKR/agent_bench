@@ -36,6 +36,17 @@ describe("starters UI helpers", () => {
 		});
 	});
 
+	it("defaults the factory project part select to the blank placeholder choice", () => {
+		const factory: StarterInfo = {
+			id: "factory-project",
+			label: "Factory project",
+			summary: "Empty",
+			fields: [{ name: "part", label: "Part preset", kind: "select", defaultValue: "" }],
+		};
+		expect(pickInitialStarter([factory], "factory-project")).toBe("factory-project");
+		expect(defaultAnswersForStarter(factory)).toEqual({ part: "" });
+	});
+
 	it("summarizes dry run file counts", () => {
 		expect(summarizeDryRun([
 			{ path: "a", status: "create" },

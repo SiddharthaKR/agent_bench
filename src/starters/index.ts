@@ -2,6 +2,7 @@ import { lstat, mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { detectStarter } from "./detect.ts";
 import {
+	buildFactoryProject,
 	buildGitHdlRepo,
 	buildVitisApp,
 	buildVitisHlsNew,
@@ -118,6 +119,21 @@ const STARTERS: StarterInfo[] = [
 			{ name: "module", label: "Module under test", kind: "text", defaultValue: "top" },
 		],
 	},
+	{
+		id: "factory-project",
+		label: "Factory project",
+		summary: "Empty, board-neutral factory project: TASK.md, workflow.json, checks, placeholder RTL and wrapper. Open its workflow in Workflows and type a task.",
+		fields: [
+			{
+				name: "part",
+				label: "Part preset",
+				kind: "select",
+				defaultValue: "",
+				options: [{ value: "", label: "Fill in later (<PART> placeholder)" }, ...PART_PRESETS],
+			},
+			{ name: "customPart", label: "Custom part (if selected)", kind: "text", defaultValue: "", placeholder: "e.g. xczu7ev-ffvc1156-2-e" },
+		],
+	},
 ];
 
 export function listStarters(): StarterInfo[] {
@@ -182,6 +198,9 @@ export async function applyStarter(
 			planned = buildGitHdlRepo(answers, det.detected);
 			break;
 		}
+		case "factory-project":
+			planned = buildFactoryProject(answers);
+			break;
 	}
 
 	const files: StarterFileEntry[] = [];

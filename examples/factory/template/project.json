@@ -1,8 +1,0 @@
-{
-	"commands": {
-		"simulate": "node checks/simulate.mjs",
-		"implementation": { "run": "node checks/implementation.mjs", "exitCodeOnly": true }
-	},
-	"factory": { "wallSeconds": 900, "maxAttempts": 5 },
-	"facts": [{ "id": "part", "source": "checks/build.tcl", "pattern": "-part\\s+([^<\\s]\\S*)" }]
-}

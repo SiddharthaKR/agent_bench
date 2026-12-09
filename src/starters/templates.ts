@@ -1,3 +1,4 @@
+import { FACTORY_FILES } from "./factory-files.ts";
 import { benchHeaders } from "../tbgen.ts";
 import {
 	assertSafeIdentifier,
@@ -706,4 +707,20 @@ export function buildGitHdlRepo(answers: Record<string, string>, detected: Detec
 		{ path: "project.json", content: projectJson },
 		{ path: "AGENTS.md", content: agentsMd },
 	];
+}
+
+export function buildFactoryProject(answers: Record<string, string>): PlannedFile[] {
+	const raw = (answers.part ?? "").trim();
+	const custom = (answers.customPart ?? "").trim();
+	const chosen = raw === "custom" ? custom : raw;
+	const part = chosen ? assertSafePart(chosen) : "";
+	return FACTORY_FILES.map(({ path: filePath, content }) => ({
+		path: filePath,
+		// A blank choice leaves <PART> for the user. The header comment is rewritten too, since implementation.mjs refuses any <PART> left in the file.
+		content: part && filePath === "checks/build.tcl"
+			? content
+				.replace("-part <PART>", `-part ${part}`)
+				.replace("Fill the placeholders: <PART> (e.g. xcku5p-ffvb676-2-e), <TOP>", "Fill the placeholder: <TOP>")
+			: content,
+	}));
 }

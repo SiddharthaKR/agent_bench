@@ -58,7 +58,7 @@ afterEach(async () => {
 });
 
 describe("starters", () => {
-	it("lists all six general starters and exposes board presets as a data list", () => {
+	it("lists all seven starters and exposes board presets as a data list", () => {
 		const ids = listStarters().map((s) => s.id);
 		expect(ids).toEqual([
 			"vivado-new",
@@ -67,6 +67,7 @@ describe("starters", () => {
 			"vitis-hls-new",
 			"vitis-app",
 			"git-hdl-repo",
+			"factory-project",
 		]);
 		expect(BOARD_PRESETS.some((b) => b.part === "xczu48dr-fsvg1517-2-e")).toBe(true);
 		expect(PART_PRESETS.map((p) => p.value)).toEqual([
@@ -114,6 +115,31 @@ describe("starters", () => {
 		const { stdout } = await execFileAsync("vvp", [outVvp], { cwd: dir });
 		expect(stdout).toContain("PASS");
 		await expect(stat(path.join(dir, "tb_blink_top.vcd"))).resolves.toBeTruthy();
+	});
+
+	it("factory-project dryRun plans the files, apply fills the chosen part, leaves <PART> otherwise, and never overwrites", async () => {
+		const blank = await makeTempDir("starter-factory-blank-");
+		const dry = await applyStarter(blank, "factory-project", {}, { dryRun: true });
+		expect(dry.files.map((f) => f.path)).toContain("workflow.json");
+		expect(dry.files.every((f) => f.status === "create")).toBe(true);
+		await expect(stat(path.join(blank, "workflow.json"))).rejects.toThrow();
+		await applyStarter(blank, "factory-project", {});
+		const blankTcl = await readFile(path.join(blank, "checks/build.tcl"), "utf8");
+		expect(blankTcl).toContain("-part <PART>");
+
+		const dir = await makeTempDir("starter-factory-part-");
+		await writeFile(path.join(dir, "TASK.md"), "# Keep me\n", "utf8");
+		const applied = await applyStarter(dir, "factory-project", { part: "custom", customPart: "xcku5p-ffvb676-2-e" });
+		expect(applied.files.find((f) => f.path === "TASK.md")?.status).toBe("skipped");
+		expect(await readFile(path.join(dir, "TASK.md"), "utf8")).toBe("# Keep me\n");
+		const tcl = await readFile(path.join(dir, "checks/build.tcl"), "utf8");
+		expect(tcl).toContain("-part xcku5p-ffvb676-2-e");
+		expect(tcl).not.toContain("<PART>");
+		expect(tcl).toContain("<TOP>");
+
+		const preset = await makeTempDir("starter-factory-preset-");
+		await applyStarter(preset, "factory-project", { part: BOARD_PRESETS[1]!.part });
+		expect(await readFile(path.join(preset, "checks/build.tcl"), "utf8")).toContain(`-part ${BOARD_PRESETS[1]!.part}`);
 	});
 
 	it("vitis-hls-new writes valid HLS files and C++ testbench", async () => {
@@ -346,7 +372,7 @@ describe("starter HTTP routes", () => {
 			starters: { id: string }[];
 		};
 		expect(info.suggested).toBe("vitis-hls-new");
-		expect(info.starters.length).toBe(6);
+		expect(info.starters.length).toBe(7);
 
 		const dryRes = await fetch(`${base}/api/starters/apply`, {
 			method: "POST",

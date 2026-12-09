@@ -258,7 +258,7 @@ AMD Ross (`github.com/Xilinx/ross-ai-assistant`, MIT licence) adds Vivado and Vi
 
 The shared runner is board-neutral. Everything about one board lives in one project folder. Copy [`examples/factory/kcu116-press-counter/`](../examples/factory/kcu116-press-counter/) (or [`scu35-capture/`](../examples/factory/scu35-capture/)) and change the files below. Do not edit `src/` or `workflows/` for a board.
 
-For an empty, board-neutral starting point with placeholders and a first-task list, copy [`examples/factory/template/`](../examples/factory/template/).
+For an empty, board-neutral starting point, create it from the app: in the Work screen choose **New project**, pick a folder, choose the **Factory project** starter (optionally a part preset, which fills `<PART>` in `checks/build.tcl`), and apply. Then open **Workflows**, pick the `Board-neutral factory project` workflow and type your task. There is no separate CLI command; the HTTP route behind the dialog is `POST /api/starters/apply` with `starter: "factory-project"`. The files, placeholders and the six simple first tasks are written into the new folder's `README.md`. The starter's files live in [`src/starters/factory-files.ts`](../src/starters/factory-files.ts); [`test/factory-template.test.ts`](../test/factory-template.test.ts) checks them.
 
 1. **Folder layout** (as in the KCU116 example): `TASK.md`, `project.json`, `workflow.json`, `factory/goal.json`, `board/` (wrapper and constraints), `rtl/` (the starter stubs the agents edit), `checks/` (the executable gates).
 2. **`TASK.md`:** state the behavior, the module and port contract to preserve, and the board facts the agents may not change (clock, reset, pins, synchronizers). Cite where each fact came from.

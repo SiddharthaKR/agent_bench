@@ -4,7 +4,8 @@ export type StarterId =
 	| "vivado-bd-ref"
 	| "vitis-hls-new"
 	| "vitis-app"
-	| "git-hdl-repo";
+	| "git-hdl-repo"
+	| "factory-project";
 
 export interface StarterFieldOption {
 	value: string;
