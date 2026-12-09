@@ -390,9 +390,9 @@ newSection("What helped");
 {
   const s = slide("Tools, skills and RAG: did each one help?", "Gemma 4 E4B on VerilogEval. Verdicts come from measured runs, not single examples");
   const cols = [
-    ["Tools", "compiler + hints", "helped", "29 → 2", "raw answers that do not compile vs harness answers (117 held-out)", C.green,
+    ["Tools", "compiler + hints", "helped", "29 → 2", "answers that do not compile, raw vs harness (117 problems)", C.green,
       ["Worked: 28 problems failed a compile inside the loop and recovered.", "Failed: 151 of 655 tool calls wasted (testbenches it was told not to write, files that do not exist).", "Failed: 41 designs compile but are wrong. A compiler cannot see logic."]],
-    ["Skills", "short guides loaded on demand", "noise", "+1", "harness gain on the 47 problems where a real skill was loaded (18 → 19)", C.amber,
+    ["Skills", "short guides loaded on demand", "noise", "18 → 19", "problems solved, raw vs harness, on the 47 problems where a skill was loaded: only 1 more", C.amber,
       ["Worked once: the reset guide fixed Prob041 (sync vs async reset).", "Controlled test: auto-picked skills 25.0 vs 24.0 of 39, inside noise (±3).", "Failed: 32 calls asked for a skill named \"none\"; plan-first guide 22.3 (worse)."]],
     ["RAG", "retrieval of documents (AMD Ross)", "open", "—", "no measured run yet", C.soft,
       ["A fair 2×2 test is designed: OpenCode and Agent Bench, each with and without Ross.", "VerilogEval specs are self-contained, so RAG has little to retrieve there.", "Where it should matter: vendor docs, IP and Vivado versions on real projects."]],
@@ -419,9 +419,10 @@ newSection("What helped");
     { name: "With harness", labels, values: [19, 26, 19] },
   ], { x: 0.5, y: 1.6, w: 7.6, h: 5.1, barDir: "col", barGrouping: "clustered", barGapWidthPct: 60, chartColors: ["A5A5A5", C.blue],
     valAxisMinVal: 0, valAxisMaxVal: 30, valAxisMajorUnit: 10, showLegend: true, legendPos: "t", dataLabelPosition: "outEnd", ...chartBase });
-  stat(s, 8.6, 1.75, 4.1, "+1", "where a skill was loaded (mostly counters, resets, state machines)", C.amber);
-  stat(s, 8.6, 3.25, 4.1, "+14", "where no real skill was loaded: compiler, hints and rules did the work", C.green);
-  text(s, "Caution: problems that load a skill are the harder clocked ones, so this is a correlation. The controlled on/off test agrees: no clear skill gain.", { x: 8.6, y: 4.95, w: 4.1, h: 1.6, fontSize: 13, italic: true, color: C.muted });
+  text(s, "Problems solved, raw → harness", { x: 8.6, y: 1.65, w: 4.1, h: 0.35, fontSize: 15, bold: true });
+  stat(s, 8.6, 2.1, 4.1, "18 → 19", "When the model loaded a skill (47 problems): only 1 more solved", C.amber);
+  stat(s, 8.6, 3.55, 4.1, "31 → 45", "When it did not (70 problems): 14 more solved, by the compiler, hints and rules", C.green);
+  text(s, "Caution: problems that load a skill are the harder clocked ones, so this is a correlation. The controlled on/off test agrees: no clear skill gain.", { x: 8.6, y: 5.15, w: 4.1, h: 1.5, fontSize: 13, italic: true, color: C.muted });
   s.addNotes("Grouping by the main agent's use_skill results in each held-out trace. Loaded a real skill: reset-and-state 43 calls, bus-registers 3, fixed-point 1. 'none' is not a skill: the prompt says 'Load none for plain combinational logic' and the model took it literally, so those are combinational problems where the rules and compiler mattered. Next: reword that prompt line and test skills on real project tasks where guides carry knowledge the model lacks.\n\nSource: trace census of runs/verilog-eval/2026-11-15T13-41-26-591Z-39272");
 }
 
