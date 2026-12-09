@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 800" width="1400" height="800" font-family="Segoe UI, Arial, Helvetica, sans-serif" font-size="14" fill="#1F1F1F">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#404040"/></marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2E75B6"/></marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#C00000"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#C55A11"/></marker>
+  </defs>
+  <rect width="1400" height="800" fill="#fff"/>
+  <text x="20" y="34" font-size="22" font-weight="bold">Harness vs raw model on VerilogEval: system design</text>
+
+  <!-- ===== Left column: dataset, runner, workspace ===== -->
+  <rect x="20" y="80" width="280" height="140" rx="8" fill="#F2F2F2" stroke="#595959"/>
+  <text x="160" y="104" text-anchor="middle" font-weight="bold" font-size="15">VerilogEval dataset</text>
+  <text x="36" y="130">156 problems, each with:<tspan x="44" dy="22">ProbXXX_prompt.txt (the spec)</tspan><tspan x="44" dy="22">ProbXXX_test.sv (hidden)</tspan><tspan x="44" dy="22">ProbXXX_ref.sv (hidden)</tspan></text>
+
+  <line x1="160" y1="220" x2="160" y2="256" stroke="#404040" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="168" y="243" font-size="12" fill="#595959">spec only</text>
+
+  <rect x="20" y="260" width="280" height="150" rx="8" fill="#F2F2F2" stroke="#595959"/>
+  <text x="160" y="284" text-anchor="middle" font-weight="bold" font-size="15">Eval runner</text>
+  <text x="160" y="302" text-anchor="middle" font-size="12" fill="#595959">verilog-compare workflow, per problem</text>
+  <text x="36" y="328">1. Make a fresh workspace<tspan x="36" dy="20">2. Run the harness agent</tspan><tspan x="36" dy="20">3. Run the raw model</tspan><tspan x="36" dy="20">4. Judge both answers</tspan></text>
+
+  <line x1="160" y1="410" x2="160" y2="446" stroke="#404040" stroke-width="1.8" marker-end="url(#a)"/>
+
+  <rect x="20" y="450" width="280" height="130" rx="8" fill="#E2F0D9" stroke="#548235"/>
+  <text x="160" y="474" text-anchor="middle" font-weight="bold" font-size="15">Sandboxed workspace</text>
+  <text x="36" y="500">spec.md (read-only)<tspan x="36" dy="22">rtl/TopModule.sv (harness answer)</tspan><tspan x="36" dy="22">rtl/raw/TopModule.sv (raw answer)</tspan></text>
+
+  <!-- ===== Harness ===== -->
+  <text x="330" y="62" font-weight="bold" font-size="16" fill="#2E75B6">Harness: Agent Bench "fpga" agent (agent loop)</text>
+  <rect x="330" y="70" width="720" height="560" rx="10" fill="#F7FBFF" stroke="#2E75B6" stroke-width="2"/>
+
+  <!-- Context builder -->
+  <rect x="350" y="110" width="250" height="210" rx="6" fill="#DEEBF7" stroke="#2E75B6"/>
+  <text x="475" y="134" text-anchor="middle" font-weight="bold" font-size="15">Context builder</text>
+  <text x="364" y="160">Agent rules (system prompt)<tspan x="364" dy="21">verilog-rules skill (always on)</tspan><tspan x="364" dy="21">List of on-demand skills</tspan><tspan x="364" dy="21">Tool descriptions</tspan><tspan x="364" dy="21">Task + conversation so far</tspan><tspan x="364" dy="21">Tool results</tspan><tspan x="364" dy="21" fill="#595959" font-size="12">Trimmed to fit the context window</tspan></text>
+
+  <!-- LLM -->
+  <rect x="650" y="150" width="180" height="110" rx="6" fill="#2E75B6"/>
+  <text x="740" y="190" text-anchor="middle" fill="#fff" font-weight="bold" font-size="17">Local LLM</text>
+  <text x="740" y="214" text-anchor="middle" fill="#fff" font-size="13">LM Studio server</text>
+  <text x="740" y="236" text-anchor="middle" fill="#fff" font-size="13">(same model as raw)</text>
+  <line x1="600" y1="205" x2="647" y2="205" stroke="#2E75B6" stroke-width="2" marker-end="url(#ab)"/>
+
+  <!-- Guardrails -->
+  <rect x="870" y="110" width="165" height="210" rx="6" fill="#FDECEC" stroke="#C00000"/>
+  <text x="952" y="134" text-anchor="middle" font-weight="bold" font-size="15" fill="#C00000">Guardrails</text>
+  <text x="882" y="158" font-size="13">Max 40 tool calls<tspan x="882" dy="19">Blocks repeated calls</tspan><tspan x="882" dy="19">Same error 3 times:</tspan><tspan x="894" dy="17">"rewrite the file"</tspan><tspan x="882" dy="19">Time limit per step</tspan><tspan x="882" dy="19">Final compile check:</tspan><tspan x="894" dy="17">no finishing on RTL</tspan><tspan x="894" dy="17">that doesn't compile</tspan></text>
+  <line x1="830" y1="205" x2="867" y2="205" stroke="#2E75B6" stroke-width="2" marker-end="url(#ab)"/>
+  <text x="849" y="196" text-anchor="middle" font-size="11" fill="#595959">done</text>
+  <!-- fail loop back -->
+  <path d="M952,110 V90 H740 V147" fill="none" stroke="#C00000" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ar)"/>
+  <text x="846" y="84" text-anchor="middle" font-size="12" fill="#C00000">check failed: errors go back to the model</text>
+
+  <!-- LLM <-> tools -->
+  <line x1="760" y1="260" x2="760" y2="364" stroke="#2E75B6" stroke-width="2" marker-end="url(#ab)"/>
+  <text x="768" y="318" font-size="12" fill="#2E75B6">tool calls</text>
+  <line x1="475" y1="364" x2="475" y2="323" stroke="#2E75B6" stroke-width="2" marker-end="url(#ab)"/>
+  <text x="483" y="350" font-size="12" fill="#2E75B6">results</text>
+
+  <!-- Tool executor -->
+  <rect x="345" y="366" width="690" height="174" rx="6" fill="none" stroke="#2E75B6" stroke-dasharray="5 4"/>
+  <text x="357" y="384" font-weight="bold" font-size="13" fill="#2E75B6">Tool executor</text>
+
+  <rect x="352" y="392" width="162" height="138" rx="6" fill="#fff" stroke="#548235"/>
+  <text x="433" y="414" text-anchor="middle" font-weight="bold">File tools</text>
+  <text x="362" y="436" font-size="13">read_file<tspan x="362" dy="18">write_file</tspan><tspan x="362" dy="18">replace_lines</tspan><tspan x="362" dy="20" fill="#595959" font-size="12">Only inside the workspace;</tspan><tspan x="362" dy="16" fill="#595959" font-size="12">spec.md can't be edited</tspan></text>
+
+  <rect x="522" y="392" width="162" height="138" rx="6" fill="#fff" stroke="#2E75B6"/>
+  <text x="603" y="414" text-anchor="middle" font-weight="bold">Compile &amp; simulate</text>
+  <text x="532" y="436" font-size="13">compile (Icarus)<tspan x="532" dy="18">run_sim</tspan><tspan x="532" dy="20" fill="#595959" font-size="12">Compiler errors go</tspan><tspan x="532" dy="16" fill="#595959" font-size="12">back to the model</tspan></text>
+
+  <rect x="692" y="392" width="162" height="138" rx="6" fill="#fff" stroke="#2E75B6"/>
+  <text x="773" y="414" text-anchor="middle" font-weight="bold">Skills (on demand)</text>
+  <text x="702" y="436" font-size="13">use_skill loads one:<tspan x="710" dy="18">fixed-point</tspan><tspan x="710" dy="18">reset-and-state</tspan><tspan x="710" dy="18">bus-registers</tspan><tspan x="710" dy="18">debugging, ...</tspan></text>
+
+  <rect x="862" y="392" width="166" height="138" rx="6" fill="#fff" stroke="#2E75B6"/>
+  <text x="945" y="414" text-anchor="middle" font-weight="bold">Subagents</text>
+  <text x="872" y="436" font-size="13">ask_agent starts:<tspan x="880" dy="18">verifier (reads files,</tspan><tspan x="888" dy="18">runs simulation)</tspan><tspan x="880" dy="18">testbench</tspan><tspan x="872" dy="20" fill="#595959" font-size="12">Same model as parent</tspan></text>
+
+  <!-- Trace -->
+  <rect x="350" y="560" width="680" height="50" rx="6" fill="#fff" stroke="#7F7F7F"/>
+  <text x="690" y="590" text-anchor="middle" font-size="13">Run trace: every model call, tool call, result, token count and time is saved</text>
+
+  <!-- ===== Raw lane ===== -->
+  <rect x="330" y="660" width="720" height="120" rx="10" fill="#FFF8F3" stroke="#C55A11" stroke-width="2"/>
+  <text x="345" y="682" font-weight="bold" font-size="15" fill="#C55A11">Raw baseline: no tools, no compile, no retry</text>
+  <rect x="350" y="695" width="200" height="66" rx="6" fill="#FBE5D6" stroke="#C55A11"/>
+  <text x="450" y="722" text-anchor="middle" font-size="13">VerilogEval's own<tspan x="450" dy="18">spec-to-RTL prompt</tspan></text>
+  <line x1="550" y1="728" x2="586" y2="728" stroke="#C55A11" stroke-width="2" marker-end="url(#ao)"/>
+  <rect x="590" y="695" width="200" height="66" rx="6" fill="#C55A11"/>
+  <text x="690" y="722" text-anchor="middle" font-size="13" fill="#fff">Same local LLM<tspan x="690" dy="18">one reply</tspan></text>
+  <line x1="790" y1="728" x2="826" y2="728" stroke="#C55A11" stroke-width="2" marker-end="url(#ao)"/>
+  <rect x="830" y="695" width="200" height="66" rx="6" fill="#FBE5D6" stroke="#C55A11"/>
+  <text x="930" y="722" text-anchor="middle" font-size="13">Extract the code to<tspan x="930" dy="18">rtl/raw/TopModule.sv</tspan></text>
+
+  <!-- ===== Judge ===== -->
+  <rect x="1090" y="110" width="290" height="230" rx="8" fill="#EADCF4" stroke="#7030A0" stroke-width="2"/>
+  <text x="1235" y="136" text-anchor="middle" font-weight="bold" font-size="16" fill="#7030A0">Hidden judge</text>
+  <text x="1235" y="156" text-anchor="middle" font-size="12" fill="#595959">runs outside the sandbox</text>
+  <text x="1104" y="184">Icarus compiles the answer with<tspan x="1104" dy="21">ProbXXX_test.sv and</tspan><tspan x="1104" dy="21">ProbXXX_ref.sv, then simulates</tspan><tspan x="1104" dy="30" font-weight="bold">PASS only if Mismatches: 0</tspan><tspan x="1104" dy="30">Same judge for both sides;</tspan><tspan x="1104" dy="21">neither side sees the test</tspan></text>
+
+  <!-- harness answer to judge -->
+  <line x1="1035" y1="215" x2="1087" y2="215" stroke="#2E75B6" stroke-width="2" marker-end="url(#ab)"/>
+  <text x="1061" y="207" text-anchor="middle" font-size="11" fill="#2E75B6">RTL</text>
+  <!-- raw answer to judge -->
+  <path d="M1030,728 H1235 V343" fill="none" stroke="#C55A11" stroke-width="2" marker-end="url(#ao)"/>
+  <text x="1245" y="560" font-size="12" fill="#C55A11">raw RTL</text>
+
+  <!-- Score -->
+  <line x1="1160" y1="340" x2="1160" y2="416" stroke="#7030A0" stroke-width="2" marker-end="url(#a)"/>
+  <rect x="1090" y="420" width="130" height="100" rx="8" fill="#fff" stroke="#7030A0"/>
+  <text x="1155" y="446" text-anchor="middle" font-weight="bold" font-size="15">Score</text>
+  <text x="1155" y="470" text-anchor="middle" font-size="13">Pass rate:<tspan x="1155" dy="18">harness vs raw</tspan></text>
+  <!-- runner starts the harness -->
+  <path d="M300,300 H322 V240 H346" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#a)"/>
+  <text x="306" y="232" font-size="12" fill="#595959">task</text>
+  <!-- workspace <-> file tools -->
+  <path d="M300,515 H325 V470 H350" fill="none" stroke="#548235" stroke-width="1.8" marker-start="url(#a)" marker-end="url(#a)"/>
+  <!-- spec to raw lane -->
+  <path d="M160,580 V720 H346" fill="none" stroke="#C55A11" stroke-width="1.8" marker-end="url(#ao)"/>
+  <text x="170" y="712" font-size="12" fill="#C55A11">same spec</text>
+
+</svg>
