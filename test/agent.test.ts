@@ -737,3 +737,31 @@ describe("instructions follow the allowed tools", () => {
 		expect(events.some((e) => e.type === "note" && String(e.text).includes("run_sim"))).toBe(true);
 	});
 });
+
+describe("request accounting", () => {
+	it("counts a request stopped mid-flight once, in the result and in the trace, and reports the trace folder first", async () => {
+		const controller = new AbortController();
+		let announced: string | undefined;
+		let seenAtFirstRequest: string | undefined;
+		let sent = 0;
+		const fetchFn = (async (_url: unknown, init?: { body?: unknown; signal?: AbortSignal }) => {
+			sent++;
+			if (sent === 1) seenAtFirstRequest = announced;
+			if (sent === 3) { controller.abort(); throw new DOMException("Aborted", "AbortError"); }
+			const content = "@tool read_file\npath: spec.md\n@end";
+			return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }), { status: 200, headers: { "content-type": "application/json" } });
+		}) as unknown as typeof fetch;
+		await writeFile(path.join(workspace, "spec.md"), "spec");
+		const result = await runAgent({
+			agentDir, workspace, task: "Read the spec.", server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] }, runsDir, exec: okExec, fetchFn, signal: controller.signal,
+			onTrace: (dir) => { announced = dir; },
+		});
+		expect(seenAtFirstRequest).toBe(result.traceDir);
+		const events = await traceEvents(result.traceDir);
+		const requests = events.filter((event) => event.type === "request");
+		expect(requests.length).toBe(3);
+		expect(result.modelCalls).toBe(requests.length);
+		expect(result.features).toEqual({ errorHints: { enabled: false, delivered: 0 }, compileAfterEdit: { enabled: expect.any(Boolean), checks: 0 } });
+	});
+});

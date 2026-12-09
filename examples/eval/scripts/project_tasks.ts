@@ -13,6 +13,11 @@ import { summarizeChecks } from "../../../src/fpga/evidence.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
 import { spawnSync } from "node:child_process";
 import { debugWorkflowForTask, gatedWorkflowVerdict, workflowClaim, failureLines, portsChanged, parseFileEdits, oneShotMessages } from "../src/debug-workflow.ts";
+import { buildRunRecord, gatedVerdict, hashJson, type GateResult } from "../../../src/run-record.ts";
+import { candidateRevision } from "../../../src/factory/supervisor.ts";
+import type { RequestAttempt } from "../../../src/trace-ledger.ts";
+import { factoryUsage } from "../src/run-usage.ts";
+import { randomUUID } from "node:crypto";
 import { runOpenCodeTask } from "../src/opencode.ts";
 import { isLmStudioServer } from "../../../src/speculative.ts";
 import { globalSkillDirsForAgents } from "../../../src/skills.ts";
@@ -74,11 +79,16 @@ const agentsDirs = agentDirsFor(root, dataDir);
 const globalSkillDirs = globalSkillDirsForAgents(agentsDirs);
 const agentDirFor = async (id: string) => (await resolveAgentDir(id, root, dataDir)) ?? path.join(root, "agents", id);
 const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/cheap-first.json"),"utf8"));
-interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; factoryVerified?: boolean; verification?: VerificationSummary; openCodeStatus?: string }
+interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; factoryVerified?: boolean; verification?: VerificationSummary; openCodeStatus?: string;
+	/** Where each request count comes from: a worker trace when there is one. Feeds the run record. */
+	requestSources?: (RequestAttempt & { strategy?: string })[]; requestsIncomplete?: boolean; requestFlags?: string[];
+	gates?: GateResult[]; requiredChecks?: string[]; deliveredRevision?: string; terminalReason?: string; promptHash?: string; maxSeconds?: number }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
 	await mkdir(traces,{recursive:true});
+	usage.promptHash = hashJson(prompt);
+	usage.maxSeconds = seconds;
 	const deadline = Date.now()+1000*seconds;
 	const remaining = () => Math.max(0.01,(deadline-Date.now())/1000);
 	const usedAgents = new Set<string>();
@@ -107,6 +117,8 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		usage.modelCalls += result.modelCalls;
 		usage.toolCalls += result.toolCalls;
 		usage.tokens += result.outputTokens;
+		(usage.requestSources ??= []).push({id:step?.id ?? "agent",traceDir:result.traceDir,modelCalls:result.modelCalls});
+		usage.terminalReason = result.reason;
 		return {ok:result.reason === "done",text:result.error ?? result.finalText,...effective};
 	};
 	const raw = async () => {
@@ -117,6 +129,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		}
 		const question = values.verilog ? await readFile(path.join(workspace,"spec.md"),"utf8") : prompt;
 		usage.modelCalls++;
+		(usage.requestSources ??= []).push({id:"raw",modelCalls:1});
 		const reply = await requestReply(server!,question,remaining(),traces,messages);
 		usage.tokens += reply.reply.usage?.completion_tokens ?? 0;
 		if (reply.error) return {ok:false,text:reply.error};
@@ -142,19 +155,28 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 				maxSeconds: seconds, signal: AbortSignal.timeout(Math.max(1, Math.ceil(remaining() * 1000))),
 			});
 			usage.workflowStatus = state.status;
-			usage.factoryVerified = state.verifiedCandidate !== undefined;
+			usage.terminalReason = state.status;
 			usage.verification = state.verification;
+			const sources = (state.factory?.attempts ?? []).map(attempt => ({ id: attempt.stepId + "/" + attempt.strategy, traceDir: attempt.traceDir, modelCalls: attempt.modelCalls, strategy: attempt.strategy }));
 			for (const attempt of state.factory?.attempts ?? []) {
 				if (attempt.server && attempt.model) (usage.agentAttempts ??= []).push({ stepId: attempt.stepId, server: attempt.server, model: attempt.model });
 				usedAgents.add(attempt.agent);
-				if (!attempt.traceDir) continue;
-				const summary = await readFile(path.join(attempt.traceDir, "summary.json"), "utf8").then(raw => JSON.parse(raw)).catch(() => undefined);
-				usage.modelCalls += summary?.modelCalls ?? 0;
-				usage.toolCalls += summary?.toolCalls ?? 0;
-				usage.tokens += summary?.outputTokens ?? 0;
 			}
+			// Requests come from each worker's trace, so an aborted or timed-out worker without a summary still counts.
+			const totals = await factoryUsage(sources);
+			usage.modelCalls += totals.modelCalls;
+			usage.toolCalls += totals.toolCalls;
+			usage.tokens += totals.tokens;
+			usage.requestSources = sources;
+			usage.requestsIncomplete = totals.incomplete;
+			usage.requestFlags = totals.flags;
 			usage.agents = [...usedAgents];
 			const candidate = state.factory?.promotedWorkspace ?? state.factory?.workspace;
+			// A verified claim needs every required check passing on the revision that is delivered.
+			usage.requiredChecks = state.factory?.requiredChecks ?? [];
+			usage.gates = (state.factory?.checks ?? []).map(check => ({ id: check.stepId, passed: check.passed, revision: check.revision }));
+			usage.deliveredRevision = candidate ? await candidateRevision(candidate).catch(() => undefined) : undefined;
+			usage.factoryVerified = state.verifiedCandidate !== undefined && gatedVerdict({ claimed: true, required: usage.requiredChecks, gates: usage.gates, deliveredRevision: usage.deliveredRevision }).verified;
 			if (candidate) for (const name of files) {
 				const from = resolveInWorkspace(candidate, name);
 				const to = resolveInWorkspace(workspace, name);
@@ -216,6 +238,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 			debug.failures = failureLines((before.stdout??"")+(before.stderr??"")).join("\n");
 			const messages = oneShotMessages(vars.design!,debug.original,prompt,debug.failures,vars.reproducer!);
 			usage.modelCalls++;
+			(usage.requestSources ??= []).push({id:"oneshot",modelCalls:1});
 			const route = resolveWorkflowServer(step, serverName, server!, servers);
 			(usage.agentAttempts ??= []).push({ stepId: step.id, server: route.id, model: route.server.model });
 			const reply = await requestReply(route.server,messages[1]!.content,Math.min(remaining(),step.maxSeconds ?? 90),traces,messages);
@@ -245,6 +268,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		usage.modelCalls += result.modelCalls;
 		usage.toolCalls += result.toolCalls;
 		usage.tokens += result.outputTokens;
+		(usage.requestSources ??= []).push({id:"opencode",modelCalls:result.modelCalls});
 		await writeFile(path.join(path.dirname(workspace),"opencode-output.txt"),result.text+"\n");
 		return;
 	}
@@ -299,6 +323,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		? path.join(run,repeats===1?id:id+"-"+attempt)
 		: path.join(run,project,repeats===1?id:id+"-"+attempt);
 	const usage: EvalUsage = {modelCalls:0,toolCalls:0,tokens:0,agents:[]};
+	const startedAt = new Date().toISOString();
 	let result;
 	if (values.verilog) {
 		const workspace = path.join(folder,"work");
@@ -345,7 +370,27 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 			...(!skipped && result.verdict !== "PASS" && firstLine ? { firstFailure: firstLine } : {}),
 		}]);
 	}
-	const row = {suite,level,task:id,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup,workflow:workflowLabel,agent:chosenAgent,attempt,...usage,...result,pass:result.verdict==="PASS"};
+	const taskDir = path.join(evalRoot,"tasks",project,id);
+	const hashFolder = async (dir:string|undefined) => dir ? candidateRevision(dir).catch(()=>undefined) : undefined;
+	const claimed = "claim" in result ? result.claim === "verified" : result.verdict === "PASS";
+	const record = buildRunRecord({
+		runId:randomUUID(), startedAt, endedAt:new Date().toISOString(),
+		sourceHash:values.verilog ? undefined : await hashFolder(sources.get(project)),
+		fixtureHash:values.verilog ? hashJson(await readFile(path.join(dataset,id+"_prompt.txt"),"utf8")) : await hashFolder(taskDir),
+		server:serverName, model:mode === "opencode" ? openCodeModel : server.model,
+		modelDigest:server.model.match(/sha256:[a-f0-9]{64}/i)?.[0] ?? null,
+		sampling:{temperature:server.temperature,maxTokens:server.maxTokens,think:server.think,timeScale:server.timeScale},
+		toolMode:/gpt-oss/i.test(server.model) ? "native" : "text",
+		promptHash:usage.promptHash, configHash:hashJson({mode,workflow:selectedWorkflow ?? workflowLabel,server:serverName,model:server.model,seconds:values.seconds ?? null}),
+		budgets:{maxSeconds:usage.maxSeconds},
+		flags:{cheapFirst:mode === "cheap" || !!selectedWorkflow?.steps.some(step=>step.type === "agent" && step.cheapFirst)},
+		attempts:usage.requestSources ?? [],
+		terminalReason:usage.terminalReason ?? usage.openCodeStatus ?? (result.verdict.startsWith("skipped:") ? "skipped" : "completed"),
+		claimed, requiredChecks:usage.requiredChecks, gates:usage.gates, deliveredRevision:usage.deliveredRevision,
+		artifacts:["result.json","workflow-state.json","traces"],
+	});
+	await writeFile(path.join(folder,"run-record.json"),JSON.stringify(record,null,"\t")+"\n");
+	const row = {suite,level,task:id,runId:record.runId,verified:record.verdict.verified,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup,workflow:workflowLabel,agent:chosenAgent,attempt,...usage,...result,pass:result.verdict==="PASS"};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
 	await appendFile(tsv,columns.map(k=>row[k]).join("\t")+"\n");
 	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s"+("claim" in row ? " claim="+row.claim+(row.falseSuccess ? " FALSE-SUCCESS" : "") : ""));

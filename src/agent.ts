@@ -4,7 +4,7 @@
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
 import { compileFiles } from "./tools/compile.ts";
-import { makeLibraryContext } from "./error-library/index.ts";
+import { makeLibraryContext, PROVENANCE } from "./error-library/index.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { createDeadline } from "./deadline.ts";
 import type { Question } from "./types.ts";
@@ -63,6 +63,8 @@ export interface AgentFile {
 }
 
 export interface RunOptions {
+	/** Called with the trace folder as soon as it exists, before the first request is sent. */
+	onTrace?: (traceDir: string) => void;
 	captureEdits?: boolean;
 	cloud?: CloudConfig;
 	ipPins?: boolean;
@@ -146,6 +148,8 @@ export interface RunResult {
 	finalText: string;
 	error?: string;
 	modelCalls: number;
+	/** What the switches actually delivered during this run. */
+	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number } };
 	toolCalls: number;
 	toolErrors: number;
 	invalidCalls: number;
@@ -396,6 +400,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		}
 
 		const trace = createTrace(options.runsDir, path.basename(options.agentDir));
+		options.onTrace?.(trace.dir);
 		for (const text of skillNotes) trace.write({ type: "note", text });
 		for (const text of [...mcpResolved.problems, ...(mcp?.problems ?? [])]) trace.write({ type: "note", text });
 		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number } = { smallFileLines: agentFile.smallFileLines, protect: options.protect, noTestbench: !taskWantsTestbench(options.task), workspace: path.resolve(options.workspace), exec: options.exec ?? realExec, commands: options.commands, vivadoLogDigest: options.vivadoLogDigest, errorLibrary: makeLibraryContext({ hints: options.errorLibraryHints, collect: options.collectErrorCandidates, runId: randomUUID() }), hosts: options.hosts, askRemote: options.askRemote, hostManager: options.hostManager };
@@ -411,6 +416,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 
 		let stoppedBy: EndReason | undefined;
 		let modelCalls = 0;
+		let hintsDelivered = 0;
+		let compileChecks = 0;
 		let toolCalls = 0;
 		let toolErrors = 0;
 		let invalidCalls = 0;
@@ -439,7 +446,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
-		let currentStreamFn = createStreamFn({ server: currentServer, tools: specs, trace, fetchFn: options.fetchFn });
+		let currentStreamFn = createStreamFn({ server: currentServer, tools: specs, trace, fetchFn: options.fetchFn, onSend: () => { modelCalls++; } });
 		const escalation = new EscalationTracker({
 			enabled: options.escalate === true && Boolean(options.servers),
 			candidates: options.escalateList ?? agentFile.escalate ?? [],
@@ -485,8 +492,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				model: makeModel(currentServer),
 				tools: [...specs.map((spec) => toAgentTool(spec, ctx)), makeInvalidTool(specs)],
 			},
-			// Count each request when it is sent, so a request stopped by the time limit still counts.
-			streamFn: (model, context, streamOptions) => { modelCalls++; return currentStreamFn(model, context, streamOptions); },
+			// Each request is counted when it is sent (onSend, next to its trace event), so one stopped by the time limit still counts.
+			streamFn: (model, context, streamOptions) => currentStreamFn(model, context, streamOptions),
 			toolExecution: "sequential",
 			transformContext: agentFile.trimContext === false
 				? undefined
@@ -497,11 +504,13 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				if (autoCompile) {
 					const compiled = await compileAfterEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, isError, ctx);
 					if (compiled) {
+						compileChecks++;
 						text = `${text}\n${compiled.text}`;
 						changed = true;
 						if (compiled.ok) compiledByEdit.set(toolCall.id, compiled.compiledFiles);
 					}
 				}
+				hintsDelivered += text.split(PROVENANCE).length - 1;
 				let terminate: boolean | undefined;
 				if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
 					const callArgs = (args ?? {}) as Record<string, unknown>;
@@ -522,7 +531,7 @@ ${denial.text}`; changed = true; }
 				if (move.moved) {
 					currentServer = move.server;
 					currentServerName = move.toServer;
-					currentStreamFn = createStreamFn({ server: currentServer, tools: specs, trace, fetchFn: options.fetchFn });
+					currentStreamFn = createStreamFn({ server: currentServer, tools: specs, trace, fetchFn: options.fetchFn, onSend: () => { modelCalls++; } });
 					agent.state.model = makeModel(currentServer);
 					trace.write({ type: "escalate", fromServer: move.fromServer, fromModel: move.fromModel, toServer: move.toServer, toModel: move.toModel, failedChecks: ESCALATE_AFTER_FAILS });
 					say(move.message);
@@ -670,6 +679,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			finalText,
 			...(error ? { error } : {}),
 			modelCalls,
+			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks } },
 			toolCalls,
 			toolErrors,
 			invalidCalls,

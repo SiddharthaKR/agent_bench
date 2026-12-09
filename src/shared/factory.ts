@@ -61,5 +61,7 @@ export interface FactoryRunState {
 	revision: string;
 	attempts: FactoryAttempt[];
 	modelCalls?: number;
+	/** True when some attempt has no readable trace and no saved count, so modelCalls is a lower bound. */
+	requestsIncomplete?: boolean;
 	checks: FactoryCheck[];
 }

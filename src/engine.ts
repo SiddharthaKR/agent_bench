@@ -462,10 +462,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					});
 				},
 				// Each agent step is a fresh run: its own context, its own trace.
-				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
+				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits, hooks) => {
 					const { id: serverId, server: stepServer } = resolveWorkflowServer(step, defaultServerId, defaultServer, servers, workflow.factory);
 					const config = await readConfig();
 					const result = await runAgent({
+						onTrace: hooks?.onTrace,
 						factoryOutputs: candidate?.workerOutputs(step),
 						captureEdits,
 						globalSkillDirs,

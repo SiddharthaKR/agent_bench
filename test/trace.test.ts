@@ -1,8 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTrace, nullTrace } from "../src/trace.ts";
+import { readTraceLedger, totalRequests } from "../src/trace-ledger.ts";
 
 let root: string;
 
@@ -86,5 +87,73 @@ describe("nullTrace", () => {
 		}).not.toThrow();
 		expect(existsSync(root)).toBe(true);
 		expect(readdirSync(root)).toEqual([]);
+	});
+});
+
+describe("request ledger", () => {
+	/** A worker trace: `requests` sent, `answered` of them with usage, optionally ended. */
+	function worker(label: string, requests: number, options: { ended?: boolean; answered?: number; restartNumbers?: number } = {}) {
+		const t = createTrace(root, label, noon);
+		t.write({ type: "run_start", agent: "fpga" });
+		for (let i = 1; i <= requests; i++) {
+			t.write({ type: "request", request: options.restartNumbers && i > options.restartNumbers ? i - options.restartNumbers : i, messages: 1, chars: 1, newMessages: [] });
+			if (i <= (options.answered ?? requests)) t.write({ type: "response", request: i, outputTokens: 10, promptTokens: 5 });
+		}
+		if (options.ended !== false) { t.write({ type: "run_end", modelCalls: requests, features: { errorHints: { enabled: true, delivered: 2 }, compileAfterEdit: { enabled: true, checks: 1 } } }); t.close({ modelCalls: requests }); }
+		return t.dir;
+	}
+
+	it("totals a completed five-request worker and an aborted five-request worker with no summary to ten", () => {
+		const completed = worker("done", 5);
+		const aborted = worker("aborted", 5, { ended: false });
+		expect(existsSync(path.join(aborted, "summary.json"))).toBe(false);
+		const total = totalRequests([{ id: "a", traceDir: completed }, { id: "b", traceDir: aborted }]);
+		expect(total.total).toBe(10);
+		expect(total.incomplete).toBe(false);
+		expect(total.flags.join("\n")).toContain("b: no run_end or summary");
+		// Order does not matter.
+		expect(totalRequests([{ traceDir: aborted }, { traceDir: completed }]).total).toBe(10);
+	});
+
+	it("counts requests by distinct trace line, so numbering that restarts after a fallback does not merge them", () => {
+		expect(readTraceLedger(worker("fallback", 6, { restartNumbers: 3 })).requests).toBe(6);
+	});
+
+	it("counts replayed events once", () => {
+		const dir = worker("dup", 5, { ended: false });
+		const file = path.join(dir, "trace.jsonl");
+		const once = readFileSync(file, "utf8");
+		writeFileSync(file, once + once);
+		const ledger = readTraceLedger(dir);
+		expect(ledger.requests).toBe(5);
+		expect(ledger.duplicateEvents).toBeGreaterThan(0);
+	});
+
+	it("does not count a request twice when a resumed attempt is read again", () => {
+		const dir = worker("resume", 5, { ended: false });
+		const once = totalRequests([{ traceDir: dir, modelCalls: 5 }]);
+		expect(totalRequests([{ traceDir: dir, modelCalls: 5 }, ]).total).toBe(once.total);
+		expect(once.total).toBe(5);
+	});
+
+	it("flags a missing trace as incomplete instead of guessing zero", () => {
+		const ledger = readTraceLedger(path.join(root, "nowhere"));
+		expect(ledger.exists).toBe(false);
+		expect(ledger.requests).toBeNull();
+		const total = totalRequests([{ id: "x", traceDir: worker("ok", 5) }, { id: "y", traceDir: path.join(root, "nowhere") }]);
+		expect(total).toMatchObject({ total: 5, incomplete: true });
+		expect(totalRequests([{ id: "z" }])).toMatchObject({ total: 0, incomplete: true });
+	});
+
+	it("falls back to the saved count when the trace is gone, and reports unknown usage as unknown", () => {
+		expect(totalRequests([{ traceDir: path.join(root, "gone"), modelCalls: 4 }])).toMatchObject({ total: 4, incomplete: false });
+		const partial = worker("partial", 5, { ended: false, answered: 3 });
+		const ledger = readTraceLedger(partial);
+		expect(ledger.requests).toBe(5);
+		expect(ledger.usageComplete).toBe(false);
+		const silent = createTrace(root, "silent", noon);
+		silent.write({ type: "request", request: 1 });
+		silent.write({ type: "response", request: 1, outputTokens: 0, usageReported: false });
+		expect(readTraceLedger(silent.dir).outputTokens).toBeNull();
 	});
 });

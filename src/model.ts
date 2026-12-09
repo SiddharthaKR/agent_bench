@@ -50,6 +50,8 @@ export interface StreamFnOptions {
 	trace: TraceWriter;
 	/** Injected in tests. */
 	fetchFn?: typeof fetch;
+	/** Called once per request, right after its trace event is written and before it is sent. */
+	onSend?: (request: number) => void;
 	/** Called with each piece of the reply as it arrives, for live display. */
 	onDelta?: DeltaListener;
 }
@@ -365,6 +367,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			const fresh = messages.length >= sentCount ? messages.slice(sentCount) : messages;
 			sentCount = messages.length;
 			options.trace.write({ type: "request", request: n, messages: messages.length, chars, newMessages: fresh });
+			options.onSend?.(n);
 
 			// No stop sequence: on a thinking model it also cuts the thinking, which left the reply
 			// empty (seen with Gemma 4 on Ollama). Text after @end is ignored by the parser instead.
@@ -501,6 +504,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				text,
 				...(reasoning ? { reasoning } : {}),
 				promptTokens: usage.input,
+				...(reply.usage ? {} : { usageReported: false }),
 				outputTokens: usage.output,
 				finish: reply.finish,
 				...(ttftMs !== undefined ? { ttftMs } : {}),

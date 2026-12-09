@@ -112,10 +112,11 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				}
 			} });
 		} : undefined,
-		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits) => {
+		runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits, hooks) => {
 			if (!/^[A-Za-z0-9_-]+$/.test(step.agent)) throw new Error("Invalid agent name.");
 			const { id: stepServerId, server: stepServer } = resolveWorkflowServer(step, serverId, { ...server, model: options.model ?? server.model }, config.servers, workflow.factory);
 			const result = await runAgent({
+				onTrace: hooks?.onTrace,
 				factoryOutputs: candidate?.workerOutputs(step),
 				captureEdits,
 				cloud: config.cloud,

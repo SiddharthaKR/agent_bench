@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Workflow, AgentStep } from "../shared/api.ts";
 import type { FactoryAttempt, FactoryRunState } from "../shared/factory.ts";
 import { resolveInWorkspace } from "../tools/paths.ts";
+import { readTraceLedger, totalRequests } from "../trace-ledger.ts";
 
 function digest(value: string): string {
 	return createHash("sha256").update(value).digest("hex");
@@ -65,8 +66,14 @@ export async function initializeFactory(workspace: string, workflow: Workflow, r
 	}
 	const revision = await candidateRevision(workspace);
 	if (restored) {
-		for (const attempt of restored.attempts) if (attempt.status === "running") attempt.status = "interrupted";
-		return {...restored, workspace, revision};
+		for (const attempt of restored.attempts) if (attempt.status === "running") {
+			attempt.status = "interrupted";
+			// The worker's summary is gone with the process. Its trace still says how many requests were sent.
+			recordRequests(attempt);
+		}
+		const resumed = {...restored, workspace, revision};
+		sumRequests(resumed);
+		return resumed;
 	}
 	const project = JSON.parse(await readFile(join(workspace, "project.json"), "utf8").catch(error => {
 		if (error.code === "ENOENT") return "{}";
@@ -102,6 +109,19 @@ export async function initializeFactory(workspace: string, workflow: Workflow, r
 	return {workspace, revision, servers:[...servers], deadline:Date.now() + wallSeconds*1000, maxAttempts, goalHash, requirements, requiredChecks:[...requiredChecks], checks:[], attempts:[], facts:resolvedFacts, missingFacts};
 }
 
+/** Set the attempt's request count from its trace. Assigned, never added, so doing it twice cannot double count. */
+export function recordRequests(attempt: FactoryAttempt): void {
+	const ledger = readTraceLedger(attempt.traceDir);
+	if (ledger.exists && ledger.requests !== null) attempt.modelCalls = ledger.requests;
+}
+
+/** Total requests over all attempts, from traces first and saved counts second. Unknown counts flag the total incomplete. */
+export function sumRequests(factory: FactoryRunState): void {
+	const total = totalRequests(factory.attempts.map(a => ({id: a.stepId + "/" + a.strategy, traceDir: a.traceDir, modelCalls: a.modelCalls})));
+	factory.modelCalls = total.total;
+	if (total.incomplete) factory.requestsIncomplete = true; else delete factory.requestsIncomplete;
+}
+
 export function missingFactoryChecks(factory: FactoryRunState, round: number): string[] {
 	return factory.requiredChecks.filter(id => {
 		const latest = factory.checks.findLast(check => check.stepId === id && check.round === round);
@@ -125,9 +145,10 @@ export function beginAttempt(state: FactoryRunState, step: AgentStep, task: stri
 	return attempt;
 }
 
+export interface DispatchHooks { onTrace(traceDir: string): void }
 interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns" }
 
-export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string) => Promise<T>): Promise<T | AgentResult> {
+export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string, hooks?: DispatchHooks) => Promise<T>): Promise<T | AgentResult> {
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
 	const ladder = base.takeover || base.cheapFirst ? factoryLadder : ["initial"];
 	const previous = factory.attempts.filter(a => a.stepId === base.id);
@@ -137,10 +158,19 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 	if (base.cheapFirst) {
 		const attempt = beginAttempt(factory, {...base, takeover:undefined}, task, round, "cheap first");
 		changed();
-		const cheap = await dispatch({...base, takeover:undefined}, task);
+		let cheap: T | AgentResult;
+		try {
+			cheap = await dispatch({...base, takeover:undefined}, task, {onTrace: dir => { attempt.traceDir = dir; changed(); }});
+		} catch (error) {
+			attempt.endedAt = new Date().toISOString(); attempt.status = signal.aborted ? "interrupted" : "failed";
+			recordRequests(attempt); sumRequests(factory); changed();
+			throw error;
+		}
 		attempt.endedAt = new Date().toISOString(); attempt.status = cheap.ok ? "passed" : "failed"; attempt.message = cheap.text.slice(0,3000);
-		attempt.server = cheap.server ?? base.server; attempt.model = cheap.model ?? base.model; attempt.modelCalls = cheap.modelCalls ?? 0;
-		factory.modelCalls = factory.attempts.reduce((sum,item)=>sum+(item.modelCalls??0),0); changed();
+		attempt.server = cheap.server ?? base.server; attempt.model = cheap.model ?? base.model;
+		attempt.traceDir = cheap.agentContext?.traceDir ?? attempt.traceDir;
+		if (cheap.modelCalls !== undefined) attempt.modelCalls = cheap.modelCalls;
+		recordRequests(attempt); sumRequests(factory); changed();
 		if (cheap.ok || cheap.limit) return cheap;
 		start = 1;
 	}
@@ -166,12 +196,16 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		changed();
 		let result: AgentResult;
 		try {
-			result = await dispatch(settings, prompt);
+			result = await dispatch(settings, prompt, {onTrace: dir => { attempt.traceDir = dir; changed(); }});
 		} catch (error) {
 			result = {ok:false, text: error instanceof Error ? error.message : String(error)};
 		}
 		if (signal.aborted) {
 			attempt.status = "interrupted";
+			attempt.endedAt = new Date().toISOString();
+			if (result.modelCalls !== undefined) attempt.modelCalls = result.modelCalls;
+			attempt.traceDir = result.agentContext?.traceDir ?? attempt.traceDir;
+			recordRequests(attempt); sumRequests(factory); changed();
 			signal.throwIfAborted();
 		}
 		attempt.endedAt = new Date().toISOString();
@@ -179,9 +213,9 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		attempt.message = result.text.slice(0, 3000);
 		attempt.server = result.server ?? settings.server;
 		attempt.model = result.model ?? settings.model;
-		attempt.traceDir = result.agentContext?.traceDir;
-		attempt.modelCalls = result.modelCalls ?? 0;
-		factory.modelCalls = factory.attempts.reduce((sum, item) => sum + (item.modelCalls ?? 0), 0);
+		attempt.traceDir = result.agentContext?.traceDir ?? attempt.traceDir;
+		if (result.modelCalls !== undefined) attempt.modelCalls = result.modelCalls;
+		recordRequests(attempt); sumRequests(factory);
 		if (!result.ok) attempt.failureClass = classifyFailure(result.text);
 		changed();
 		last = attempt.message;

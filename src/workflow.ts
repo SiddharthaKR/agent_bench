@@ -29,7 +29,7 @@ import { writeFile as writeFileTool } from "./tools/write_file.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 import { buildWorkflowVerification } from "./fpga/evidence.ts";
 import { dependencyIssues } from "./shared/workflow-dependencies.ts";
-import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent } from "./factory/supervisor.ts";
+import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent, type DispatchHooks } from "./factory/supervisor.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>, globalSkillDirs?: readonly string[]): Promise<Workflow> {
@@ -91,7 +91,7 @@ export interface WorkflowDeps {
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
 	hostManager?: HostManager;
-	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean): Promise<StepOutcome & { limit?: "time" | "turns" }>;
+	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean, hooks?: DispatchHooks): Promise<StepOutcome & { limit?: "time" | "turns" }>;
 }
 
 export function fillPlaceholders(text: string, vars: Record<string, string>): string {
@@ -688,13 +688,15 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						}
 					}
 				} : undefined;
-				const dispatchAgent = (selected: AgentStep, prompt: string) => recovering
+				const dispatchAgent = (selected: AgentStep, prompt: string, hooks?: DispatchHooks) => hooks
+					? deps.runAgent(selected, prompt, owner.signal, onLine, onQuestion, onQuestion ? questionBudget : undefined, recovering ? true : undefined, hooks)
+					: recovering
 					? deps.runAgent(selected, prompt, owner.signal, onLine, onQuestion, onQuestion ? questionBudget : undefined, true)
 					: onQuestion
 						? deps.runAgent(selected, prompt, owner.signal, onLine, onQuestion, questionBudget)
 						: deps.runAgent(selected, prompt, owner.signal, onLine);
-				const dispatch = async (selected: AgentStep, prompt: string) => {
-					const result = await dispatchAgent(selected, prompt);
+				const dispatch = async (selected: AgentStep, prompt: string, hooks?: DispatchHooks) => {
+					const result = await dispatchAgent(selected, prompt, hooks);
 					if (!state.factory || !result.ok) return result;
 					for (const port of selected.outputs ?? []) {
 						if (!port.required || !port.path) continue;
