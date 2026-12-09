@@ -15,6 +15,10 @@ export interface TrialRow {
 	tokens: number | null;
 	/** Lost to infrastructure (server down, host crash). Excluded from the denominator and listed. A timeout is not infrastructure loss. */
 	invalid?: boolean;
+	/** The workflow's public gates verified a claim the independent judge rejected. Kept for false-success analysis. */
+	falseClaim?: boolean;
+	/** Required evidence (the independent verdict) was missing, skipped or stale: not a solve, not a clean failure either. */
+	unknown?: boolean;
 }
 
 export function rowFromRecord(record: RunRecord, extra: { arm: string; task: string; trial: number; seconds?: number; firstAttempt?: boolean; invalid?: boolean }): TrialRow {
@@ -25,7 +29,9 @@ export function rowFromRecord(record: RunRecord, extra: { arm: string; task: str
 		requests: record.requests.incomplete ? null : record.requests.total,
 		seconds: extra.seconds ?? null,
 		tokens: record.requests.outputTokens,
-		...(extra.invalid ? { invalid: true } : {}),
+		...(extra.invalid || record.verdict.status === "invalid" ? { invalid: true } : {}),
+		...(record.verdict.falseClaim ? { falseClaim: true } : {}),
+		...(record.verdict.status === "unknown" ? { unknown: true } : {}),
 	};
 }
 
@@ -34,6 +40,10 @@ export interface ArmSummary {
 	scheduled: number;
 	valid: number;
 	verified: number;
+	/** Valid trials whose public gates passed but the independent judge failed. */
+	falseClaims: number;
+	/** Valid trials whose required evidence was missing, skipped or stale. Never counted as solved. */
+	unknown: number;
 	firstAttempt: number | null;
 	distinctTasks: number;
 	invalidRunIds: string[];
@@ -82,6 +92,7 @@ function summarize(arm: string, rows: TrialRow[]): ArmSummary {
 	const requests = sumKnown(valid.map(r => r.requests));
 	return {
 		arm, scheduled: rows.length, valid: valid.length, verified: solved.length,
+		falseClaims: valid.filter(r => r.falseClaim).length, unknown: valid.filter(r => r.unknown).length,
 		firstAttempt: valid.every(r => r.firstAttempt !== undefined) ? valid.filter(r => r.firstAttempt && r.verified).length : null,
 		distinctTasks: new Set(valid.map(r => r.task)).size,
 		invalidRunIds: rows.filter(r => r.invalid).map(r => r.runId),

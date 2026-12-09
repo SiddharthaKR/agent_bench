@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { buildRunRecord, gatedVerdict } from "../src/run-record.ts";
+import { buildRunRecord, finalVerdict, gatedVerdict } from "../src/run-record.ts";
 import { createTrace } from "../src/trace.ts";
 
 let root: string;
@@ -69,5 +69,37 @@ describe("buildRunRecord", () => {
 		expect(record.requests).toMatchObject({ total: 10, incomplete: false });
 		expect(record.verdict).toMatchObject({ claimed: true, verified: false, checkedRevisions: ["old"], deliveredRevision: "new" });
 		expect(record.verdict.reasons[0]).toContain("delivered");
+	});
+});
+
+describe("finalVerdict", () => {
+	const pass = (id: string) => ({ id, passed: true, revision: "rev2" });
+	const base = { claimed: true, required: ["sim"], gates: [pass("sim")], deliveredRevision: "rev2" };
+	const judge = (verdict: string | undefined, judged = "rev2") => ({ required: true, verdict, judgedRevision: judged, deliveredRevision: "rev2" });
+	it("keeps the workflow claim and public result apart from the final verdict", () => {
+		const failed = finalVerdict({ ...base, independent: judge("FAIL 4 mismatches") });
+		expect(failed).toMatchObject({ claimed: true, publicVerified: true, independent: "fail", verified: false, falseClaim: true, status: "failed" });
+		expect(finalVerdict({ ...base, independent: judge("PASS") })).toMatchObject({ verified: true, falseClaim: false, status: "verified" });
+	});
+	it("never verifies on missing, skipped, stale or unrecorded judge evidence", () => {
+		for (const [independent, state] of [[judge(undefined), "missing"], [judge("skipped: needs Vivado"), "skipped"], [judge("PASS", "other"), "stale"], [{ required: true, verdict: "PASS" }, "stale"]] as const) {
+			expect(finalVerdict({ ...base, independent })).toMatchObject({ verified: false, independent: state, status: "unknown" });
+		}
+	});
+	it("accepts an unrecorded revision only when replaying old artifacts", () => {
+		expect(finalVerdict({ ...base, independent: { required: true, verdict: "PASS", requireRevision: false } }).verified).toBe(true);
+		expect(finalVerdict({ ...base, independent: { required: true, verdict: "PASS", judgedRevision: "x", deliveredRevision: "y", requireRevision: false } }).independent).toBe("stale");
+	});
+	it("a judge pass does not repair a failed or stale public gate", () => {
+		expect(finalVerdict({ ...base, gates: [{ id: "sim", passed: false, revision: "rev2" }], independent: judge("PASS") })).toMatchObject({ verified: false, status: "failed" });
+		expect(finalVerdict({ ...base, gates: [pass("sim")], deliveredRevision: "rev3", independent: judge("PASS") }).verified).toBe(false);
+		expect(finalVerdict({ ...base, completed: false, independent: judge("PASS") }).verified).toBe(false);
+	});
+	it("without an independent judge the gated claim decides, as before", () => {
+		expect(finalVerdict(base)).toMatchObject({ verified: true, independent: "not required", falseClaim: false });
+		expect(finalVerdict({ ...base, claimed: false }).verified).toBe(false);
+	});
+	it("marks an infrastructure loss invalid, never verified", () => {
+		expect(finalVerdict({ ...base, independent: judge("PASS"), invalid: "ECONNREFUSED" })).toMatchObject({ verified: false, status: "invalid" });
 	});
 });

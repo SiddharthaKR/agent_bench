@@ -13,7 +13,8 @@ import { summarizeChecks } from "../../../src/fpga/evidence.ts";
 import { runProjectTask, type CheckResult } from "../src/project-tasks.ts";
 import { spawnSync } from "node:child_process";
 import { debugWorkflowForTask, gatedWorkflowVerdict, workflowClaim, failureLines, portsChanged, parseFileEdits, oneShotMessages } from "../src/debug-workflow.ts";
-import { buildRunRecord, gatedVerdict, hashJson, type GateResult } from "../../../src/run-record.ts";
+import { gatedVerdict, hashJson, type GateResult } from "../../../src/run-record.ts";
+import { finalizeTrial, infrastructureLoss } from "../src/trial-outcome.ts";
 import { candidateRevision } from "../../../src/factory/supervisor.ts";
 import type { RequestAttempt } from "../../../src/trace-ledger.ts";
 import { factoryUsage } from "../src/run-usage.ts";
@@ -375,7 +376,11 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 	const taskDir = path.join(evalRoot,"tasks",project,id);
 	const hashFolder = async (dir:string|undefined) => dir ? candidateRevision(dir).catch(()=>undefined) : undefined;
 	const claimed = "claim" in result ? result.claim === "verified" : result.verdict === "PASS";
-	const record = buildRunRecord({
+	// A task with an independent judge (harness mode on a workflow or debug task) needs that verdict for a verified solve, whatever the workflow claimed.
+	const judged = !values.verilog && mode === "harness" && !!(selectedWorkflow || project === "rtl-debug" || project === "pyrpl");
+	const judgeRevisions = result as {deliveredFilesRevision?:string;judgedFilesRevision?:string};
+	const independent = judged ? {required:true,verdict:"privateVerdict" in result ? String(result.privateVerdict) : result.verdict,deliveredRevision:judgeRevisions.deliveredFilesRevision,judgedRevision:judgeRevisions.judgedFilesRevision} : undefined;
+	const outcome = finalizeTrial({
 		runId:randomUUID(), startedAt, endedAt:new Date().toISOString(),
 		sourceHash:values.verilog ? undefined : await hashFolder(sources.get(project)),
 		fixtureHash:values.verilog ? hashJson(await readFile(path.join(dataset,id+"_prompt.txt"),"utf8")) : await hashFolder(taskDir),
@@ -390,10 +395,13 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		terminalReason:usage.terminalReason ?? usage.openCodeStatus ?? (result.verdict.startsWith("skipped:") ? "skipped" : "completed"),
 		hintFunnel:usage.workflowStatus && usage.hintFunnel ? {...usage.hintFunnel,publicPass:usage.workflowStatus === "done" && (selectedWorkflow?.factory ? usage.factoryVerified === true : true),independentPass:"privateVerdict" in result ? result.privateVerdict === "PASS" : null} : undefined,
 		claimed, requiredChecks:usage.requiredChecks, gates:usage.gates, deliveredRevision:usage.deliveredRevision,
+		independent, completed:judged ? usage.workflowStatus === "done" : undefined,
+		invalid:infrastructureLoss((usage.requestSources ?? []).map(source => source.traceDir)),
 		artifacts:["result.json","workflow-state.json","traces"],
-	});
+	},result);
+	const record = outcome.record;
 	await writeFile(path.join(folder,"run-record.json"),JSON.stringify(record,null,"\t")+"\n");
-	const row = {suite,level,task:id,runId:record.runId,verified:record.verdict.verified,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup,workflow:workflowLabel,agent:chosenAgent,attempt,...usage,...result,pass:result.verdict==="PASS"};
+	const row = {suite,level,task:id,runId:record.runId,verified:record.verdict.verified,server:serverName,model:mode === "opencode" ? openCodeModel : server.model,mode,setup,workflow:workflowLabel,agent:chosenAgent,attempt,...usage,...result,verdict:outcome.verdict,text:outcome.text,pass:outcome.pass,status:record.verdict.status,publicVerified:record.verdict.publicVerified,independent:record.verdict.independent};
 	await writeFile(path.join(folder,"result.json"),JSON.stringify(row,null,"\t")+"\n");
 	await appendFile(tsv,columns.map(k=>row[k]).join("\t")+"\n");
 	console.log(id+" #"+attempt+" "+row.verdict+" "+row.seconds.toFixed(1)+" s"+("claim" in row ? " claim="+row.claim+(row.falseSuccess ? " FALSE-SUCCESS" : "") : ""));

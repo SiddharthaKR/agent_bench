@@ -24,6 +24,68 @@ export function gatedVerdict(input: { claimed: boolean; required: readonly strin
 	return { verified: input.claimed && reasons.length === 0, reasons: input.claimed ? reasons : [] };
 }
 
+/** What the private judge said, and which files it judged. Absent when the task has no independent judge. */
+export interface IndependentEvidence {
+	/** The task has an independent judge, so its verdict is required for a verified solve. */
+	required: boolean;
+	/** The judge's raw verdict: "PASS", a failure text, "skipped: ..." or undefined when it never ran. */
+	verdict?: string;
+	/** Revision of the files the judge read. */
+	judgedRevision?: string;
+	/** Revision of the files the run delivered. A judged revision that differs makes the verdict stale. */
+	deliveredRevision?: string;
+	/** Require both revisions to be recorded. Off only when replaying old artifacts that never recorded them. */
+	requireRevision?: boolean;
+}
+
+export type IndependentState = "not required" | "pass" | "fail" | "missing" | "skipped" | "stale";
+/** verified: solved. failed: ran and did not solve. unknown: required evidence is missing, skipped or stale. invalid: lost to infrastructure, not a budgeted failure. */
+export type TrialStatus = "verified" | "failed" | "unknown" | "invalid";
+
+export interface FinalVerdict {
+	/** The workflow's own claim, kept apart from the final result. */
+	claimed: boolean;
+	/** The claim held on the public gates alone. */
+	publicVerified: boolean;
+	independent: IndependentState;
+	/** The final result. A missing, failed, skipped or stale required check never yields true. */
+	verified: boolean;
+	/** The public gates verified a claim that the independent judge rejected. */
+	falseClaim: boolean;
+	status: TrialStatus;
+	reasons: string[];
+}
+
+/**
+ * The evaluator's final verdict. The workflow claim and its public gates are kept; when the task has an independent
+ * judge its passing verdict, on the delivered files, is also required. Without a judge the claim and gates decide.
+ */
+export function finalVerdict(input: { claimed: boolean; required: readonly string[]; gates: readonly GateResult[]; deliveredRevision?: string; independent?: IndependentEvidence; completed?: boolean; invalid?: string }): FinalVerdict {
+	const pub = gatedVerdict({ claimed: input.claimed, required: input.required, gates: input.gates, deliveredRevision: input.deliveredRevision });
+	const reasons = [...pub.reasons];
+	const ind = input.independent;
+	let independent: IndependentState = "not required";
+	if (ind?.required) {
+		const verdict = ind.verdict?.trim();
+		if (!verdict) { independent = "missing"; reasons.push("independent judge produced no verdict"); }
+		else if (/^skipped\b/i.test(verdict)) { independent = "skipped"; reasons.push(`independent judge ${verdict}`); }
+		else if (ind.requireRevision !== false && (!ind.judgedRevision || !ind.deliveredRevision)) { independent = "stale"; reasons.push("independent judge did not record the revision it judged"); }
+		else if (ind.judgedRevision && ind.deliveredRevision && ind.judgedRevision !== ind.deliveredRevision) { independent = "stale"; reasons.push(`independent judge saw revision ${ind.judgedRevision.slice(0, 12)}, delivered ${ind.deliveredRevision.slice(0, 12)}`); }
+		else if (verdict === "PASS") independent = "pass";
+		else { independent = "fail"; reasons.push("independent judge failed"); }
+	}
+	const completed = input.completed !== false;
+	if (!completed) reasons.push("workflow did not finish");
+	// With a judge the claim is evidence, not the result: the judge on the delivered files plus intact public gates decide.
+	const gatesOk = input.required.length === 0 || gatedVerdict({ claimed: true, required: input.required, gates: input.gates, deliveredRevision: input.deliveredRevision }).verified;
+	const verified = !input.invalid && completed && (ind?.required ? independent === "pass" && gatesOk : pub.verified);
+	const publicVerified = pub.verified && completed;
+	const falseClaim = publicVerified && independent === "fail";
+	const unknownJudge = independent === "missing" || independent === "skipped" || independent === "stale";
+	const status: TrialStatus = input.invalid ? "invalid" : verified ? "verified" : unknownJudge && gatesOk && completed ? "unknown" : "failed";
+	return { claimed: input.claimed, publicVerified, independent, verified, falseClaim, status, reasons: input.invalid ? [`invalid trial: ${input.invalid}`, ...reasons] : reasons };
+}
+
 export interface FeatureDelivery { enabled: boolean; /** Lines or checks actually delivered; null when a run's trace cannot say. */ delivered: number | null }
 
 /**
@@ -68,6 +130,12 @@ export interface RunRecordInput {
 	requiredChecks?: readonly string[];
 	gates?: readonly GateResult[];
 	deliveredRevision?: string;
+	/** The independent judge's evidence; when it is required, the record's verified follows it. */
+	independent?: IndependentEvidence;
+	/** The workflow ran to its end. A workflow that stopped or failed cannot yield a verified result. */
+	completed?: boolean;
+	/** Why the trial was lost to infrastructure (server down, host crash). Not set for a timeout or other budgeted failure. */
+	invalid?: string;
 	/** Paths to the raw artifacts (traces, workflow state, results) that back this record. */
 	artifacts?: string[];
 	/** Counts from the workflow run state, and the two pass results when the caller knows them. */
@@ -91,7 +159,9 @@ export interface RunRecord {
 	hintFunnel?: HintFunnel;
 	requests: { total: number; incomplete: boolean; outputTokens: number | null; flags: string[] };
 	terminalReason: string;
-	verdict: { claimed: boolean; verified: boolean; reasons: string[]; requiredChecks: string[]; deliveredRevision?: string; checkedRevisions: string[] };
+	verdict: { claimed: boolean; verified: boolean; reasons: string[]; requiredChecks: string[]; deliveredRevision?: string; checkedRevisions: string[];
+		/** Added with R2. Records written earlier lack these; reconcile them offline. */
+		publicVerified?: boolean; independent?: IndependentState; falseClaim?: boolean; status?: TrialStatus; invalidReason?: string };
 	artifacts: string[];
 }
 
@@ -108,7 +178,7 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
 	if (flags.cheapFirst !== undefined) features.cheapFirst = { enabled: flags.cheapFirst, delivered: input.attempts.filter(a => a.strategy === "cheap first").length };
 	for (const [name, enabled] of Object.entries(flags)) if (enabled !== undefined && !(name in features)) features[name] = { enabled, delivered: null };
 	const required = [...(input.requiredChecks ?? [])];
-	const verdict = gatedVerdict({ claimed: input.claimed === true, required, gates: input.gates ?? [], deliveredRevision: input.deliveredRevision });
+	const verdict = finalVerdict({ claimed: input.claimed === true, required, gates: input.gates ?? [], deliveredRevision: input.deliveredRevision, independent: input.independent, completed: input.completed, invalid: input.invalid });
 	return {
 		schema: 1,
 		runId: input.runId,
@@ -125,7 +195,8 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
 		...(flags.errorHints === true || input.hintFunnel ? { hintFunnel: { eligible: null, generated: null, delivered: null, relevantEdit: null, publicPass: null, independentPass: null, ...input.hintFunnel } } : {}),
 		requests: { total: requests.total, incomplete: requests.incomplete, outputTokens: requests.outputTokens, flags: requests.flags },
 		terminalReason: input.terminalReason,
-		verdict: { claimed: input.claimed === true, verified: verdict.verified, reasons: verdict.reasons, requiredChecks: required, deliveredRevision: input.deliveredRevision, checkedRevisions: [...new Set((input.gates ?? []).map(g => g.revision).filter((r): r is string => !!r))] },
+		verdict: { claimed: input.claimed === true, verified: verdict.verified, reasons: verdict.reasons, requiredChecks: required, deliveredRevision: input.deliveredRevision, checkedRevisions: [...new Set((input.gates ?? []).map(g => g.revision).filter((r): r is string => !!r))],
+			publicVerified: verdict.publicVerified, independent: verdict.independent, falseClaim: verdict.falseClaim, status: verdict.status, ...(input.invalid ? { invalidReason: input.invalid } : {}) },
 		artifacts: input.artifacts ?? [],
 	};
 }

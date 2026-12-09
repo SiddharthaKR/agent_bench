@@ -1,4 +1,5 @@
 import { chmod, copyFile, cp, mkdir, readFile } from "node:fs/promises";
+import { hashJson } from "../../../src/run-record.ts";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { findVivado } from "../../../src/fpga/vivado-loop.ts";
@@ -89,9 +90,13 @@ export async function runProjectTask(options: TaskOptions, solve: (workspace: st
 	const runReproducer = task.publicCheck
 		? () => checkProject({ ...task, check: { kind: "script", file: task.publicCheck! } }, workspace, workspace, build)
 		: () => checkProject(task,workspace,checks,build);
+	const filesRevision = async () => hashJson(Object.fromEntries(await Promise.all(task.files.map(async file => [file, await readFile(path.join(workspace,file),"utf8").catch(() => null)] as const))));
 	await solve(workspace,await readFile(path.join(taskDir,"task.md"),"utf8"),task,runReproducer);
+	const deliveredRevision = await filesRevision();
 	const privateCopy = path.join(folder,"check");
 	await cp(checks,privateCopy,{recursive:true,filter:file => path.basename(file) !== "reference"});
+	const judgedRevision = await filesRevision();
 	const result = await checkProject(task,workspace,privateCopy,build);
-	return {verdict:result.ok ? "PASS" : "FAIL",seconds:(Date.now()-started)/1000,text:result.text};
+	// Both revisions cover the scored files: the evaluator withholds a verdict the judge reached on other bytes than were delivered.
+	return {verdict:result.ok ? "PASS" : "FAIL",seconds:(Date.now()-started)/1000,text:result.text,deliveredFilesRevision:deliveredRevision,judgedFilesRevision:judgedRevision};
 }
