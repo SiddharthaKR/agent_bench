@@ -178,10 +178,12 @@ export function StepCard(props: Props) {
 					<summary className="small muted">Flow &amp; retry options</summary>
 					<div className="wf-editor">
 						{step.type !== "judge" && <label>If it fails<select className="input" value={step.onFail?.goTo ?? ""} onChange={(event) => {
-							if (event.target.value) change({ ...step, onFail: { goTo: event.target.value, maxRounds: step.onFail?.maxRounds ?? 3 } });
+							if (event.target.value) change({ ...step, onFail: { maxRounds: 3, ...step.onFail, goTo: event.target.value } });
 							else { const { onFail: _, ...rest } = step; change(rest); }
 						}}><option value="">Stop and ask me</option>{steps.slice(0, index + 1).map((item, n) => <option key={item.id} value={item.id}>Go back to step {n + 1}: {item.name}</option>)}</select></label>}
-						{step.onFail && <label>Most rounds<select className="input" value={step.onFail.maxRounds} onChange={(event) => change({ ...step, onFail: { goTo: step.onFail!.goTo, maxRounds: Number(event.target.value) } })}>{[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
+						{step.onFail && <label>Most rounds<select className="input" value={step.onFail.maxRounds} onChange={(event) => change({ ...step, onFail: { ...step.onFail!, maxRounds: Number(event.target.value) } })}>{[1, 2, 3, 5].map((n) => <option key={n} value={n}>{n}</option>)}</select></label>}
+						{step.type === "command" && step.onFail && steps.slice(0, index + 1).some(item => item.id === step.onFail?.goTo) &&
+							<label className="check wf-wide"><input type="checkbox" checked={step.onFail.routeByOutput ?? false} onChange={event => change({ ...step, onFail: { ...step.onFail!, routeByOutput: event.target.checked } })} />Prefer the agent that owns the file named by the failure</label>}
 						<label className="check wf-wide"><input type="checkbox" checked={step.pause ?? false} onChange={(event) => change({ ...step, pause: event.target.checked })} />Pause for me after this step</label>
 						<label className="check wf-wide"><input type="checkbox" checked={step.once ?? false} onChange={(event) => change({ ...step, once: event.target.checked })} />Run only once, keep the result in later rounds</label>
 						<label className="check wf-wide"><input type="checkbox" checked={step.afterFailure ?? false} onChange={(event) => change({ ...step, afterFailure: event.target.checked })} />Run only after a check fails</label>

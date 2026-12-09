@@ -60,7 +60,7 @@
 			"name": "Synthesize and route for SCU35",
 			"projectCommand": "implementation",
 			"timeoutSec": 240,
-			"onFail": { "goTo": "develop", "maxRounds": 4 }
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
 		}
 	]
 }

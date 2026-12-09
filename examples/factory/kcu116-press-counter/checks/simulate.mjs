@@ -1,0 +1,23 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { checkPortableHdl } from "./portable-hdl.mjs";
+
+const sources = ["rtl/press_counter.sv", "board/top.sv"];
+for (const file of sources) checkPortableHdl(readFileSync(file, "utf8"));
+const build = path.resolve("runs/simulation");
+mkdirSync(build, { recursive: true });
+
+function run(command, args) {
+	const result = spawnSync(command, args, { stdio: "inherit", timeout: 20_000 });
+	if (result.error) throw result.error;
+	if (result.status !== 0) process.exit(result.status ?? 1);
+}
+
+const iverilog = process.env.FACTORY_IVERILOG ?? "iverilog";
+const vvp = process.env.FACTORY_VVP ?? "vvp";
+for (const top of ["press_tb", "board_tb"]) {
+	const image = path.join(build, top + ".vvp");
+	run(iverilog, ["-g2012", "-s", top, "-o", image, ...sources, `checks/${top}.sv`]);
+	run(vvp, [image]);
+}

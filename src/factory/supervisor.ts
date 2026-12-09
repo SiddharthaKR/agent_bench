@@ -118,9 +118,11 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
 	const ladder = base.takeover ? factoryLadder : ["initial"];
 	const previous = factory.attempts.filter(a => a.stepId === base.id);
-	const start = base.takeover ? previous.filter(attempt => attempt.round >= (factory.repairStartRound ?? 0)).length : 0;
+	const limit = Math.min(ladder.length, factory.maxAttempts);
+	// Each workflow round gives the step its own bounded ladder; the run stays bounded by the workflow's round budget.
+	const start = base.takeover ? Math.min(previous.filter(attempt => attempt.round === round && attempt.round >= (factory.repairStartRound ?? 0)).length, limit - 1) : 0;
 	let last = previous.at(-1)?.message ?? "";
-	for (let index = start; index < Math.min(ladder.length, factory.maxAttempts); index++) {
+	for (let index = start; index < limit; index++) {
 		signal.throwIfAborted();
 		const strategy = ladder[index]!;
 		const alternate = strategy === "independent diagnosis" || strategy === "alternate model";

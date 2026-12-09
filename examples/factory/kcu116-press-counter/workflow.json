@@ -1,0 +1,48 @@
+{
+	"id": "kcu116-press-counter",
+	"name": "Integrate a debounced press counter on KCU116",
+	"task": "Implement the changes specified in TASK.md.",
+	"vars": {},
+	"factory": { "version": 1, "goal": "factory/goal.json", "mode": "yolo" },
+	"protect": ["TASK.md", "workflow.json", "project.json", "factory", "checks", "board/board.xdc"],
+	"steps": [
+		{
+			"id": "develop",
+			"type": "agent",
+			"name": "Implement debounce and counting",
+			"agent": "factory-rtl",
+			"task": "Read TASK.md and rtl/press_counter.sv. Implement the synchronous press filter and saturating counter in rtl/press_counter.sv only. Preserve the module interface. Write the complete file and finish so the fixed workflow checks can run. {task}",
+			"tools": ["read_file", "write_file"],
+			"outputs": [{"name": "filter", "kind": "hdl_source", "path": "rtl/press_counter.sv", "required": true}],
+			"takeover": "default",
+			"maxSeconds": 180
+		},
+		{
+			"id": "integrate",
+			"type": "agent",
+			"name": "Connect the counter to the KCU116 LEDs",
+			"agent": "factory-rtl",
+			"task": "Read TASK.md and board/top.sv. Connect the existing qualified press count to the four external LEDs. Preserve the pin interface, clock input, synchronizers, reset and counter instance. Edit board/top.sv only, then finish. {task}",
+			"tools": ["read_file", "write_file", "replace_lines"],
+			"outputs": [{"name": "wrapper", "kind": "hdl_source", "path": "board/top.sv", "required": true}],
+			"takeover": "default",
+			"maxSeconds": 150
+		},
+		{
+			"id": "simulation",
+			"type": "command",
+			"name": "Check the filter and synchronized board wrapper",
+			"projectCommand": "simulate",
+			"timeoutSec": 35,
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+		},
+		{
+			"id": "implementation",
+			"type": "command",
+			"name": "Implement and time the KCU116 target at 300 MHz",
+			"projectCommand": "implementation",
+			"timeoutSec": 240,
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+		}
+	]
+}

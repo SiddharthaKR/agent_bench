@@ -1,0 +1,7 @@
+{
+	"goalChecks": ["simulation", "implementation"],
+	"requirements": [
+		{ "id": "filter", "text": "Count only qualified button presses, clear on reset, and saturate at 15.", "checks": ["simulation"] },
+		{ "id": "target", "text": "Display the count on the KCU116 LEDs and meet setup and hold timing at 300 MHz.", "checks": ["simulation", "implementation"] }
+	]
+}

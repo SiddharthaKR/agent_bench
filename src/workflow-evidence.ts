@@ -9,6 +9,18 @@ const HDL_FILE = String.raw`[^\[\]<>|"'\r\n]+?\.(?:sv|svh|v|vh|vhd|vhdl|xdc|sdc|
 const prefix = new RegExp(String.raw`^(?:(?:%\w+(?:-[\w-]+)?|fatal|error):\s*)?["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?:\s*(.*)$`, "i");
 const bracket = new RegExp(String.raw`\[["']?(${HDL_FILE})["']?:(\d+)(?::\d+)?\]`, "i");
 const continuation = new RegExp(String.raw`^(?:Time:\s+.*?\s+)?File:\s*["']?(${HDL_FILE})["']?\s+Line:\s*(\d+)\b`, "i");
+const diagnosticSeverity = /^(?:error|fatal|failure|assertion(?: failed)?)\s*:/i;
+
+/** Ignore command echoes and aggregate failure counts when choosing a repair location. */
+export function firstCommandDiagnostic(lines: string[]): string | undefined {
+	const nonError = /^(?:%?(?:warning|note|info|remark|hint)\b|[#>])/i;
+	return lines.find(line => {
+		if (diagnosticSeverity.test(line) || /^%(?:error|fatal)(?:-[\w-]+)?(?:\s|:)/i.test(line)) return true;
+		if (nonError.test(line)) return false;
+		const location = prefix.exec(line);
+		return !!location?.[3] && !nonError.test(location[3]);
+	});
+}
 
 export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string): Promise<WorkflowFailureEvidence | undefined> {
 	if (!firstFailure) return undefined;

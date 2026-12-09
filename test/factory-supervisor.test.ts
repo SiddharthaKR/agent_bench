@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Workflow, WorkflowStep } from "../src/shared/api.ts";
+import type { AgentStep, Workflow, WorkflowStep } from "../src/shared/api.ts";
 import { createWorkflowRun, type WorkflowDeps } from "../src/workflow.ts";
 
 let workspace: string;
@@ -86,4 +86,246 @@ it("retains the round when resuming an interrupted check", async () => {
 	await vi.waitFor(() => expect(resumed.state.status).toBe("done"));
 	expect(workerShouldBeKept).not.toHaveBeenCalled();
 	expect(resumed.state.round).toBe(1);
+});
+
+it.each([
+	["adapter.sv", false, (path: string) => `# if {bad} { error "routing script" }\nNumber of Failed Nets = 2\nERROR: [Synth 8-36] invalid declaration [${path}:2]`],
+	["io_stage.vhd", true, (path: string) => `${path}:1:1:warning: old library\n${path}:2:4: missing ";"`],
+] as const)("routes a failed build for %s to its declared owner and verifies the repaired revision", async (filename, dag, diagnostic) => {
+	const file = join(workspace, filename);
+	await writeFile(file, "starter\nbad declaration\n");
+	const board: WorkflowStep = {
+		...worker, id: "integrate", name: "Integrate",
+		...(dag ? { dependsOn: ["fix"] } : {}),
+		outputs: [{ name: "wrapper", kind: "hdl_source", path: filename }],
+	};
+	const build: WorkflowStep = {
+		...check, ...(dag ? { dependsOn: [board.id] } : {}),
+		onFail: { goTo: "fix", maxRounds: 3, routeByOutput: true },
+	};
+	const calls: { id: string; prompt: string }[] = [];
+	const run = create([worker, board, build], async (step, prompt) => {
+		calls.push({id:step.id,prompt});
+		if (calls.length === 3) await writeFile(file, "starter\ncorrect declaration\n");
+		return { ok: true, text: "saved" };
+	}, async () => ({
+		code: calls.length === 2 ? 1 : 0,
+		stderr: calls.length === 2 ? diagnostic(file) : "", stdout: "", notFound: false, timedOut: false,
+	}));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(calls.map(call => call.id)).toEqual(["fix", "integrate", "integrate"]);
+	expect(calls.at(-1)?.prompt).toContain(`Reported source: ${filename}:2`);
+	expect(calls.at(-1)?.prompt).toContain("2: bad declaration");
+	expect(result.factory?.checks.map(c => [c.round, c.passed])).toEqual([[1, false], [2, true]]);
+	expect(result.factory?.checks[0]?.revision).not.toBe(result.factory?.revision);
+	expect(result.verifiedCandidate?.round).toBe(2);
+});
+
+it.each(["ambiguous output", "unowned diagnostic", "earlier required check"] as const)("uses the configured fallback for %s", async reason => {
+	await writeFile(join(workspace, "wrapper.sv"), "module wrapper; endmodule\n");
+	if (reason === "unowned diagnostic") {
+		await mkdir(join(workspace, "checks"));
+		await writeFile(join(workspace, "checks", "judge.sv"), "module judge; endmodule\n");
+	}
+	const output = { name: "wrapper", kind: "hdl_source" as const, path: "wrapper.sv" };
+	const steps: WorkflowStep[] = [
+		{ ...worker, ...(reason === "ambiguous output" ? {outputs:[output]} : {}) },
+		{ ...worker, id: "integrate", outputs: [output] },
+		{ ...check, onFail: { goTo: "fix", maxRounds: 2, routeByOutput: true } },
+	];
+	if (reason === "earlier required check") {
+		steps.splice(1, 0, { ...check, id:"earlier", command:["earlier"] });
+		await writeFile(join(workspace,"goal.json"), JSON.stringify({ ...goal, goalChecks:["earlier","sim"] }));
+	}
+	const calls: string[] = [];
+	let checks = 0;
+	const run = create(steps, async step => {
+		calls.push(step.id);
+		return {ok:true,text:"saved"};
+	}, async program => {
+		const fail = program === "sim" && ++checks === 1;
+		const filename = reason === "unowned diagnostic" ? "checks/judge.sv" : "wrapper.sv";
+		return {code:fail ? 1 : 0,stderr:fail ? `${filename}:1: error: bad wiring` : "",stdout:"",notFound:false,timedOut:false};
+	});
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(calls).toEqual(["fix", "integrate", "fix", "integrate"]);
+});
+
+it("uses the saved diagnostic to resume at the output owner after the retry budget is exhausted", async () => {
+	await writeFile(join(workspace, "wrapper.sv"), "invalid declaration\n");
+	const board: WorkflowStep = {
+		...worker, id: "integrate", name: "Integrate",
+		outputs: [{ name: "wrapper", kind: "hdl_source", path: "wrapper.sv" }],
+	};
+	const steps = [worker, board, { ...check, onFail: { goTo: "fix", maxRounds: 1, routeByOutput: true } }];
+	const saved = await finish(create(steps, async () => ({ ok: true, text: "saved" }), async () => ({
+		code: 1, stderr: "wrapper.sv:1: error: invalid declaration", stdout: "", notFound: false, timedOut: false,
+	})));
+	expect(saved.status).toBe("failed");
+	const runAgent = vi.fn(async (_step: AgentStep, _prompt: string) => ({ ok: true, text: "repaired" }));
+	const resumed = create(steps, runAgent, undefined, saved);
+	resumed.resume();
+	await vi.waitFor(() => expect(resumed.state.status).toBe("done"));
+	expect(runAgent).toHaveBeenCalledTimes(1);
+	expect(runAgent.mock.calls[0]?.[0].id).toBe(board.id);
+	expect(runAgent.mock.calls[0]?.[1]).toContain("Reported source: wrapper.sv:1");
+});
+
+const owned = (id: string, path: string, extra: Partial<AgentStep> = {}): AgentStep => ({
+	...(worker as AgentStep), id, name: id, outputs: [{ name: id, kind: "hdl_source", path }], ...extra,
+});
+const failing = (limit: number, diagnostic: (n: number) => string): WorkflowDeps["exec"] => {
+	let checks = 0;
+	return async () => {
+		const fail = ++checks <= limit;
+		return { code: fail ? 1 : 0, stdout: "", stderr: fail ? diagnostic(checks) : "", timedOut: false, notFound: false };
+	};
+};
+
+it("treats a worker that saved no change as no progress and retries with a fresh note and the alternate model", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const rtl = owned("fix", "rtl.sv", { retry: { model: "alternate" } });
+	const calls: AgentStep[] = [];
+	const prompts: string[] = [];
+	const run = create([rtl, { ...check, onFail: { goTo: "fix", maxRounds: 2 } }], async (step, prompt) => {
+		calls.push(step); prompts.push(prompt);
+		return { ok: true, text: "Stopped at the time limit" };
+	}, failing(1, () => "rtl.sv:1: error: bad"));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(result.log.join("\n")).toContain("no change saved");
+	expect(prompts[0]).not.toContain("saved no change");
+	expect(prompts[1]).toContain("saved no change");
+	expect(prompts[1]).toContain("rtl.sv:1: error: bad");
+	expect(calls[0]?.model).toBeUndefined();
+	expect(calls[1]?.model).toBe("alternate");
+});
+
+it("keeps the same model when no alternate is configured", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const models: (string | undefined)[] = [];
+	const run = create([owned("fix", "rtl.sv", { model: "primary-model" }), { ...check, onFail: { goTo: "fix", maxRounds: 2 } }], async step => {
+		models.push(step.model);
+		return { ok: true, text: "idle" };
+	}, failing(1, () => "rtl.sv:1: error: bad"));
+	await finish(run);
+	expect(models).toEqual(["primary-model", "primary-model"]);
+});
+
+it("treats an identical diagnostic from the previous round as no progress even when the worker saved changes", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const prompts: string[] = [];
+	let edits = 0;
+	const run = create([owned("fix", "rtl.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 3 } }], async (_step, prompt) => {
+		prompts.push(prompt);
+		await writeFile(join(workspace, "rtl.sv"), `module a; // edit ${++edits}\nendmodule\n`);
+		return { ok: true, text: "edited" };
+	}, failing(2, () => "rtl.sv:1: error: same"));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(result.log.join("\n")).not.toContain("no change saved");
+	expect(prompts.map(prompt => prompt.includes("same failure repeated"))).toEqual([false, false, true]);
+	expect(prompts[2]).toContain("rtl.sv:1: error: same");
+});
+
+it("gives a routed board step one attempt after repeated RTL failures used the round budget", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	await writeFile(join(workspace, "wrapper.sv"), "module w; endmodule\n");
+	const calls: string[] = [];
+	const run = create([owned("fix", "rtl.sv"), owned("integrate", "wrapper.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 2, routeByOutput: true } }], async step => {
+		calls.push(step.id);
+		return { ok: true, text: "saved" };
+	}, failing(2, n => n === 1 ? "rtl.sv:1: error: bad rtl" : "wrapper.sv:1: error: bad wiring"));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(calls).toEqual(["fix", "integrate", "fix", "integrate", "integrate"]);
+});
+
+const edit = (file = "rtl.sv") => { let n = 0; return () => writeFile(join(workspace, file), `module a; // edit ${++n}\nendmodule\n`); };
+
+it("gives a routed owner a fresh attempt ladder each round instead of exhausting the whole-run cap", async () => {
+	await writeFile(join(workspace, "project.json"), JSON.stringify({factory:{servers:["alias","backup"], maxAttempts:2}}));
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const touch = edit();
+	const calls: string[] = [];
+	const run = create([owned("fix", "rtl.sv", { takeover: "default" }), { ...check, onFail: { goTo: "fix", maxRounds: 5 } }], async step => {
+		calls.push(step.id); await touch();
+		return { ok: true, text: "edited" };
+	}, failing(4, n => `rtl.sv:1: error: bad ${n}`));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(result.log.join("\n")).not.toContain("attempts exhausted");
+	expect(calls).toHaveLength(5);
+});
+
+it("detects a repeated diagnostic without a source path despite timestamps and round numbers", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const prompts: string[] = [];
+	const touch = edit();
+	const run = create([owned("fix", "rtl.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 3 } }], async (_s, prompt) => {
+		prompts.push(prompt); await touch();
+		return { ok: true, text: "edited" };
+	}, failing(2, n => `Error: output mismatch @ ${n * 10} ns at 10:0${n}:00 in round ${n}`));
+	await finish(run);
+	expect(prompts.map(p => p.includes("same failure repeated"))).toEqual([false, false, true]);
+});
+
+it("detects a repeated file:line diagnostic reported through different absolute paths", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const prompts: string[] = [];
+	const touch = edit();
+	const run = create([owned("fix", "rtl.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 3 } }], async (_s, prompt) => {
+		prompts.push(prompt); await touch();
+		return { ok: true, text: "edited" };
+	}, failing(2, n => `/tmp/run${n}/src/rtl.sv:38: error: syntax error`));
+	await finish(run);
+	expect(prompts.map(p => p.includes("same failure repeated"))).toEqual([false, false, true]);
+});
+
+it("keeps the primary model while the retried step makes progress and swaps only after a stall", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const touch = edit();
+	const models: (string | undefined)[] = [];
+	const prompts: string[] = [];
+	const run = create([owned("fix", "rtl.sv", { model: "primary", retry: { model: "alternate" } }), { ...check, onFail: { goTo: "fix", maxRounds: 4 } }], async (step, prompt) => {
+		models.push(step.model); prompts.push(prompt); await touch();
+		return { ok: true, text: "edited" };
+	}, failing(3, n => n === 1 ? "rtl.sv:1: error: first" : "rtl.sv:1: error: second"));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	// Failure 1 -> new diagnostic (progress), failure 2 and 3 repeat -> stalled retries use the alternate.
+	expect(models).toEqual(["primary", "primary", "primary", "alternate"]);
+	expect(prompts[1]).not.toContain("same failure repeated");
+	expect(prompts[3]).toContain("same failure repeated");
+});
+
+it("leaves a worker that passes on the first try untouched", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	const touch = edit();
+	const seen: AgentStep[] = [];
+	const prompts: string[] = [];
+	const result = await finish(create([owned("fix", "rtl.sv", { model: "primary", retry: { model: "alternate" } }), { ...check, onFail: { goTo: "fix", maxRounds: 2 } }], async (step, prompt) => {
+		seen.push(step); prompts.push(prompt); await touch();
+		return { ok: true, text: "edited" };
+	}));
+	expect(result.status).toBe("done");
+	expect(seen.map(step => step.model)).toEqual(["primary"]);
+	expect(prompts[0]).not.toContain("saved no change");
+	expect(prompts[0]).not.toContain("same failure repeated");
+});
+
+it("switches from the routed owner to the configured fallback once the owner's fix leaves the diagnostic unchanged", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	await writeFile(join(workspace, "wrapper.sv"), "module w; endmodule\n");
+	const calls: string[] = [];
+	const run = create([owned("fix", "rtl.sv"), owned("integrate", "wrapper.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 5, routeByOutput: true } }], async step => {
+		calls.push(step.id);
+		return { ok: true, text: "saved" };
+	}, failing(2, () => "wrapper.sv:1: error: cross-file cause"));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(calls).toEqual(["fix", "integrate", "integrate", "fix", "integrate"]);
+	expect(result.log.filter(line => line.includes("same diagnostic"))).toHaveLength(1);
 });

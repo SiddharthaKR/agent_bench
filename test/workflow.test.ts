@@ -187,13 +187,15 @@ describe("workflow", () => {
 	it("uses retry settings only after that agent has already run", async () => {
 		const settings: WorkflowStep[] = [];
 		const step = { ...agent, model: "first", temperature: 0.8, maxTurns: 4, maxSeconds: 5, extra: { a: 1, b: 2 }, retry: { model: "second", temperature: 0, maxTurns: 8, maxSeconds: 9, extra: { b: 3 } } };
-		const run = createWorkflowRun("r", workflow([step, { ...command, onFail: { goTo: "write", maxRounds: 2 } }]), "", deps({
+		const run = createWorkflowRun("r", workflow([step, { ...command, onFail: { goTo: "write", maxRounds: 3 } }]), "", deps({
 			runAgent: async (s) => { settings.push(s); return { ok: true, text: "Done" }; },
-			exec: vi.fn().mockResolvedValueOnce(result({ stdout: "FAIL" })).mockResolvedValueOnce(result()),
+			exec: vi.fn().mockResolvedValueOnce(result({ stdout: "FAIL" })).mockResolvedValueOnce(result({ stdout: "FAIL" })).mockResolvedValueOnce(result()),
 		}));
 		await settle(run, () => run.start());
 		expect(settings[0]).toEqual(step);
-		expect(settings[1]).toMatchObject({ model: "second", temperature: 0, maxTurns: 8, maxSeconds: 9, extra: { a: 1, b: 3 } });
+		// The alternate model waits for a repeated failure; the other retry settings apply to every retry.
+		expect(settings[1]).toMatchObject({ model: "first", temperature: 0, maxTurns: 8, maxSeconds: 9, extra: { a: 1, b: 3 } });
+		expect(settings[2]).toMatchObject({ model: "second", temperature: 0, maxTurns: 8, maxSeconds: 9, extra: { a: 1, b: 3 } });
 		expect(step.extra).toEqual({ a: 1, b: 2 });
 	});
 

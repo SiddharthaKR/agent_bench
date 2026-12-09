@@ -158,9 +158,11 @@ export interface CreateSessionResponse {
 
 /** Where to go when a step fails, and how many rounds the whole run may take. */
 export interface OnFail {
-	/** Id of an earlier step. */
+	/** Fallback step when the diagnostic cannot identify one output owner. */
 	goTo: string;
 	maxRounds: number;
+	/** On a command failure, prefer the earlier agent that owns the reported file. */
+	routeByOutput?: boolean;
 }
 
 export type ArtifactKind = "hdl_source" | "hdl_testbench" | "sim_log" | "report" | "csv" | "binary" | "file";
