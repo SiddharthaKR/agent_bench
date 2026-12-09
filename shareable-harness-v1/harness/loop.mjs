@@ -11,6 +11,7 @@ import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } 
 import path from "node:path";
 import { extractCode, refuse } from "./guard.mjs";
 import { hintsFor } from "./hints.mjs";
+import { firstLine, runExtraChecks } from "./checks.mjs";
 import { compilerLines, simulate } from "./icarus.mjs";
 import { feedbackFor, messagesFor } from "./prompts.mjs";
 import { pickSkills, skillText } from "./skills.mjs";
@@ -67,7 +68,12 @@ export async function runTrial({ task, mode, request, dir, maxDrafts = 3, second
       if (mode === "raw") break;
 
       // 3. Check with the tools the model is allowed to see.
-      const check = simulate(file, task.publicTest ? [task.publicTest] : [], path.join(draftDir, "check"));
+      let check = simulate(file, task.publicTest ? [task.publicTest] : [], path.join(draftDir, "check"));
+      if (check.verdict === "PASS") {
+        // Extra tools from harness/checks.mjs (lint, synthesis, your own).
+        const failed = runExtraChecks(file, path.join(draftDir, "check"));
+        if (failed) check = { verdict: `CHECK_FAILED (${failed.name})`, log: failed.log, detail: firstLine(failed.log) || failed.name };
+      }
       outcome = check;
       trace("check", { draft, verdict: check.verdict, detail: check.detail });
       log(`  draft ${draft}: ${check.verdict}${check.verdict === "PASS" ? "" : `  ${check.detail}`}`);

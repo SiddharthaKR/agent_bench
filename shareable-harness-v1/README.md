@@ -129,7 +129,7 @@ node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --sp
 node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3 --skills auto
 ```
 
-Compare the pass counts of the two runs. Count it as a gain only if it is larger than the run-to-run noise (about 3 of 39), then confirm it on `--split heldout`. **To add your own skill,** copy one file in `skills/`, change `name`, `description` and the `match` regex, and write the guide below the header.
+Compare the pass counts of the two runs. Count it as a gain only if it is larger than the run-to-run noise (about 3 of 39), then confirm it on `--split heldout`. To add your own skill, see "Extend the harness yourself" below.
 
 ## What is not in the harness by default, and why
 
@@ -143,7 +143,78 @@ Compare the pass counts of the two runs. Count it as a gain only if it is larger
 
 To try RAG yourself, put the retrieved text into a skill file (or a new message in `messagesFor` in `harness/prompts.mjs`) and run the fair test above. Keep a change only if it wins by more than the noise.
 
-## The code (about 570 lines)
+## Extend the harness yourself
+
+Three things are designed to be added without touching the loop: a **skill**, a **hint** and a **tool**. After any change, run `node --test test/bench.test.mjs`, then measure it (see "A fair test" at the end of this section).
+
+### Add a skill (a guide the model reads)
+
+1. Copy an existing guide: `skills/reset-and-state.md` → `skills/my-skill.md`.
+2. Edit the header. `match` is a regex tested against the spec, case-insensitive, used by `--skills auto`:
+
+   ```markdown
+   ---
+   name: gray-code
+   description: Gray-code counters and conversions.
+   match: \bgray\b
+   ---
+   A Gray-code counter changes one bit per step. Convert binary to Gray with
+   g = b ^ (b >> 1). Keep the binary count in a register and derive the Gray
+   output combinationally, unless the spec says the Gray value is registered.
+   ```
+
+3. Write the guide below the header: a few rules and, if useful, a short example. Keep it short; every line costs prompt space on a small model.
+4. Check it is picked: `node bench.mjs skills`.
+5. Use it: `--skills gray-code` (by name), `--skills auto` (when `match` fits the spec) or `--skills all`.
+
+Retrieved documents (RAG) can be tried the same way: paste the retrieved text into a skill file and run it with `--skills <name>`.
+
+### Add a hint (a one-line cause for a compiler message)
+
+Add an entry to `RULES` in `harness/hints.mjs`. `message` is matched against each compiler error; `line` (optional) against the source line the error points to:
+
+```js
+{ id: "unknown-module", message: /Unknown module type/,
+  fix: "write exactly one module named TopModule and instantiate no other modules." },
+```
+
+The hint is added under the compiler lines the next time that error appears. Check it quickly (it prints `[]` until your rule matches):
+
+```sh
+node -e "import('./harness/hints.mjs').then(h => console.log(h.hintsFor('TopModule.sv:3: error: Unknown module type: adder', 'x')))"
+```
+
+### Add a tool (a check on every harness draft)
+
+Add an entry to `EXTRA_CHECKS` in `harness/checks.mjs`. It runs after a draft compiles and passes the public test, in the harness arm only:
+
+```js
+{
+  name: "verilator-lint",
+  run: (file, dir) => {
+    const r = runTool("verilator", ["--lint-only", "-Wall", file], dir);
+    return r.status === 0 ? { ok: true } : { ok: false, log: r.log || r.error };
+  },
+},
+```
+
+- `run(file, dir)` gets the draft's `TopModule.sv` and a scratch folder. Return `{ ok: true }`, or `{ ok: false, log }` with the text the model should see.
+- A failure goes back to the model like a compiler error, as `CHECK_FAILED (<name>)` with the first lines of `log` and any matching hint. Add hints for your tool's common messages.
+- `checks.mjs` already contains a Verilator lint and a Yosys synthesis example, switched off. Uncomment one if the tool is on your PATH. On Windows, `runTool` needs the tool as an `.exe` on PATH.
+- A tool can be anything you can call from Node: a script, a Python check, a regex over the file.
+
+### A fair test of your change
+
+Change one thing at a time, on the same model and tasks, and repeat:
+
+```sh
+node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3      # before
+node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --split dev --repeat 3      # after your change
+```
+
+For a skill, the "after" run is the same command plus `--skills <name>`. Keep the change only if it gains more than the run-to-run noise (about 3 of 39), then confirm it once on `--split heldout`. Never tune on held-out: that set is how you show the gain is real.
+
+## The code (about 620 lines)
 
 ```
 bench.mjs             command line: replay, skills, models, raw, harness, compare
@@ -153,6 +224,7 @@ harness/hints.mjs     compiler error -> hint (Agent Bench's built-in rules)
 harness/icarus.mjs    compile, simulate, judge with Icarus
 harness/guard.mjs     take RTL out of a reply; refuse code that prints or stops the simulation
 harness/skills.mjs    optional skills: load skills/*.md and pick them for a spec
+harness/checks.mjs    extra tools run on every harness draft (add yours here)
 harness/model.mjs     OpenAI-compatible client for .127 and .187
 skills/               six Verilog guides from Agent Bench (used only with --skills)
 tasks/                two demo tasks: spec, public smoke test, hidden judge

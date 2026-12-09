@@ -83,3 +83,20 @@ test("--skills picks guides from the spec and both arms get them", async t => {
   assert.match(prompts.raw, /## Skill: reset-and-state/);
   assert.doesNotMatch(prompts.raw, /Rules that avoid/);   // raw still has no harness rules
 });
+
+test("a tool added to EXTRA_CHECKS runs on each harness draft and its failure goes back to the model", async t => {
+  const { EXTRA_CHECKS } = await import("../harness/checks.mjs");
+  const check = { name: "no-tabs", run: file => readFileSync(file, "utf8").includes("\t") ? { ok: false, log: "TopModule.sv:2: tabs are not allowed" } : { ok: true } };
+  EXTRA_CHECKS.push(check);
+  t.after(() => EXTRA_CHECKS.splice(EXTRA_CHECKS.indexOf(check), 1));
+  const seen = [];
+  const drafts = [
+    "module TopModule(input clk, input reset, input d, output reg q);\n\talways @(posedge clk) q <= reset ? 1'b0 : d;\nendmodule",
+    "module TopModule(input clk, input reset, input d, output reg q);\n  always @(posedge clk) q <= reset ? 1'b0 : d;\nendmodule",
+  ];
+  const request = async (messages, { draft }) => { seen.push(structuredClone(messages)); return drafts[draft - 1]; };
+  const row = await runTrial({ task: demo("sync-reset"), mode: "harness", request, dir: tmp(t), seconds: 30 });
+  assert.equal(row.verdict, "PASS");
+  assert.equal(row.modelCalls, 2);
+  assert.match(seen[1].at(-1).content, /CHECK_FAILED \(no-tabs\)[\s\S]*tabs are not allowed/);
+});
