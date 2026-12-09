@@ -672,3 +672,68 @@ describe("compile after every edit", () => {
 		expect(await runWith(undefined, true)).toContain("Compile: PASS");
 	});
 });
+
+describe("instructions follow the allowed tools", () => {
+	const UNAVAILABLE = /\b(run_sim|compile|tb_skeleton|tb_checks|use_skill|ask_agent|verifier)\b/;
+	const builtIn = path.resolve("agents/fpga");
+
+	async function systemPromptFor(tools: string[] | undefined, replies = ["Done."]) {
+		const model = fakeModel(replies);
+		const result = await runAgent({
+			agentDir: builtIn,
+			workspace,
+			task: "Fix the counter.",
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] },
+			runsDir,
+			overrides: tools ? { tools } : undefined,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+		});
+		const system = model.requests[0]!.messages.find((m) => m.role === "system")!.content as string;
+		return { system, model, result };
+	}
+
+	const toolNames = (system: string) => [...system.slice(system.indexOf("\nTools:")).matchAll(/^- (\w+):/gm)].map((m) => m[1]);
+
+	it("tells a restricted repair worker to save and finish, with no unavailable tool", async () => {
+		const { system } = await systemPromptFor(["read_file", "replace_lines", "write_file"]);
+		expect(toolNames(system).sort()).toEqual(["read_file", "replace_lines", "write_file"]);
+		expect(system).toMatch(/save/i);
+		expect(system).toMatch(/no tool call/i);
+		expect(system).not.toMatch(UNAVAILABLE);
+	});
+
+	it("keeps simulation guidance for an unrestricted profile", async () => {
+		const { system } = await systemPromptFor(undefined);
+		expect(system).toContain("Run it with run_sim");
+		expect(system).toContain("tb_skeleton");
+		expect(system).toContain("Ask verifier");
+	});
+
+	it("gives a read-only profile no instruction to change files", async () => {
+		const { system } = await systemPromptFor(["read_file"]);
+		expect(toolNames(system)).toEqual(["read_file"]);
+		expect(system).not.toMatch(UNAVAILABLE);
+		expect(system).not.toMatch(/write_file|replace_lines/);
+	});
+
+	it("still rejects a call to a tool that is not allowed", async () => {
+		const { model } = await systemPromptFor(["read_file", "write_file"], ["@tool run_sim\n@end", "Done."]);
+		expect(String(model.requests[1]!.messages.at(-1)!.content)).toMatch(/run_sim/);
+		expect(String(model.requests[1]!.messages.at(-1)!.content)).toMatch(/not|unknown|invalid/i);
+	});
+
+	it("keeps user-authored instructions and reports tools they name that are off", async () => {
+		await writeFile(path.join(agentDir, "prompt.md"), "Run run_sim after every edit.\n");
+		const { system, result } = await (async () => {
+			const model = fakeModel(["Done."]);
+			const result = await runAgent({ agentDir, workspace, task: "t", server: { baseUrl: "http://fake/v1", model: "fake" }, runsDir, commands: { compile: [], simulate: [] }, overrides: { tools: ["read_file"] }, exec: okExec, fetchFn: model.fetchFn });
+			return { system: model.requests[0]!.messages[0]!.content as string, result };
+		})();
+		expect(system).toContain("Run run_sim after every edit.");
+		expect(system).not.toMatch(/^- run_sim:/m);
+		const events = await traceEvents(result.traceDir);
+		expect(events.some((e) => e.type === "note" && String(e.text).includes("run_sim"))).toBe(true);
+	});
+});

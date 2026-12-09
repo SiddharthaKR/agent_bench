@@ -271,6 +271,37 @@ function short(text: string, max = 110): string {
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+const TOOL_MARKER = /^(\s*(?:[-*]\s+)?)((?:\[(?:needs|without):[^\]]*\]\s*)+)/;
+
+/**
+ * Keeps a built-in instruction only when it applies to the tools this run has. A line may start
+ * with [needs: a, b] (every tool present) and/or [without: a, b] (none present). Unmarked lines,
+ * including user-authored ones, pass through unchanged.
+ */
+export function applyToolMarkers(text: string, have: ReadonlySet<string>): string {
+	const out: string[] = [];
+	for (const line of text.split("\n")) {
+		const match = TOOL_MARKER.exec(line);
+		if (!match) { out.push(line); continue; }
+		let keep = true;
+		for (const [, kind, list] of match[2]!.matchAll(/\[(needs|without):([^\]]*)\]/g)) {
+			const names = list!.split(",").map((name) => name.trim()).filter(Boolean);
+			if (kind === "needs" ? !names.every((name) => have.has(name)) : names.some((name) => have.has(name))) keep = false;
+		}
+		if (keep) out.push(match[1] + line.slice(match[0].length));
+	}
+	return out.join("\n");
+}
+
+const LATE_TOOLS = new Set(["ask_cloud", "repo_map", "run_workflow", "propose_workflow", "update_notes"]);
+
+/** Tools the profile declares but this run lacks, named by a line that carries no marker. */
+function unavailableToolMentions(prompt: string, declared: readonly string[], have: ReadonlySet<string>): string[] {
+	const missing = [...new Set([...declared, "use_skill", "ask_agent"])].filter((name) => !have.has(name) && !LATE_TOOLS.has(name));
+	const lines = prompt.split("\n").filter((line) => !TOOL_MARKER.test(line));
+	return missing.filter((name) => lines.some((line) => new RegExp(`\\b${name}\\b`).test(line)));
+}
+
 /** Reads an agent folder and builds its system prompt. */
 export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}) {
 	const agentFile = JSON.parse(await readFile(path.join(agentDir, "agent.json"), "utf8")) as AgentFile;
@@ -305,10 +336,14 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 		specs.push(await subagentTool(agentDir, agentFile.subagents, options.runSubagent));
 	}
 	const pinned = skills.filter((skill) => skill.always || preloaded.has(skill.name));
-	const always = pinned.map((skill) => `## ${skill.name}\n${skill.text}`);
+	const have: ReadonlySet<string> = new Set(specs.map((spec) => spec.name));
+	const promptFor = (names: ReadonlySet<string>) => [applyToolMarkers(prompt, names), ...pinned.map((skill) => applyToolMarkers(`## ${skill.name}\n${skill.text}`, names))].join("\n\n");
+	for (const name of unavailableToolMentions(prompt, agentFile.tools, have)) {
+		skillNotes.push(`The agent instructions mention "${name}", which is not available in this run. The instructions were kept as written.`);
+	}
 	const listing = optional.length && keepSkills ? `\n\nSkills you can load with use_skill:\n${optional.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}` : "";
 	return {
-		agentFile, specs, systemPrompt: [prompt, ...always, renderToolHelp(specs)].join("\n\n") + listing, skillNotes,
+		agentFile, specs, systemPrompt: [promptFor(have), renderToolHelp(specs)].join("\n\n") + listing, skillNotes, promptFor,
 		pinnedSkills: pinned.map((skill) => skill.name),
 		offeredSkills: keepSkills ? optional.map((skill) => skill.name) : [],
 		skillSources: keepSkills ? skills : pinned,

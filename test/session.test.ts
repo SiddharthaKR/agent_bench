@@ -673,3 +673,52 @@ describe("kept session events", () => {
 		expect(events.map((e: { type: string }) => e.type)).toEqual(["step", "user", "step"]);
 	});
 });
+
+describe("session instructions follow the allowed tools", () => {
+	const builtIn = path.resolve("agents/fpga");
+	const UNAVAILABLE = /\b(run_sim|compile|tb_skeleton|tb_checks|use_skill|ask_agent|verifier)\b/;
+
+	async function firstSystem(options: { agentDir?: string; mode?: "plan" | "act" }) {
+		const model = fakeModel(["Done."]);
+		const session = await createSession({
+			id: "tools-prompt",
+			agentDir: options.agentDir ?? builtIn,
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			mode: options.mode,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+		});
+		const done = idleAfterWork(session);
+		session.send("Fix the counter.");
+		await done;
+		return model.requests[0]!.messages[0]!.content;
+	}
+
+	it("keeps simulation guidance when every tool is available", async () => {
+		const system = await firstSystem({});
+		expect(system).toContain("Run it with run_sim");
+		expect(system).not.toContain("Save every change");
+	});
+
+	it("drops guidance for tools that plan mode switches off", async () => {
+		const system = await firstSystem({ mode: "plan" });
+		expect(system).toContain("Plan mode (on now)");
+		expect(system).not.toContain("Run it with run_sim");
+		expect(system).not.toContain("Save every change");
+		expect(system).toContain("You cannot change files");
+	});
+
+	it("follows a profile that lists only some tools", async () => {
+		const copy = path.join(root, "agents", "narrow");
+		await mkdir(copy, { recursive: true });
+		await writeFile(path.join(copy, "agent.json"), JSON.stringify({ name: "Narrow", tools: ["read_file", "write_file"] }));
+		await writeFile(path.join(copy, "prompt.md"), await readFile(path.join(builtIn, "prompt.md"), "utf8"));
+		const system = await firstSystem({ agentDir: copy });
+		expect(system).toContain("Save every change with write_file");
+		expect(system.slice(0, system.indexOf("\nTools:"))).not.toMatch(UNAVAILABLE);
+	});
+});

@@ -21,4 +21,4 @@ An output reg port is already a register: assign it directly. Never add a second
 
 Follow the specified reset, handshake and cycle latency. Keep testbench delays out of synthesizable logic.
 Drive testbench inputs away from the active clock edge. For each check, print $display("PASS name") or $display("FAIL name ..."). End with $finish.
-Compile after edits, simulate the testbench, and read failures before claiming success.
+Check your work with the tools you have, and read failures before claiming success.

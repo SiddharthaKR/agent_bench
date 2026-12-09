@@ -231,7 +231,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		? project.config.commands.filter((cmd) => cmd.agentTool).map((cmd) => cmd.name)
 		: [];
 	let runSubagent: SubagentRunner;
-	let { agentFile, specs, systemPrompt, skillNotes } = await loadAgent(options.agentDir, {
+	let { agentFile, specs, systemPrompt, skillNotes, promptFor } = await loadAgent(options.agentDir, {
 		globalSkillDirs: options.globalSkillDirs,
 		cloud: options.cloud,
 		hosts: options.hosts,
@@ -239,6 +239,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		projectToolNames: projectCommandToolNames,
 		vivadoRoot: options.vivadoRoot,
 	});
+	const actPromptBody = promptFor(new Set(specs.map((spec) => spec.name)));
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);
 	const mcpResolved = resolveAgentMcpEntries(agentFile.mcp, mcpLibrary);
 	const resolvedMcp = mcpResolved.servers.some((server) => server.enabled)
@@ -343,7 +344,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const actSpecs = [...specs];
 		const planSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
 		const actSystemPrompt = systemPrompt;
-		const planSystemPrompt = systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(planSpecs))
+		const planSystemPrompt = systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(planSpecs)).replace(actPromptBody, () => promptFor(new Set(planSpecs.map((spec) => spec.name))))
 			+ "\n\n## Plan mode (on now)\nThe user wants a plan first, not the change. Writing and command tools are switched off on purpose, so do not try to call them and do not say you cannot do the task."
 			+ " Read files if you need to, then reply in plain text with a numbered task list: each step names the file to create or change, what to put in it, and the check to run afterwards (build, lint or simulation)."
 			+ " The user approves the plan, and then you carry it out with all tools.";
