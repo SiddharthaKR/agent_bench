@@ -35,11 +35,17 @@ async function collectDesignFiles(workspace: string): Promise<string[]> {
 	return files;
 }
 
+/** passed and failed are checks; unavailable and skipped say why no check ran. */
+export type EditCompileStatus = "passed" | "failed" | "unavailable" | "skipped";
+
 export interface EditCompileResult {
 	ok: boolean;
+	status: EditCompileStatus;
 	text: string;
 	compiledFiles: string[];
 }
+
+const skipped = (reason: string): EditCompileResult => ({ ok: false, status: "skipped", text: `Compile skipped: ${reason}`, compiledFiles: [] });
 
 /** Runs the project compile on design files after saving a Verilog/SystemVerilog/header file. */
 export async function compileAfterEdit(
@@ -48,18 +54,22 @@ export async function compileAfterEdit(
 	isError: boolean,
 	ctx: ToolContext & { smallFileLines?: number },
 ): Promise<EditCompileResult | undefined> {
-	if (isError || !EDIT_TOOLS.has(toolName) || !ctx.commands?.compile?.length) return undefined;
+	if (isError || !EDIT_TOOLS.has(toolName)) return undefined;
 	const rawPath = String(args.path ?? args.out ?? "").trim();
 	if (!rawPath) return undefined;
 	const resolved = resolveInWorkspace(ctx.workspace, rawPath);
 	if (!resolved.ok || !/\.(?:v|sv|vh|svh)$/i.test(resolved.rel)) return undefined;
 
+	if (!ctx.commands?.compile?.length) return skipped("no compile command is configured.");
+
 	const designs = await collectDesignFiles(ctx.workspace);
-	if (designs.length === 0) return undefined;
+	if (designs.length === 0) return skipped(`${resolved.rel} is a testbench, or there is no design file to compile yet.`);
 
 	const checked = await compileFiles(designs, ctx);
+	if (checked.unavailable) return { ok: false, status: "unavailable", text: `Compile: UNAVAILABLE - ${checked.text} The edit was saved but not checked.`, compiledFiles: [] };
 	return {
 		ok: checked.ok,
+		status: checked.ok ? "passed" : "failed",
 		text: checked.ok ? "Compile: PASS" : `Compile: FAIL\n${checked.text}`,
 		compiledFiles: checked.ok ? [...new Set([...designs, resolved.rel])] : [],
 	};

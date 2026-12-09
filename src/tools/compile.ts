@@ -38,7 +38,7 @@ export function outputLines(...parts: string[]): string[] {
 }
 
 /** `errorLines` holds the compiler message lines when the compile itself failed. */
-export type CompileOutcome = ToolOutput & { files: string[]; errorLines?: string[] };
+export type CompileOutcome = ToolOutput & { files: string[]; errorLines?: string[]; unavailable?: boolean };
 
 function parseFileArgs(filesArg: unknown): string[] {
 	if (Array.isArray(filesArg)) {
@@ -100,7 +100,7 @@ async function compileCore(filesArg: unknown, ctx: ToolContext & { smallFileLine
 	const r = await ctx.exec(program, args, { cwd: ctx.workspace, timeoutMs: TIMEOUT_MS, signal: ctx.signal });
 	const interfaces = await interfaceHints(rels, ctx);
 	const failed = (text: string) => fail([text, ...interfaces].join("\n"));
-	if (r.notFound) return failed(`The compiler "${program}" is not installed on this machine.`);
+	if (r.notFound) return { ...failed(`The compiler "${program}" is not installed on this machine.`), unavailable: true };
 	if (r.timedOut) return failed("Compile timed out after 60 s.");
 
 	const lines = outputLines(r.stderr, r.stdout);

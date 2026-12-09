@@ -470,7 +470,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						captureEdits,
 						globalSkillDirs,
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
-						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? (candidate && step.outputs?.some(output => output.kind === "hdl_source") ? true : switches?.compileAfterEdit)),
+						// Factory HDL steps are checked by default inside runAgent; an explicit false wins here.
+						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),
 						vivadoLogDigest: switches?.vivadoLogDigest,
 						errorLibraryHints: errorHints,
 						collectErrorCandidates: switches?.collectErrorCandidates,
