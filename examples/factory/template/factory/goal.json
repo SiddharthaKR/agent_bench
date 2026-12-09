@@ -1,0 +1,6 @@
+{
+	"goalChecks": ["simulation", "implementation"],
+	"requirements": [
+		{ "id": "task", "text": "<REQUIREMENT: one plain sentence copied from TASK.md 'Done when'.>", "checks": ["simulation", "implementation"] }
+	]
+}

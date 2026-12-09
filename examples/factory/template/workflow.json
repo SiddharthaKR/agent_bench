@@ -1,0 +1,48 @@
+{
+	"id": "factory-template",
+	"name": "Board-neutral factory project",
+	"task": "Implement the changes specified in TASK.md.",
+	"vars": {},
+	"factory": { "version": 1, "goal": "factory/goal.json", "mode": "checkpointed" },
+	"protect": ["TASK.md", "workflow.json", "project.json", "factory", "checks", "board/board.xdc"],
+	"steps": [
+		{
+			"id": "develop",
+			"type": "agent",
+			"name": "Change the RTL",
+			"agent": "factory-rtl",
+			"task": "Read TASK.md and rtl/top_core.sv. Make the requested RTL change in rtl/top_core.sv only. Preserve the module interface unless TASK.md says otherwise. Write the complete file and finish so the fixed workflow checks can run. {task}",
+			"tools": ["read_file", "write_file"],
+			"outputs": [{"name": "core", "kind": "hdl_source", "path": "rtl/top_core.sv", "required": true}],
+			"takeover": "default",
+			"maxSeconds": 180
+		},
+		{
+			"id": "integrate",
+			"type": "agent",
+			"name": "Change the board wrapper",
+			"agent": "factory-rtl",
+			"task": "Read TASK.md and board/top.sv. Make only the wrapper change TASK.md asks for. Preserve the pin interface, clock input, synchronizers, reset and core instance. Edit board/top.sv only, then finish. {task}",
+			"tools": ["read_file", "write_file", "replace_lines"],
+			"outputs": [{"name": "wrapper", "kind": "hdl_source", "path": "board/top.sv", "required": true}],
+			"takeover": "default",
+			"maxSeconds": 150
+		},
+		{
+			"id": "simulation",
+			"type": "command",
+			"name": "Simulate the core and wrapper",
+			"projectCommand": "simulate",
+			"timeoutSec": 35,
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+		},
+		{
+			"id": "implementation",
+			"type": "command",
+			"name": "Implement and time the target in Vivado",
+			"projectCommand": "implementation",
+			"timeoutSec": 240,
+			"onFail": { "goTo": "develop", "maxRounds": 4, "routeByOutput": true }
+		}
+	]
+}

@@ -258,6 +258,8 @@ AMD Ross (`github.com/Xilinx/ross-ai-assistant`, MIT licence) adds Vivado and Vi
 
 The shared runner is board-neutral. Everything about one board lives in one project folder. Copy [`examples/factory/kcu116-press-counter/`](../examples/factory/kcu116-press-counter/) (or [`scu35-capture/`](../examples/factory/scu35-capture/)) and change the files below. Do not edit `src/` or `workflows/` for a board.
 
+For an empty, board-neutral starting point with placeholders and a first-task list, copy [`examples/factory/template/`](../examples/factory/template/).
+
 1. **Folder layout** (as in the KCU116 example): `TASK.md`, `project.json`, `workflow.json`, `factory/goal.json`, `board/` (wrapper and constraints), `rtl/` (the starter stubs the agents edit), `checks/` (the executable gates).
 2. **`TASK.md`:** state the behavior, the module and port contract to preserve, and the board facts the agents may not change (clock, reset, pins, synchronizers). Cite where each fact came from.
 3. **Board files.** `board/board.xdc` holds the pin and clock constraints, taken from the vendor board definition for the exact board revision. `board/top.sv` is the wrapper with the clock buffer, synchronizers and a disconnected output the agent must connect. The target part is not a `project.json` field in the examples. It is set in the Vivado script `checks/build.tcl` (`synth_design -part ...`), so set it there.
