@@ -2378,3 +2378,18 @@ The clean KCU116 run `b6a8fb61` switched from Qwen3 8B to Gemma 4 E4B on the sam
 The separate deterministic RTL control passed the protected core and board simulations and the independent judge across four core thresholds and 240 randomized input segments. Vivado implemented it at 300 MHz, routed all 47 routable nets, and wrote a bitstream. The final timing report shows +2.051 ns setup slack and +0.058 ns hold slack. This control used isolated RTL and the stock KCU116 pin constraints. The starter continues to begin from the incomplete design.
 
 The runner now reads the mismatch lines a bench prints (`expected X, got Y`, with an optional time and signal name) and states in clock cycles whether the output is late or early by one to four cycles, stuck at one value, or x/z after reset. The hint reuses the error library: the late wording is unchanged and three new entries (sim-early-output, sim-stuck-output, sim-x-after-reset) carry the other verdicts. Library hints are on by default when a workflow has a factory block; `--no-error-hints` or an explicit false switch turns them off, and non-factory workflows are unchanged. The bench convention is documented in HOWTO.md and shown in the starter's placeholder bench, and the KCU116 development copy now reports up to eight mismatches before stopping. The detector is unit tested and was run on the development bench's output, but its effect on model success rates has not been measured.
+
+### 39.21 Error-library hints on and off (December 9)
+
+Same model (Gemma 4 E4B), same workflows and fixtures; only factory error hints differed (`--no-error-hints`, or a copy of the workflow with `errorHints: false` outside the project, for the held-out repairs). Task set A used the held-out repair and pulse-stretcher tasks with two attempts each and a 75-second solver budget; B was the SCU35 capture command and C the KCU116 command, one run each. Run folders are `runs/hints-ab-20261209/A-on`, `A-off` and the `runs/hints-ab-20261209-{A,B,C}-{on,off}.log` files.
+
+| Task | Hints on: passes, calls, time | Hints off: passes, calls, time |
+|---|---|---|
+| Counter wrap | 2/2, 14, 42.7 s | 2/2, 15, 47.7 s |
+| Valid/ready deadlock | 1/2, 25, 99.5 s | 2/2, 17, 75.0 s |
+| FIFO full flag | 1/2, 8, 90.7 s | 2/2, 13, 75.3 s |
+| Pulse stretcher (new design) | 2/2, 10, 49.0 s | 2/2, 13, 40.4 s |
+| SCU35 capture (`93e2ef04` on, `d403fee2` off) | 0/1, 20, 288 s | 0/1, 21, 215 s |
+| KCU116 press counter (`bfb3426c` on, `4fa244f2` off) | 0/1, 44, 450 s | 0/1, 46, 351 s |
+
+The repair and design totals were 6/8 with hints on and 8/8 with hints off, each verdict being the public check plus the separate judge. No hint of any kind, including the late, early, stuck and x-after-reset detectors, appeared in any of the 10 attempts or runs of the hints-on arm. The failing messages were assertion text without a run of expected/got rows, or compile errors, so there was no fired hint to follow, and the effect of a fired hint on the next attempt was not measured. The two hints-on failures were a valid/ready attempt that repeated the same stalled-payload assertion in all three rounds and a FIFO attempt that hit the 75-second limit after a syntax error. Neither SCU35 nor KCU116 published in either arm (the SCU35 hints-off run passed the capture checks and failed board simulation, the hints-on run failed the capture check in all four rounds), and the KCU116 fixture stayed byte-identical to the frozen copy before and after. With a 2-pass difference on 8 attempts and a known run-to-run noise of that size, this is no measurable effect of hints on this set, because the detectors never fired; a set whose benches print repeated expected/got rows is needed to test them.
