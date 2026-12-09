@@ -72,6 +72,44 @@ node bench.mjs compare --server 187 --model <ID> --verilogeval verilog-eval --sp
 
 The model never sees the judge, in either arm. Temperature 0, 4,096 tokens per reply, 120 s per trial (`--seconds`).
 
+## What is in the harness, and why
+
+The kit keeps only the parts that measurably helped in Agent Bench (Gemma 4 E4B, VerilogEval). Each part is one small file.
+
+| Part | What it does | File | Evidence |
+|---|---|---|---|
+| **Compile tool** | Icarus compiles every draft before it can be submitted | `harness/icarus.mjs` | Answers that do not compile: 29 raw → 2 harness (117 held-out) |
+| **Public smoke test** | Runs a short visible testbench if the task has one (`tasks/*/public.sv`); its `$fatal` message goes back to the model | `harness/icarus.mjs` | Catches behaviour bugs a compiler cannot see, e.g. async vs sync reset |
+| **Hints** | Adds a one-line cause under a known compiler error | `harness/hints.mjs` | 5 held-out problems failed to compile in the loop, got the hint and then passed |
+| **Verilog rules** | Seven short rules appended to the prompt (reg vs wire, declarations at module level, sync reset, sized constants) | `harness/prompts.mjs` | 8 raw compile failures were right on the first harness draft |
+| **Retry loop** | Up to 3 drafts; only the latest draft and its failure stay in context | `harness/loop.mjs` | Needed for the compile and hint fixes above |
+| **Guard** | Accepts plain RTL only; refuses code that prints or stops the simulation | `harness/guard.mjs` | Keeps the score honest: only the judge can print `Mismatches:` |
+| **Hidden judge** | VerilogEval's own testbench, same for raw and harness, never shown to the model | `harness/icarus.mjs` | Makes raw vs harness a fair comparison |
+
+The hints are Agent Bench's built-in compiler rules, with the wording unchanged:
+
+| Compiler says | Hint the model gets |
+|---|---|
+| `... is not a valid l-value` | only a reg can be assigned in an always block; a wire needs assign. |
+| `Unable to bind wire/reg/memory` | this name is not declared in this module. |
+| `Syntax in assignment statement l-value` | check the line above for a missing semicolon or end. |
+| `concatenation operand ... has indefinite width` | inside { } every constant needs a size, for example 4'd14. |
+| `syntax error` on `14'sd-8192` | a sized constant cannot contain a minus sign; write -8192. |
+| `syntax error` on a declaration inside `always` | declare localparam, parameter, wire, reg and integer at module level. |
+| `Include file ... not found` | do not use `include; write one self-contained module. |
+
+## What is not in the harness, and why
+
+| Left out | What we measured in Agent Bench |
+|---|---|
+| **Skills** (short guides loaded on demand) | No clear gain. Auto-picked skills scored 25.0 vs 24.0 of 39 (noise is about ±3). On the 47 held-out problems where the model loaded a skill, the harness solved 19 vs raw 18. The model also asked 32 times for a skill named "none". One case did help (a reset guide), so skills may matter on real projects; not shown yet. |
+| **RAG** (retrieving documents, e.g. AMD Ross) | Not measured. A fair 2×2 test is designed but not run. VerilogEval specs are self-contained, so there is little to retrieve. |
+| **Model-written testbenches** | Hurt. Small models write wrong expected values, then "fix" correct code. Blocking them took dev from 19 to 24 of 39 and the time per problem from 115 s to 18 s. |
+| **Several drafts and voting** | Hurt on one GPU: 5 drafts with a simulation vote scored 23 vs 28.5 of 39 (Gemma 4 12B), because the extra replies queue up and time out. |
+| **File tools, port check, repeat detection** | They exist in full Agent Bench for multi-file projects. A single-module benchmark does not need them. |
+
+To try skills or RAG yourself, add the text to `VERILOG_RULES` in `harness/prompts.mjs` (or a new message in `messagesFor`) and run `compare` with `--repeat 3` before and after. Keep a change only if it wins by more than the noise.
+
 ## The code (about 500 lines)
 
 ```
