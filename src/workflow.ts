@@ -29,6 +29,7 @@ import { writeFile as writeFileTool } from "./tools/write_file.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 import { buildWorkflowVerification } from "./fpga/evidence.ts";
 import { dependencyIssues } from "./shared/workflow-dependencies.ts";
+import { guardCheck, guardRepair } from "./factory/best.ts";
 import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent, type DispatchHooks } from "./factory/supervisor.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
@@ -73,6 +74,8 @@ export interface WorkflowDeps {
 	promoteFactoryCandidate?: (revision: string) => Promise<string>;
 	serverEndpoints?: Readonly<Record<string,string>>;
 	factoryJobsDir?: string;
+	/** Where the best revision of the owned files is kept; outside the candidate so it never changes a revision. */
+	factoryCheckpointDir?: string;
 	resolveFactoryCommand?(name: string): Promise<{ program: string; args: string[] }>;
 	authorizeFactoryCommand?(program: string, args: string[], cwd: string): void | Promise<void>;
 	interactiveQuestions?: boolean;
@@ -542,6 +545,19 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		routedOwner.set(failed.id, owner);
 		return owner;
 	};
+	let lastRepaired: string[] | undefined;
+	const ownedFiles = (step: AgentStep): string[] => {
+		try { return deps.workerOutputs?.(step) ?? []; } catch { return []; }
+	};
+	const allOwned = (): string[] => [...new Set(workflow.steps.flatMap(s => s.type === "agent" && s.enabled !== false ? ownedFiles(s) : []))];
+	/** The rejected revision cannot certify anything: its evidence is dropped and the rejection recorded. */
+	const rejectRevision = (revision: string, reason: string): void => {
+		const factory = state.factory!;
+		if (revision !== factory.revision) factory.checks = factory.checks.filter(check => check.revision !== revision);
+		(factory.rejectedRevisions ??= []).push({ revision, reason, round: state.round });
+		const note = `Rejected revision ${revision.slice(0, 12)}: ${reason}. Kept the best revision.`;
+		state.log.push(note);
+	};
 	let controller = new AbortController();
 	let buildCreated = false;
 	const questionBudget = { used: 0 };
@@ -751,6 +767,17 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}
 				outcome = { ...result, ok: result.ok || checksDecide } as StepOutcome;
 				if (state.factory) state.factory.revision = await candidateRevision(deps.workspace);
+				const owned = ownedFiles(settings);
+				if (state.factory && deps.factoryCheckpointDir && owned.length) {
+					lastRepaired = owned;
+					const verdict = await guardRepair(deps.factoryCheckpointDir, deps.workspace, owned);
+					if (!verdict.ok) {
+						const damaged = state.factory.revision;
+						state.factory.revision = await candidateRevision(deps.workspace);
+						rejectRevision(damaged, verdict.problems.join("; "));
+						outcome = { ...outcome, ok: false, text: `Rejected: this edit changed the declared interface of the best revision (${verdict.problems.join("; ")}). The previous files were restored: ${verdict.restored.join(", ")}.` };
+					}
+				}
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
 			} else if (step.type === "command") {
@@ -766,6 +793,16 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					factory.revision = await candidateRevision(deps.workspace);
 					if (factory.revision !== revision && factory.requiredChecks.includes(step.id)) outcome = {ok:false, text:`Project inputs changed while required check ${step.id} ran.`};
 					factory.checks.push({stepId:step.id, round:state.round, command:step.projectCommand ?? JSON.stringify(step.command), revision, passed:outcome.ok, finishedAt:new Date().toISOString()});
+					if (deps.factoryCheckpointDir) {
+						const passedHere = factory.checks.filter(c => c.revision === revision && c.passed).map(c => c.stepId);
+						const verdict = await guardCheck(deps.factoryCheckpointDir, deps.workspace, allOwned(), { stepId: step.id, passed: outcome.ok, revision, passedHere: [...new Set(passedHere)], repaired: lastRepaired });
+						if (verdict.rolledBack) {
+							factory.revision = await candidateRevision(deps.workspace);
+							rejectRevision(revision, `lost passing check ${verdict.lost}`);
+							outcome = { ...outcome, text: `${outcome.text}
+Rolled back to the best revision: this repair lost check ${verdict.lost}, which it had passed. Restored: ${verdict.restored.join(", ") || "nothing"}.` };
+						}
+					}
 				}
 			} else if (step.type === "csv_plot") {
 				const csvStep = step as CsvPlotStep;

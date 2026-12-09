@@ -18,7 +18,7 @@ const CLOSERS = new Set(Object.values(OPEN));
 const FILE_LEVEL = new Set(["import", "timeunit", "timeprecision"]);
 
 /** Replace comments and string literals with spaces, keeping line breaks so line numbers stay right. */
-function blank(text: string): string {
+export function blank(text: string): string {
 	return text.replace(/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\n])*"?/g, (m) => m.replace(/[^\n]/g, " "));
 }
 

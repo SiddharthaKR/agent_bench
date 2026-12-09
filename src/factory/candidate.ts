@@ -84,7 +84,7 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 		return invocation;
 	}
 	return {
-		workspace, factoryCandidate: true, factoryJobsDir: path.join(root, "jobs"),
+		workspace, factoryCandidate: true, factoryJobsDir: path.join(root, "jobs"), factoryCheckpointDir: path.join(root, "best"),
 		async promoteFactoryCandidate(revision: string) {
 			if (!/^[a-f0-9]{64}$/.test(revision) || await candidateRevision(workspace) !== revision) throw new Error("Candidate changed after its checks passed.");
 			const target = path.join(root, "promoted", revision);

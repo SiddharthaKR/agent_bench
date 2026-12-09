@@ -52,6 +52,8 @@ export interface FactoryRunState {
 	workspace: string;
 	humanInterventions?: number;
 	promotedWorkspace?: string;
+	/** Revisions a repair produced that were rolled back because they damaged the best one. */
+	rejectedRevisions?: { revision: string; reason: string; round: number }[];
 	servers: string[];
 	deadline: number;
 	maxAttempts: number;
