@@ -2,6 +2,7 @@
 	"id": "factory-rtl-repair-e4-escalate",
 	"name": "Staged RTL repair with factory escalation",
 	"task": "Implement the requested RTL behavior.",
+	"retryEvidence": "rows-first",
 	"vars": {
 		"design": ""
 	},

@@ -2,6 +2,7 @@
 	"id": "factory-rtl-repair-e4-cheap",
 	"name": "Single-worker RTL repair control",
 	"task": "Implement the requested RTL behavior.",
+	"retryEvidence": "rows-first",
 	"vars": {
 		"design": ""
 	},

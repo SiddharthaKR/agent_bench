@@ -45,14 +45,14 @@ describe("simulation failures are not compile errors", () => {
 const ok = (changes: Partial<ExecResult>): ExecResult => ({ code: 0, stdout: "", stderr: "", notFound: false, timedOut: false, ...changes });
 
 describe("factory retry text for a simulation mismatch", () => {
-	it("shows the mismatch rows first, with no testbench source and no compile label", async () => {
+	async function retryText(retryEvidence?: "rows-first"): Promise<string> {
 		const dir = await mkdtemp(join(tmpdir(), "e4-sim-"));
 		try {
 			await mkdir(join(dir, "checks"));
 			const bench = Array.from({ length: 50 }, (_, i) => i === 41 ? "        if (errors) $fatal(1, \"%0d mismatches\", errors);" : `// bench line ${i + 1}`).join("\n");
 			await writeFile(join(dir, "checks", "tb.sv"), bench);
 			const tasks: string[] = [];
-			const workflow: Workflow = { id: "t", name: "T", task: "", vars: {}, steps: [
+			const workflow: Workflow = { id: "t", name: "T", task: "", vars: {}, ...(retryEvidence ? { retryEvidence } : {}), steps: [
 				{ id: "write", name: "Write", type: "agent", agent: "fpga", task: "Repair" },
 				{ id: "check", name: "Check", type: "command", command: ["repro"], onFail: { goTo: "write", maxRounds: 2 } },
 			] };
@@ -63,17 +63,29 @@ describe("factory retry text for a simulation mismatch", () => {
 			};
 			const run = createWorkflowRun("r", workflow, "", deps);
 			await new Promise<void>((resolve) => { run.subscribe((event) => { if (event.type === "state" && event.state.status !== "running") resolve(); }); run.start(); });
-			const retry = tasks[1]!;
-			expect(retry).toContain("failed in round 1");
-			expect(retry).not.toMatch(/compile error/);
-			expect(retry).not.toContain("Nearby code");
-			expect(retry).not.toContain("$fatal");
-			expect(retry).not.toContain("vvp exited");
-			for (const row of rows) expect(retry).toContain(row);
-			expect(retry.indexOf(rows[0]!)).toBeLessThan(retry.indexOf("3 mismatches"));
-			expect(retry).toContain("3 mismatches");
+			return tasks[1]!;
 		} finally {
 			await rm(dir, { recursive: true, force: true });
 		}
+	}
+	it("with the explicit rows-first option: mismatch rows first, no testbench source and no compile label", async () => {
+		const retry = await retryText("rows-first");
+		expect(retry).toContain("failed in round 1");
+		expect(retry).not.toMatch(/compile error/);
+		expect(retry).not.toContain("Nearby code");
+		expect(retry).not.toContain("$fatal");
+		expect(retry).not.toContain("vvp exited");
+		for (const row of rows) expect(retry).toContain(row);
+		expect(retry.indexOf(rows[0]!)).toBeLessThan(retry.indexOf("3 mismatches"));
+		expect(retry).toContain("3 mismatches");
+	});
+	it("by default the evidence keeps its old order (count line first, testbench source attached) but is still not labelled a compile error", async () => {
+		const retry = await retryText();
+		expect(retry).toContain("failed in round 1");
+		expect(retry).not.toMatch(/compile error/);
+		expect(retry).toContain("Nearby code");
+		expect(retry).toContain("3 mismatches");
+		const fatal = retry.indexOf("3 mismatches");
+		for (const row of rows) if (retry.includes(row)) expect(retry.indexOf(row)).toBeGreaterThan(fatal);
 	});
 });

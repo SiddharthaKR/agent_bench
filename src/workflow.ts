@@ -115,6 +115,7 @@ export function fillPlaceholders(text: string, vars: Record<string, string>): st
 
 export function validateWorkflow(workflow: Workflow, knownServers?: readonly string[] | ReadonlySet<string>, defaultServer?: string): string[] {
 	const problems = dependencyIssues(workflow.steps).map(issue => issue.message);
+	if (workflow.retryEvidence !== undefined && workflow.retryEvidence !== "rows-first") problems.push("retryEvidence must be \"rows-first\" when set.");
 	if (workflow.factory) {
 		if (workflow.factory.version !== 1 || !workflow.factory.goal?.trim() || !["checkpointed", "yolo"].includes(workflow.factory.mode ?? "checkpointed")) problems.push("Invalid factory version, goal path, or mode.");
 		const factory = workflow.factory;
@@ -301,7 +302,7 @@ async function stageStepInputs(step: WorkflowStep, vars: Record<string, string>,
 	return undefined;
 }
 
-async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number }; pending?: { phase: string; gate: string } }> {
+async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob, rowsFirst = false): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number }; pending?: { phase: string; gate: string } }> {
 	const stageError = await stageStepInputs(step, vars, deps.workspace);
 	if (stageError) return { ok: false, text: stageError };
 	if (!step.projectCommand && step.command?.length === 1) {
@@ -384,7 +385,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	const firstFailure = !normalOk ? causal ?? primaryDiagnostic(lines, isFailureLine) : undefined;
 	const diagnostics = job && firstFailure ? [...new Set([firstFailure, ...failures])] : failures;
 	// Printed expected/got rows say what the design did; show them ahead of the count line and the runtime's exit wrapper.
-	const rows = normalOk ? [] : mismatchRows(lines);
+	const rows = normalOk || !rowsFirst ? [] : mismatchRows(lines);
 	const selected = normalOk ? lines.slice(-5)
 		: rows.length ? [...rows, ...diagnostics.filter(line => !rows.includes(line) && !isJsError(line)).slice(0, 3)]
 		: diagnostics.length ? diagnostics.slice(0, 10) : lines.slice(-10);
@@ -411,7 +412,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	if (ok && !text) text = "Finished with no output.";
 	let failureEvidence = step.onFail?.routeByOutput && !causal
 		? (firstFailure ? { message: firstFailure.slice(0, 600) } : undefined)
-		: await commandFailureEvidence(deps.workspace, lines, firstFailure);
+		: await commandFailureEvidence(deps.workspace, lines, firstFailure, { omitAggregateSource: rowsFirst });
 	// With printed rows, the message leads with them; the count line follows as context.
 	if (failureEvidence && rows.length && !step.expectFailure) failureEvidence = { ...failureEvidence, message: printedText };
 	const timePattern = /\btime\s*[:=]?\s*(\d+(?:\.\d+)?(?:\s*(?:fs|ps|ns|us|ms|s))?)\b/i;
@@ -894,7 +895,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}
 				const factory = state.factory;
 				const revision = factory ? await candidateRevision(deps.workspace) : undefined;
-				outcome = await runCommand(step, vars, deps, owner.signal, revision ? {runId:id, stepId:step.id, round:state.round, revision} : undefined);
+				outcome = await runCommand(step, vars, deps, owner.signal, revision ? {runId:id, stepId:step.id, round:state.round, revision} : undefined, workflow.retryEvidence === "rows-first");
 				if (outcome.hintStats && active(owner)) {
 					const funnel = state.hintFunnel ??= { eligible: 0, generated: 0, delivered: 0, relevantEdit: 0 };
 					if (outcome.hintStats.eligible) funnel.eligible++;

@@ -40,7 +40,7 @@ export function mismatchRows(lines: string[], limit = 10): string[] {
 /** A line that only counts earlier failures, such as `FATAL: tb.sv:42: 3 mismatches` or `stopping after 8 mismatches`. */
 const AGGREGATE_FAILURE = /\b\d+\s+(?:mismatch(?:es)?|errors?|failures?)\b|\bstopping after\b/i;
 
-export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string): Promise<WorkflowFailureEvidence | undefined> {
+export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string, options: { omitAggregateSource?: boolean } = {}): Promise<WorkflowFailureEvidence | undefined> {
 	if (!firstFailure) return undefined;
 	const diagnostic = prefix.exec(firstFailure);
 	const following = /^\s*(?:failure|fatal|error|assertion)\b/i.test(firstFailure)
@@ -59,7 +59,7 @@ export async function commandFailureEvidence(workspace: string, lines: string[],
 	const line = Number(reported[2]);
 	if (line < 1 || line > contents.length) return { message };
 	// A testbench line that only calls $fatal on an error count says nothing about the design; the printed rows do.
-	if (/\$(?:fatal|error)\b/.test(contents[line - 1] ?? "") && AGGREGATE_FAILURE.test(firstFailure)) return { message };
+	if (options.omitAggregateSource && /\$(?:fatal|error)\b/.test(contents[line - 1] ?? "") && AGGREGATE_FAILURE.test(firstFailure)) return { message };
 	const startLine = Math.max(1, line - 3);
 	return { message, source: { path: file.rel, line, startLine, lines: contents.slice(startLine - 1, line + 3).map((text) => text.slice(0, 240)) } };
 }

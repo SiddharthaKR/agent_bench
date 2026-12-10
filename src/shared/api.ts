@@ -363,6 +363,8 @@ export interface WorkflowFactory {
 }
 
 export interface Workflow {
+	/** Experimental: lead retry evidence with the printed expected/got rows and drop testbench source for aggregate \$fatal lines. Off by default (E4.1 missed its keep rule). */
+	retryEvidence?: "rows-first";
 	factory?: WorkflowFactory;
 	protect?: string[];
 	id: string;
