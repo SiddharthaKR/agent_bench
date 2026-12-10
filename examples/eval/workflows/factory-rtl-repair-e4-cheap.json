@@ -1,0 +1,47 @@
+{
+	"id": "factory-rtl-repair-e4-cheap",
+	"name": "Single-worker RTL repair control",
+	"task": "Implement the requested RTL behavior.",
+	"vars": {
+		"design": ""
+	},
+	"factory": {
+		"version": 1,
+		"goal": "factory/goal.json",
+		"mode": "yolo",
+		"errorHints": false
+	},
+	"steps": [
+		{
+			"id": "cheap",
+			"type": "agent",
+			"name": "Initial repair",
+			"agent": "fpga",
+			"task": "{task}\nInspect and edit {design} only. A protected public simulation runs after this step.",
+			"tools": [
+				"read_file",
+				"replace_lines",
+				"write_file"
+			],
+			"outputs": [
+				{
+					"name": "design",
+					"kind": "hdl_source",
+					"path": "{design}",
+					"required": true
+				}
+			],
+			"maxSeconds": 75,
+			"dependsOn": []
+		},
+		{
+			"id": "regression",
+			"type": "command",
+			"name": "Verify the final candidate",
+			"projectCommand": "regression",
+			"dependsOn": [
+				"cheap"
+			]
+		}
+	]
+}

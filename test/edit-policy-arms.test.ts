@@ -216,6 +216,42 @@ describe("the policy reaches the model from a workflow step on both dispatch rou
 	}
 	const system = (bodies: { messages: { role: string; content: string }[] }[]) => bodies[0]!.messages[0]!.content;
 
+	it("gives a conditional repair the failed public check's output", async () => {
+		const run = await fixture("rewrite");
+		const repair = run.workflow.steps[0] as AgentStep;
+		await writeFile(path.join(run.folder, "checks", "pass.mjs"), "console.log('FAIL: output was late'); process.exit(1);");
+		const workflow = { ...run.workflow, factory: undefined, steps: [
+			{ id: "public-check", name: "Public simulation", type: "command" as const, projectCommand: "acceptance", dependsOn: [] },
+			{ ...repair, dependsOn: ["public-check"], condition: "on_fail" as const },
+		] };
+		await runWorkflow({ root, folder: run.folder, task: "Fix m.v", fetchFn: run.fetchFn, exec: run.exec, workflow });
+		expect(run.bodies[0]?.messages.some(message => message.content.includes("FAIL: output was late"))).toBe(true);
+	});
+
+	it.each([0, 1, 2, 3])("runs the staged arm with %i failing public checks", async failures => {
+		const run = await fixture("rewrite");
+		const source = path.resolve("examples/eval/workflows/factory-rtl-repair-e4-escalate.json");
+		const workflow = JSON.parse(await readFile(source, "utf8")) as typeof run.workflow;
+		workflow.vars = { design: "m.v" };
+		workflow.factory.goal = "goal.json";
+		await writeFile(path.join(run.folder, "goal.json"), JSON.stringify({ requirements: [{ id: "check", text: "Regression passes", checks: ["regression"] }] }));
+		await writeFile(path.join(run.folder, "project.json"), JSON.stringify({ commands: { regression: "node checks/pass.mjs" } }));
+		await writeFile(path.join(run.folder, "checks", "pass.mjs"), `
+			import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+			mkdirSync(".build", { recursive: true });
+			const mark = ".build/check-count";
+			const count = existsSync(mark) ? Number(readFileSync(mark, "utf8")) : 0;
+			writeFileSync(mark, String(count + 1));
+			if (count < ${failures}) { console.log("FAIL: output was late"); process.exit(1); }
+			console.log("PASS");
+		`);
+		const state = await runWorkflow({ root, folder: run.folder, task: "Fix m.v", fetchFn: run.fetchFn, exec: run.exec, workflow });
+		expect(run.bodies).toHaveLength(1 + Math.min(failures, 2));
+		for (const body of run.bodies.slice(1)) expect(body.messages.some(message => message.content.includes("FAIL: output was late"))).toBe(true);
+		expect(state.status).toBe(failures === 3 ? "failed" : "done");
+		expect(state.verifiedCandidate?.checkStepIds).toEqual(failures === 3 ? undefined : ["regression"]);
+	}, 30_000);
+
 	it("rejects an invalid edit policy on a retry", async () => {
 		const run = await fixture("minimal");
 		const repair = run.workflow.steps[0] as AgentStep;

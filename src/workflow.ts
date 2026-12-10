@@ -706,7 +706,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const count = agentRuns.get(step.id) ?? 0;
 				agentRuns.set(step.id, count + 1);
 				const ownsRepair = !failure?.repairStepId || failure.repairStepId === step.id;
-				const diagnostic = ownsRepair ? failure : undefined;
+				const failedCheck = step.condition === "on_fail" ? workflow.steps.find(previous => previous.type === "command"
+					&& step.dependsOn?.includes(previous.id) && state.steps.some(result => result.stepId === previous.id && result.status === "failed")) : undefined;
+				const failedRun = failedCheck ? state.steps.find(result => result.stepId === failedCheck.id) : undefined;
+				const diagnostic: typeof failure = failedCheck && failedRun ? {
+					stepId: failedCheck.id, name: failedCheck.name, round: failedRun.round,
+					text: failedRun.failureEvidence ? failureContext(failedRun.failureEvidence) : failedRun.text,
+				} : ownsRepair ? failure : undefined;
 				let settings = step;
 				if (count > 0 && ownsRepair && step.retry) {
 					const { server, model, ...retry } = step.retry;
@@ -746,7 +752,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const recovering = diagnostic !== undefined;
 				if (stalled.has(step.id)) taskText += "\n\nYour previous attempt saved no change to its output files. Reassess your assigned task and use a different approach if an edit is still needed.";
 				if (diagnostic?.repeated && count > 0) taskText += "\n\nThe same failure repeated after your previous edit. Start from the diagnostic below and change the approach.";
-				const previousEdit = diagnostic && count > 0 ? lastEdit.get(step.id) : undefined;
+				const previousEdit = failedCheck ? failedCheck.dependsOn?.map(id => lastEdit.get(id)).find(Boolean)
+					: diagnostic && count > 0 ? lastEdit.get(step.id) : undefined;
 				if (previousEdit) taskText += `\n\n${previousEdit}`;
 				const hintedReport = diagnostic && !diagnostic.delivered && diagnostic.hinted ? diagnostic : undefined;
 				if (hintedReport) {

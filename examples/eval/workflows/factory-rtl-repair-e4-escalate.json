@@ -1,0 +1,120 @@
+{
+	"id": "factory-rtl-repair-e4-escalate",
+	"name": "Staged RTL repair with factory escalation",
+	"task": "Implement the requested RTL behavior.",
+	"vars": {
+		"design": ""
+	},
+	"factory": {
+		"version": 1,
+		"goal": "factory/goal.json",
+		"mode": "yolo",
+		"errorHints": false
+	},
+	"steps": [
+		{
+			"id": "cheap",
+			"type": "agent",
+			"name": "Initial repair",
+			"agent": "fpga",
+			"task": "{task}\nInspect and edit {design} only. A protected public simulation runs after this step.",
+			"tools": [
+				"read_file",
+				"replace_lines",
+				"write_file"
+			],
+			"outputs": [
+				{
+					"name": "design",
+					"kind": "hdl_source",
+					"path": "{design}",
+					"required": true
+				}
+			],
+			"maxSeconds": 20,
+			"dependsOn": []
+		},
+		{
+			"id": "quick_check",
+			"type": "command",
+			"name": "Check the initial repair",
+			"projectCommand": "regression",
+			"dependsOn": [
+				"cheap"
+			]
+		},
+		{
+			"id": "targeted",
+			"type": "agent",
+			"name": "Repair the reported failure",
+			"agent": "fpga",
+			"task": "{task}\nUse the public failure output and the previous edit to fix the affected behavior in {design}. Preserve the interface and unrelated behavior.",
+			"tools": [
+				"read_file",
+				"replace_lines",
+				"write_file"
+			],
+			"outputs": [
+				{
+					"name": "design",
+					"kind": "hdl_source",
+					"path": "{design}",
+					"required": true
+				}
+			],
+			"maxSeconds": 20,
+			"dependsOn": [
+				"quick_check"
+			],
+			"condition": "on_fail",
+			"editPolicy": "minimal"
+		},
+		{
+			"id": "targeted_check",
+			"type": "command",
+			"name": "Check the targeted repair",
+			"projectCommand": "regression",
+			"dependsOn": [
+				"targeted"
+			]
+		},
+		{
+			"id": "escalate",
+			"type": "agent",
+			"name": "Escalate the remaining regression",
+			"agent": "fpga",
+			"task": "{task}\nInspect {design} and the public check failure. Repair the reported behavior and preserve the interface.",
+			"tools": [
+				"read_file",
+				"replace_lines",
+				"write_file"
+			],
+			"outputs": [
+				{
+					"name": "design",
+					"kind": "hdl_source",
+					"path": "{design}",
+					"required": true
+				}
+			],
+			"maxSeconds": 35,
+			"dependsOn": [
+				"targeted_check"
+			],
+			"condition": "on_fail",
+			"takeover": "default"
+		},
+		{
+			"id": "regression",
+			"type": "command",
+			"name": "Verify the final candidate",
+			"projectCommand": "regression",
+			"dependsOn": [
+				"quick_check",
+				"targeted_check",
+				"escalate"
+			],
+			"condition": "always"
+		}
+	]
+}
