@@ -7,7 +7,9 @@ export type StarterId =
 	| "git-hdl-repo"
 	| "factory-project"
 	| "factory-kcu116-press"
-	| "factory-kcu116-led";
+	| "factory-kcu116-led"
+	| "factory-scu35-capture"
+	| "factory-stream-counter";
 
 export interface StarterFieldOption {
 	value: string;

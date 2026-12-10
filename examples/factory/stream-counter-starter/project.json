@@ -1,0 +1,20 @@
+{
+	"rtl": "rtl/stream_counter.sv",
+	"commands": {
+		"baseline": "node checks/run.mjs baseline",
+		"acceptance": "node checks/run.mjs acceptance",
+		"worker_sim": "node checks/run.mjs worker",
+		"synthesis": {
+			"run": "node checks/synthesis.mjs",
+			"exitCodeOnly": true
+		},
+		"implementation": {
+			"run": "node checks/implementation.mjs",
+			"exitCodeOnly": true
+		}
+	},
+	"factory": {
+		"wallSeconds": 1200,
+		"maxAttempts": 5
+	}
+}

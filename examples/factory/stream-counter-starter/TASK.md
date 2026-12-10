@@ -1,0 +1,1 @@
+Change rtl/stream_counter.sv to count accepted transfers. A transfer occurs on each rising edge with both valid and ready asserted. Keep the existing interface, synchronous reset, and 4-bit wraparound.

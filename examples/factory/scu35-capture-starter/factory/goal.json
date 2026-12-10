@@ -1,0 +1,32 @@
+{
+	"goalChecks": [
+		"capture_regression",
+		"board_simulation",
+		"synthesis",
+		"implementation"
+	],
+	"requirements": [
+		{
+			"id": "capture",
+			"text": "Capture and replay a full burst in order with reset and backpressure.",
+			"checks": [
+				"capture_regression"
+			]
+		},
+		{
+			"id": "board",
+			"text": "Integrate the burst buffer into the SCU35 board demo and count accepted replay words.",
+			"checks": [
+				"board_simulation",
+				"implementation"
+			]
+		},
+		{
+			"id": "implementation",
+			"text": "Infer block RAM and route with nonnegative setup and hold slack at the board's 100 MHz clock.",
+			"checks": [
+				"implementation"
+			]
+		}
+	]
+}

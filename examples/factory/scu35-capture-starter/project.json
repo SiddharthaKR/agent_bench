@@ -1,0 +1,18 @@
+{
+	"commands": {
+		"simulate_capture": "node checks/simulate.mjs capture",
+		"simulate_board": "node checks/simulate.mjs board",
+		"synthesis": {
+			"run": "node checks/synthesis.mjs",
+			"exitCodeOnly": true
+		},
+		"implementation": {
+			"run": "node checks/implementation.mjs",
+			"exitCodeOnly": true
+		}
+	},
+	"factory": {
+		"wallSeconds": 900,
+		"maxAttempts": 5
+	}
+}

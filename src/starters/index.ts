@@ -146,7 +146,19 @@ const STARTERS: StarterInfo[] = [
 		label: "KCU116 LED pattern (Factory)",
 		summary: "KCU116 v1.5 project with an unfinished walking LED pattern, the public spec and board facts, the 300 MHz constraint, and factory simulation and Vivado checks.",
 		fields: [],
+	},	{
+		id: "factory-scu35-capture",
+		label: "SCU35 burst capture (Factory)",
+		summary: "SCU35 demo project with a port-only stream_capture skeleton, the task, board constraints, public checks, and a factory workflow through simulation, synthesis and implementation.",
+		fields: [],
 	},
+	{
+		id: "factory-stream-counter",
+		label: "Stream counter (Factory)",
+		summary: "Baseline 4-bit counter to change so it counts accepted transfers, with public checks and the factory workflow through simulation, SCU35 synthesis and implementation.",
+		fields: [],
+	},
+
 ];
 
 // Factory examples that apply as a copy of a repository folder. Each lists its public files explicitly,
@@ -160,6 +172,25 @@ const EXAMPLE_STARTERS: Partial<Record<StarterId, { dir: string; files: readonly
 			"rtl/press_counter.sv", "board/top.sv", "board/board.xdc", "checks/build.tcl",
 			"checks/board_tb.sv", "checks/press_tb.sv", "checks/portable-hdl.mjs",
 			"checks/simulate.mjs", "checks/implementation.mjs",
+		],
+	},
+	"factory-scu35-capture": {
+		dir: "examples/factory/scu35-capture-starter",
+		files: [
+			"TASK.md", "project.json", "workflow.json", "factory/goal.json",
+			"rtl/stream_capture.sv", "rtl/stream_counter.sv", "scu35/top.sv", "scu35/scu35.xdc",
+			"checks/build.tcl", "checks/synth.tcl", "checks/board_tb.sv", "checks/capture_tb.sv",
+			"checks/simulate.mjs", "checks/synthesis.mjs", "checks/implementation.mjs",
+		],
+	},
+	"factory-stream-counter": {
+		dir: "examples/factory/stream-counter-starter",
+		files: [
+			"TASK.md", "project.json", "workflow.json", "factory/goal.json",
+			"rtl/stream_counter.sv", "scu35/top.sv", "scu35/scu35.xdc",
+			"checks/build.tcl", "checks/synth.tcl", "checks/contract_tb.sv", "checks/worker_tb.sv",
+			"checks/portable-hdl.mjs", "checks/run.mjs", "checks/stimulus.mjs",
+			"checks/synthesis.mjs", "checks/implementation.mjs",
 		],
 	},
 	"factory-kcu116-led": {

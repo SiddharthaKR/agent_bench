@@ -73,6 +73,8 @@ describe("starters", () => {
 			"factory-project",
 			"factory-kcu116-press",
 			"factory-kcu116-led",
+			"factory-scu35-capture",
+			"factory-stream-counter",
 		]);
 		expect(BOARD_PRESETS.some((b) => b.part === "xczu48dr-fsvg1517-2-e")).toBe(true);
 		expect(PART_PRESETS.map((p) => p.value)).toEqual([
@@ -111,6 +113,8 @@ describe("starters", () => {
 
 	it.each([
 		{ starter: "factory-kcu116-led", label: "KCU116 LED pattern (Factory)", mustHave: ["TASK.md", "workflow.json", "rtl/led_pattern.sv", "board/board.xdc", "spec/SPEC.md", "spec/board-facts.json", "checks/led_tb.sv", "checks/board_tb.sv"] },
+		{ starter: "factory-scu35-capture", label: "SCU35 burst capture (Factory)", mustHave: ["TASK.md", "workflow.json", "rtl/stream_capture.sv", "scu35/scu35.xdc", "checks/capture_tb.sv", "checks/synthesis.mjs"] },
+		{ starter: "factory-stream-counter", label: "Stream counter (Factory)", mustHave: ["TASK.md", "workflow.json", "rtl/stream_counter.sv", "factory/goal.json", "checks/contract_tb.sv", "checks/synthesis.mjs"] },
 	])("$starter previews, applies a valid model-free workflow, leaks no judge or evaluator files and preserves existing files", async ({ starter, label, mustHave }) => {
 		const dir = await makeTempDir("starter-example-");
 		const base = await startServer();
@@ -138,6 +142,11 @@ describe("starters", () => {
 		// The model comes from the UI picker, never from the workflow file.
 		expect(text).not.toMatch(/"(?:model|server)"\s*:/);
 		expect(files.every(file => !/judge|evaluator|reserved|eval-repro|^runs\/|^check\//i.test(file.path))).toBe(true);
+		// The run shows how far a model got: simulation, then synthesis, then implementation.
+		const ids = workflow.steps.map(step => step.id);
+		expect(ids.indexOf("synthesis")).toBeGreaterThan(-1);
+		expect(ids.indexOf("synthesis")).toBeLessThan(ids.indexOf("implementation"));
+		expect(ids.indexOf("implementation")).toBeGreaterThan(-1);
 	});
 
 	it("the LED starter emits only public material: no evaluator files and no hidden control or variant sources", async () => {
@@ -163,6 +172,22 @@ describe("starters", () => {
 		const xdc = await readFile(path.join(dir, "board/board.xdc"), "utf8");
 		for (const [, pin] of xdc.matchAll(/PACKAGE_PIN (\w+)/g)) expect(values.has(pin!)).toBe(true);
 		for (const [, standard] of xdc.matchAll(/IOSTANDARD (\w+)/g)) expect(values.has(standard!)).toBe(true);
+	});
+
+	it("the SCU35 capture starter ships only a port skeleton for the module to write", async () => {
+		const dir = await makeTempDir("starter-scu35-skeleton-");
+		await applyStarter(dir, "factory-scu35-capture");
+		const code = (await readFile(path.join(dir, "rtl/stream_capture.sv"), "utf8")).replace(/\/\/.*$/gm, "");
+		expect(code).toMatch(/^\s*module\s+stream_capture/m);
+		expect(code).not.toMatch(/\b(?:assign|always|initial|reg)\b|<=/);
+	});
+
+	it("the stream counter starter ships the unmodified baseline, not the accepted-transfer solution", async () => {
+		const dir = await makeTempDir("starter-counter-baseline-");
+		await applyStarter(dir, "factory-stream-counter");
+		const code = await readFile(path.join(dir, "rtl/stream_counter.sv"), "utf8");
+		expect(code).toContain("else if (valid) count");
+		expect(code).not.toMatch(/valid\s*&&\s*ready/);
 	});
 
 	it("checks KCU116 RTL tokens while ignoring verification words inside comments", async () => {
