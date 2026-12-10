@@ -56,6 +56,9 @@ function cleanBody(lines: string[], ended: boolean): string {
 	return out.join("\n");
 }
 
+/** Argument names a model uses for the file text when it forgets the --- line. */
+const BODY_KEYS = new Set(["text", "content", "code", "body", "file"]);
+
 export function parseReply(text: string): ParsedReply {
 	const lines = text.replace(/\r\n/g, "\n").split("\n");
 	const start = lines.findIndex(isToolLine);
@@ -98,6 +101,17 @@ export function parseReply(text: string): ParsedReply {
 			if (pair) {
 				args[pair[1]!] = pair[2]!;
 				continue;
+			}
+			// A file written without the --- line: with @end to close it, what follows is the body (an inline "text:" value starts it).
+			if (Object.keys(args).length > 0 && lines.slice(i).some((rest) => rest.trim().startsWith("@end"))) {
+				const last = Object.keys(args).at(-1);
+				if (last !== undefined && BODY_KEYS.has(last)) {
+					const first = args[last]!;
+					delete args[last];
+					if (first) { lines[i - 1] = first; i--; }
+				}
+				hasBody = true;
+				break;
 			}
 			return { kind: "malformed", notes, problem: `Line "${t}" is not "key: value".` };
 		}

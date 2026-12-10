@@ -173,6 +173,21 @@ describe("parseReply", () => {
 		const w = callOf(parseReply("@tool write_file\npath: rtl/inv.sv\n---\nmodule inv;\nendmodule\n@endThe file is written."));
 		expect(w.call).toEqual({ name: "write_file", args: { path: "rtl/inv.sv" }, body: "module inv;\nendmodule" });
 	});
+	// R6.2: 58 of 62 protocol-invalid calls were a file written without the --- line (inline "text:" or straight after path).
+	it("takes the text after the arguments as the body when --- is missing and @end closes the call", () => {
+		const inline = callOf(parseReply("@tool write_file\npath: rtl/m.sv\ntext: module m #(\n    parameter int W = 8\n) (input logic clk);\nendmodule\n@end"));
+		expect(inline.call).toEqual({ name: "write_file", args: { path: "rtl/m.sv" }, body: "module m #(\n    parameter int W = 8\n) (input logic clk);\nendmodule" });
+		const bare = callOf(parseReply("@tool write_file\npath: rtl/m.sv\nmodule m #(\n    input logic clk\n);\nendmodule\n@end"));
+		expect(bare.call).toEqual({ name: "write_file", args: { path: "rtl/m.sv" }, body: "module m #(\n    input logic clk\n);\nendmodule" });
+	});
+
+	it("still rejects a non key: value line when nothing closes the call", () => {
+		expect(parseReply("@tool write_file\npath: rtl/m.sv\nmodule m #(\n    parameter int W = 8")).toMatchObject({ kind: "malformed", problem: expect.stringContaining("is not \"key: value\"") });
+	});
+
+	it("does not treat a stray word on a read call as a body: other tools still fail at the tool check", () => {
+		expect(parseReply("@tool read_file\npath: rtl/m.sv\nplease\nthanks now\n@end")).toMatchObject({ kind: "call", call: { body: "please\nthanks now" } });
+	});
 });
 
 describe("renderCall", () => {
