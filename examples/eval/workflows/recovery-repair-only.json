@@ -1,0 +1,10 @@
+{
+	"id": "recovery-repair-only",
+	"name": "Cheap-first repair only (recovery)",
+	"task": "Repair the RTL so the protected public reproducer passes.",
+	"vars": { "design": "" },
+	"steps": [
+		{ "id": "check", "type": "command", "name": "Problem check", "command": ["problem-check"], "onFail": { "goTo": "repair", "maxRounds": 2 } },
+		{ "id": "repair", "type": "agent", "agent": "fpga", "name": "Repair the answer", "task": "{task}" }
+	]
+}

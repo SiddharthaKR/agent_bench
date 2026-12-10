@@ -1,0 +1,19 @@
+{
+	"project": "rtl-debug",
+	"split": "dev",
+	"files": [
+		"rtl/d2_edge_latch_r5b7d460c.sv"
+	],
+	"supportFiles": [
+		"project.json",
+		"factory/goal.json",
+		"checks/factory-repro.mjs",
+		"checks/d2_edge_latch_r5b7d460c.sv"
+	],
+	"publicCheck": "checks/factory-repro.mjs",
+	"check": {
+		"kind": "icarus",
+		"file": "tb.sv"
+	},
+	"seconds": 300
+}

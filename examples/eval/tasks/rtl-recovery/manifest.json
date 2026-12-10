@@ -1,0 +1,353 @@
+{
+	"schemaVersion": 1,
+	"source": "runs/r6-20261210",
+	"project": "rtl-recovery",
+	"perTask": 2,
+	"entries": [
+		{
+			"id": "rec-d2-arith-bcd-9dab71ab",
+			"task": "d2-arith-bcd",
+			"file": "rtl/d2_arith_bcd_r9dab71ab.sv",
+			"hash": "9dab71ab823ca7d8947cce4b243d84ee3c10beada8c474034918030394987cf9",
+			"provenance": {
+				"arm": "raw",
+				"repeat": 1,
+				"trial": "raw-r1/rtl-debug/d2-arith-bcd",
+				"attempt": 1,
+				"kind": "raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-arith-bcd-4243bb65",
+			"task": "d2-arith-bcd",
+			"file": "rtl/d2_arith_bcd_r4243bb65.sv",
+			"hash": "4243bb6515454604419d3187be5028f906b667f14bc5ce5f670e0397f43ecd6e",
+			"provenance": {
+				"arm": "cheap",
+				"repeat": 3,
+				"trial": "cheap-r3/rtl-debug/d2-arith-bcd",
+				"attempt": 1,
+				"kind": "cheap-first-raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-arith-mac-8820ff40",
+			"task": "d2-arith-mac",
+			"file": "rtl/d2_arith_mac_r8820ff40.sv",
+			"hash": "8820ff40976e301bc01eff3931476b3b22a7759e84f63f9b26349a5bdc65ff1a",
+			"provenance": {
+				"arm": "on",
+				"repeat": 1,
+				"trial": "on-r1/rtl-debug/d2-arith-mac",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-latch-5b7d460c",
+			"task": "d2-edge-latch",
+			"file": "rtl/d2_edge_latch_r5b7d460c.sv",
+			"hash": "5b7d460cbb048f2774f83cb0b8bba4f5ef6e92e17fb29f772af2bd2aa0fcd3c1",
+			"provenance": {
+				"arm": "raw",
+				"repeat": 1,
+				"trial": "raw-r1/rtl-debug/d2-edge-latch",
+				"attempt": 1,
+				"kind": "raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-latch-1dc9e21a",
+			"task": "d2-edge-latch",
+			"file": "rtl/d2_edge_latch_r1dc9e21a.sv",
+			"hash": "1dc9e21a23d9a60363866dd5b82724a73e403412a4cceee3ef2b139c766c4d92",
+			"provenance": {
+				"arm": "cheap",
+				"repeat": 1,
+				"trial": "cheap-r1/rtl-debug/d2-edge-latch",
+				"attempt": 1,
+				"kind": "cheap-first-raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-rise-789ee8e8",
+			"task": "d2-edge-rise",
+			"file": "rtl/d2_edge_rise_r789ee8e8.sv",
+			"hash": "789ee8e8b4b49a1f5bb6390612dd704de048f079e83d6eaa876342a271042c79",
+			"provenance": {
+				"arm": "raw",
+				"repeat": 2,
+				"trial": "raw-r2/rtl-debug/d2-edge-rise",
+				"attempt": 1,
+				"kind": "raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-rise-7b682381",
+			"task": "d2-edge-rise",
+			"file": "rtl/d2_edge_rise_r7b682381.sv",
+			"hash": "7b682381e641c0f4515889268210e48ec8c1a6094452aea92faf4d7af3af79f9",
+			"provenance": {
+				"arm": "off",
+				"repeat": 1,
+				"trial": "off-r1/rtl-debug/d2-edge-rise",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-tick-43800f44",
+			"task": "d2-edge-tick",
+			"file": "rtl/d2_edge_tick_r43800f44.sv",
+			"hash": "43800f4456ba7420bbdaa3dfdea30ff068476dff26d0e513f72f1e51247fabe3",
+			"provenance": {
+				"arm": "cheap",
+				"repeat": 2,
+				"trial": "cheap-r2/rtl-debug/d2-edge-tick",
+				"attempt": 1,
+				"kind": "cheap-first-raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-timing-529833f8",
+			"task": "d2-edge-timing",
+			"file": "rtl/d2_edge_timing_r529833f8.sv",
+			"hash": "529833f825cb15ede507503e2c30458164f207d56f087eb3aec27cf3a36bbbdd",
+			"provenance": {
+				"arm": "raw",
+				"repeat": 1,
+				"trial": "raw-r1/rtl-debug/d2-edge-timing",
+				"attempt": 1,
+				"kind": "raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-edge-timing-958bfcd8",
+			"task": "d2-edge-timing",
+			"file": "rtl/d2_edge_timing_r958bfcd8.sv",
+			"hash": "958bfcd8f0ac95df6b048c3e7fa01fe910fad9f568a9844ff2f06cac74b444b3",
+			"provenance": {
+				"arm": "cheap",
+				"repeat": 1,
+				"trial": "cheap-r1/rtl-debug/d2-edge-timing",
+				"attempt": 1,
+				"kind": "cheap-first-raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-fsm-lock-dd0e59c5",
+			"task": "d2-fsm-lock",
+			"file": "rtl/d2_fsm_lock_rdd0e59c5.sv",
+			"hash": "dd0e59c580310333d51beafc192fc234b7482b0291f5592a6ca9fa08e468ccc2",
+			"provenance": {
+				"arm": "on",
+				"repeat": 1,
+				"trial": "on-r1/rtl-debug/d2-fsm-lock",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-fsm-lock-6f4639e9",
+			"task": "d2-fsm-lock",
+			"file": "rtl/d2_fsm_lock_r6f4639e9.sv",
+			"hash": "6f4639e9f2c548c722a741c99b9a958108d181f0dda53a7094507f7597cef1c9",
+			"provenance": {
+				"arm": "off",
+				"repeat": 1,
+				"trial": "off-r1/rtl-debug/d2-fsm-lock",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-fsm-seq-a6148326",
+			"task": "d2-fsm-seq",
+			"file": "rtl/d2_fsm_seq_ra6148326.sv",
+			"hash": "a61483265858019a4b24ae51f4d20b80a1674280fcdf1f9e2ea313f7f90cd95b",
+			"provenance": {
+				"arm": "on",
+				"repeat": 1,
+				"trial": "on-r1/rtl-debug/d2-fsm-seq",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-fsm-seq-832893fd",
+			"task": "d2-fsm-seq",
+			"file": "rtl/d2_fsm_seq_r832893fd.sv",
+			"hash": "832893fd4905ff954512516cc85eb76adb6f8ac325db3d4bd1062c4d37a95d65",
+			"provenance": {
+				"arm": "off",
+				"repeat": 1,
+				"trial": "off-r1/rtl-debug/d2-fsm-seq",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-fsm-traffic-2af0a2a3",
+			"task": "d2-fsm-traffic",
+			"file": "rtl/d2_fsm_traffic_r2af0a2a3.sv",
+			"hash": "2af0a2a31c91df77ebf82612e497cefebd2ff652e4f8a98eea64f04730bae839",
+			"provenance": {
+				"arm": "on",
+				"repeat": 1,
+				"trial": "on-r1/rtl-debug/d2-fsm-traffic",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": [
+				{
+					"arm": "on",
+					"repeat": 3,
+					"trial": "on-r3/rtl-debug/d2-fsm-traffic",
+					"attempt": 1,
+					"kind": "factory-first-attempt"
+				}
+			]
+		},
+		{
+			"id": "rec-d2-reset-pipe-5f4fdc26",
+			"task": "d2-reset-pipe",
+			"file": "rtl/d2_reset_pipe_r5f4fdc26.sv",
+			"hash": "5f4fdc26eeb13811fc1db6258f74f250d775fbaaf0601f90be06c3bba5eb5447",
+			"provenance": {
+				"arm": "on",
+				"repeat": 2,
+				"trial": "on-r2/rtl-debug/d2-reset-pipe",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-reset-pipe-12cc0969",
+			"task": "d2-reset-pipe",
+			"file": "rtl/d2_reset_pipe_r12cc0969.sv",
+			"hash": "12cc0969a3806f63012d2eeb0c7ba3be0d6f46d23b94017e68a3065bb7366aae",
+			"provenance": {
+				"arm": "cheap",
+				"repeat": 1,
+				"trial": "cheap-r1/rtl-debug/d2-reset-pipe",
+				"attempt": 1,
+				"kind": "cheap-first-raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-capture-e21c77c6",
+			"task": "d2-vr-capture",
+			"file": "rtl/d2_vr_capture_re21c77c6.sv",
+			"hash": "e21c77c6bdc9e208e42c2db785c1a57fa2eb3a3af2597c52b522faa5ac2b5cd9",
+			"provenance": {
+				"arm": "cheap",
+				"repeat": 3,
+				"trial": "cheap-r3/rtl-debug/d2-vr-capture",
+				"attempt": 1,
+				"kind": "cheap-first-raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-capture-a28bfade",
+			"task": "d2-vr-capture",
+			"file": "rtl/d2_vr_capture_ra28bfade.sv",
+			"hash": "a28bfaded530b79152fce091d12d8230ae46a22d61effb61e221cf1ed76da18a",
+			"provenance": {
+				"arm": "off",
+				"repeat": 1,
+				"trial": "off-r1/rtl-debug/d2-vr-capture",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-retract-e3e6bc3b",
+			"task": "d2-vr-retract",
+			"file": "rtl/d2_vr_retract_re3e6bc3b.sv",
+			"hash": "e3e6bc3b5d0b27fdb0298e67754fc52aa4e467eac2bed99320c5212399afb59f",
+			"provenance": {
+				"arm": "on",
+				"repeat": 1,
+				"trial": "on-r1/rtl-debug/d2-vr-retract",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-retract-1ece9b31",
+			"task": "d2-vr-retract",
+			"file": "rtl/d2_vr_retract_r1ece9b31.sv",
+			"hash": "1ece9b31639ab3d71dae0a6dc857553a1e52e79cd2aa6cefd5c35c9080bf3f99",
+			"provenance": {
+				"arm": "on",
+				"repeat": 3,
+				"trial": "on-r3/rtl-debug/d2-vr-retract",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-skew-36aa9a39",
+			"task": "d2-vr-skew",
+			"file": "rtl/d2_vr_skew_r36aa9a39.sv",
+			"hash": "36aa9a399442818af15e4e97f987d48d2457c75a8da5c41daf75d907b24f13ca",
+			"provenance": {
+				"arm": "raw",
+				"repeat": 3,
+				"trial": "raw-r3/rtl-debug/d2-vr-skew",
+				"attempt": 1,
+				"kind": "raw-answer"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-throughput-e94b537e",
+			"task": "d2-vr-throughput",
+			"file": "rtl/d2_vr_throughput_re94b537e.sv",
+			"hash": "e94b537efccbad5a7936b0c21c5fb18a838c8e5ed74134e90c1b594f7ac923ff",
+			"provenance": {
+				"arm": "on",
+				"repeat": 1,
+				"trial": "on-r1/rtl-debug/d2-vr-throughput",
+				"attempt": 1,
+				"kind": "factory-first-attempt"
+			},
+			"alsoSeenIn": []
+		},
+		{
+			"id": "rec-d2-vr-throughput-857862dd",
+			"task": "d2-vr-throughput",
+			"file": "rtl/d2_vr_throughput_r857862dd.sv",
+			"hash": "857862dd693505a5c30acfadf00eedf811f06e76694310f4b188141e27689602",
+			"provenance": {
+				"arm": "raw",
+				"repeat": 3,
+				"trial": "raw-r3/rtl-debug/d2-vr-throughput",
+				"attempt": 1,
+				"kind": "raw-answer"
+			},
+			"alsoSeenIn": []
+		}
+	],
+	"note": "Development recovery set. Every start file compiles and fails the public reproducer. Same task text, public checks and private judge as the frozen project; do not tune on it as held-out data."
+}

@@ -3,11 +3,17 @@
 //   node examples/eval/scripts/e1_paired.mjs --config <config.local.json> --server local12 --model gemma4-e4b-ctx32768:latest --out runs/e1-<stamp>
 //   add --dry-run to print the schedule only, --smoke --tasks d2-fsm-lock,d2-reset-load,d2-edge-tick for the smoke run (one repeat, "-smoke" output dir).
 //
+// E4 recovery: --project rtl-recovery runs the common-failure set (tasks/rtl-recovery, built by e4_make_recovery_set.ts). An arm may name a
+// checkout, --arm name=workflow@C:/path/to/worktree, so code revisions run as arms: the workflow file, project_tasks.ts and node_modules
+// come from that checkout (give a new worktree a node_modules junction). A checkout that does not know rtl-recovery gets the recovery tasks
+// staged into its tasks/rtl-debug folder as rec-* (untracked, development only) and runs them with --source rtl-debug=<recovery fixtures>.
+// Three or more arms rotate the order per (task, repeat).
+//
 // Layout: <out>/<arm>-r<repeat>/<task>/ (project_tasks --output), DONE marker per finished trial, manifest.json at <out>.
 // Order: for each repeat and task, the arm that runs first alternates by (task index + repeat) parity. Every trial starts clean.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -15,41 +21,54 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const DEFAULT_ARMS = ["rewrite=examples/eval/workflows/factory-rtl-repair-e1-rewrite.json", "minimal=examples/eval/workflows/factory-rtl-repair-e1-minimal.json"];
 
-export function discoverTasks(root = repoRoot) {
-	const dir = path.join(root, "examples", "eval", "tasks", "rtl-debug");
-	return readdirSync(dir).filter(n => n.startsWith("d2-")).sort();
+export const PROJECTS = { "rtl-debug": "d2-", "rtl-recovery": "rec-" };
+
+export function discoverTasks(root = repoRoot, project = "rtl-debug") {
+	if (!(project in PROJECTS)) throw Error(`Unknown --project: ${project}`);
+	const dir = path.join(root, "examples", "eval", "tasks", project);
+	return readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory() && e.name.startsWith(PROJECTS[project])).map(e => e.name).sort();
 }
 
+/** name=workflow-file or name=workflow-file@checkout-dir. */
 export function parseArms(specs) {
-	return specs.map(spec => {
+	const arms = specs.map(spec => {
 		const at = spec.indexOf("=");
-		if (at < 1) throw Error(`Arm must be name=workflow-file, got: ${spec}`);
+		if (at < 1) throw Error(`Arm must be name=workflow-file[@checkout], got: ${spec}`);
 		const name = spec.slice(0, at);
 		if (!/^[\w.-]+$/.test(name) || /-r\d+$/.test(name)) throw Error(`Invalid arm name: ${name}`);
-		return { name, workflow: spec.slice(at + 1) };
+		const rest = spec.slice(at + 1);
+		const cut = rest.lastIndexOf("@");
+		if (cut === -1) return { name, workflow: rest };
+		const workflow = rest.slice(0, cut), dir = rest.slice(cut + 1);
+		if (!workflow || !dir) throw Error(`Arm must be name=workflow-file@checkout, got: ${spec}`);
+		return { name, workflow, dir };
 	});
+	if (new Set(arms.map(a => a.name)).size !== arms.length) throw Error("Arm names must be unique.");
+	return arms;
 }
 
-/** One entry per trial in run order. The arm that goes first alternates by (task index + repeat) parity. */
+/** One entry per trial in run order. With two arms the one that goes first alternates by (task index + repeat) parity; more arms rotate the same way. */
 export function buildSchedule(tasks, arms, repeats) {
-	if (arms.length !== 2) throw Error("The paired driver needs exactly two arms.");
+	if (arms.length < 2) throw Error("The paired driver needs at least two arms.");
 	const schedule = [];
 	for (let repeat = 1; repeat <= repeats; repeat++) tasks.forEach((task, i) => {
-		const order = (i + repeat) % 2 === 0 ? [arms[0], arms[1]] : [arms[1], arms[0]];
+		const start = (i + repeat) % arms.length;
+		const order = arms.map((_, k) => arms[(start + k) % arms.length]);
 		order.forEach((arm, position) => schedule.push({ arm: arm.name, repeat, task, position: position + 1, dir: `${arm.name}-r${repeat}/${task}` }));
 	});
 	return schedule;
 }
 
 const sha = data => createHash("sha256").update(data).digest("hex");
-const git = (...args) => spawnSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 1 << 28 }).stdout ?? "";
+const gitIn = (root, ...args) => spawnSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 }).stdout ?? "";
 
-export function sourceState() {
+export function sourceState(root = repoRoot) {
+	const git = (...args) => gitIn(root, ...args);
 	const status = git("status", "--porcelain").split("\n").filter(Boolean);
 	const hash = createHash("sha256");
 	hash.update(git("diff", "HEAD", "--", "src", "agents", "examples", "package.json"));
 	for (const rel of git("ls-files", "-o", "--exclude-standard", "--", "src", "agents", "examples").split("\n").filter(Boolean).sort()) {
-		hash.update(rel); try { hash.update(readFileSync(path.join(repoRoot, rel))); } catch { /* unreadable file is skipped */ }
+		hash.update(rel); try { hash.update(readFileSync(path.join(root, rel))); } catch { /* unreadable file is skipped */ }
 	}
 	return { head: git("rev-parse", "HEAD").trim(), dirtyFiles: status, sourceHash: hash.digest("hex") };
 }
@@ -64,10 +83,36 @@ async function modelDigest(baseUrl, model) {
 	} catch (error) { return { error: String(error?.message ?? error) }; }
 }
 
-function trialArgs(opts, entry, arm) {
-	const tsx = path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
-	return [tsx, "examples/eval/scripts/project_tasks.ts", "--mode", "harness", "--workflow", path.resolve(repoRoot, arm.workflow), "--server", opts.server,
-		"--task", "rtl-debug/" + entry.task, "--seconds", String(opts.seconds), "--repeats", "1", "--output", path.join(opts.out, entry.dir)];
+const checkoutOf = arm => arm.dir ? path.resolve(arm.dir) : repoRoot;
+
+/** Where a checkout finds the project: its own registration, or recovery tasks staged as rtl-debug/rec-*. */
+export function projectMode(project, root) {
+	if (project === "rtl-debug") return "native";
+	try { return readFileSync(path.join(root, "examples", "eval", "scripts", "project_tasks.ts"), "utf8").includes("rtl-recovery") ? "native" : "staged"; }
+	catch { return "staged"; }
+}
+
+/** Copy the recovery tasks into a checkout that cannot register the project. Returns the folders written. */
+export function stageRecovery(root, tasks) {
+	const written = [];
+	for (const task of tasks) {
+		const from = path.join(repoRoot, "examples", "eval", "tasks", "rtl-recovery", task), to = path.join(root, "examples", "eval", "tasks", "rtl-debug", task);
+		rmSync(to, { recursive: true, force: true });
+		cpSync(from, to, { recursive: true }); written.push(to);
+	}
+	return written;
+}
+
+export function trialArgs(opts, entry, arm) {
+	const root = checkoutOf(arm);
+	const local = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
+	const tsx = existsSync(local) ? local : path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
+	const fixtures = path.join(repoRoot, "examples", "eval", "fixtures", "rtl-recovery");
+	const staged = opts.project !== "rtl-debug" && projectMode(opts.project, root) === "staged";
+	const project = staged ? "rtl-debug" : opts.project;
+	const source = opts.project === "rtl-debug" ? [] : ["--source", `${staged ? "rtl-debug" : opts.project}=${fixtures}`];
+	return [tsx, path.join(root, "examples/eval/scripts/project_tasks.ts"), "--mode", "harness", "--workflow", path.resolve(root, arm.workflow), "--server", opts.server, ...source,
+		"--task", project + "/" + entry.task, "--seconds", String(opts.seconds), "--repeats", "1", "--output", path.join(opts.out, entry.dir)];
 }
 
 function runOne(opts, entry, arm) {
@@ -84,7 +129,7 @@ function runOne(opts, entry, arm) {
 	writeFileSync(log, "$ node " + args.join(" ") + "\n");
 	const started = Date.now();
 	return new Promise(resolve => {
-		const p = spawn(process.execPath, args, { cwd: repoRoot, env });
+		const p = spawn(process.execPath, args, { cwd: checkoutOf(arm), env });
 		p.stdout.on("data", d => appendFileSync(log, d)); p.stderr.on("data", d => appendFileSync(log, d));
 		p.on("close", code => {
 			const info = { exit: code, startedAt: new Date(started).toISOString(), endedAt: new Date().toISOString(), wallSeconds: (Date.now() - started) / 1000, ...entry };
@@ -97,7 +142,7 @@ function runOne(opts, entry, arm) {
 export async function main(argv) {
 	const { values } = parseArgs({ args: argv, options: {
 		config: { type: "string" }, server: { type: "string" }, model: { type: "string" }, out: { type: "string" }, seconds: { type: "string" }, repeats: { type: "string" },
-		tasks: { type: "string" }, arm: { type: "string", multiple: true }, smoke: { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, iverilog: { type: "string" },
+		tasks: { type: "string" }, project: { type: "string" }, arm: { type: "string", multiple: true }, smoke: { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, iverilog: { type: "string" },
 	} });
 	const config = values.config ?? process.env.AGENT_BENCH_CONFIG_LOCAL;
 	const server = values.server ?? process.env.E1_SERVER;
@@ -106,7 +151,8 @@ export async function main(argv) {
 	if (!config || !server || !out) throw Error("Pass --config, --server and --out (or AGENT_BENCH_CONFIG_LOCAL, E1_SERVER, E1_OUT).");
 	const seconds = Number(values.seconds ?? process.env.E1_SECONDS ?? 75);
 	if (!Number.isInteger(seconds) || seconds < 1) throw Error("--seconds must be a positive integer.");
-	const allTasks = discoverTasks();
+	const project = values.project ?? "rtl-debug";
+	const allTasks = discoverTasks(repoRoot, project);
 	const tasks = values.tasks ? values.tasks.split(",").map(s => s.trim()).filter(Boolean) : allTasks;
 	for (const t of tasks) if (!allTasks.includes(t)) throw Error(`Unknown task: ${t}`);
 	if (values.smoke && !values.tasks) throw Error("--smoke needs an explicit --tasks list.");
@@ -117,10 +163,17 @@ export async function main(argv) {
 	const arms = parseArms(values.arm?.length ? values.arm : DEFAULT_ARMS);
 	const schedule = buildSchedule(tasks, arms, repeats);
 	const iverilog = values.iverilog ?? process.env.E1_IVERILOG_DIR ?? (existsSync("C:/iverilog/bin") ? "C:/iverilog/bin" : "");
-	const opts = { config: path.resolve(config), server, model, out, seconds, iverilog };
+	const opts = { config: path.resolve(config), server, model, out, seconds, iverilog, project };
+	for (const arm of arms) if (!existsSync(path.join(checkoutOf(arm), "examples", "eval", "scripts", "project_tasks.ts"))) throw Error(`Arm ${arm.name}: no Agent Bench checkout at ${checkoutOf(arm)}.`);
+	if (!values["dry-run"]) for (const arm of arms) {
+		const root = checkoutOf(arm);
+		if (!existsSync(path.join(root, "node_modules"))) throw Error(`Arm ${arm.name}: ${root} has no node_modules (link the main one, e.g. mklink /J node_modules <main>\\node_modules).`);
+		if (!existsSync(path.resolve(root, arm.workflow))) throw Error(`Arm ${arm.name}: workflow ${arm.workflow} does not exist in ${root}.`);
+		if (project !== "rtl-debug" && root !== repoRoot && projectMode(project, root) === "staged") console.log(`stage ${stageRecovery(root, tasks).length} recovery task(s) into ${root}/examples/eval/tasks/rtl-debug`);
+	}
 
 	if (values["dry-run"]) {
-		console.log(`# ${schedule.length} trials, out=${out}, seconds=${seconds}, repeats=${repeats}, arms=${arms.map(a => a.name).join("/")}`);
+		console.log(`# ${schedule.length} trials, project=${project}, out=${out}, seconds=${seconds}, repeats=${repeats}, arms=${arms.map(a => a.name).join("/")}`);
 		schedule.forEach((s, i) => console.log(`${String(i + 1).padStart(3)} ${s.dir} (repeat ${s.repeat}, position ${s.position}) ${existsSync(path.join(out, s.dir, "DONE")) ? "DONE" : "todo"}`));
 		return schedule;
 	}
@@ -132,12 +185,12 @@ export async function main(argv) {
 	const previous = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : undefined;
 	const manifest = {
 		...(previous ?? {}),
-		schemaVersion: 1, smoke: values.smoke, out, seconds, repeats, tasks, server, modelOverride: model || null,
+		schemaVersion: 1, project, smoke: values.smoke, out, seconds, repeats, tasks, server, modelOverride: model || null,
 		startedAt: previous?.startedAt ?? new Date().toISOString(), resumedAt: previous ? new Date().toISOString() : null,
 		source: sourceState(),
 		config: { path: opts.config, sha256: sha(readFileSync(opts.config)), server: serverConfig },
 		model: await modelDigest(serverConfig.baseUrl ?? "http://localhost:11434/v1", model || serverConfig.model),
-		arms: arms.map(a => ({ ...a, sha256: sha(readFileSync(path.resolve(repoRoot, a.workflow))) })),
+		arms: arms.map(a => ({ ...a, sha256: sha(readFileSync(path.resolve(checkoutOf(a), a.workflow))), ...(a.dir ? { checkout: sourceState(checkoutOf(a)) } : {}) })),
 		schedule: schedule.map(s => s.dir),
 		node: process.version,
 	};

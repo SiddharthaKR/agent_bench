@@ -1,0 +1,19 @@
+{
+	"project": "rtl-debug",
+	"split": "dev",
+	"files": [
+		"rtl/d2_fsm_traffic_r2af0a2a3.sv"
+	],
+	"supportFiles": [
+		"project.json",
+		"factory/goal.json",
+		"checks/factory-repro.mjs",
+		"checks/d2_fsm_traffic_r2af0a2a3.sv"
+	],
+	"publicCheck": "checks/factory-repro.mjs",
+	"check": {
+		"kind": "icarus",
+		"file": "tb.sv"
+	},
+	"seconds": 300
+}

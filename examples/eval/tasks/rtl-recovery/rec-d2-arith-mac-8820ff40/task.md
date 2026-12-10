@@ -1,0 +1,3 @@
+`rtl/d2_arith_mac_r8820ff40.sv` is a multiply-accumulate unit with a parameterized operand width `W` (at least 2). On every clock edge without `clr`, the unsigned product of `a` and `b` is added to `acc`; `clr` sets `acc` to zero instead. `acc` is `2*W+4` bits wide, so at least 16 full-size products fit without wrapping. The public reproducer reports accumulator totals that are too small after some inputs. Repair the design. Preserve the port interface and the `W` parameter, and keep the design correct for every width, not just 8.
+
+An earlier attempt at this repair is already in `rtl/d2_arith_mac_r8820ff40.sv`; the public reproducer still fails on it. Continue from the file as it is.

@@ -1,0 +1,3 @@
+`rtl/d2_edge_tick_r43800f44.sv` is a programmable tick generator. While `en` is high, `tick` is high right after every `PERIOD`-th enabled clock edge, counting from the first enabled edge after the last edge on which `en` was low or `rst` was high. An edge on which `en` is low makes `tick` low and restarts that count. `PERIOD` can be any value from 1 to 14. The public reproducer shows `tick` at the wrong edges after `en` has been dropped partway through a period. Repair the design. Preserve the port interface, the `PERIOD` parameter and the reset behavior.
+
+An earlier attempt at this repair is already in `rtl/d2_edge_tick_r43800f44.sv`; the public reproducer still fails on it. Continue from the file as it is.

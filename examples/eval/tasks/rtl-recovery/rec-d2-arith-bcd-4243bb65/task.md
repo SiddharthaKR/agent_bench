@@ -1,0 +1,3 @@
+`rtl/d2_arith_bcd_r4243bb65.sv` is a registered one-digit binary-coded-decimal adder. The inputs `a` and `b` are decimal digits (0 to 9) and `cin` is a carry in; after each clock edge `sum` holds the decimal digit of `a + b + cin` and `cout` holds the decimal carry, so 9 + 8 + 1 gives `sum` 8 and `cout` 1. Inputs above 9 never occur. The public reproducer shows `sum` holding values that are not decimal digits. Repair the design. Preserve the port interface.
+
+An earlier attempt at this repair is already in `rtl/d2_arith_bcd_r4243bb65.sv`; the public reproducer still fails on it. Continue from the file as it is.

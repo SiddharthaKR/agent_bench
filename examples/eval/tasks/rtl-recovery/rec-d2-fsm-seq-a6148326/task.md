@@ -1,0 +1,3 @@
+`rtl/d2_fsm_seq_ra6148326.sv` watches a serial bit stream, one bit per clock, and raises `hit` for one cycle after each occurrence of the bit pattern `1011`. Occurrences may overlap: the last bit of one match may be the first bit of the next, as in `1011011`. `hit` is registered, so it is high in the cycle after the clock edge that consumed the final `1` of the pattern. Reset forgets all bits seen so far. The public reproducer reports `hit` missing after some streams that contain the pattern. Repair the design. Preserve the port interface and the overlapping-match behavior.
+
+An earlier attempt at this repair is already in `rtl/d2_fsm_seq_ra6148326.sv`; the public reproducer still fails on it. Continue from the file as it is.

@@ -1,0 +1,19 @@
+{
+	"project": "rtl-debug",
+	"split": "dev",
+	"files": [
+		"rtl/d2_edge_tick_r43800f44.sv"
+	],
+	"supportFiles": [
+		"project.json",
+		"factory/goal.json",
+		"checks/factory-repro.mjs",
+		"checks/d2_edge_tick_r43800f44.sv"
+	],
+	"publicCheck": "checks/factory-repro.mjs",
+	"check": {
+		"kind": "icarus",
+		"file": "tb.sv"
+	},
+	"seconds": 300
+}

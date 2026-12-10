@@ -1,0 +1,3 @@
+`rtl/d2_fsm_traffic_r2af0a2a3.sv` is a three-phase timer. After reset `light` is red (0) and stays red for `R` cycles including the cycle right after reset, then green (1) for `G` cycles, then yellow (2) for `Y` cycles, then red again, repeating forever. The parameters `R`, `G` and `Y` are at least 1 and below 200. The public reproducer shows phases that end far too early. Repair the design. Preserve the port interface and parameters, and keep it correct for every legal `R`, `G` and `Y`.
+
+An earlier attempt at this repair is already in `rtl/d2_fsm_traffic_r2af0a2a3.sv`; the public reproducer still fails on it. Continue from the file as it is.

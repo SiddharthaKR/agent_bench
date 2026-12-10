@@ -1,0 +1,3 @@
+`rtl/d2_edge_latch_r5b7d460c.sv` is an event flag. `seen` goes high on the clock edge that samples `ev` high and stays high until an edge samples `ack` high. If one edge samples both `ev` and `ack` high, the event is not lost: `seen` is high afterwards. Synchronous `rst` clears `seen` and takes priority over both inputs. The public reproducer shows `seen` low where an event has arrived. Repair the design. Preserve the port interface and the reset behavior.
+
+An earlier attempt at this repair is already in `rtl/d2_edge_latch_r5b7d460c.sv`; the public reproducer still fails on it. Continue from the file as it is.
