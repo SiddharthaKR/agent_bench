@@ -24,6 +24,12 @@ it.each(["file", "reply", "repair"])("authors a plan via %s in isolation and bin
 			expect(await readdir(options.folder)).toEqual(calls === 1 ? ["requirements.json", "spec"] : ["previous-plan.json", "requirements.json", "spec", "stray.txt"]);
 			if (typeof options.workflow === "string") throw new Error("Expected an inline plan workflow.");
 			expect(options.workflow.steps[0]).toMatchObject({ tools: ["read_file", "write_file"], protect: ["requirements.json", "spec/", "previous-plan.json"] });
+			if (calls === 1) {
+				// Field names the validator reads must be spelled out, or a worker invents its own.
+				expect(options.workflow.task).toContain('"pins": ["<pin fact ID>"');
+				expect(options.workflow.task).toContain('"ioStandard": "<I/O standard reference from requirements.json>"');
+				expect(options.workflow.task).toContain("clocks[].name in requirements.json");
+			}
 			await writeFile(join(options.folder, "stray.txt"), "must remain isolated");
 			const draft = JSON.stringify({
 				...control, requirementsHash: "untrusted", traceability: control.traceability.map(row => ({ ...row, contentHash: "untrusted" })),
