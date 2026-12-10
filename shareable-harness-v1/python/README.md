@@ -15,7 +15,7 @@ spec ──► prompt (rules + skills + RAG notes) ──► model ──► RTL
 
 ## Run it
 
-Same setup as the Node kit ([SETUP.md](../SETUP.md)): Icarus Verilog 12+ on PATH and the server address in `HARNESS_SERVER_187` (or `_127`).
+Same setup as the Node kit ([SETUP.md](../SETUP.md)): Icarus Verilog 12+ on PATH and the server address in `HARNESS_SERVER_187` (or `HARNESS_SERVER_126`).
 
 ```sh
 cd shareable-harness-v1/python

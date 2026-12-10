@@ -40,7 +40,7 @@ Result (hidden judge)
 
 The six were picked to show each kind of outcome, including one problem the harness lost (`Prob033`). They are examples, not the score. The full held-out result was raw 49/117, harness 64/117.
 
-## 2. Run a live model from server .127 or .187
+## 2. Run a live model from server .126 or .187
 
 Point the kit at the server's OpenAI-compatible URL (LM Studio, Ollama, vLLM):
 
@@ -51,7 +51,7 @@ $env:HARNESS_SERVER_187 = 'http://<server-187-address>:1234/v1'   # PowerShell
 export HARNESS_SERVER_187='http://<server-187-address>:1234/v1'    # bash / zsh
 ```
 
-Use `HARNESS_SERVER_127` for the other server, and `HARNESS_SERVER_187_API_KEY` if it needs a key.
+Use `HARNESS_SERVER_126` for the other server, and `HARNESS_SERVER_187_API_KEY` if it needs a key.
 
 ```sh
 node bench.mjs models  --server 187                 # list model IDs
@@ -121,7 +121,7 @@ The hints are Agent Bench's built-in compiler rules, with the wording unchanged:
 
 ## Optional: skills
 
-Skills are short Verilog guides from Agent Bench, in `skills/`. `--skills` works with `raw`, `harness` and `compare`: the chosen guides are added to the prompt of whichever arm runs. In `compare` both arms get the same guides, so the only difference is still the harness loop. Skills are **off by default** because on Gemma 4 E4B they gave no clear gain (see below). A different model on .127 or .187 may use them better, so measure it.
+Skills are short Verilog guides from Agent Bench, in `skills/`. `--skills` works with `raw`, `harness` and `compare`: the chosen guides are added to the prompt of whichever arm runs. In `compare` both arms get the same guides, so the only difference is still the harness loop. Skills are **off by default** because on Gemma 4 E4B they gave no clear gain (see below). A different model on .126 or .187 may use them better, so measure it.
 
 ```sh
 node bench.mjs skills                                        # list the guides and when each is picked
@@ -265,7 +265,7 @@ harness/icarus.mjs    compile, simulate, judge with Icarus
 harness/guard.mjs     take RTL out of a reply; refuse code that prints or stops the simulation
 harness/skills.mjs    optional skills: load skills/*.md and pick them for a spec
 harness/checks.mjs    extra tools run on every harness draft (add yours here)
-harness/model.mjs     OpenAI-compatible client for .127 and .187
+harness/model.mjs     OpenAI-compatible client for .126 and .187
 python/               a basic harness in one Python file (tools, hints, skills, RAG) and its guide
 skills/               six Verilog guides from Agent Bench (used only with --skills)
 tasks/                two demo tasks: spec, public smoke test, hidden judge

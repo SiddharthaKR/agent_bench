@@ -4,7 +4,7 @@ About 15 minutes. Each step says what you should see. If you see something else,
 
 You will need:
 - a computer with Windows, Linux or macOS
-- network access to the model server (.127 or .187), from step 4 on
+- network access to the model server (.126 or .187), from step 4 on
 
 ## Step 1. Install Node.js and Icarus Verilog
 
@@ -54,7 +54,7 @@ If you see this, Node, Icarus and the kit are working. Optionally run the tests:
 
 ## Step 4. Connect to a model server
 
-The kit talks to any OpenAI-compatible server (LM Studio, Ollama, vLLM). Ask your team for the address of server .127 or .187; it looks like `http://<address>:1234/v1`.
+The kit talks to any OpenAI-compatible server (LM Studio, Ollama, vLLM). Ask your team for the address of server .126 or .187; it looks like `http://<address>:1234/v1`.
 
 Set it for this terminal:
 
@@ -65,7 +65,7 @@ $env:HARNESS_SERVER_187 = 'http://<address>:1234/v1'    # Windows PowerShell
 export HARNESS_SERVER_187='http://<address>:1234/v1'     # Linux / macOS
 ```
 
-For .127 use `HARNESS_SERVER_127`. If the server needs a key, also set `HARNESS_SERVER_187_API_KEY`.
+For .126 use `HARNESS_SERVER_126`. If the server needs a key, also set `HARNESS_SERVER_187_API_KEY`.
 
 Check the connection and see which models are loaded:
 

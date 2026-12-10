@@ -279,7 +279,7 @@ def verilog_eval_tasks(checkout, split):
 def main():
     p = argparse.ArgumentParser(description="A basic Verilog harness: raw vs harness on the same model.")
     p.add_argument("command", choices=["raw", "harness", "compare", "models"])
-    p.add_argument("--server", choices=["127", "187"], required=True)
+    p.add_argument("--server", choices=["126", "187"], required=True)
     p.add_argument("--model")
     p.add_argument("--verilogeval", help="VerilogEval checkout (default: the two demo tasks)")
     p.add_argument("--split", choices=["dev", "heldout", "all"], default="dev")

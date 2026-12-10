@@ -23,10 +23,10 @@ const HELP = `Verilog harness kit
   node bench.mjs skills
       List the skill guides in skills/ and when each is picked.
 
-  node bench.mjs models  --server 127|187
-  node bench.mjs raw     --server 127|187 --model ID
-  node bench.mjs harness --server 127|187 --model ID
-  node bench.mjs compare --server 127|187 --model ID
+  node bench.mjs models  --server 126|187
+  node bench.mjs raw     --server 126|187 --model ID
+  node bench.mjs harness --server 126|187 --model ID
+  node bench.mjs compare --server 126|187 --model ID
 
 Options
   --verilogeval DIR   use a VerilogEval checkout instead of the two demo tasks

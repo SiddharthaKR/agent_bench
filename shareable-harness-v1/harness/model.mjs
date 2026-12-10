@@ -1,11 +1,11 @@
-// OpenAI-compatible model client, limited to the team servers .127 and .187.
-// Set HARNESS_SERVER_127 / HARNESS_SERVER_187 to the server's /v1 base URL
+// OpenAI-compatible model client, limited to the team servers .126 and .187.
+// Set HARNESS_SERVER_126 / HARNESS_SERVER_187 to the server's /v1 base URL
 // (and HARNESS_SERVER_<n>_API_KEY if it needs one).
 
-export const SERVERS = ["127", "187"];
+export const SERVERS = ["126", "187"];
 
 export function connect(server) {
-  if (!SERVERS.includes(server)) throw new Error("Choose --server 127 or --server 187.");
+  if (!SERVERS.includes(server)) throw new Error("Choose --server 126 or --server 187.");
   const variable = `HARNESS_SERVER_${server}`;
   const value = process.env[variable];
   if (!value) throw new Error(`Set ${variable} to the server's OpenAI-compatible base URL, for example http://<host>:1234/v1`);
