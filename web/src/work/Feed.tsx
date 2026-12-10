@@ -6,7 +6,7 @@ import { filesAffectedFromTurn, summarizeRestorePreview, walkthroughVerification
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 import { NetResultCard } from "./NetResultCard.tsx";
 import { PlotChart } from "./PlotChart.tsx";
-import { VerificationCard } from "../fpga/VerificationCard.tsx";
+import { useShowVerificationCards, VerificationCard } from "../fpga/VerificationCard.tsx";
 
 interface FeedProps {
 	item: FeedItem;
@@ -72,6 +72,7 @@ export function Feed({
 	const [skillBusy, setSkillBusy] = useState(false);
 	const [skillError, setSkillError] = useState("");
 	const [skillSaved, setSkillSaved] = useState(false);
+	const showCards = useShowVerificationCards();
 
 	if (item.type === "question") return <div className="work-question"><QuestionCard question={item} disabled={!waiting} answer={(text) => answer(item.id, text)} /></div>;
 	if (item.type === "proposal") return null;
@@ -200,7 +201,7 @@ export function Feed({
 				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}{item.model ? ` · ${item.model}` : ""}
 				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
-			{!item.evidence && verification !== "not-applicable" && <div className={`small ${verificationTone}`}><strong>{verificationLabel}</strong></div>}
+			{showCards && !item.evidence && verification !== "not-applicable" && <div className={`small ${verificationTone}`}><strong>{verificationLabel}</strong></div>}
 			{item.evidence && <VerificationCard verification={item.evidence} compact />}
 			{item.files.length > 0 && <div className="work-walkthrough-files">
 				{item.files.map((f) => <div key={f.path} className="work-walkthrough-row">

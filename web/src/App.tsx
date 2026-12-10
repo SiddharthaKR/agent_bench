@@ -12,6 +12,7 @@ import { ModelInfo } from "./ModelInfo.tsx";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
 import { GuideTour } from "./guide/GuideTour.tsx";
 import { HelpScreen } from "./guide/HelpScreen.tsx";
+import { ShowVerificationCards } from "./fpga/VerificationCard.tsx";
 import { SettingsMenu, useSettings, type Settings } from "./settings.tsx";
 import { TOUR_KEY, shouldShowTour } from "./guide/steps.ts";
 import { initialView, type View } from "./navigation.ts";
@@ -250,6 +251,7 @@ export function App() {
 				<div className="activity-spacer" />
 				<SettingsMenu settings={settings} change={changeSettings} guidesAllowed={config?.guides !== false} onScanModels={current?.isLmStudio ? () => setModelScan((value) => value + 1) : undefined} modelsLoading={modelsLoading} />
 			</nav>
+			<ShowVerificationCards.Provider value={settings.verificationCard}>
 			<main className={view === "work" ? "screen work-main" : "screen"}>
 				{config && <>
 				{/* Screens stay mounted so a running session or workflow survives a tab switch. */}
@@ -274,6 +276,7 @@ export function App() {
 				</div>
 				</>}
 			</main>
+			</ShowVerificationCards.Provider>
 			{tour && config && guidesOn && <GuideTour onClose={closeTour} onView={go} />}
 			<footer className="status-bar"><span>{current && `${current.id} · ${selectedModel || current.model}`}</span></footer>
 		</div>

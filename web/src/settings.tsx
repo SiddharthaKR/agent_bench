@@ -31,6 +31,8 @@ export interface Settings {
 	projectContext: boolean;
 	/** Give the agent one reminder to run a check after changing source code. */
 	verifyAfterEdit: boolean;
+	/** Show the Verification card (checks run, verdict, repro) after edits and runs. Off by default. */
+	verificationCard: boolean;
 	/** Maximum character length for .agentbench/NOTES.md. */
 	notesLimit: 4000 | 8000 | 16000;
 	/** Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/. */
@@ -48,7 +50,7 @@ export interface Settings {
 	theme: "dark" | "light";
 }
 
-export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, tryOnBoth: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, notesLimit: 4000, theme: "dark" };
+export const DEFAULT_SETTINGS: Settings = { showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, tryOnBoth: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, verificationCard: false, notesLimit: 4000, theme: "dark" };
 
 const KEY = "ab.settings";
 
@@ -57,7 +59,7 @@ export function parseSettings(saved: string | null, oldTheme: string | null): Se
 	let raw: Record<string, unknown> = {};
 	try { raw = saved ? JSON.parse(saved) as Record<string, unknown> : {}; } catch { raw = {}; }
 	const settings = { ...DEFAULT_SETTINGS };
-	for (const key of ["showThinking", "renderMarkdown", "contextChips", "chatExtras", "tryOnBoth", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "errorLibraryHints", "collectErrorCandidates", "gtkwaveButton", "wiresharkButton", "askRemote", "speculativeDecoding", "escalate", "guides", "loadNotes", "projectContext", "verifyAfterEdit"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
+	for (const key of ["showThinking", "renderMarkdown", "contextChips", "chatExtras", "tryOnBoth", "stickyFolders", "ipPins", "compileAfterEdit", "vivadoLogDigest", "errorLibraryHints", "collectErrorCandidates", "gtkwaveButton", "wiresharkButton", "askRemote", "speculativeDecoding", "escalate", "guides", "loadNotes", "projectContext", "verifyAfterEdit", "verificationCard"] as const) if (typeof raw[key] === "boolean") settings[key] = raw[key];
 	if (raw.notesLimit === 4000 || raw.notesLimit === 8000 || raw.notesLimit === 16000) settings.notesLimit = raw.notesLimit;
 	const theme = raw.theme ?? oldTheme;
 	if (theme === "dark" || theme === "light") settings.theme = theme;
@@ -100,7 +102,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 		document.addEventListener("keydown", onKey);
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
-	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "chatExtras" | "tryOnBoth" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes" | "projectContext" | "verifyAfterEdit", label: string, help: string) =>
+	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "chatExtras" | "tryOnBoth" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes" | "projectContext" | "verifyAfterEdit" | "verificationCard", label: string, help: string) =>
 		<label className="settings-item" title={help}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
 			<span>{label}</span>
@@ -158,6 +160,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 				<summary>FPGA and verification</summary>
 				<div className="settings-category-items">
 					{toggle("verifyAfterEdit", "Verify source edits", "After source code changes, remind the agent once to run a relevant test, build, lint, compile or simulation. Turn off to allow edit-only turns without a reminder.")}
+					{toggle("verificationCard", "Verification cards", "Show the Verification card (checks run, verdict, repro) under turns, traces, workflows and evals. Off by default.")}
 					{toggle("ipPins", "IP pins up front", "Include IP pinouts in the first prompt for the fpga agent when Vivado is configured.")}
 					{toggle("compileAfterEdit", "Compile after every edit", "Run a quick compile check after the fpga agent saves a Verilog or SystemVerilog file. Off by default; it did not help in a quick measurement.")}
 					{toggle("vivadoLogDigest", "Vivado log digest", "Summarize long Xilinx/Vivado command logs and save the full log to .agentbench/logs/.")}

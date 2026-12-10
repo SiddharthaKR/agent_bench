@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { VerificationCheck } from "../../../src/shared/api.ts";
 import { buildToolVerification } from "../../../src/fpga/evidence.ts";
-import { VerificationCard } from "./VerificationCard.tsx";
+import { ShowVerificationCards, VerificationCard } from "./VerificationCard.tsx";
 
 describe("VerificationCard", () => {
 	it("renders NOT VERIFIED, parsed slack and repro without inventing latency", () => {
@@ -26,6 +26,11 @@ describe("VerificationCard HLS and verdict", () => {
 		expect(html).toContain("II 2, latency 130 cycles");
 		expect(html).toContain("memory ports on array");
 		expect(html).toContain("first failure: II 2 exceeds target 1");
+	});
+	it("renders nothing when the verification card setting is off", () => {
+		const card = createElement(VerificationCard, { verification: { overall: "fail", checks: [], unverified: [], completion: "unverified" } });
+		expect(renderToStaticMarkup(createElement(ShowVerificationCards.Provider, { value: false }, card))).toBe("");
+		expect(renderToStaticMarkup(createElement(ShowVerificationCards.Provider, { value: true }, card))).toContain("NOT VERIFIED");
 	});
 	it("shows one verdict pill when a completion state exists", () => {
 		const html = renderToStaticMarkup(createElement(VerificationCard, { verification: { overall: "pass", checks: [], unverified: [], completion: "unverified" } }));

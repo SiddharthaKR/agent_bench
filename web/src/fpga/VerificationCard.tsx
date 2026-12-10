@@ -1,4 +1,9 @@
+import { createContext, useContext } from "react";
 import type { VerificationCheck, VerificationSummary } from "../../../src/shared/api.ts";
+
+/** The "Verification cards" setting; App provides it. Off: no card anywhere. Defaults to shown outside the app (tests). */
+export const ShowVerificationCards = createContext(true);
+export const useShowVerificationCards = () => useContext(ShowVerificationCards);
 
 const num = (value: number | undefined, unit = "") => value === undefined ? "unavailable" : `${value}${unit}`;
 
@@ -16,6 +21,7 @@ function detail(check: VerificationCheck): string[] {
 
 /** Shared FPGA verification evidence summary across Workflows, Work, Trace and Evals. Absent data is never invented. */
 export function VerificationCard({ verification, compact = false }: { verification: VerificationSummary; compact?: boolean }) {
+	if (!useShowVerificationCards()) return null;
 	const tone = verification.overall === "pass" ? "ok" : verification.overall === "fail" ? "bad" : "warn";
 	const checks = verification.checks.map((check) => `${check.kind}: ${check.status === "not_run" ? "NOT RUN" : check.status.toUpperCase()}`).join(" · ");
 	const details = verification.checks.flatMap((check) => { const d = detail(check); return d.length ? [`${check.name}: ${d.join("; ")}`] : []; });
