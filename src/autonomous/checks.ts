@@ -76,9 +76,16 @@ export function checksHash(files: { path: string; sha256: string }[]): string {
 function contractOf(c: CheckerSpec): CheckerContract {
 	return { schema: 1, gate: c.gate, bench: c.bench, top: c.top, sources: c.sources, requirements: c.requirements, minChecks: c.minChecks, minCycles: c.minCycles, minPerRequirement: c.minPerRequirement, timeoutSec: c.timeoutSec };
 }
-async function listChecks(workspace: string): Promise<string[]> {
-	const dir = join(workspace, "checks");
-	return existsSync(dir) ? (await readdir(dir, { withFileTypes: true })).filter(e => e.isFile()).map(e => `checks/${e.name}`).sort() : [];
+/** Every file under checks/, subfolders included, so nothing can sit beside the frozen set unhashed. */
+async function listChecks(workspace: string, folder = "checks"): Promise<string[]> {
+	const dir = join(workspace, folder);
+	if (!existsSync(dir)) return [];
+	const found: string[] = [];
+	for (const e of await readdir(dir, { withFileTypes: true })) {
+		if (e.isDirectory()) found.push(...await listChecks(workspace, `${folder}/${e.name}`));
+		else if (e.isFile()) found.push(`${folder}/${e.name}`);
+	}
+	return found.sort();
 }
 
 /**

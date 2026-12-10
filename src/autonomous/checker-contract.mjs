@@ -43,7 +43,8 @@ export function staticGuards(source, contract) {
 	if (!/(===|!==|==|!=)/.test(src)) problems.push("The bench compares nothing: no equality or inequality operator appears.");
 	for (const id of contract.requirements) if (!new RegExp(`"[^"]*${id.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&")}[^"]*"`).test(src)) problems.push(`Requirement ${id} is never referenced in a printed CHECK line, so nothing can report on it.`);
 	if (/\$(test|value)\$plusargs/.test(src)) problems.push("Plusargs can switch cases off; a public bench takes no run-time options.");
-	if (/\$system\b|\$fopen\b|\$readmem[bh]\b/.test(src)) problems.push("File and shell access is not allowed in a public bench.");
+	if (/\$system\b|\$fopen\b|\$readmem[bh]\b|\$dump\w*/.test(src)) problems.push("File and shell access is not allowed in a public bench.");
+	if (/`include\b/.test(src)) problems.push("`include is not allowed in a public bench: it can pull in files from outside the frozen set.");
 	if (/\bif\s*\(\s*(?:0|1'b0|1'h0)\s*\)/.test(src)) problems.push("A constant-false if() disables the code it guards; skipped cases cannot pass.");
 	if (/\bSKIP(?:PED)?\b/.test(src)) problems.push("The bench contains SKIP text: skipped cases cannot pass.");
 	return problems;

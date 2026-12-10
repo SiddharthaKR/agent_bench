@@ -138,6 +138,11 @@ describe.skipIf(!icarus)("install and freeze the generated checks", () => {
 		await writeFile(join(ws, "checks/extra_tb.sv"), "module e; endmodule\n");
 		expect((await verifyFreeze(ws, m)).problems).toEqual(["checks/extra_tb.sv is not part of the frozen set."]);
 		await rm(join(ws, "checks/extra_tb.sv"));
+		// A file in a subfolder of checks/ is part of the folder too.
+		await mkdir(join(ws, "checks/sub/deeper"), { recursive: true });
+		await writeFile(join(ws, "checks/sub/deeper/hidden.mjs"), "export {};\n");
+		expect((await verifyFreeze(ws, m)).problems).toEqual(["checks/sub/deeper/hidden.mjs is not part of the frozen set."]);
+		await rm(join(ws, "checks/sub"), { recursive: true });
 		const project = JSON.parse(await readFile(join(ws, "project.json"), "utf8"));
 		project.commands.sim_core.run = "node checks/pending.mjs sim_core A3";
 		await writeFile(join(ws, "project.json"), JSON.stringify(project));

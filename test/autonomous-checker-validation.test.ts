@@ -68,6 +68,12 @@ describe("static guards", () => {
 		expect(staticGuards(src("if ($test$plusargs(\"x\")) ;"), only).join()).toMatch(/Plusargs/);
 		expect(staticGuards(src("$system(\"dir\");"), only).join()).toMatch(/File and shell/);
 	});
+	it("reject include of any path and waveform files in the bench", () => {
+		const src = (extra: string) => `${extra}\nmodule t; initial begin if (a === b) $display("CHECK ${REQS[0]} FAIL"); $display("CHECK ${REQS[0]} PASS"); $display("TB_DONE"); $finish; end endmodule`;
+		const only = { requirements: [REQS[0]!] };
+		expect(staticGuards(src('`include "../../secret.svh"'), only).join()).toMatch(/include/);
+		expect(staticGuards(src('initial $dumpfile("x.vcd");'), only).join()).toMatch(/File and shell/);
+	});
 });
 
 describe.skipIf(!icarus)("design sources cannot print the checker's verdict", () => {
