@@ -4,6 +4,18 @@ Agent Bench is a light, local-first harness for AMD/Xilinx FPGA engineering, pri
 
 Newcomers: [FPGA roadmap](docs/FPGA-ROADMAP.md) · [First-use guide](docs/GUIDE.md) · [Create a workflow](docs/WORKFLOW-GUIDE.md) · [Architecture](docs/ARCHITECTURE.md) · [Glossary](docs/GLOSSARY.md) · [How-tos](docs/HOWTO.md) · [Examples](examples/)
 
+## Two ways to run it
+
+| | [Harness kit](shareable-harness-v1/) | Agent Bench (this whole repository) |
+|---|---|---|
+| For | Understanding and replicating the VerilogEval result | Daily FPGA work: app, agents, workflows, Vivado and Vitis tools |
+| Size | About 650 lines in 7 files, Node.js and Icarus only, no install | About 32,000 lines of TypeScript, a web and desktop app |
+| Start | `cd shareable-harness-v1` then `node bench.mjs replay` (10 seconds, no server) | `npm install`, then the quick start below |
+| Raw vs harness | `node bench.mjs compare --server 187 --model <ID>` | `verilog_eval_raw.sh` and `verilog_eval.sh` (see [External VerilogEval](#external-verilogeval)) |
+| Extend | Add a skill, hint or tool file ([guide](shareable-harness-v1/README.md#extend-the-harness-yourself)) | Agents screen, skill and tool library, workflows |
+
+Start with the kit if you are new: it is the same loop (rules, compile every draft, hint, revise, hidden judge) without the app. The slides are in [`shareable-harness-v1/slides/`](shareable-harness-v1/slides/local-model-fpga-harness.pptx).
+
 ## Status
 
 Work in progress, developed on one Windows PC and meant to run on Linux. The code is on GitHub (`master`). Current state and immediate handoff are in [HANDOFF.md](HANDOFF.md); the prioritized FPGA milestones are in [docs/FPGA-ROADMAP.md](docs/FPGA-ROADMAP.md); the earlier application plan is retained in [docs/plan-big-models.md](docs/plan-big-models.md), and older history is in [PLAN.md](PLAN.md).
@@ -26,7 +38,7 @@ Measured on 2026-11-15 with a small local model (Gemma 4 E4B on Ollama, thinking
 | Held-out, 117 problems (nothing tuned on them) | 49 passed (42%) | 64 passed (55%) |
 | Dev, 39 problems (tuned on) | 15 passed (38%) | 27 passed (69%) |
 
-The harness takes about 18 s per problem against about 4 s raw. Larger models have not been measured yet. No licence has been chosen for this repository yet.
+These are single runs. One run can move by about 3 problems, so the slides use averages of repeated runs: on dev, Gemma 4 E4B averages 18.5 raw vs 24 harness of 39, and Gemma 4 12B 21 vs 28.5. A larger model on the office server scored 118 vs 123 of all 156. The harness takes about 18 s per problem against about 4 s raw. No licence has been chosen for this repository yet.
 
 Folder layout:
 

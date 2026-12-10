@@ -2,7 +2,15 @@
 
 A small, readable version of the Agent Bench harness. It shows one idea: **the same local model writes more correct Verilog when a program around it compiles every draft and sends the error back with a hint.**
 
-It runs from a terminal. You need **Node.js 20+** and **Icarus Verilog** (`iverilog` and `vvp` on PATH, or set `IVERILOG` and `VVP` to their full paths). No `npm install`.
+It runs from a terminal. You need **Node.js 20+** and **Icarus Verilog 12 or newer** (VerilogEval's testbenches need 12). No `npm install`.
+
+| System | Install Icarus |
+|---|---|
+| Windows | Run the installer from [bleyer.org/icarus](https://bleyer.org/icarus/) (12.0 or newer) and tick "add to PATH". It installs to `C:\iverilog\bin`. |
+| Ubuntu / Debian | `sudo apt install iverilog` (Ubuntu 24.04 and newer ship 12) |
+| macOS | `brew install icarus-verilog` |
+
+Check with `iverilog -V`. If `iverilog` and `vvp` are not on PATH, set `IVERILOG` and `VVP` to their full paths.
 
 The slides are in [`slides/local-model-fpga-harness.pptx`](slides/local-model-fpga-harness.pptx).
 
@@ -53,7 +61,7 @@ node bench.mjs compare --server 187 --model <ID>    # both, paired per task
 Without `--verilogeval` these use the two demo tasks in `tasks/`. For the real benchmark:
 
 ```sh
-git clone https://github.com/NVlabs/verilog-eval
+git clone https://github.com/NVlabs/verilog-eval     # run inside shareable-harness-v1, or pass its path below
 git -C verilog-eval checkout c498220d0a52248f8e3fdffe279075215bde2da6
 node bench.mjs compare --server 187 --model <ID> --verilogeval verilog-eval --split heldout
 ```

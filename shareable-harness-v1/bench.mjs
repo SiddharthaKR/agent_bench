@@ -59,6 +59,7 @@ function demoTasks() {
 function verilogEvalTasks(checkout, split = "dev") {
   if (!["dev", "heldout", "all"].includes(split)) throw new Error("--split must be dev, heldout or all.");
   const dataset = path.resolve(checkout, "dataset_spec-to-rtl");
+  if (!existsSync(dataset)) throw new Error(`No VerilogEval dataset at ${dataset}. Clone it first (see README, section 2) and pass the clone folder to --verilogeval.`);
   const ids = readdirSync(dataset).filter(f => f.endsWith("_prompt.txt")).map(f => f.slice(0, -"_prompt.txt".length)).sort();
   // Agent Bench split: every fourth problem is dev, the rest are held out.
   return ids.filter((_, i) => split === "all" || ((i + 1) % 4 === 0) === (split === "dev")).map(id => ({
@@ -126,12 +127,13 @@ ${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/
     model = `${rec.index.model}, recorded`;
     header = `Replaying real answers from ${rec.index.run}.\nEach draft is re-checked now with Icarus; the judge is VerilogEval's hidden testbench.`;
   } else {
+    // Check local inputs before contacting the server.
+    tasks = o.verilogeval ? verilogEvalTasks(o.verilogeval, o.split) : demoTasks();
     const server = connect(o.server);
     const ids = await server.models();
     model = o.model ?? (ids.length === 1 ? ids[0] : undefined);
     if (!ids.includes(model)) throw new Error(`Pick --model from: ${ids.join(", ")}`);
     request = server.chat(model);
-    tasks = o.verilogeval ? verilogEvalTasks(o.verilogeval, o.split) : demoTasks();
     header = `Model ${model} on .${o.server}${o.skills ? `, skills: ${o.skills}` : ""}`;
   }
   if (o.task) tasks = tasks.filter(t => t.id === o.task);
