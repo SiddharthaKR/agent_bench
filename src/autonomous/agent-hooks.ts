@@ -1,16 +1,17 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { takeInventory } from "./clean-start.ts";
+import { analyzeRun, writeRequirements } from "./analyze.ts";
+import { requirementsContext } from "./plan.ts";
 import type { AgentHooks, HookContext } from "./deliver.ts";
 import type { Workflow, WorkflowRunState } from "../shared/api.ts";
 
 /**
- * Model-driven hooks for the A6 delivery command. They run the workflows the bootstrap wrote through runWorkflow, the same entry
- * point the CLI (`workflow run`) and examples/eval/scripts/project_tasks.ts use, against one configured server. Nothing here runs at
- * import time and no test calls these functions: the first real use is the A4 model run.
+ * Model-driven hooks for the A6 delivery command. They use runWorkflow, the same entry
+ * point the CLI (`workflow run`) and examples/eval/scripts/project_tasks.ts use, against one configured server.
  *   authorChecker -> workflow-author.json (agent factory-testbench writes checks/<gate>_tb.sv, protected paths enforced by the workflow)
  *   generateRtl   -> workflow.json (factory-rtl workers, checkpointed factory; promoted candidate files are copied back into the run)
- * authorPlan has no workflow yet: planning from the requirements is an open A4 item, so it is intentionally absent.
+ *   authorPlan    -> read approved inputs and write an architecture plan in an isolated workspace.
  */
 export interface ModelHookOptions {
 	/** Repository root that holds config.json and agents/. */
@@ -22,21 +23,78 @@ export interface ModelHookOptions {
 	signal?: AbortSignal;
 }
 
-async function runStage(options: ModelHookOptions, ctx: HookContext, file: string, label: string): Promise<WorkflowRunState> {
+async function runStage(options: ModelHookOptions, ctx: HookContext, source: string | Workflow, label: string): Promise<WorkflowRunState> {
 	const { runWorkflow } = await import("../index.ts");
-	const workflow = JSON.parse(await readFile(join(ctx.workspace, file), "utf8")) as Workflow;
+	const workflow = typeof source === "string" ? JSON.parse(await readFile(join(ctx.workspace, source), "utf8")) as Workflow : source;
 	const state = await runWorkflow({
 		root: options.root, configLocalPath: options.configLocalPath, runsDir: join(ctx.runDir, "agent-runs", label),
 		workflow, folder: ctx.workspace, task: workflow.task, server: options.server, model: options.model,
 		maxSeconds: ctx.remainingSeconds, signal: options.signal,
 	});
 	await writeFile(join(ctx.runDir, `workflow-state-${label}.json`), JSON.stringify(state, null, "\t") + "\n");
-	if (state.status !== "done") throw new Error(`Workflow ${file} ended ${state.status}.`);
+	if (state.status !== "done") throw new Error(`Workflow ${workflow.id} ended ${state.status}.`);
 	return state;
+}
+
+const PLAN_TASK = [
+	"Read spec/SPEC.md, spec/board-facts.json, and requirements.json. Write a single JSON architecture plan to plan.json.",
+	"Use only the approved board facts and requirements. This phase produces architecture and contracts before any RTL, constraints, or testbench.",
+	"Plan fields: top (module name), modules, vendor, instances, connections, domains, crossings, sources, traceability. Include each array even when empty.",
+	"Each module has name, file, owner, role (top, core, or sim-model), ports and contract.obligations. An obligation has id, text and requirements (requirement IDs).",
+	"Port fields: name, direction (input or output), width as an integer, kind (data, clock or reset), domain, reset for reset ports (polarity high/low and style sync/async). Top ports include approved pins (pin fact IDs, LSB first) and ioStandard where specified.",
+	"Vendor entries have name, kind (primitive or ip), library, ports and optional simModel (file and owner). Instance entries have parent, name, module and optional params.",
+	"Connections have parent, from and to. An endpoint is a port with an optional instance name, or a documented tie ID in the from endpoint.",
+	"Domains have name, source (approved clock name or async) and optional reset convention. Crossings have name, from and to domain names, kind and the module implementing the crossing.",
+	"Crossing kinds: reset_synchronizer, two_flop_synchronizer, pulse_synchronizer, handshake, async_fifo, gray_counter.",
+	"Sources has synthesis and simulation arrays of paths. Keep behavioral vendor models out of synthesis. Each traceability row has requirement, modules and checks matching that requirement's acceptance entries.",
+	"The harness binds the plan to the approved target, specification and requirement hashes.",
+].join("\n");
+
+async function authorPlan(options: ModelHookOptions, ctx: HookContext): Promise<void> {
+	const analysis = await analyzeRun(ctx.runDir);
+	if (analysis.status !== "ready" || !analysis.parsed || !analysis.target) {
+		throw new Error("Plan authoring requires approved board facts and validated requirements.");
+	}
+	const { parsed, target } = analysis;
+	const workspace = join(ctx.runDir, "plan-author");
+	await mkdir(workspace);
+	await mkdir(join(workspace, "spec"));
+	for (const name of ["SPEC.md", "board-facts.json"]) {
+		await copyFile(join(ctx.workspace, "spec", name), join(workspace, "spec", name));
+	}
+	await writeRequirements(workspace, analysis);
+	const workflow: Workflow = {
+		id: "autonomous-plan-author", name: "Author the architecture plan", task: PLAN_TASK, vars: {},
+		steps: [{
+			id: "plan", name: "Write plan.json", type: "agent", agent: "fpga", task: "{task}",
+			tools: ["read_file", "write_file"], protect: ["requirements.json", "spec/"],
+			outputs: [{ name: "plan", path: "plan.json", kind: "file", required: true }],
+		}],
+	};
+	await runStage(options, { ...ctx, workspace }, workflow, "author-plan");
+
+	const draft: unknown = JSON.parse(await readFile(join(workspace, "plan.json"), "utf8"));
+	if (!draft || typeof draft !== "object" || Array.isArray(draft)) throw new Error("The architecture plan must be a JSON object.");
+	const { traceability, ...fields } = draft as Record<string, unknown>;
+	const hashes = new Map(parsed.requirements.map(r => [r.id, r.contentHash]));
+	const plan = {
+		...fields, schema: 1, spec: parsed.doc.spec, requirementsHash: parsed.requirementsHash,
+		context: requirementsContext(parsed.doc),
+		target: { board: target.board, boardRevision: target.boardRevision, part: target.part },
+		traceability: Array.isArray(traceability) ? traceability.map((row: unknown) => {
+			if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+			const entry = row as Record<string, unknown>;
+			return { ...entry, contentHash: hashes.get(String(entry.requirement)) };
+		}) : traceability,
+	};
+	const file = join(ctx.workspace, "design", "plan.json");
+	await mkdir(dirname(file), { recursive: true });
+	await writeFile(file, JSON.stringify(plan, null, "\t") + "\n", { flag: "wx" });
 }
 
 export function createModelHooks(options: ModelHookOptions): AgentHooks {
 	return {
+		async authorPlan(ctx) { await authorPlan(options, ctx); },
 		async authorChecker(ctx) { await runStage(options, ctx, "workflow-author.json", "author-checks"); },
 		async generateRtl(ctx) {
 			const state = await runStage(options, ctx, "workflow.json", "generate-rtl");
