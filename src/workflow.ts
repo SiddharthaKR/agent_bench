@@ -202,8 +202,8 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				if (settings.temperature !== undefined && (!Number.isFinite(settings.temperature) || settings.temperature < 0 || settings.temperature > 2)) problems.push(`Step "${step.id}" needs a temperature between 0 and 2.`);
 				if (settings.maxTurns !== undefined && (!Number.isInteger(settings.maxTurns) || settings.maxTurns < 1)) problems.push(`Step "${step.id}" needs at least one turn.`);
 				if (settings.maxSeconds !== undefined && (!Number.isFinite(settings.maxSeconds) || settings.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
+				if (settings.editPolicy !== undefined && !EDIT_POLICIES.includes(settings.editPolicy)) problems.push(`Step "${step.id}" editPolicy must be "rewrite" or "minimal".`);
 			}
-			if (agentStep.editPolicy !== undefined && !EDIT_POLICIES.includes(agentStep.editPolicy)) problems.push(`Step "${step.id}" editPolicy must be "rewrite" or "minimal".`);
 			if (agentStep.tools !== undefined && agentStep.tools.length === 0) problems.push(`Step "${step.id}" needs at least one tool.`);
 			if (agentStep.escalate !== undefined) {
 				if (!Array.isArray(agentStep.escalate) || agentStep.escalate.some((s) => typeof s !== "string" || !s.trim())) {

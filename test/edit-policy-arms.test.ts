@@ -216,6 +216,36 @@ describe("the policy reaches the model from a workflow step on both dispatch rou
 	}
 	const system = (bodies: { messages: { role: string; content: string }[] }[]) => bodies[0]!.messages[0]!.content;
 
+	it("rejects an invalid edit policy on a retry", async () => {
+		const run = await fixture("minimal");
+		const repair = run.workflow.steps[0] as AgentStep;
+		Object.assign(repair, { retry: { editPolicy: "unknown" } });
+		expect(validateWorkflow(run.workflow).some(problem => problem.includes("editPolicy"))).toBe(true);
+	});
+
+	it("switches the repair prompt after a failed public check", async () => {
+		const run = await fixture("minimal");
+		const repair = run.workflow.steps[0] as AgentStep;
+		repair.retry = { editPolicy: "rewrite" };
+		Object.assign(run.workflow.steps[1]!, { onFail: { goTo: "repair", maxRounds: 2 } });
+		await writeFile(path.join(run.folder, "checks", "pass.mjs"), `
+			import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+			mkdirSync(".build", { recursive: true });
+			const marker = ".build/checked";
+			if (!existsSync(marker)) {
+				writeFileSync(marker, "first check ran");
+				console.log("FAIL: the public check rejected the repair");
+				process.exit(1);
+			}
+			console.log("PASS");
+		`);
+		const state = await runWorkflow({ root, folder: run.folder, task: "Fix m.v", fetchFn: run.fetchFn, exec: run.exec, workflow: run.workflow });
+		expect(system(run.bodies)).toContain("Change only the lines that are wrong, with replace_lines");
+		expect(run.bodies[1]?.messages[0]?.content).toContain("rewrite the whole file with write_file");
+		expect(state.factory?.checks.map(check => check.passed)).toEqual([false, true]);
+		expect(state.status).toBe("done");
+	});
+
 	it("CLI: minimal step, then rewrite and unset steps keep the old prompt", async () => {
 		const minimal = await fixture("minimal");
 		await runWorkflow({ root, folder: minimal.folder, task: "Fix m.v", fetchFn: minimal.fetchFn, exec: minimal.exec, workflow: minimal.workflow });
