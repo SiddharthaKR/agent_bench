@@ -1,0 +1,11 @@
+{
+	"note": "Scripted control inputs for the A6 end-to-end command: evaluator RTL, the reference checker and the fixture plan. A run that uses them is labelled scripted_control and can never count as autonomous.",
+	"plan": "../../../../test/fixtures/autonomous/led-pattern-plan.json",
+	"checkers": { "sim_core": "reference-checker/sim_core_tb.sv" },
+	"files": [
+		{ "from": "control/led_pattern.sv", "to": "rtl/led_pattern.sv" },
+		{ "from": "top-control/reset_sync.sv", "to": "rtl/reset_sync.sv" },
+		{ "from": "top-control/kcu116_led_pattern.sv", "to": "rtl/kcu116_led_pattern.sv" },
+		{ "from": "top-control/ibufds_model.sv", "to": "sim/ibufds_model.sv" }
+	]
+}
