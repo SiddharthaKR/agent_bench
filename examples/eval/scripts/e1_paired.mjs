@@ -21,7 +21,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const DEFAULT_ARMS = ["rewrite=examples/eval/workflows/factory-rtl-repair-e1-rewrite.json", "minimal=examples/eval/workflows/factory-rtl-repair-e1-minimal.json"];
 
-export const PROJECTS = { "rtl-debug": "d2-", "rtl-recovery": "rec-" };
+export const PROJECTS = { "rtl-debug": "d2-", "rtl-recovery": "rec-", "rtl-devcheck": "d2-" };
 
 export function discoverTasks(root = repoRoot, project = "rtl-debug") {
 	if (!(project in PROJECTS)) throw Error(`Unknown --project: ${project}`);
@@ -88,7 +88,7 @@ const checkoutOf = arm => arm.dir ? path.resolve(arm.dir) : repoRoot;
 /** Where a checkout finds the project: its own registration, or recovery tasks staged as rtl-debug/rec-*. */
 export function projectMode(project, root) {
 	if (project === "rtl-debug") return "native";
-	try { return readFileSync(path.join(root, "examples", "eval", "scripts", "project_tasks.ts"), "utf8").includes("rtl-recovery") ? "native" : "staged"; }
+	try { return readFileSync(path.join(root, "examples", "eval", "scripts", "project_tasks.ts"), "utf8").includes(project) ? "native" : "staged"; }
 	catch { return "staged"; }
 }
 
@@ -107,10 +107,12 @@ export function trialArgs(opts, entry, arm) {
 	const root = checkoutOf(arm);
 	const local = path.join(root, "node_modules", "tsx", "dist", "cli.mjs");
 	const tsx = existsSync(local) ? local : path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs");
-	const fixtures = path.join(repoRoot, "examples", "eval", "fixtures", "rtl-recovery");
-	const staged = opts.project !== "rtl-debug" && projectMode(opts.project, root) === "staged";
-	const project = staged ? "rtl-debug" : opts.project;
-	const source = opts.project === "rtl-debug" ? [] : ["--source", `${staged ? "rtl-debug" : opts.project}=${fixtures}`];
+	// E2.3: an arm may run a different project than --project (--arm-project name=project), e.g. frozen public checks (rtl-debug) vs stronger ones (rtl-devcheck) on the same task ids.
+	const armProject = arm.project ?? opts.project;
+	const fixtures = path.join(repoRoot, "examples", "eval", "fixtures", armProject === "rtl-recovery" ? "rtl-recovery" : armProject);
+	const staged = armProject !== "rtl-debug" && projectMode(armProject, root) === "staged";
+	const project = staged ? "rtl-debug" : armProject;
+	const source = armProject === "rtl-debug" ? [] : ["--source", `${staged ? "rtl-debug" : armProject}=${fixtures}`];
 	return [tsx, path.join(root, "examples/eval/scripts/project_tasks.ts"), "--mode", "harness", "--workflow", path.resolve(root, arm.workflow), "--server", opts.server, ...source,
 		"--task", project + "/" + entry.task, "--seconds", String(opts.seconds), "--repeats", "1", "--output", path.join(opts.out, entry.dir)];
 }
@@ -142,7 +144,7 @@ function runOne(opts, entry, arm) {
 export async function main(argv) {
 	const { values } = parseArgs({ args: argv, options: {
 		config: { type: "string" }, server: { type: "string" }, model: { type: "string" }, out: { type: "string" }, seconds: { type: "string" }, repeats: { type: "string" },
-		tasks: { type: "string" }, project: { type: "string" }, arm: { type: "string", multiple: true }, smoke: { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, iverilog: { type: "string" },
+		tasks: { type: "string" }, project: { type: "string" }, "arm-project": { type: "string", multiple: true }, arm: { type: "string", multiple: true }, smoke: { type: "boolean", default: false }, "dry-run": { type: "boolean", default: false }, iverilog: { type: "string" },
 	} });
 	const config = values.config ?? process.env.AGENT_BENCH_CONFIG_LOCAL;
 	const server = values.server ?? process.env.E1_SERVER;
@@ -161,6 +163,11 @@ export async function main(argv) {
 	if (values.smoke && !/-smoke$/.test(out)) out += "-smoke";
 	out = path.resolve(out);
 	const arms = parseArms(values.arm?.length ? values.arm : DEFAULT_ARMS);
+	for (const spec of values["arm-project"] ?? []) {
+		const at = spec.indexOf("="), arm = arms.find(a => a.name === spec.slice(0, at));
+		if (!arm || !(spec.slice(at + 1) in PROJECTS)) throw Error(`--arm-project must be armName=project with a known arm and project, got: ${spec}`);
+		arm.project = spec.slice(at + 1);
+	}
 	const schedule = buildSchedule(tasks, arms, repeats);
 	const iverilog = values.iverilog ?? process.env.E1_IVERILOG_DIR ?? (existsSync("C:/iverilog/bin") ? "C:/iverilog/bin" : "");
 	const opts = { config: path.resolve(config), server, model, out, seconds, iverilog, project };
@@ -169,7 +176,9 @@ export async function main(argv) {
 		const root = checkoutOf(arm);
 		if (!existsSync(path.join(root, "node_modules"))) throw Error(`Arm ${arm.name}: ${root} has no node_modules (link the main one, e.g. mklink /J node_modules <main>\\node_modules).`);
 		if (!existsSync(path.resolve(root, arm.workflow))) throw Error(`Arm ${arm.name}: workflow ${arm.workflow} does not exist in ${root}.`);
-		if (project !== "rtl-debug" && root !== repoRoot && projectMode(project, root) === "staged") console.log(`stage ${stageRecovery(root, tasks).length} recovery task(s) into ${root}/examples/eval/tasks/rtl-debug`);
+		const armProject = arm.project ?? project;
+		if (armProject === "rtl-devcheck" && root !== repoRoot && projectMode(armProject, root) === "staged") throw Error(`Arm ${arm.name}: ${root} does not know rtl-devcheck (apply the E2.3 project_tasks.ts patch there).`);
+		if (armProject === "rtl-recovery" && root !== repoRoot && projectMode(armProject, root) === "staged") console.log(`stage ${stageRecovery(root, tasks).length} recovery task(s) into ${root}/examples/eval/tasks/rtl-debug`);
 	}
 
 	if (values["dry-run"]) {
