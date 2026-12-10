@@ -10,7 +10,7 @@ export interface HdlSource { text: string; /** False for testbench files: their 
 
 interface Conn { port: string; expr: string }
 interface Inst { type: string; name: string; conns: Conn[] }
-interface Driver { kind: "assign" | "comb" | "ff"; rhs: string; clock?: string }
+interface Driver { kind: "assign" | "comb" | "ff"; rhs: string; clock?: string; controls?: string[] }
 interface Mod { name: string; shape: ModuleShape; insts: Inst[]; drivers: Map<string, Driver[]>; edges: string[][]; widths: Map<string, number> }
 interface Lib { mods: Map<string, Mod>; design: Set<string> }
 
@@ -104,6 +104,15 @@ function parseInstances(body: string): Inst[] {
 
 const ASSIGN = /(?<=(?:^|[;)]|\bbegin\b|\belse\b|:)\s*)([A-Za-z_$][\w$]*(?:\s*\[[^\]]*\])*|\{[^};]*\})\s*(<=|=)(?!=)\s*([^;]*);/g;
 
+/** A state update can depend on an enable read only by an enclosing branch. */
+function proceduralControls(block: string) {
+	return [...block.matchAll(/\b(?:if|case[xz]?)\s*\(/g)].map(match => {
+		const open = match.index + match[0].length - 1;
+		const close = balanced(block, open);
+		return { from: close + 1, to: statementEnd(block, match.index), expr: block.slice(open + 1, close) };
+	});
+}
+
 function parseModules(source: string): Map<string, Mod> {
 	const text = blank(source).replace(/\(\*[\s\S]*?\*\)/g, spaces);
 	const declared = shapes(source);
@@ -141,7 +150,11 @@ function parseModules(source: string): Map<string, Mod> {
 			if (nets.length) edges.push(nets);
 			const block = body.slice(cursor, statementEnd(body, cursor));
 			const kind = nets.length ? "ff" : "comb";
-			for (const a of block.matchAll(ASSIGN)) drive(a[1]!, { kind, rhs: a[3]!, clock: nets[0] });
+			const controls = proceduralControls(block);
+			for (const a of block.matchAll(ASSIGN)) {
+				const enclosing = controls.filter(c => c.from <= a.index && a.index < c.to).map(c => c.expr);
+				drive(a[1]!, { kind, rhs: a[3]!, clock: nets[0], controls: enclosing });
+			}
 		}
 		const shape = declared.get(head[1]!) ?? { params: new Set(), ports: new Map(), instances: new Set() };
 		if (!result.has(head[1]!)) result.set(head[1]!, { name: head[1]!, shape, insts: parseInstances(body), drivers, edges, widths });
@@ -184,7 +197,7 @@ function resolve(lib: Lib, inst: Inst): Resolved[] {
 
 /** Root sources of a net, each with the fewest flops between it and the net. Keys: port:X, prim:TYPE, @clockroot, logic, open. */
 type Prov = Map<string, number>;
-interface Ctx { lib: Lib; mod: Mod; inputs?: Map<string, Prov>; level: number; path: string }
+interface Ctx { lib: Lib; mod: Mod; inputs?: Map<string, Prov>; level: number; path: string; trackControls?: boolean }
 
 function merge(into: Prov, from: Prov, add = 0) {
 	for (const [key, depth] of from) {
@@ -217,8 +230,11 @@ function netProv(ctx: Ctx, net: string, seen: Set<string>): Prov {
 		// A register that shifts into itself is as many stages as it is wide.
 		const stages = driver.kind === "ff" ? (idents(driver.rhs).includes(net) ? ctx.mod.widths.get(net) ?? 1 : 1) : 0;
 		merge(out, from, stages);
+		if (ctx.trackControls) {
+			for (const control of driver.controls ?? []) merge(out, exprProv(ctx, control, seen), driver.kind === "ff" ? 1 : 0);
+		}
 		if (driver.kind === "ff" && driver.clock) {
-			for (const [root, depth] of netProv(ctx, driver.clock, seen)) merge(out, new Map([[root.startsWith("@") ? root : `@${root}`, depth]]));
+			for (const [root, depth] of netProv({ ...ctx, trackControls: false }, driver.clock, seen)) merge(out, new Map([[root.startsWith("@") ? root : `@${root}`, depth]]));
 		}
 	}
 	for (const inst of ctx.mod.insts) {
@@ -227,7 +243,7 @@ function netProv(ctx: Ctx, net: string, seen: Set<string>): Prov {
 		if (ctx.lib.design.has(inst.type) && ctx.level < 6) {
 			const inputs = new Map<string, Prov>();
 			for (const c of conns) if (!c.out) inputs.set(c.port, exprProv(ctx, c.expr, seen));
-			const child: Ctx = { lib: ctx.lib, mod: ctx.lib.mods.get(inst.type)!, inputs, level: ctx.level + 1, path: `${ctx.path}/${inst.name}` };
+			const child: Ctx = { lib: ctx.lib, mod: ctx.lib.mods.get(inst.type)!, inputs, level: ctx.level + 1, path: `${ctx.path}/${inst.name}`, trackControls: ctx.trackControls };
 			for (const c of conns) if (c.out && idents(c.expr).includes(net)) merge(out, netProv(child, c.port, seen));
 		} else {
 			out.set(`prim:${inst.type}`, 0);
@@ -261,19 +277,20 @@ function roles(lib: Lib, type: string, level = 0): { clock: Set<string>; reset: 
 	return found;
 }
 
-interface Sink { prov: Prov; label: string }
+interface Sink { prov: Prov; label: string; synchronized?: boolean }
+interface InputPath { prov: Prov; withControls?: () => Prov }
 interface Primitive { name: string; ports: Map<string, { prov?: Prov; loaded?: boolean; text: string }> }
 /** `sinks` are the connections this module is held to; `all` is every connection into the same places, to say what replaced one. */
-interface Analysis { sinks: Map<string, Sink[]>; all: Map<string, Prov[]>; primitives: Map<string, Primitive[]> }
+interface Analysis { sinks: Map<string, Sink[]>; all: Map<string, InputPath[]>; primitives: Map<string, Primitive[]> }
 
 function analyze(lib: Lib, mod: Mod): Analysis {
 	const ctx: Ctx = { lib, mod, level: 0, path: mod.name };
 	const sinks = new Map<string, Sink[]>();
 	const primitives = new Map<string, Primitive[]>();
-	const all = new Map<string, Prov[]>();
-	const seen = (key: string, prov: Prov) => all.set(key, [...(all.get(key) ?? []), prov]);
+	const all = new Map<string, InputPath[]>();
+	const seen = (key: string, input: InputPath) => all.set(key, [...(all.get(key) ?? []), input]);
 	const add = (key: string, sink: Sink) => sinks.set(key, [...(sinks.get(key) ?? []), sink]);
-	for (const nets of mod.edges) for (const net of nets) { const prov = netProv(ctx, net, new Set()); seen("clocked process", prov); add("clocked process", { prov, label: `edge of ${net}` }); }
+	for (const nets of mod.edges) for (const net of nets) { const prov = netProv(ctx, net, new Set()); seen("clocked process", { prov }); add("clocked process", { prov, label: `edge of ${net}` }); }
 	const references = (net: string, except?: Inst) => {
 		let count = 0;
 		for (const inst of mod.insts) if (inst !== except) for (const c of resolve(lib, inst)) if (idents(c.expr).includes(net)) count++;
@@ -289,9 +306,9 @@ function analyze(lib: Lib, mod: Mod): Analysis {
 				if (c.out) continue;
 				const prov = exprProv(ctx, c.expr, new Set());
 				const kind = role.clock.has(c.port) ? "clock" : role.reset.has(c.port) ? "reset" : undefined;
-				seen(`${inst.type}.${c.port}`, prov);
+				seen(`${inst.type}.${c.port}`, { prov, withControls: () => exprProv({ ...ctx, trackControls: true }, c.expr, new Set()) });
 				const synchronized = [...prov].some(([key, depth]) => key.startsWith("port:") && depth >= 1);
-				if (kind || synchronized) add(`${inst.type}.${c.port}`, { prov, label: `${kind ?? "synchronized input"} ${inst.type}.${c.port}` });
+				if (kind || synchronized) add(`${inst.type}.${c.port}`, { prov, label: `${kind ?? "synchronized input"} ${inst.type}.${c.port}`, synchronized: !kind });
 			}
 			continue;
 		}
@@ -322,6 +339,23 @@ function compatible(was: Prov, now: Prov): boolean {
 		if (before === undefined || depth < before) return false;
 	}
 	return !now.has("logic") || was.has("logic");
+}
+
+/** A synchronized data input can be qualified or routed through other logic in its clock domain. */
+function compatibleSynchronized(was: Prov, now: Prov): boolean {
+	let keptSource = false;
+	for (const [root, depth] of was) {
+		if (root.startsWith("@") || root.startsWith("prim:")) {
+			if (now.get(root) !== depth) return false;
+		} else if (root.startsWith("port:") && depth > 0 && (now.get(root) ?? 0) >= depth) {
+			keptSource = true;
+		}
+	}
+	for (const [root, depth] of now) {
+		if ((root.startsWith("@") && !was.has(root)) || root === "open") return false;
+		if (root.startsWith("port:") && depth < (was.get(root) ?? 1)) return false;
+	}
+	return keptSource;
 }
 
 function words(prov: Prov): string {
@@ -373,10 +407,11 @@ export function structureProblems(before: readonly string[], after: readonly str
 			}
 		}
 		for (const [key, list] of a.sinks) {
-			const candidates = (b.all.get(key) ?? []).map(prov => ({ prov }));
 			for (const sink of list) {
-				if (candidates.some(c => compatible(sink.prov, c.prov))) continue;
-				problems.push(`module ${name}: ${sink.label} no longer has the same source: was ${words(sink.prov)}; now ${candidates.length ? candidates.map(c => words(c.prov)).join(" / ") : "not connected"}`);
+				const candidates = (b.all.get(key) ?? []).map(c => sink.synchronized ? c.withControls?.() ?? c.prov : c.prov);
+				const matches = sink.synchronized ? compatibleSynchronized : compatible;
+				if (candidates.some(c => matches(sink.prov, c))) continue;
+				problems.push(`module ${name}: ${sink.label} no longer has the same source: was ${words(sink.prov)}; now ${candidates.length ? candidates.map(words).join(" / ") : "not connected"}`);
 			}
 		}
 	}

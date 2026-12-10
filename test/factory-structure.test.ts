@@ -197,6 +197,44 @@ describe("R4 protected board structure (SCU35 copy)", () => {
 });
 
 describe("structureProblems on small sources", () => {
+	const counter = "module counter(input clk, input valid, input ready); endmodule";
+	const replay = `module replay(input clk, input enable, output valid);
+    reg state;
+    always @(posedge clk) begin
+        case (state)
+            0: if (enable) state <= 1;
+            1: state <= 0;
+        endcase
+    end
+    assign valid = state;
+endmodule`;
+	const board = `module board(input clk, input sw, input other);
+    reg first, second, tick;
+    always @(posedge clk) begin
+        first <= sw;
+        second <= first;
+        tick <= ~tick;
+    end
+    counter sink (.clk(clk), .valid(second && tick), .ready(second));
+endmodule`;
+	const integrated = board.replace("    counter sink", "    wire replay_valid;\n    replay source (.clk(clk), .enable(second), .valid(replay_valid));\n    counter sink")
+		.replace(".valid(second && tick), .ready(second)", ".valid(replay_valid && tick), .ready(second && tick)");
+	const design = [counter, replay].map(text => ({ text, design: true }));
+
+	it("allows a synchronized input to reach the counter through replay control and tick qualification", () => {
+		expect(structureProblems([board], [integrated], design)).toEqual([]);
+	});
+
+	it.each([
+		["a raw enable into replay", integrated.replace(".enable(second)", ".enable(sw)"), "valid"],
+		["an unrelated replay input", integrated.replace(".enable(second)", ".enable(other)"), "valid"],
+		["replay disconnected from the counter", integrated.replace("replay_valid && tick", "tick"), "valid"],
+		["a parallel bypass", integrated.replace(".ready(second && tick)", ".ready(second || sw)"), "ready"],
+		["a changed replay clock", integrated.replace("replay source (.clk(clk)", "replay source (.clk(other)"), "valid"],
+	])("rejects %s", (_name, changed, port) => {
+		expect(structureProblems([board], [changed], design).join()).toContain(`synchronized input counter.${port} no longer has the same source`);
+	});
+
 	const vendor = "module IBUFDS(input I, IB, output O); assign O = I; endmodule";
 	const top = "module top(input clk_p, input clk_n, output reg q);\n  wire clk;\n  IBUFDS b (.I(clk_p), .IB(clk_n), .O(clk));\n  always @(posedge clk) q <= ~q;\nendmodule";
 	it("treats a public model as a primitive, so the instance is protected, but follows a project module's own logic", () => {
