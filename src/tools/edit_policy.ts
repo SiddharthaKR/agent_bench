@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { resolveInWorkspace } from "./paths.ts";
 import { splitLines } from "./util.ts";
+import { lineDiff } from "../diff.ts";
 import type { ToolContext } from "../types.ts";
 
 export type ProtectedContext = ToolContext & { protect?: string[]; noTestbench?: boolean; factoryOutputs?: string[] };
@@ -55,4 +56,55 @@ export async function smallFileRefusal(tool: string, args: Record<string, unknow
 		if (count <= limit) return `${resolved.rel} has ${count} lines. For a file this small, read it and rewrite the whole file with write_file.`;
 	} catch { /* The tool reports unreadable files. */ }
 	return undefined;
+}
+
+export type EditPolicy = "rewrite" | "minimal";
+export const EDIT_POLICIES: readonly EditPolicy[] = ["rewrite", "minimal"];
+
+export interface EditPolicyResolution {
+	/** What the step asked for; "rewrite" when unset. */
+	requested: EditPolicy;
+	/** What the prompt actually follows. */
+	effective: EditPolicy;
+	/** Set when minimal was requested but could not be followed. */
+	fallback?: string;
+}
+
+/** Minimal editing needs replace_lines. Without it the run keeps the rewrite instructions. Never adds a tool. */
+export function resolveEditPolicy(requested: EditPolicy | undefined, tools: ReadonlySet<string>): EditPolicyResolution {
+	const asked = requested ?? "rewrite";
+	if (asked === "minimal" && !tools.has("replace_lines")) return { requested: asked, effective: "rewrite", fallback: "replace_lines unavailable" };
+	return { requested: asked, effective: asked };
+}
+
+export interface EditSummary {
+	path: string;
+	method: "write_file" | "replace_lines";
+	created: boolean;
+	linesBefore: number;
+	linesAfter: number;
+	linesRemoved: number;
+	linesAdded: number;
+	/** Lines touched: the larger of removed and added. */
+	linesChanged: number;
+	range?: { from: number; to: number };
+}
+
+/** Counts the lines a successful edit removed and added. Exact up to a few thousand lines, a changed-span estimate beyond. */
+export function summarizeEdit(path: string, method: EditSummary["method"], before: string | undefined, after: string, range?: { from: number; to: number }): EditSummary {
+	const a = before === undefined ? [] : splitLines(before);
+	const b = splitLines(after);
+	let start = 0;
+	while (start < a.length && start < b.length && a[start] === b[start]) start++;
+	let endA = a.length;
+	let endB = b.length;
+	while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) { endA--; endB--; }
+	let removed = endA - start;
+	let added = endB - start;
+	if (removed * added <= 4_000_000) {
+		const diff = lineDiff(before ?? "", after, 0);
+		removed = diff.filter(line => line.kind === "del").length;
+		added = diff.filter(line => line.kind === "add").length;
+	}
+	return { path, method, created: before === undefined, linesBefore: a.length, linesAfter: b.length, linesRemoved: removed, linesAdded: added, linesChanged: Math.max(removed, added), ...(range ? { range } : {}) };
 }

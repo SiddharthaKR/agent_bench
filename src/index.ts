@@ -137,6 +137,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				maxSeconds: (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds) === undefined ? undefined : (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds)! * (stepServer.timeScale ?? timeScale), fetchFn: options.fetchFn,
 				protect: step.protect,
 				overrides: { maxTurns: step.maxTurns, tools: step.tools },
+				editPolicy: step.editPolicy,
 			});
 			if (result.finalText) onLine(result.finalText);
 			if (result.reason === "time") onLine("Ended: time");

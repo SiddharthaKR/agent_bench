@@ -112,7 +112,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 		usedAgents.add(agentId);
 		usage.agents = [...usedAgents];
 		const route = resolveWorkflowServer(step, serverName, server!, servers);
-		const result = await runAgent({workspace,task,server:route.server,serverName:route.id,commands:config.commands,agentDir:await agentDirFor(agentId),configLocalPath,mcpServers:config.mcpServers,globalSkillDirs,runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? (step?.server ? route.server.seconds : undefined) ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools}});
+		const result = await runAgent({workspace,task,server:route.server,serverName:route.id,commands:config.commands,agentDir:await agentDirFor(agentId),configLocalPath,mcpServers:config.mcpServers,globalSkillDirs,runsDir:traces,maxSeconds:Math.min(remaining(),step?.maxSeconds ?? (step?.server ? route.server.seconds : undefined) ?? Infinity),signal,skills:step?.skills,protect:step?.protect,overrides:{maxTurns:step?.maxTurns,tools:step?.tools},editPolicy:step?.editPolicy});
 		const effective = { server: result.server ?? route.id, model: result.model ?? route.server.model };
 		(usage.agentAttempts ??= []).push({ stepId: step?.id, ...effective });
 		usage.modelCalls += result.modelCalls;

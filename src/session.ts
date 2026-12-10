@@ -53,6 +53,8 @@ export function usageLimits(server: ServerConfig): { contextLimit: number; tempe
 export type SessionMode = "act" | "plan";
 
 export interface SessionOptions {
+	/** How the session edits existing files. Unset is "rewrite". */
+	editPolicy?: import("./tools/edit_policy.ts").EditPolicy;
 	protect?: string[];
 	id: string;
 	agentDir: string;
@@ -232,6 +234,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		: [];
 	let runSubagent: SubagentRunner;
 	let { agentFile, specs, systemPrompt, skillNotes, promptFor } = await loadAgent(options.agentDir, {
+		editPolicy: options.editPolicy,
 		globalSkillDirs: options.globalSkillDirs,
 		cloud: options.cloud,
 		hosts: options.hosts,

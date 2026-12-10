@@ -240,6 +240,8 @@ export interface AgentStep extends StepBase {
 	retry?: { task?: string; skills?: string[]; protect?: string[]; server?: string; model?: string; temperature?: number; maxTurns?: number; maxSeconds?: number; extra?: Record<string, unknown> };
 	/** Tool names this step may use; a subset of the agent's tools. */
 	tools?: string[];
+	/** How the step edits existing files: "rewrite" (default) or "minimal" (smallest change with replace_lines). */
+	editPolicy?: "rewrite" | "minimal";
 	/** Ordered list of fallback servers to escalate to after 2 failed checks. */
 	escalate?: string[];
 	ipPins?: boolean;

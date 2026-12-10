@@ -9,7 +9,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { createDeadline } from "./deadline.ts";
 import type { Question } from "./types.ts";
 import type { NetResult } from "./shared/net.ts";
+import { readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
+import { resolveInWorkspace } from "./tools/paths.ts";
 import path from "node:path";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Agent } from "@earendil-works/pi-agent-core";
@@ -45,6 +47,7 @@ import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
 import type { AgentContextEvidence, WorkflowRepairEdit } from "./shared/api.ts";
 import { trackRepairEdits } from "./workflow-evidence.ts";
+import { type EditPolicy, type EditSummary, resolveEditPolicy, summarizeEdit } from "./tools/edit_policy.ts";
 
 export interface AgentFile {
 	ipPins?: boolean;
@@ -112,6 +115,8 @@ export interface RunOptions {
 	maxSeconds?: number;
 	depth?: number;
 	overrides?: { maxTurns?: number; tools?: string[] };
+	/** How this run edits existing files. Unset is "rewrite", the long-standing behaviour. */
+	editPolicy?: EditPolicy;
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
 	connectors?: ConnectorsConfig;
@@ -128,6 +133,7 @@ export interface LoadAgentOptions {
 	globalSkillDirs?: readonly string[];
 	depth?: number;
 	overrides?: RunOptions["overrides"];
+	editPolicy?: EditPolicy;
 	runSubagent?: SubagentRunner;
 	connectors?: ConnectorsConfig;
 	fetchFn?: typeof fetch;
@@ -275,21 +281,23 @@ function short(text: string, max = 110): string {
 	return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
-const TOOL_MARKER = /^(\s*(?:[-*]\s+)?)((?:\[(?:needs|without):[^\]]*\]\s*)+)/;
+const TOOL_MARKER = /^(\s*(?:[-*]\s+)?)((?:\[(?:needs|without|policy):[^\]]*\]\s*)+)/;
 
 /**
  * Keeps a built-in instruction only when it applies to the tools this run has. A line may start
- * with [needs: a, b] (every tool present) and/or [without: a, b] (none present). Unmarked lines,
+ * with [needs: a, b] (every tool present), [without: a, b] (none present) and/or [policy: rewrite]
+ * or [policy: minimal] (the effective edit policy; rewrite when none is given). Unmarked lines,
  * including user-authored ones, pass through unchanged.
  */
-export function applyToolMarkers(text: string, have: ReadonlySet<string>): string {
+export function applyToolMarkers(text: string, have: ReadonlySet<string>, policy: EditPolicy = "rewrite"): string {
 	const out: string[] = [];
 	for (const line of text.split("\n")) {
 		const match = TOOL_MARKER.exec(line);
 		if (!match) { out.push(line); continue; }
 		let keep = true;
-		for (const [, kind, list] of match[2]!.matchAll(/\[(needs|without):([^\]]*)\]/g)) {
+		for (const [, kind, list] of match[2]!.matchAll(/\[(needs|without|policy):([^\]]*)\]/g)) {
 			const names = list!.split(",").map((name) => name.trim()).filter(Boolean);
+			if (kind === "policy") { if (!names.includes(policy)) keep = false; continue; }
 			if (kind === "needs" ? !names.every((name) => have.has(name)) : names.some((name) => have.has(name))) keep = false;
 		}
 		if (keep) out.push(match[1] + line.slice(match[0].length));
@@ -341,17 +349,27 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	}
 	const pinned = skills.filter((skill) => skill.always || preloaded.has(skill.name));
 	const have: ReadonlySet<string> = new Set(specs.map((spec) => spec.name));
-	const promptFor = (names: ReadonlySet<string>) => [applyToolMarkers(prompt, names), ...pinned.map((skill) => applyToolMarkers(`## ${skill.name}\n${skill.text}`, names))].join("\n\n");
+	const policyFor = (names: ReadonlySet<string>) => resolveEditPolicy(options.editPolicy, names);
+	const promptFor = (names: ReadonlySet<string>) => {
+		const { effective } = policyFor(names);
+		return [applyToolMarkers(prompt, names, effective), ...pinned.map((skill) => applyToolMarkers(`## ${skill.name}\n${skill.text}`, names, effective))].join("\n\n");
+	};
 	for (const name of unavailableToolMentions(prompt, agentFile.tools, have)) {
 		skillNotes.push(`The agent instructions mention "${name}", which is not available in this run. The instructions were kept as written.`);
 	}
 	const listing = optional.length && keepSkills ? `\n\nSkills you can load with use_skill:\n${optional.map((skill) => `- ${skill.name}: ${skill.description}`).join("\n")}` : "";
 	return {
-		agentFile, specs, systemPrompt: [promptFor(have), renderToolHelp(specs)].join("\n\n") + listing, skillNotes, promptFor,
+		agentFile, specs, systemPrompt: [promptFor(have), renderToolHelp(specs)].join("\n\n") + listing, skillNotes, promptFor, editPolicy: policyFor(have),
 		pinnedSkills: pinned.map((skill) => skill.name),
 		offeredSkills: keepSkills ? optional.map((skill) => skill.name) : [],
 		skillSources: keepSkills ? skills : pinned,
 	};
+}
+
+function readEditTarget(workspace: string, relPath: unknown): { rel: string; text: string | undefined } {
+	const resolved = resolveInWorkspace(workspace, String(relPath ?? ""));
+	if (!resolved.ok) return { rel: String(relPath ?? ""), text: undefined };
+	try { return { rel: resolved.rel, text: readFileSync(resolved.abs, "utf8") }; } catch { return { rel: resolved.rel, text: undefined }; }
 }
 
 export async function runAgent(options: RunOptions): Promise<RunResult> {
@@ -364,7 +382,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 	const started = Date.now();
 	let runSubagent: SubagentRunner;
 	const loadedSkills = new Set<string>();
-	let { agentFile, specs, systemPrompt, skillNotes, pinnedSkills, offeredSkills, skillSources } = await loadAgent(options.agentDir, {
+	let { agentFile, specs, systemPrompt, skillNotes, pinnedSkills, offeredSkills, skillSources, editPolicy } = await loadAgent(options.agentDir, {
+		editPolicy: options.editPolicy,
 		cloud: options.cloud,
 		hosts: options.hosts,
 		depth: options.depth,
@@ -443,6 +462,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		};
 		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit, options.factoryOutputs);
 		let reminded = 0;
+		const editsBefore = new Map<string, { rel: string; text: string | undefined }>();
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
@@ -484,6 +504,10 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			tools: specs.map((spec) => spec.name),
 			promptChars: systemPrompt.length,
 			systemPrompt,
+			editPolicy: editPolicy.effective,
+			requestedEditPolicy: editPolicy.requested,
+			...(editPolicy.fallback ? { editPolicyFallback: editPolicy.fallback } : {}),
+			systemPromptSha256: createHash("sha256").update(systemPrompt).digest("hex"),
 		});
 
 		const agent = new Agent({
@@ -552,6 +576,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 					}
 					if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
 						await repairEdits?.beforeWrite((args as Record<string, unknown> | undefined)?.path);
+						editsBefore.set(toolCall.id, readEditTarget(ctx.workspace, (args as Record<string, unknown> | undefined)?.path));
 					}
 					return undefined;
 				}
@@ -621,7 +646,18 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 					pendingInvalidTool = undefined;
 					if (event.isError) toolErrors++;
 				}
-				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text });
+				let edit: EditSummary | undefined;
+				if (!event.isError && (event.toolName === "write_file" || event.toolName === "replace_lines")) {
+					const before = editsBefore.get(event.toolCallId);
+					const after = readEditTarget(ctx.workspace, lastArgs.path);
+					if (before && after.text !== undefined) {
+						const from = Number(lastArgs.from);
+						const to = Number(lastArgs.to);
+						edit = summarizeEdit(before.rel, event.toolName, before.text, after.text, event.toolName === "replace_lines" && from >= 1 && to >= from ? { from, to } : undefined);
+					}
+				}
+				editsBefore.delete(event.toolCallId);
+				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text, ...(edit ? { edit } : {}) });
 				say(`${String(toolCalls).padStart(3)}. ${event.toolName} ${event.isError ? "✗" : "✓"} ${short(text)}`);
 			}
 		});

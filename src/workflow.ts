@@ -28,6 +28,7 @@ import { checkBdAddressMap } from "./fpga/bd-address-map.ts";
 import { checkBdConnectivity, checkBdDiff } from "./fpga/bd-connectivity.ts";
 import { checkVivadoLoop } from "./fpga/vivado-loop-step.ts";
 import { checkWorkspaceBdFreshness } from "./fpga/bd-freshness.ts";
+import { EDIT_POLICIES } from "./tools/edit_policy.ts";
 import { taskWantsTestbench, type ProtectedContext } from "./tools/edit_policy.ts";
 import { writeFile as writeFileTool } from "./tools/write_file.ts";
 import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
@@ -198,6 +199,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				if (settings.maxTurns !== undefined && (!Number.isInteger(settings.maxTurns) || settings.maxTurns < 1)) problems.push(`Step "${step.id}" needs at least one turn.`);
 				if (settings.maxSeconds !== undefined && (!Number.isFinite(settings.maxSeconds) || settings.maxSeconds <= 0)) problems.push(`Step "${step.id}" needs a positive time limit.`);
 			}
+			if (agentStep.editPolicy !== undefined && !EDIT_POLICIES.includes(agentStep.editPolicy)) problems.push(`Step "${step.id}" editPolicy must be "rewrite" or "minimal".`);
 			if (agentStep.tools !== undefined && agentStep.tools.length === 0) problems.push(`Step "${step.id}" needs at least one tool.`);
 			if (agentStep.escalate !== undefined) {
 				if (!Array.isArray(agentStep.escalate) || agentStep.escalate.some((s) => typeof s !== "string" || !s.trim())) {

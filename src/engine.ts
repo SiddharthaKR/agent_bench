@@ -500,6 +500,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						maxSeconds: (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds) === undefined ? undefined : (step.maxSeconds ?? (step.server ? stepServer.seconds : undefined) ?? options.maxSeconds)! * (workflow.factory?.timeScale ?? 1),
 						protect: step.protect,
 						overrides: { maxTurns: step.maxTurns, tools: step.tools },
+						editPolicy: step.editPolicy,
 						commands,
 						connectors: config.connectors,
 						runsDir,
