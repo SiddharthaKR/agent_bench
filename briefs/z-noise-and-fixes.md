@@ -42,6 +42,6 @@ Measure: harness command twice; report how many dev problems have a parsable tab
 - Type check, tests and `check_evals.sh` pass; give the counts.
 - One raw run and the last harness run compared with `--compare`; paste the summary table.
 - Report sections: numbers per stage; what got better; what got worse, named plainly; fixes kept and fixes reverted; files changed; characters added to prompt or skills; "Choices I made"; anything you are unsure about.
-- Add at the top of `HANDOFF.md`, under the title, a section "Task Z result (written by Codex, not yet verified by the owner or Claude)" of at most eight lines with the numbers and the report path. Edit nothing else in that file.
+- Add at the top of `HANDOFF.md`, under the title, a section "Task Z result (written by the coding agent, not yet verified by the owner or a reviewer)" of at most eight lines with the numbers and the report path. Edit nothing else in that file.
 
 Do not use git. Do not edit `PLAN.md`. Print the report text as your final message.

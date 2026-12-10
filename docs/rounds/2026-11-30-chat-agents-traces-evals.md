@@ -2,7 +2,7 @@
 
 The owner requested a plan and code commits, an initial push of all existing project work to master before further development, and lighter subagents. The plan was committed as `5219e6d`; pending project files were committed as `4e63e53`, merged with remote master's three existing commits, and pushed as `30773f0`. The separate clean `autoresearch/` clone was excluded. Development continued on `codex/chat-agents-traces-evals`.
 
-The owner also requested removal of Superpowers. The Codex plugin tool confirmed `superpowers@openai-curated-remote` was uninstalled. Existing repository plans remain ordinary project files.
+The owner also requested removal of Superpowers. The plugin tool confirmed `superpowers@openai-curated-remote` was uninstalled. Existing repository plans remain ordinary project files.
 
 Changes:
 

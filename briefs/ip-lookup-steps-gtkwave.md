@@ -1,6 +1,6 @@
 # Brief: IP pin lookup, disabling workflow steps, Open in GTKWave
 
-Read `AGENTS.md` (if present) and `briefs/common.md` first, and follow them. Work in this folder on the current branch. Do not run git commands; Claude commits after review. Design decisions below were approved by the owner; do not change them. If something is still unclear, write it under "Decisions to confirm" in the round notes and take the smallest choice.
+Read `AGENTS.md` (if present) and `briefs/common.md` first, and follow them. Work in this folder on the current branch. Do not run git commands; the reviewer commits after review. Design decisions below were approved by the owner; do not change them. If something is still unclear, write it under "Decisions to confirm" in the round notes and take the smallest choice.
 
 TDD: write each test first, see it fail, then code. No new packages. Never touch `workflows/workflow-1.json`, `workflows/tutorial-counter.json`, `config.local.json`, `autoresearch/`, `workflow-tutorial/`.
 

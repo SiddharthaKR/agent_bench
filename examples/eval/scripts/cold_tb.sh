@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Cold testbenches: Codex writes one self-checking testbench per VerilogEval problem from the spec alone.
+# Cold testbenches: a coding-agent CLI (codex) writes one self-checking testbench per VerilogEval problem from the spec alone.
 # Usage: bash scripts/cold_tb.sh <problem list file> [out dir, default evals-external/cold-tb]
-# Each problem runs in an empty temp folder holding only spec.md, so Codex never sees RTL, references or the hidden test.
+# Each problem runs in an empty temp folder holding only spec.md, so the agent never sees RTL, references or the hidden test.
 # Output: <out>/<problem>/tb_top.sv and codex.log. Existing testbenches are kept (delete one to regenerate).
 set -u
 eval_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

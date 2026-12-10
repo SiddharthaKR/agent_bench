@@ -1,6 +1,6 @@
 # Brief: network tests, phase N1 — hosts and remote processes
 
-Read `briefs/common.md` and `docs/plan-network-test.md` (section N1 and "Approved decisions") first. The plan is approved; follow it exactly. Work in this folder on the current branch. Do not run git commands; Claude commits after review. Anything still unclear goes under "Decisions to confirm" in the round notes, with the smallest choice taken.
+Read `briefs/common.md` and `docs/plan-network-test.md` (section N1 and "Approved decisions") first. The plan is approved; follow it exactly. Work in this folder on the current branch. Do not run git commands; the reviewer commits after review. Anything still unclear goes under "Decisions to confirm" in the round notes, with the smallest choice taken.
 
 TDD: write each test first, see it fail, then code. No new packages. Never touch `workflows/workflow-1.json`, `workflows/tutorial-counter.json`, `config.local.json`, `autoresearch/`, `workflow-tutorial/`. Tests must never ssh to a real host: inject the command runner and use fakes.
 

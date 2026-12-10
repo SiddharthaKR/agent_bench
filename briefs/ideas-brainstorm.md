@@ -1,8 +1,8 @@
 # Brainstorm: what can be improved in Agent Bench
 
-You work alone. **Do not change, commit or delete any file** except your notes file `docs/rounds/2026-11-28-codex-ideas.md`.
+You work alone. **Do not change, commit or delete any file** except your notes file `docs/rounds/2026-11-28-ideas-brainstorm.md`.
 
-Context: Agent Bench is an AI-first editor and harness for **local** models (LM Studio / Ollama; gpt-oss-120b and Qwen on a Mac Studio, an A100 server) for FPGA work: new or updated Vivado and Vitis/HLS projects, block designs kept in Tcl, existing Git HDL repos (for example PyRPL). Read README.md, docs/GUIDE.md, docs/ARCHITECTURE.md, docs/plan-big-models.md and enough code to ground ideas. Bugs are already listed in docs/rounds/2026-11-28-codex-check.md; do not repeat them.
+Context: Agent Bench is an AI-first editor and harness for **local** models (LM Studio / Ollama; gpt-oss-120b and Qwen on a Mac Studio, an A100 server) for FPGA work: new or updated Vivado and Vitis/HLS projects, block designs kept in Tcl, existing Git HDL repos (for example PyRPL). Read README.md, docs/GUIDE.md, docs/ARCHITECTURE.md, docs/plan-big-models.md and enough code to ground ideas. Bugs are already listed in docs/rounds/2026-11-28-full-check.md; do not repeat them.
 
 Rules for the owner: never install or download foreign packages at runtime; everything runs locally; quality matters more than speed, but the learner's/engineer's time matters.
 

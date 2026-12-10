@@ -37,5 +37,5 @@ If the dev mean drops by 3 or more, disable the check (keep the code and tests, 
 ## Finish
 
 - Type check, tests, `check_evals.sh` pass; give counts.
-- At the top of `HANDOFF.md`, under the title, add a section "Task Z3 result (written by Codex, not yet verified)" of at most six lines. Edit nothing else there.
+- At the top of `HANDOFF.md`, under the title, add a section "Task Z3 result (written by the coding agent, not yet verified)" of at most six lines. Edit nothing else there.
 - Do not use git. Do not edit `PLAN.md`. Print the report as your final message.

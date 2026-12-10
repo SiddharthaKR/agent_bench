@@ -1,6 +1,6 @@
 # UI and tutorial checks, 2026-11-29
 
-Completed the pre-item-7 UI/tutorial requests with smaller Codex agents and parent review. The owner declined further repository export to Antigravity; subsequent work stayed in Codex.
+Completed the pre-item-7 UI/tutorial requests with smaller coding agents and parent review. The owner declined further repository export to Antigravity; subsequent work stayed with the same agents.
 
 - Replaced the desktop SVG and PNG icon with a folder/wave symbol. Kept the existing UI's fonts and palette; used the project's AntiSlopUI references and upstream https://github.com/Vanszs/AntiSlopUI.
 - Folder controls show the project name and path, with native selection primary on desktop and collapsed manual path entry. Parent checked path entry and source-file opening in the app interface.

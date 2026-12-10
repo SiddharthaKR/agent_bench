@@ -1,6 +1,6 @@
 # Rules for every idea builder
 
-- You work alone in your own git worktree and branch; nobody can answer questions. Each idea is described in `docs/rounds/2026-11-28-codex-ideas.md` (problem + change); build exactly that, the smallest version that fully works. If a detail is open, pick the simplest choice and write it down in your notes under "Decisions to confirm".
+- You work alone in your own git worktree and branch; nobody can answer questions. Each idea is described in `docs/rounds/2026-11-28-ideas-brainstorm.md` (problem + change); build exactly that, the smallest version that fully works. If a detail is open, pick the simplest choice and write it down in your notes under "Decisions to confirm".
 - Only touch the files your ideas need; another builder owns the other ideas (listed in your brief).
 - **TDD:** test first (see it fail), then code, then tidy. Never install or download packages. No git push. Do not touch `config.local.json`, `runs/`, `workflows/workflow-1.json`. Never read held-out traces.
 - Keep the core general: FPGA flows are not RFSoC board-only; RFSoC board/PyRPL specifics belong in `examples/`.

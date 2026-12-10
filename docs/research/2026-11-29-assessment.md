@@ -28,7 +28,7 @@ Sources: this repo's measured runs (`HANDOFF.md`, `docs/rounds/2026-11-15-*`, `-
 |---|---|---|
 | Deterministic gates in the loop (compile, lint, synth) | our E4B and 12B gains; synthesis-in-the-loop study | catches exactly the error classes open models make |
 | Clear failure explanation: a table of cycles before the first mismatch | MAGE, VerilogCoder (+11.5); our cold testbench found bugs (7 → 1) but the model couldn't use bare FAIL lines | turns "it's wrong" into "here is where" |
-| A testbench or reference from a stronger or separate agent | MAGE role separation (83.9 → 93.6); 37 of 39 Codex cold testbenches correct | the small model writes RTL, not the oracle |
+| A testbench or reference from a stronger or separate agent | MAGE role separation (83.9 → 93.6); 37 of 39 cold testbenches correct | the small model writes RTL, not the oracle |
 | Sampling plus voting by simulation | VRank: +7 to +16 points for open models | needs parallel slots, so test on the servers |
 | Few, compound tools, capped tool output, small context | SmallCode, little-coder, our own context work | every saved turn is about 10 s |
 | A verified skill memory from passing runs | Verilog-Evolve (skills enter only after a verifier passes) | turns repeated fixes into reusable notes |
@@ -39,7 +39,7 @@ The theme: **the local model writes and repairs, and tools and a stronger agent 
 
 ## 4. Suggested workflow for your daily FPGA work
 
-1. **Spec → executable check first.** A frontier model (Codex or Claude) or a Python bit-true model writes the testbench or oracle from the spec. Use generators where they exist: `tb_skeleton`, the register map, and the planned table compiler for K-maps and truth tables.
+1. **Spec → executable check first.** A frontier model (a coding agent) or a Python bit-true model writes the testbench or oracle from the spec. Use generators where they exist: `tb_skeleton`, the register map, and the planned table compiler for K-maps and truth tables.
 2. **Local model writes the RTL** in the harness loop: compile → lint/synth gate → simulation against the check → waveform table on a mismatch.
 3. **Gate on the office toolchain:** a quick Vivado out-of-context `synth_design` plus a digest of critical warnings, because the office servers have Vivado only, no Yosys.
 4. **Escalate after N failed rounds** (for example 3): hand the trace to the cloud model instead of running into the time-out.

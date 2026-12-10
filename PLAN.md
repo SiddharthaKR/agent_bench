@@ -19,7 +19,7 @@ Linux is the target. Development happens on the Windows PC; the office server (1
 ## How the work is done
 
 - The owner holds design authority. Ask before guessing a design decision.
-- Codex (`codex exec -s workspace-write`) builds parts from written briefs in `briefs/`; each brief lists the files it may touch so parallel tasks do not collide. The result is then read, tested and checked in the browser before it is committed.
+- A coding agent (run headless in a workspace-write sandbox) builds parts from written briefs in `briefs/`; each brief lists the files it may touch so parallel tasks do not collide. The result is then read, tested and checked in the browser before it is committed.
 - Scoring runs use a frozen copy of the code so later edits cannot disturb them.
 - Commits end with the Co-Authored-By line. Pushes need the owner's approval each time.
 
@@ -163,10 +163,10 @@ The improvement loop: measure on a tuning set, read the failed runs, make a gene
 - Comment-policy and skill-set comparisons are not done.
 
 **Later the same day (about 16:20):**
-- Codex tasks S, T, U are built, verified and committed (448 tests): `ask_user`, the VerilogEval runner, `npm run quality`. VerilogEval is cloned into `external/` (not committed), 39 dev and 117 held-out problems; the judge passes the benchmark's references.
+- Agent tasks S, T, U are built, verified and committed (448 tests): `ask_user`, the VerilogEval runner, `npm run quality`. VerilogEval is cloned into `external/` (not committed), 39 dev and 117 held-out problems; the judge passes the benchmark's references.
 - Old harness easy, valid reruns, all with Gemma 4 E4B: `fpga-design-tb` workflow 0 of 3 (about 630 s each, data path right twice, read-back wrong, every step ran to its limit); single agent with the new `bus-registers` skill 0 of 3 (one run had read-back 8 of 8 but data path 10 of 16; one had the judge's COMPILE_ERROR although the model's own simulation ran).
 - Reading across all old-harness runs: the model gets the data path right in most runs and the read-back right when it loads the bus skill, but not yet both in one run, and its own testbench costs most of the time and often does not compile. E4B is at its limit on this task; the 26B model on the server is the real target and has not been run.
-- In progress: VerilogEval dev run (39 problems, single agent, thinking off); Codex task V (module header checked against the spec, two compile hints).
+- In progress: VerilogEval dev run (39 problems, single agent, thinking off); Agent task V (module header checked against the spec, two compile hints).
 - Idea to put to the owner: a co-simulation tool that checks a streaming block against the task's bit-true Python model, so the small model does not have to write its own testbench.
 
 **VerilogEval dev set (39 problems, Gemma 4 E4B, single agent, thinking off), 2026-11-15:**
@@ -181,12 +181,12 @@ The improvement loop: measure on a tuning set, read the failed runs, make a gene
 | ce113d7 (interface check reads bullet-list ports; rules: exact ports, concatenation order) | 25 of 39 (64%) | 15 | 0 | No compile error at the judge any more |
 | dba1fbf (state-machine method in `reset-and-state`, offered by default) | **26 of 39 (67%)** | 17 | 0 | 10 wrong output, 1 compile error, 1 no file, 1 judge error (runner mislabels a mismatch) |
 
-| Codex round 1 as delivered (driver conflicts and out-of-range selects made compile failures) | 22 of 39 (56%) | 19 | 2 | Regression, reported by Codex itself; a guarded select that is correct still draws the warning |
+| Agent round 1 as delivered (driver conflicts and out-of-range selects made compile failures) | 22 of 39 (56%) | 19 | 2 | Regression, reported by the agent itself; a guarded select that is correct still draws the warning |
 | c7778f9 (round 1 adjusted: those two checks are hints; register read-back check kept) | **27 of 39 (69%)** | 19 | 1 | 11 wrong output; best so far |
 
 Each step up of one or two problems is within run-to-run variation; the trend over the runs and the sixfold speed gain are not.
 
-How rounds are run since 2026-11-15 evening: Codex runs a whole round from `briefs/round.md` and writes `docs/rounds/<date>-<n>.md`; the owner's rule is "always guide and verify codex work", so nothing is committed before the checks are rerun here and the numbers re-measured on the frozen copy.
+How rounds are run since 2026-11-15 evening: A coding agent runs a whole round from `briefs/round.md` and writes `docs/rounds/<date>-<n>.md`; the owner's rule is "always guide and verify agent work", so nothing is committed before the checks are rerun here and the numbers re-measured on the frozen copy.
 
 Raw test (owner's request): `scripts/verilog_eval_raw.sh` sends one request per problem in the benchmark's own zero-shot format; `node scripts/verilog_eval_report.mjs --compare <harness folder> <raw folder>` prints both side by side; `docs/verilog-eval.md` has the commands for this PC and the server; `docs/test-workflows.svg` shows the two flows.
 
@@ -209,13 +209,13 @@ Old harness easy with dba1fbf, single agent, three runs: 0 of 3, but for a new r
 
 Owner's steer (2026-11-15): help the testbench writer, but the testbench matters little when the RTL is right. Built for that: `tb_skeleton` (generates a compiling testbench from the design's ports), `tb_checks` (fills only the checks), testbench hints, the design protected during the testbench step, and the rule above.
 
-What the 15 remaining dev failures are: a renamed port and a changed width (2), a wrong concatenation order (1), the rest wrong logic in state machines, Karnaugh maps and cellular automata. In progress: interface check for port lists written as bullets (Codex task X), two rule lines (exact ports, concatenation order), the same set with thinking on.
+What the 15 remaining dev failures are: a renamed port and a changed width (2), a wrong concatenation order (1), the rest wrong logic in state machines, Karnaugh maps and cellular automata. In progress: interface check for port lists written as bullets (agent task X), two rule lines (exact ports, concatenation order), the same set with thinking on.
 
-Queued for Codex at 15:16 on 2026-11-15 (done), in order: S (agent asks the user instead of guessing), T (VerilogEval runner), U (quality gate).
+Queued for the agent at 15:16 on 2026-11-15 (done), in order: S (agent asks the user instead of guessing), T (VerilogEval runner), U (quality gate).
 
 - [x] Retry-workflow score read (1 of 4, retries were broken); fixed and re-measured (4 of 4 on gain with `fpga-fast`).
-- [x] MCP servers (Codex task K) committed; tests pass. Its card on the Agents screen is not yet checked in the browser (low priority).
-- [ ] Codex tasks P and O: protected files, three more hints, topic skills ported from the old harness, skill preloading (`--skills`, step `skills`). Verify, commit.
+- [x] MCP servers (agent task K) committed; tests pass. Its card on the Agents screen is not yet checked in the browser (low priority).
+- [ ] Agent tasks P and O: protected files, three more hints, topic skills ported from the old harness, skill preloading (`--skills`, step `skills`). Verify, commit.
 - [ ] Score again on gain, counter and fir4 after P; aim: easy tasks pass every run in under a minute, fir4 passes 3 of 3.
 - [ ] Comparisons, change a default only where the numbers are better: comments (current, header only, none); short skills against the ported descriptive topic skills; `plan-first`.
 - [ ] Run `scripts/h_task.sh` for easy and medium on this PC to confirm the scripts work end to end.

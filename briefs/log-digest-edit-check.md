@@ -1,6 +1,6 @@
 # Brief: Vivado log digest, and compile after every edit
 
-Read `AGENTS.md` (if present) and `briefs/common.md` first. Work in this folder on the current branch. Do not run git commands; Claude commits after review. The decisions below were approved by the owner; do not change them. Anything still unclear goes under "Decisions to confirm" in the round notes, with the smallest choice taken.
+Read `AGENTS.md` (if present) and `briefs/common.md` first. Work in this folder on the current branch. Do not run git commands; the reviewer commits after review. The decisions below were approved by the owner; do not change them. Anything still unclear goes under "Decisions to confirm" in the round notes, with the smallest choice taken.
 
 TDD: write each test first, see it fail, then code. No new packages. Never touch `workflows/workflow-1.json`, `workflows/tutorial-counter.json`, `config.local.json`, `autoresearch/`, `workflow-tutorial/`.
 

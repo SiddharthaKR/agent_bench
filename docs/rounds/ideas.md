@@ -19,7 +19,7 @@ Problems pass in some runs and fail in others: noise is being measured (baseline
 |---|---|---|---|
 | V | 5 raw drafts at T=0.8, majority by simulation | VRank paper | discarded, 23. One-slot server: drafts queued and timed out; ~100 s before the agent started |
 | W | V + model judges where groups disagree | VRank paper | discarded, 22 |
-| cold-tb | Codex writes a testbench from the spec alone; agent runs it | owner | discarded for now, 27. Wrong logic 7 to 1, time-outs 4 to 11: bugs found, not fixed in time. Testbenches 37 of 39 correct |
+| cold-tb | a coding agent writes a testbench from the spec alone; agent runs it | owner | discarded for now, 27. Wrong logic 7 to 1, time-outs 4 to 11: bugs found, not fixed in time. Testbenches 37 of 39 correct |
 | X | Reply cap 3000 tokens; cut-off reply rejected | own trace reading | discarded, 25 (reverted). Runaway time-outs gone, but those problems then finished wrong |
 | X+cold-tb | both | — | 27, discarded |
 
@@ -43,7 +43,7 @@ Problems pass in some runs and fail in others: noise is being measured (baseline
 8. **Keep the prompt cache warm** (own). Unloading the model after each problem (for memory) throws away Ollama's cache of the fixed system prompt. Measure the prefill time; if large, unload every 4 problems instead of every 1 while memory allows.
 9. **Thinking only for the retry or for FSMs** (owner list, MAGE). Thinking was useless on E4B; 12B may differ.
 10. **Separate checks subagent, local** (MAGE; owner wants the testbench as a helper only). Local 12B writes the checks in its own context. Only after Z shows whether the agent can use failures.
-11. **On-demand Codex checks** (owner). When stuck, ask Codex for checks of the failing case. After Z.
+11. **On-demand agent checks** (owner). When stuck, ask a coding agent for checks of the failing case. After Z.
 
 ## Industry standard (owner, 2026-11-23: accuracy and standard are as important as speed)
 

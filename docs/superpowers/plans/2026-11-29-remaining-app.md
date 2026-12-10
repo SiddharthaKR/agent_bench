@@ -13,7 +13,7 @@
 ## Global constraints
 
 - No new dependencies, git operations, pushes, or replacement of unrelated local work.
-- Smaller Codex subagents with low reasoning; Antigravity use for remaining source was declined by the owner.
+- Smaller coding subagents with low reasoning; Antigravity use for remaining source was declined by the owner.
 - Add/change behavior with a meaningful failing test first; check layout in the app.
 - Keep tutorials switchable off using both the global guides config and user guides setting.
 - Use AntiSlopUI guidance for UI changes: clear hierarchy, SVG icons, visible focus, reduced motion, accessible contrast.

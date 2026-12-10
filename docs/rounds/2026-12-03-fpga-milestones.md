@@ -1,6 +1,6 @@
 # 2026-12-03: FPGA milestone round
 
-One unattended round across Milestones 1â€“6 of [`docs/FPGA-ROADMAP.md`](../FPGA-ROADMAP.md). Builders were the agy CLI (Gemini) and Claude Sonnet subagents; the main session briefed, reviewed and verified every commit (tests, typecheck and, for fixtures, fail-before/pass-after). All model measurements use the development model Gemma 4 E4B (`local-fast`, `gemma4-e4b-ctx32768`) on the Windows laptop. **They are development baselines only; acceptance must be rerun on Qwen 3.7-class models on the server.**
+One unattended round across Milestones 1â€“6 of [`docs/FPGA-ROADMAP.md`](../FPGA-ROADMAP.md). Builders were the agy CLI (Gemini) and coding subagents; the main session briefed, reviewed and verified every commit (tests, typecheck and, for fixtures, fail-before/pass-after). All model measurements use the development model Gemma 4 E4B (`local-fast`, `gemma4-e4b-ctx32768`) on the Windows laptop. **They are development baselines only; acceptance must be rerun on Qwen 3.7-class models on the server.**
 
 ## Milestone 1: RTL debugging
 

@@ -6,7 +6,7 @@ Read-only research for item 13 in `docs/plan-big-models.md`. This is a source in
 
 - Existing Agent Bench hint rules are referenced by exact source path and function/line anchor. The library implementation should import those exact triggers/text as its first built-ins, not retype near-duplicates.
 - Every new item below is **seeded / not confirmed**. The cited manual/code supports the diagnostic association, but no fresh Agent Bench repair run was made. Source citations are provenance, not a passing test.
-- Do not attribute entries to Claude or agy. No hidden judges or credentials were read. No board validation was performed. The personal RFSoC board and PyRPL files below were inspected read-only only.
+- Do not attribute entries to an assistant or agy. No hidden judges or credentials were read. No board validation was performed. The personal RFSoC board and PyRPL files below were inspected read-only only.
 - Cause/fix text is deliberately conditional: a matching warning or symptom does not prove the proposed cause. Retain tool/version, complete message, relevant source/log, and a fresh passing check before promoting to confirmed.
 
 ## Existing rule inventory to carry forward
@@ -25,7 +25,7 @@ These are already emitted by the app and should be moved into the library with u
 | Block-design address map segment added/removed/moved | [`src/fpga/bd-address-map.ts`](C:/Users/siddh/Documents/Personal/Harness/src/fpga/bd-address-map.ts), `diffAddressMaps`, `formatAddressMapDiff` | Compare with the project's accepted map. A map change is not intrinsically an error; reconcile software addresses and intended design. |
 | Large Xilinx build log, negative timing summary, synth/BD messages | [`src/tools/xilinx_digest.ts`](C:/Users/siddh/Documents/Personal/Harness/src/tools/xilinx_digest.ts), matching/log digest; [`src/project-tools.ts`](C:/Users/siddh/Documents/Personal/Harness/src/project-tools.ts), command tool integration; [`web/src/work/problems.ts`](C:/Users/siddh/Documents/Personal/Harness/web/src/work/problems.ts), parsed problem rows | Existing digest captures matched messages and their context, but it is not a catalog of proven fixes. Preserve exact message ID and log path. |
 
-Additional local context for existing rules: `agents/fpga/skills/fixed-point.md`, `agents/fpga/skills/signed-arithmetic.md`, `test/calc-fixed.test.ts`, `test/calc-golden.test.ts`, `test/workflow.test.ts`, and the targeted repair notes in `docs/rounds/2026-11-28-fix-b.md` and `docs/rounds/2026-11-28-codex-check.md`. Round notes are observations from their stated checks, not automatically confirmed library entries.
+Additional local context for existing rules: `agents/fpga/skills/fixed-point.md`, `agents/fpga/skills/signed-arithmetic.md`, `test/calc-fixed.test.ts`, `test/calc-golden.test.ts`, `test/workflow.test.ts`, and the targeted repair notes in `docs/rounds/2026-11-28-fix-b.md` and `docs/rounds/2026-11-28-full-check.md`. Round notes are observations from their stated checks, not automatically confirmed library entries.
 
 ## New seed candidates
 

@@ -10,7 +10,7 @@ Used the running Agent Bench app with `local-fast` (`gemma4-e4b-ctx32768:latest`
 - Antigravity reviewed the replacement implementation and found conflicts and asynchronous tab-switch risks. Updated replacement to preserve conflicted or newly dirty tabs, check the original active path, and cancel stale folder/read requests.
 - After those changes, requested and accepted model-created `invert_gate.v`. The editor showed only `invert_gate.v`, selected and saved; the old active `counter.v` tab was closed.
 
-Checks: seven tab tests passed, root TypeScript passed, web TypeScript/build passed. An independent Codex code review found no remaining concrete bug in the conflict, mid-flight edit, active-switch, folder-change, or newer-open cases. These asynchronous cases have code review evidence rather than dedicated hook tests.
+Checks: seven tab tests passed, root TypeScript passed, web TypeScript/build passed. An independent code review found no remaining concrete bug in the conflict, mid-flight edit, active-switch, folder-change, or newer-open cases. These asynchronous cases have code review evidence rather than dedicated hook tests.
 
 Permanent workflow fix: the desktop process now discovers a complete installed Windows Icarus pair in standard installation locations when none is already on PATH. It changes only its own environment. Five new tests passed, including real `iverilog -V` and `vvp -V` child processes. After restarting the desktop with an isolated workspace profile, opened the scratch project and ran the original portable `iverilog ... && vvp ...` project command from its UI: **Pass**. No absolute executable paths are needed in the project.
 
