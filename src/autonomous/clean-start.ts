@@ -12,7 +12,7 @@ export type TerminationReason = typeof TERMINATION_REASONS[number];
 
 export interface InventoryEntry { path: string; sha256: string; bytes: number }
 export interface AllowedInput { to: string; sha256: string }
-export type ViolationKind = "scaffold_content" | "rtl" | "testbench" | "constraints" | "workflow" | "project_template" | "stale_output" | "modified_input" | "missing_input" | "unexpected_file" | "not_regular_file";
+export type ViolationKind = "scaffold_content" | "rtl" | "testbench" | "constraints" | "workflow" | "project_template" | "stale_output" | "modified_input" | "missing_input" | "unexpected_file" | "not_regular_file" | "evaluator_leak";
 export interface StartViolation { path: string; kind: ViolationKind; detail: string }
 
 export interface BenchmarkSpec {
@@ -44,7 +44,7 @@ export interface CleanStartManifest {
 
 /** Who wrote a file. Harness scaffolding is generic and never counts as authorship; a plan is model or scripted. */
 export type Provenance = "harness" | "model" | "scripted";
-export type ScaffoldRole = "project" | "workflow" | "goal" | "plan" | "script";
+export type ScaffoldRole = "project" | "workflow" | "goal" | "plan" | "script" | "check";
 export interface ScaffoldFile { path: string; sha256: string; provenance: Provenance; role: ScaffoldRole }
 export interface ScaffoldRecord {
 	schema: 1;
@@ -54,6 +54,25 @@ export interface ScaffoldRecord {
 	files: ScaffoldFile[];
 	/** Commands and steps that stand in for a later phase and always fail until that phase supplies the real check. */
 	placeholders: { name: string; phase: string }[];
+	/** Added by A3 once the public checks were validated and frozen. Absent until then. */
+	checks?: ChecksRecord;
+}
+/** A frozen set of generated public checks. Any later change to a listed file, or an extra file in checks/, breaks the freeze. */
+export interface ChecksRecord {
+	schema: 1;
+	/** Bumped only by a separately reviewed amendment; a first freeze is version 1. */
+	version: number;
+	/** sha256 over the sorted "path:sha256" lines of every frozen file. */
+	hash: string;
+	files: { path: string; sha256: string; provenance: Provenance }[];
+	/** Who wrote the checks. Scripted checks never count as model output. */
+	authoredBy: { provenance: Provenance; model: string | null };
+	/** Placeholder commands replaced by real ones, with the command that now stands in their place. */
+	replaced: { gate: string; from: string; to: string }[];
+	/** The validation each checker passed: control passed, every wrong variant rejected. */
+	validation: { gate: string; benchSha256: string; variants: number; detected: number; report: string }[];
+	/** Workflow protection entries added by the freeze. */
+	protect: string[];
 }
 
 export function sha256(data: string | Uint8Array): string {
@@ -113,9 +132,10 @@ export async function validateCleanStart(workspace: string, allowed: AllowedInpu
  * metadata plus one generic placeholder script. RTL, testbenches and constraints are never scaffolding.
  */
 const SCAFFOLD_PATHS: { role: ScaffoldRole; test: RegExp }[] = [
-	{ role: "project", test: /^project\.json$/ }, { role: "workflow", test: /^workflow\.json$/ },
+	{ role: "project", test: /^project\.json$/ }, { role: "workflow", test: /^workflow(-author)?\.json$/ },
 	{ role: "goal", test: /^factory\/goal\.json$/ }, { role: "plan", test: /^design\/plan\.json$/ },
-	{ role: "script", test: /^scaffold\/[a-z0-9_-]+\.mjs$/ },
+	{ role: "script", test: /^(?:scaffold|checks)\/[a-z0-9_-]+(\.check)?\.(mjs|json)$/ },
+	{ role: "check", test: /^checks\/[A-Za-z0-9_.-]+\.(sv|v|svh)$/ },
 ];
 export function scaffoldRoleOf(path: string): ScaffoldRole | undefined { return SCAFFOLD_PATHS.find(p => p.test.test(path))?.role; }
 
@@ -126,7 +146,8 @@ export async function validateScaffolded(workspace: string, manifest: Pick<Clean
 	for (const f of scaffold) {
 		if (scaffoldRoleOf(f.path) !== f.role) early.push({ path: f.path, kind: f.role === "script" || f.role === "plan" ? "unexpected_file" : classify(f.path), detail: `${f.path} cannot be declared as ${f.role} scaffolding. RTL, testbenches and constraints are model output, never harness scaffolding.` });
 		else if (f.role === "plan" && f.provenance === "harness") early.push({ path: f.path, kind: "unexpected_file", detail: "A design plan is written by the model or supplied as a scripted control, never by the harness." });
-		else if (f.role !== "plan" && f.provenance !== "harness") early.push({ path: f.path, kind: "unexpected_file", detail: `${f.path} is generic scaffolding and must have harness provenance.` });
+		else if (f.role === "check" && f.provenance === "harness") early.push({ path: f.path, kind: "testbench", detail: "A public check is written by the model or supplied as a scripted control, never by the harness." });
+		else if (f.role !== "plan" && f.role !== "check" && f.provenance !== "harness") early.push({ path: f.path, kind: "unexpected_file", detail: `${f.path} is generic scaffolding and must have harness provenance.` });
 	}
 	const allowed: AllowedInput[] = [...manifest.inventory.map(i => ({ to: i.path, sha256: i.sha256 })), ...scaffold.filter(f => !early.some(e => e.path === f.path)).map(f => ({ to: f.path, sha256: f.sha256 }))];
 	const checked = await validateCleanStart(workspace, allowed);
@@ -195,4 +216,15 @@ export async function checkArtifactFresh(artifactPath: string, build: BuildRecor
 	if (info.mtimeMs < build.startedMs) reasons.push("older_than_build");
 	if (knownOldHashes.includes(sha256(await readFile(artifactPath)))) reasons.push("matches_prior_artifact");
 	return { fresh: reasons.length === 0, reasons };
+}
+
+/**
+ * Evaluator material must never reach a workspace. Content hashes catch a renamed copy of any file under the evaluator
+ * folder; the path rules in validateCleanStart catch the rest. The control RTL, wrong variants and reference checker
+ * live under examples/autonomous/<benchmark>/evaluator/ and are never listed as allowed inputs.
+ */
+export async function findEvaluatorLeaks(workspace: string, evaluatorDir: string): Promise<StartViolation[]> {
+	const secret = new Map((await takeInventory(evaluatorDir)).files.filter(f => f.bytes > 0).map(f => [f.sha256, f.path] as const));
+	const { files } = await takeInventory(workspace);
+	return files.filter(f => secret.has(f.sha256)).map(f => ({ path: f.path, kind: "evaluator_leak" as const, detail: `Identical to evaluator file ${secret.get(f.sha256)}. Evaluator material is never given to a solver.` }));
 }

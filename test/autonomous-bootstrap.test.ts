@@ -41,9 +41,9 @@ describe("bootstrap from a plan", () => {
 			const r = await bootstrapRun({ runDir, planFile: fixture });
 			expect(r.status, JSON.stringify(r.issues)).toBe("bootstrapped");
 			const ws = join(runDir, "workspace");
-			expect(await walk(ws)).toEqual(["design/plan.json", "factory/goal.json", "project.json", "scaffold/pending.mjs", "spec/SPEC.md", "spec/board-facts.json", "workflow.json"].sort());
+			expect(await walk(ws)).toEqual(["design/plan.json", "factory/goal.json", "project.json", "checks/checker_contract.mjs", "checks/compile.json", "checks/compile.mjs", "checks/pending.mjs", "spec/SPEC.md", "spec/board-facts.json", "workflow-author.json", "workflow.json"].sort());
 			for (const f of await walk(ws)) expect(f, f).not.toMatch(/\.(sv|v|vhd|xdc|tcl|bit)$/);
-			const all = (await Promise.all((await walk(ws)).filter(f => !f.startsWith("spec/") && f !== "design/plan.json").map(f => readFile(join(ws, f), "utf8")))).join("\n");
+			const all = (await Promise.all((await walk(ws)).filter(f => !f.startsWith("spec/") && f !== "design/plan.json" && !["checks/checker_contract.mjs", "workflow-author.json"].includes(f) /* generic output-contract rules and the author task text mention $finish */).map(f => readFile(join(ws, f), "utf8")))).join("\n");
 			expect(all).not.toMatch(/\bendmodule\b|\balways\s*@|set_property|PACKAGE_PIN|\$finish/);
 		} finally { await rm(dir, { recursive: true, force: true }); }
 	});
@@ -56,7 +56,10 @@ describe("bootstrap from a plan", () => {
 			const project = await loadProjectConfig(ws);
 			expect(project.error).toBeUndefined();
 			expect(project.config.commands.map(c => c.name).sort()).toEqual(["bitstream", "compile", "divider_rate", "impl", "reset_synchronizer", "sim_core", "synth", "timing"]);
-			expect(project.config.commands.find(c => c.name === "compile")!.run).toBe("iverilog -g2012 -t null -s kcu116_led_pattern rtl/led_pattern.sv rtl/reset_sync.sv rtl/kcu116_led_pattern.sv sim/ibufds_model.sv");
+			expect(project.config.commands.find(c => c.name === "compile")!.run).toBe("node checks/compile.mjs");
+			expect(JSON.parse(await readFile(join(ws, "checks/compile.json"), "utf8"))).toEqual({ top: "kcu116_led_pattern", sources: ["rtl/led_pattern.sv", "rtl/reset_sync.sv", "rtl/kcu116_led_pattern.sv", "sim/ibufds_model.sv"] });
+			// The factory runs only trusted node checks/<driver>.mjs commands with literal arguments.
+			for (const c of project.config.commands) expect(c.run, c.name).toMatch(/^node checks\/[\w-]+\.mjs( [\w-]+)*$/);
 			expect(project.config.agentTools).toEqual(["compile"]);
 			const workflow = JSON.parse(await readFile(join(ws, "workflow.json"), "utf8")) as Workflow;
 			expect(validateWorkflow(workflow)).toEqual([]);
@@ -73,6 +76,7 @@ describe("bootstrap from a plan", () => {
 		try {
 			await bootstrapRun({ runDir, planFile: fixture });
 			const wf = JSON.parse(await readFile(join(runDir, "workspace/workflow.json"), "utf8")) as Workflow;
+			const goal = JSON.parse(await readFile(join(runDir, "workspace/factory/goal.json"), "utf8"));
 			expect(wf.steps.map(s => s.id)).toEqual(["gen_sim_ibufds", "gen_led_pattern", "gen_reset_sync", "gen_kcu116_led_pattern", "compile", "sim_core", "reset_synchronizer", "divider_rate", "synth", "impl", "timing", "bitstream"]);
 			for (const s of wf.steps.filter(x => x.type === "agent")) {
 				expect((s as { editPolicy?: string }).editPolicy).toBeUndefined();
@@ -80,8 +84,16 @@ describe("bootstrap from a plan", () => {
 				expect(s.outputs?.[0]).toMatchObject({ kind: "hdl_source", required: true });
 			}
 			for (const s of wf.steps.filter(x => x.type === "command")) expect(s).toMatchObject({ projectCommand: s.id, onFail: { goTo: "gen_sim_ibufds", routeByOutput: true } });
-			expect(wf.protect).toEqual(expect.arrayContaining(["spec", "design", "factory", "project.json", "workflow.json"]));
-			const goal = JSON.parse(await readFile(join(runDir, "workspace/factory/goal.json"), "utf8"));
+			// Directories carry a trailing slash: a bare name protects only a file of that name. checks/ is added when the checks freeze.
+			expect(wf.protect).toEqual(["spec/", "design/", "factory/", "scaffold/", "project.json", "workflow.json", "workflow-author.json"]);
+			const author = JSON.parse(await readFile(join(runDir, "workspace/workflow-author.json"), "utf8")) as Workflow;
+			expect(validateWorkflow(author)).toEqual([]);
+			expect(author.factory).toBeUndefined();
+			expect(author.steps.map(s => s.id)).toEqual(["author_sim_core"]);
+			expect(author.steps[0]).toMatchObject({ type: "agent", agent: "factory-testbench", tools: ["read_file", "write_file"], outputs: [{ path: "checks/sim_core_tb.sv", kind: "hdl_testbench", expectedModule: "sim_core_tb" }] });
+			expect(author.protect).toEqual(expect.arrayContaining(["rtl/", "sim/", "board/", "project.json", "checks/pending.mjs"]));
+			expect((author.steps[0] as { task: string }).task).toMatch(/CORE\.RESET-PRIORITY.*TB_DONE checks=/s);
+			expect(goal.checkers).toEqual([expect.objectContaining({ gate: "sim_core", dut: "led_pattern", bench: "checks/sim_core_tb.sv", sources: ["rtl/led_pattern.sv"], requirements: expect.arrayContaining(["CORE.WRAP"]) })]);
 			expect(goal.ownership["rtl/led_pattern.sv"]).toEqual({ owner: "worker-core", module: "led_pattern" });
 			expect(goal.ownership["rtl/reset_sync.sv"].owner).toBe("worker-top");
 			expect(Object.keys(goal.ownership).sort()).toEqual(["rtl/kcu116_led_pattern.sv", "rtl/led_pattern.sv", "rtl/reset_sync.sv", "sim/ibufds_model.sv"]);
@@ -94,8 +106,9 @@ describe("bootstrap from a plan", () => {
 			const r = await bootstrapRun({ runDir, planFile: fixture });
 			expect(r.placeholders).toEqual([{ name: "sim_core", phase: "A3" }, { name: "reset_synchronizer", phase: "A3" }, { name: "divider_rate", phase: "A3" }, { name: "synth", phase: "A5" }, { name: "impl", phase: "A5" }, { name: "timing", phase: "A5" }, { name: "bitstream", phase: "A5" }]);
 			const { spawnSync } = await import("node:child_process");
-			const out = spawnSync(process.execPath, ["scaffold/pending.mjs", "sim_core"], { cwd: join(runDir, "workspace"), encoding: "utf8" });
+			const out = spawnSync(process.execPath, ["checks/pending.mjs", "sim_core", "A3"], { cwd: join(runDir, "workspace"), encoding: "utf8" });
 			expect(out.status).toBe(1);
+			expect(out.stderr.split(/\r?\n/)[0]).toBe("AGENT_BENCH_PENDING_PHASE A3 sim_core");
 			expect(out.stderr).toContain("PENDING: sim_core has not been generated yet");
 		} finally { await rm(dir, { recursive: true, force: true }); }
 	});
@@ -105,11 +118,11 @@ describe("bootstrap from a plan", () => {
 		try {
 			await bootstrapRun({ runDir, planFile: fixture });
 			const m = await manifestOf(runDir);
-			expect(m.scaffold!.files.map(f => [f.path, f.provenance])).toEqual([["design/plan.json", "scripted"], ["project.json", "harness"], ["workflow.json", "harness"], ["factory/goal.json", "harness"], ["scaffold/pending.mjs", "harness"]]);
+			expect(m.scaffold!.files.map(f => [f.path, f.provenance])).toEqual([["design/plan.json", "scripted"], ["project.json", "harness"], ["workflow.json", "harness"], ["factory/goal.json", "harness"], ["workflow-author.json", "harness"], ["checks/pending.mjs", "harness"], ["checks/checker_contract.mjs", "harness"], ["checks/compile.mjs", "harness"], ["checks/compile.json", "harness"]]);
 			expect(m.inputHash).toBe((await manifestOf(runDir)).inputHash);
 			const v = await validateScaffolded(join(runDir, "workspace"), m);
 			expect(v.violations).toEqual([]);
-			expect(v.authorship).toEqual({ model: 0, script: 1, harness: 4 });
+			expect(v.authorship).toEqual({ model: 0, script: 1, harness: 8 });
 			const base: RunSummary = { mode: "clean_start", startValid: true, termination: "completed", interventions: 0, authorship: { model: 3, script: v.authorship.script, human: 0 }, requiredGates: [], gates: [], finalRevision: "r", rebuildVerified: true, artifactsFresh: true };
 			expect(classifyRun(base).label).toBe("scripted_control");
 			expect(classifyRun({ ...base, authorship: { model: 3, script: 0, human: 0 } }).label).toBe("autonomous");
@@ -125,7 +138,7 @@ describe("bootstrap from a plan", () => {
 			expect(r.status).toBe("bootstrapped");
 			const m = await manifestOf(runDir);
 			expect(m.scaffold!.files[0]).toMatchObject({ path: "design/plan.json", provenance: "model" });
-			expect((await validateScaffolded(join(runDir, "workspace"), m)).authorship).toEqual({ model: 1, script: 0, harness: 4 });
+			expect((await validateScaffolded(join(runDir, "workspace"), m)).authorship).toEqual({ model: 1, script: 0, harness: 8 });
 		} finally { await rm(dir, { recursive: true, force: true }); }
 	});
 
@@ -137,7 +150,7 @@ describe("bootstrap from a plan", () => {
 			const m = await manifestOf(runDir);
 			// Bare A0 start validation (no scaffold declared) flags every scaffold file, so scaffolding cannot slip in unlabelled.
 			const bare = await validateCleanStart(ws, m.inventory.map(i => ({ to: i.path, sha256: i.sha256 })));
-			expect(bare.violations.map(v => v.path).sort()).toEqual(["design/plan.json", "factory/goal.json", "project.json", "scaffold/pending.mjs", "workflow.json"]);
+			expect(bare.violations.map(v => v.path).sort()).toEqual(["design/plan.json", "factory/goal.json", "project.json", "checks/checker_contract.mjs", "checks/compile.json", "checks/compile.mjs", "checks/pending.mjs", "workflow-author.json", "workflow.json"].sort());
 			expect((await validateScaffolded(ws, m)).valid).toBe(true);
 			// The start inventory is unchanged, so inputHash and repeated creation are unaffected.
 			expect(m.inventory.map(i => i.path)).toEqual(["spec/SPEC.md", "spec/board-facts.json"]);
@@ -171,6 +184,8 @@ describe("bootstrap from a plan", () => {
 			expect(v.violations[0]!.detail).toMatch(/never harness scaffolding/);
 			expect(scaffoldRoleOf("rtl/led_pattern.sv")).toBeUndefined();
 			expect(scaffoldRoleOf("scaffold/pending.mjs")).toBe("script");
+			expect(scaffoldRoleOf("checks/pending.mjs")).toBe("script");
+			expect(scaffoldRoleOf("checks/sim_core_tb.sv")).toBe("check");
 		} finally { await rm(dir, { recursive: true, force: true }); }
 	});
 
@@ -219,7 +234,7 @@ describe("bootstrap from a plan", () => {
 			const m = await manifestOf(runDir);
 			expect(state!.requirementsHash).toBe(m.scaffold!.requirementsHash);
 			expect(state!.plan.modules.map(x => x.name)).toContain("led_pattern");
-			expect((await takeInventory(join(runDir, "workspace"))).files.length).toBe(7);
+			expect((await takeInventory(join(runDir, "workspace"))).files.length).toBe(11);
 		} finally { await rm(dir, { recursive: true, force: true }); }
 	});
 });

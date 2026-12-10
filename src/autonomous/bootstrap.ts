@@ -1,9 +1,11 @@
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { analyzeRun } from "./analyze.ts";
 import type { Analysis } from "./board-facts.ts";
 import { sha256, validateScaffolded, type CleanStartManifest, type Provenance, type ScaffoldFile, type ScaffoldRole, type StartViolation } from "./clean-start.ts";
+import { PENDING_PHASE_MARKER } from "../pending-phase.ts";
 import { dependencyOrder, planHash, validatePlan, validatePlanShape, type DesignPlan, type PlanIssue } from "./plan.ts";
 import { createPlanState, writePlanState } from "./plan-state.ts";
 import type { Acceptance } from "./requirements.ts";
@@ -16,13 +18,34 @@ import type { AgentStep, CommandStep, Workflow, WorkflowStep } from "../shared/a
  * constraints. Gates the later phases own are placeholders that fail until those phases replace them.
  */
 
+/**
+ * Gate drivers live in checks/ because the factory runs only `node checks/<driver>.mjs <literal args>` project commands
+ * from files pinned at candidate creation. Every driver here is generic and holds no task logic.
+ */
 export const PLACEHOLDER_SCRIPT = `// Generic placeholder written by the autonomous bootstrap. It holds no task logic.
 // A gate that points here has no real check yet; the phase that creates the check replaces the project command.
+// The first line is the pending-phase marker: the workflow runner ends the run as blocked at this step.
 const name = process.argv[2] ?? "check";
-console.error("PENDING: " + name + " has not been generated yet. The phase that creates it has not run, so this gate cannot pass.");
+const phase = process.argv[3] ?? "unknown";
+console.error("${PENDING_PHASE_MARKER} " + phase + " " + name);
+console.error("PENDING: " + name + " has not been generated yet. The phase that creates it (" + phase + ") has not run, so this gate cannot pass.");
 process.exit(1);
 `;
-const PLACEHOLDER_PATH = "scaffold/pending.mjs";
+export const COMPILE_SCRIPT = `// Generic compile driver. Reads checks/compile.json (top module and source list) and elaborates the design with Icarus.
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { resolveIcarus } from "./checker_contract.mjs";
+const { top, sources } = JSON.parse(readFileSync("checks/compile.json", "utf8"));
+const r = spawnSync(resolveIcarus().iverilog, ["-g2012", "-t", "null", "-s", top, ...sources], { encoding: "utf8", windowsHide: true });
+if (r.error) { console.error("ERROR: could not run iverilog: " + r.error.message); process.exit(1); }
+process.stdout.write(r.stdout ?? ""); process.stderr.write(r.stderr ?? "");
+process.exit(r.status ?? 1);
+`;
+export const PLACEHOLDER_PATH = "checks/pending.mjs";
+export const CONTRACT_PATH = "checks/checker_contract.mjs";
+const CONTRACT_SOURCE = (): string => readFileSync(new URL("./checker-contract.mjs", import.meta.url), "utf8");
+export const AUTHOR_WORKFLOW = "workflow-author.json";
+const CHECK_MINIMA = { minPerRequirement: 4, minChecksPerRequirement: 30, minCyclesPerRequirement: 50, timeoutSec: 60 };
 const DEFAULT_BUDGET = { wallSeconds: 3600, maxAttempts: 8 };
 
 export class BootstrapBlocked extends Error {
@@ -36,10 +59,28 @@ export interface ScaffoldInput {
 	gates: string[];
 	budgets?: { wallSeconds: number; maxAttempts: number };
 }
+/** What the checker author must produce for one simulation gate, and what a validated checker is held to. */
+export interface CheckerSpec {
+	gate: string;
+	/** Workspace-relative bench file and its top module. */
+	bench: string;
+	top: string;
+	/** Module under test and the design files the bench runs against. */
+	dut: string;
+	sources: string[];
+	requirements: string[];
+	minChecks: number;
+	minCycles: number;
+	minPerRequirement: number;
+	timeoutSec: number;
+}
 export interface ScaffoldOutput {
 	files: { path: string; content: string; role: ScaffoldRole }[];
 	placeholders: { name: string; phase: string }[];
 	workflow: Workflow;
+	/** One author step per simulation gate; absent when the requirements name no simulation gate. */
+	authorWorkflow?: Workflow;
+	checkers: CheckerSpec[];
 }
 
 const phaseOf = (name: string) => /^(synth|impl|timing|bitstream)/.test(name) ? "A5" : "A3";
@@ -58,6 +99,44 @@ function genTask(plan: DesignPlan, name: string): string {
 		kids ? `It instantiates and connects: ${kids}. Use the connections in design/plan.json.` : "",
 		"Write the complete file with write_file. Edit no other file. {task}",
 	].filter(Boolean).join(" ");
+}
+
+const isSimGate = (name: string) => /^sim_[a-z0-9_]+$/.test(name);
+
+/** Which design each simulation gate checks: the one module its requirements trace to, with everything it instantiates. */
+export function deriveCheckers(plan: DesignPlan, analysis: Analysis, gates: string[]): CheckerSpec[] {
+	const out: CheckerSpec[] = [];
+	for (const gate of gates.filter(isSimGate)) {
+		const reqs = analysis.parsed!.requirements.filter(r => r.mandatory && "gate" in r.acceptance && r.acceptance.gate === gate);
+		if (!reqs.length) continue;
+		const traced = new Set(reqs.flatMap(r => plan.traceability.find(t => t.requirement === r.id)?.modules ?? []));
+		if (traced.size !== 1) throw new BootstrapBlocked(`Simulation gate ${gate} traces to ${traced.size} modules (${[...traced].join(", ") || "none"}); a checker needs exactly one design under test.`);
+		const dut = [...traced][0]!;
+		const reach = new Set([dut]);
+		for (let grew = true; grew;) { grew = false; for (const i of plan.instances) if (reach.has(i.parent) && !reach.has(i.module)) { reach.add(i.module); grew = true; } }
+		const files = new Set([...plan.modules.filter(m => reach.has(m.name)).map(m => m.file), ...plan.vendor.filter(v => reach.has(v.name) && v.simModel).map(v => v.simModel!.file)]);
+		const n = reqs.length;
+		out.push({
+			gate, bench: `checks/${gate}_tb.sv`, top: `${gate}_tb`, dut, sources: plan.sources.simulation.filter(f => files.has(f)), requirements: reqs.map(r => r.id),
+			minChecks: CHECK_MINIMA.minChecksPerRequirement * n, minCycles: CHECK_MINIMA.minCyclesPerRequirement * n, minPerRequirement: CHECK_MINIMA.minPerRequirement, timeoutSec: CHECK_MINIMA.timeoutSec,
+		});
+	}
+	return out;
+}
+
+/** The testbench-author task: public requirements and the interface, the exact output contract, nothing else. */
+function authorTask(plan: DesignPlan, analysis: Analysis, c: CheckerSpec): string {
+	const m = plan.modules.find(x => x.name === c.dut)!;
+	const ports = m.ports.map(p => `${p.direction} [${p.width}] ${p.name}${p.kind && p.kind !== "data" ? ` (${p.kind}${p.reset ? `, active ${p.reset.polarity} ${p.reset.style}` : ""})` : ""}`).join("; ");
+	const reqs = c.requirements.map(id => `${id}: ${analysis.parsed!.requirements.find(r => r.id === id)!.statement}`).join(" | ");
+	return [
+		`Write the self-checking public testbench ${c.bench} (module ${c.top}) for module ${c.dut} and finish. Read spec/SPEC.md and design/plan.json. The design file does not exist yet and you must not write it.`,
+		`Ports of ${c.dut}: ${ports}. Cover every parameter value the specification names.`,
+		`Requirements to check, each by its own ID: ${reqs}.`,
+		`Derive expected behaviour from the specification with a reference model inside the bench. Cover boundary values, reset during activity, disabled cycles, wrap and power-up. Use deterministic stimulus; set inputs at the falling clock edge and sample just after the rising edge.`,
+		`Output contract. For each requirement and parameter case print one line: CHECK <ID> PASS evals=<n> or CHECK <ID> FAIL evals=<n> followed by what failed and when; n is how many comparisons you made and each requirement needs at least ${c.minPerRequirement} in total. After every case finishes print exactly one line: TB_DONE checks=<total evals> fails=<total failed evals> cycles=<clock cycles simulated>, then call $finish once. At least ${c.minChecks} checks and ${c.minCycles} cycles are required. A bench that only prints PASS, ends early, skips a case or never checks a listed requirement is rejected. Do not use $fatal, plusargs, file access or constant-false guards.`,
+		`Write the complete file with write_file. Edit no other file. {task}`,
+	].join(" ");
 }
 
 /** Pure: build every scaffold file from a validated plan. Throws BootstrapBlocked when the inputs are not ready. */
@@ -95,11 +174,12 @@ export function buildScaffold(input: ScaffoldInput): ScaffoldOutput {
 	const named = gateOrder.filter(n => !input.gates.includes(n));
 	const ordered = [...input.gates.filter(g => wanted.has(g) && !/^(synth|impl|timing|bitstream)/.test(g)), ...named, ...input.gates.filter(g => wanted.has(g) && /^(synth|impl|timing|bitstream)/.test(g))];
 	const placeholders = ordered.map(name => ({ name, phase: phaseOf(name) }));
+	const checkers = deriveCheckers(plan, analysis, ordered);
 
 	const commands: Record<string, { run: string; label: string; seconds: number }> = {
-		compile: { run: `iverilog -g2012 -t null -s ${top} ${plan.sources.simulation.join(" ")}`, label: "Compile all planned sources", seconds: 120 },
+		compile: { run: "node checks/compile.mjs", label: "Compile all planned sources", seconds: 120 },
 	};
-	for (const p of placeholders) commands[p.name] = { run: `node ${PLACEHOLDER_PATH} ${p.name}`, label: `${p.name} (placeholder until ${p.phase})`, seconds: 60 };
+	for (const p of placeholders) commands[p.name] = { run: `node ${PLACEHOLDER_PATH} ${p.name} ${p.phase}`, label: `${p.name} (placeholder until ${p.phase})`, seconds: 60 };
 	const partFact = { id: "part", source: "spec/board-facts.json", pattern: '"id":\\s*"part",\\s*"value":\\s*"([^"]+)"' };
 	const project = { commands, agentTools: ["compile"], factory: { wallSeconds: budgets.wallSeconds, maxAttempts: budgets.maxAttempts }, facts: [partFact] };
 
@@ -110,9 +190,21 @@ export function buildScaffold(input: ScaffoldInput): ScaffoldOutput {
 		id: `autonomous-${plan.spec}`, name: `Autonomous design: ${plan.spec}`,
 		task: "Implement the design in design/plan.json from the specification in spec/SPEC.md.", vars: {},
 		factory: { version: 1, goal: "factory/goal.json", mode: "checkpointed" },
-		protect: ["spec", "design", "factory", "project.json", "workflow.json", "scaffold", "checks"],
+		// Directories need the trailing slash: a bare name protects only a file of that name. checks/ is added when the checks freeze.
+		protect: ["spec/", "design/", "factory/", "scaffold/", "project.json", "workflow.json", AUTHOR_WORKFLOW],
 		steps,
 	};
+	const authorWorkflow: Workflow | undefined = checkers.length ? {
+		id: `autonomous-${plan.spec}-checks`, name: `Autonomous design: ${plan.spec}, public checks`,
+		task: "Write the public testbench from the specification and the design plan before any RTL exists.", vars: {},
+		// Not a factory workflow: the factory reserves checks/. The harness validates and freezes the result before the factory run starts.
+		protect: ["spec/", "design/", "factory/", "scaffold/", "rtl/", "sim/", "board/", "project.json", "workflow.json", AUTHOR_WORKFLOW, PLACEHOLDER_PATH, CONTRACT_PATH, "checks/compile.mjs", "checks/compile.json"],
+		steps: checkers.map((c): AgentStep => ({
+			id: `author_${c.gate}`, name: `Write public testbench ${c.bench}`, type: "agent", agent: "factory-testbench", task: authorTask(plan, analysis, c),
+			tools: ["read_file", "write_file"], takeover: "default", maxSeconds: 240,
+			outputs: [{ name: c.top, kind: "hdl_testbench", path: c.bench, required: true, expectedModule: c.top }],
+		})),
+	} : undefined;
 
 	const ownership = Object.fromEntries([
 		...plan.modules.filter(m => gen.some(s => s.id === `gen_${m.name}`)).map(m => [m.file, { owner: m.owner, module: m.name }] as const),
@@ -120,6 +212,7 @@ export function buildScaffold(input: ScaffoldInput): ScaffoldOutput {
 	]);
 	const goal = {
 		goalChecks: ordered,
+		checkers,
 		requirements: analysis.parsed.requirements.filter(r => r.mandatory).map(r => ({ id: r.id, text: r.statement, checks: [accName(r.acceptance)] })),
 		ownership,
 		plan: { hash: planHash(plan), requirementsHash: plan.requirementsHash },
@@ -130,9 +223,13 @@ export function buildScaffold(input: ScaffoldInput): ScaffoldOutput {
 			{ path: "project.json", content: json(project), role: "project" },
 			{ path: "workflow.json", content: json(workflow), role: "workflow" },
 			{ path: "factory/goal.json", content: json(goal), role: "goal" },
+			...(authorWorkflow ? [{ path: AUTHOR_WORKFLOW, content: json(authorWorkflow), role: "workflow" as const }] : []),
 			{ path: PLACEHOLDER_PATH, content: PLACEHOLDER_SCRIPT, role: "script" },
+			{ path: CONTRACT_PATH, content: CONTRACT_SOURCE(), role: "script" },
+			{ path: "checks/compile.mjs", content: COMPILE_SCRIPT, role: "script" },
+			{ path: "checks/compile.json", content: json({ top, sources: plan.sources.simulation }), role: "script" },
 		],
-		placeholders, workflow,
+		placeholders, workflow, ...(authorWorkflow ? { authorWorkflow } : {}), checkers,
 	};
 }
 

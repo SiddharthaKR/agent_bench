@@ -1,0 +1,150 @@
+{
+	"schema": 1,
+	"control": {
+		"files": [
+			"control/led_pattern.sv"
+		]
+	},
+	"variants": [
+		{
+			"id": "rp-reset-needs-en",
+			"violates": [
+				"CORE.RESET-PRIORITY"
+			],
+			"description": "Reset is ignored while en is low (en beats reset).",
+			"files": [
+				"variants/rp-reset-needs-en.sv"
+			]
+		},
+		{
+			"id": "rp-cnt-kept",
+			"violates": [
+				"CORE.RESET-PRIORITY"
+			],
+			"description": "Reset clears idx but leaves the divider count running.",
+			"files": [
+				"variants/rp-cnt-kept.sv"
+			]
+		},
+		{
+			"id": "eh-cnt-lost",
+			"violates": [
+				"CORE.ENABLE-HOLD"
+			],
+			"description": "Divider progress is cleared on a disabled edge.",
+			"files": [
+				"variants/eh-cnt-lost.sv"
+			]
+		},
+		{
+			"id": "eh-step-ignores-en",
+			"violates": [
+				"CORE.ENABLE-HOLD"
+			],
+			"description": "The pattern still advances on the last count even when en is low.",
+			"files": [
+				"variants/eh-step-ignores-en.sv"
+			]
+		},
+		{
+			"id": "ds-off-by-one",
+			"violates": [
+				"CORE.DIVIDER-STEP"
+			],
+			"description": "A step takes DIVIDER+1 enabled edges.",
+			"files": [
+				"variants/ds-off-by-one.sv"
+			]
+		},
+		{
+			"id": "ds-too-fast",
+			"violates": [
+				"CORE.DIVIDER-STEP"
+			],
+			"description": "A step takes DIVIDER-1 enabled edges when DIVIDER > 1.",
+			"files": [
+				"variants/ds-too-fast.sv"
+			]
+		},
+		{
+			"id": "wr-three-steps",
+			"violates": [
+				"CORE.WRAP"
+			],
+			"description": "The pattern wraps after idx 2, so a full cycle has three steps.",
+			"files": [
+				"variants/wr-three-steps.sv"
+			]
+		},
+		{
+			"id": "wr-skips-first",
+			"violates": [
+				"CORE.WRAP"
+			],
+			"description": "The step after idx 3 is idx 1 instead of idx 0.",
+			"files": [
+				"variants/wr-skips-first.sv"
+			]
+		},
+		{
+			"id": "wo-inverted",
+			"violates": [
+				"CORE.WALKING-OUTPUT"
+			],
+			"description": "leds is the complement of the one-hot pattern.",
+			"files": [
+				"variants/wo-inverted.sv"
+			]
+		},
+		{
+			"id": "wo-reversed",
+			"violates": [
+				"CORE.WALKING-OUTPUT"
+			],
+			"description": "The lit LED walks from leds[3] toward leds[0].",
+			"files": [
+				"variants/wo-reversed.sv"
+			]
+		},
+		{
+			"id": "ol-registered",
+			"violates": [
+				"CORE.OUTPUT-LATENCY"
+			],
+			"description": "leds is registered, one cycle behind idx.",
+			"files": [
+				"variants/ol-registered.sv"
+			]
+		},
+		{
+			"id": "ol-early",
+			"violates": [
+				"CORE.OUTPUT-LATENCY"
+			],
+			"description": "leds shows the next step one cycle before idx changes.",
+			"files": [
+				"variants/ol-early.sv"
+			]
+		},
+		{
+			"id": "pu-wrong-state",
+			"violates": [
+				"CORE.POWER-UP-STATE"
+			],
+			"description": "Power-up idx is 1, not the reset state.",
+			"files": [
+				"variants/pu-wrong-state.sv"
+			]
+		},
+		{
+			"id": "pu-uninitialized",
+			"violates": [
+				"CORE.POWER-UP-STATE"
+			],
+			"description": "No power-up value: the state is unknown until reset.",
+			"files": [
+				"variants/pu-uninitialized.sv"
+			]
+		}
+	]
+}
