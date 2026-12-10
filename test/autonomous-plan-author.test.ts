@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -10,7 +10,7 @@ import { runWorkflow, type RunWorkflowOptions } from "../src/index.ts";
 
 vi.mock("../src/index.ts", () => ({ runWorkflow: vi.fn() }));
 
-it("authors a plan in isolation and binds it to approved requirements", async () => {
+it.each(["file", "reply"])("authors a plan via %s in isolation and binds it to approved requirements", async mode => {
 	const root = resolve(import.meta.dirname, "..");
 	const runDir = await mkdtemp(join(tmpdir(), "plan-author-"));
 	try {
@@ -23,10 +23,18 @@ it("authors a plan in isolation and binds it to approved requirements", async ()
 			if (typeof options.workflow === "string") throw new Error("Expected an inline plan workflow.");
 			expect(options.workflow.steps[0]).toMatchObject({ tools: ["read_file", "write_file"], protect: ["requirements.json", "spec/"] });
 			await writeFile(join(options.folder, "stray.txt"), "must remain isolated");
-			await writeFile(join(options.folder, "plan.json"), JSON.stringify({
+			const draft = JSON.stringify({
 				...control, requirementsHash: "untrusted", traceability: control.traceability.map(row => ({ ...row, contentHash: "untrusted" })),
-			}));
-			return { status: "done", round: 1, current: null, steps: [], log: [] };
+			});
+			const traceDir = join(options.runsDir!, "worker");
+			await mkdir(traceDir, { recursive: true });
+			if (mode === "file") await writeFile(join(options.folder, "plan.json"), draft);
+			else await writeFile(join(traceDir, "trace.jsonl"), JSON.stringify({
+				type: "run_end", reason: "done", finalText: "```json\n" + draft + "\n```",
+			}) + "\n");
+			return { status: "done", round: 1, current: null, log: [], steps: [{
+				stepId: "plan", status: "passed", round: 1, text: "", ms: 1, agentContext: { traceDir, skills: [] },
+			}] };
 		});
 		const hooks = createModelHooks({ root, server: "test" });
 		expect(hooks.authorPlan).toBeTypeOf("function");

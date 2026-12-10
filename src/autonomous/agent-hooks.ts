@@ -1,8 +1,9 @@
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { takeInventory } from "./clean-start.ts";
 import { analyzeRun, writeRequirements } from "./analyze.ts";
 import { requirementsContext } from "./plan.ts";
+import { resolveInWorkspace } from "../tools/paths.ts";
 import type { AgentHooks, HookContext } from "./deliver.ts";
 import type { Workflow, WorkflowRunState } from "../shared/api.ts";
 
@@ -50,6 +51,29 @@ const PLAN_TASK = [
 	"The harness binds the plan to the approved target, specification and requirement hashes.",
 ].join("\n");
 
+async function planDraft(ctx: HookContext, workspace: string, state: WorkflowRunState): Promise<unknown> {
+	const saved = await readFile(join(workspace, "plan.json"), "utf8").catch(error => {
+		if (error.code !== "ENOENT") throw error;
+		return undefined;
+	});
+	if (saved !== undefined) return JSON.parse(saved);
+
+	// The workflow's step summary truncates the reply. Read the completed worker's full answer.
+	const traceDir = state.steps.find(step => step.stepId === "plan" && step.status === "passed")?.agentContext?.traceDir;
+	if (!traceDir) throw new Error("The plan author did not write plan.json or save a complete reply.");
+	const base = join(ctx.runDir, "agent-runs", "author-plan");
+	const trace = resolveInWorkspace(base, relative(base, join(traceDir, "trace.jsonl")));
+	if (!trace.ok) throw new Error("The plan author's trace is outside its run directory.");
+	const raw = await readFile(trace.abs, "utf8");
+	const end = JSON.parse(raw.trimEnd().split("\n").at(-1) ?? "") as { type?: string; reason?: string; finalText?: string };
+	if (end.type !== "run_end" || end.reason !== "done" || !end.finalText?.trim()) {
+		throw new Error("The plan author did not write plan.json or return a complete reply.");
+	}
+	const reply = end.finalText.trim();
+	const fence = /^\x60{3}(?:json)?\s*\r?\n([\s\S]*?)\r?\n\x60{3}$/i.exec(reply);
+	return JSON.parse(fence?.[1] ?? reply);
+}
+
 async function authorPlan(options: ModelHookOptions, ctx: HookContext): Promise<void> {
 	const analysis = await analyzeRun(ctx.runDir);
 	if (analysis.status !== "ready" || !analysis.parsed || !analysis.target) {
@@ -71,9 +95,9 @@ async function authorPlan(options: ModelHookOptions, ctx: HookContext): Promise<
 			outputs: [{ name: "plan", path: "plan.json", kind: "file", required: true }],
 		}],
 	};
-	await runStage(options, { ...ctx, workspace }, workflow, "author-plan");
+	const state = await runStage(options, { ...ctx, workspace }, workflow, "author-plan");
 
-	const draft: unknown = JSON.parse(await readFile(join(workspace, "plan.json"), "utf8"));
+	const draft = await planDraft(ctx, workspace, state);
 	if (!draft || typeof draft !== "object" || Array.isArray(draft)) throw new Error("The architecture plan must be a JSON object.");
 	const { traceability, ...fields } = draft as Record<string, unknown>;
 	const hashes = new Map(parsed.requirements.map(r => [r.id, r.contentHash]));
