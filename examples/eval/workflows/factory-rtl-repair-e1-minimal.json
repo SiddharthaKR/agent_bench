@@ -1,0 +1,28 @@
+{
+	"id": "factory-rtl-repair-e1-minimal",
+	"name": "Factory RTL repair (E1 minimal)",
+	"task": "Implement the requested RTL behavior.",
+	"vars": { "design": "" },
+	"factory": { "version": 1, "goal": "factory/goal.json", "mode": "yolo", "errorHints": false },
+	"steps": [
+		{
+			"id": "repair",
+			"type": "agent",
+			"name": "Implement the RTL change",
+			"agent": "fpga",
+			"task": "{task}\nInspect and edit {design} only. A protected public simulation runs after this step.",
+			"tools": ["read_file", "replace_lines", "write_file"],
+			"outputs": [{ "name": "design", "kind": "hdl_source", "path": "{design}", "required": true }],
+			"takeover": "default",
+			"editPolicy": "minimal",
+			"maxSeconds": 60
+		},
+		{
+			"id": "regression",
+			"type": "command",
+			"name": "Run the protected public reproducer",
+			"projectCommand": "regression",
+			"onFail": { "goTo": "repair", "maxRounds": 3 }
+		}
+	]
+}
