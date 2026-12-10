@@ -1,0 +1,1 @@
+[["cnt   <= H - 1;","cnt   <= H;"],["cnt <= cnt - 8'd1;","cnt <= evt ? H : cnt - 8'd1;"]]

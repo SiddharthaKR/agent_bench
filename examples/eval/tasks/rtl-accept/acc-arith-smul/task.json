@@ -1,0 +1,19 @@
+{
+	"project": "rtl-debug",
+	"split": "acceptance",
+	"files": [
+		"rtl/acc_arith_smul.sv"
+	],
+	"supportFiles": [
+		"project.json",
+		"factory/goal.json",
+		"checks/factory-repro.mjs",
+		"checks/acc_arith_smul.sv"
+	],
+	"publicCheck": "checks/factory-repro.mjs",
+	"check": {
+		"kind": "icarus",
+		"file": "tb.sv"
+	},
+	"seconds": 300
+}

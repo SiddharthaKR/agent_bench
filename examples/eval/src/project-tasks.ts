@@ -9,7 +9,7 @@ import { checkTimingTask, validateTimingSpec, type TimingSpec } from "./timing-c
 
 export interface ProjectTask {
 	project: "pyrpl" | "rfsoc" | "rtl-debug" | "timing" | "hls" | "factory";
-	split?: "dev" | "heldout";
+	split?: "dev" | "heldout" | "acceptance";
 	files: string[];
 	/** Trusted workflow inputs copied into the workspace alongside the files being scored. */
 	supportFiles?: string[];
@@ -28,7 +28,7 @@ function safePath(value: unknown): value is string {
 export function validateTask(value: unknown): ProjectTask {
 	const task = value as Partial<ProjectTask> | null;
 	if (!task || !["pyrpl","rfsoc","rtl-debug","timing","hls","factory"].includes(String(task.project)) ||
-		(task.split !== undefined && !["dev","heldout"].includes(String(task.split))) ||
+		(task.split !== undefined && !["dev","heldout","acceptance"].includes(String(task.split))) ||
 		!Array.isArray(task.files) || !task.files.length || !task.files.every(safePath) ||
 		new Set(task.files).size !== task.files.length || !Number.isInteger(task.seconds) || Number(task.seconds) <= 0 ||
 		(task.supportFiles !== undefined && (!Array.isArray(task.supportFiles) || !task.supportFiles.every(safePath) ||

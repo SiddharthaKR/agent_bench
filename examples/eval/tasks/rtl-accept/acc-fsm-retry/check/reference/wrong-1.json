@@ -1,0 +1,1 @@
+[["if (ack && n < T) begin","if (ack) begin"],["if (req) begin busy <= 1'b1; n <= 8'd1; end","if (req && ack) ok <= 1'b1; else if (req) begin busy <= 1'b1; n <= 8'd1; end"]]

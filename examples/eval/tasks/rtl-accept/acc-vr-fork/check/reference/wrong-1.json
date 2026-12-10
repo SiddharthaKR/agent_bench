@@ -1,0 +1,1 @@
+[["assign a_valid = s_valid;","assign a_valid = s_valid & ~a_done;"]]

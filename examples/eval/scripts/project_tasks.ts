@@ -67,7 +67,7 @@ sources.set("rtl-debug", path.join(evalRoot,"fixtures","rtl-debug"));
 sources.set("timing", path.join(evalRoot,"fixtures","timing"));
 sources.set("hls", path.join(evalRoot,"fixtures","hls"));
 for (const item of values.source ?? []) {
-	const match = /^(pyrpl|rfsoc|rtl-debug|rtl-recovery|rtl-devcheck|timing|hls|factory)=(.+)$/.exec(item);
+	const match = /^(pyrpl|rfsoc|rtl-debug|rtl-recovery|rtl-devcheck|rtl-accept|timing|hls|factory)=(.+)$/.exec(item);
 	if (!match) throw Error("Expected --source project=path.");
 	sources.set(match[1]!,path.resolve(match[2]!));
 }
@@ -345,7 +345,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		if (values.seconds !== undefined && (!Number.isInteger(Number(values.seconds)) || Number(values.seconds) < 1 || Number(values.seconds) > 3600)) throw Error("--seconds must be an integer between 1 and 3600.");
 		result = await runProjectTask({taskDir:path.join(evalRoot,"tasks",project,id),source:sources.get(project)!,folder},
 			(workspace,prompt,task,check)=>solve(workspace,prompt,task.files,Number(values.seconds ?? task.seconds),check,usage,task.project));
-		const debugProject = project === "rtl-debug" || project === "rtl-recovery" || project === "rtl-devcheck" || project === "pyrpl"; // rtl-devcheck (E2.3) = stronger public checks, same private judge; rtl-recovery (E4, opt-in via --source) reuses the rtl-debug flow
+		const debugProject = project === "rtl-debug" || project === "rtl-recovery" || project === "rtl-devcheck" || project === "rtl-accept" || project === "pyrpl"; // rtl-devcheck (E2.3) = stronger public checks, same private judge; rtl-recovery (E4, opt-in via --source) reuses the rtl-debug flow
 		if (mode === "harness" && !result.verdict.startsWith("skipped:") && (selectedWorkflow || debugProject)) {
 			const privateVerdict = result.verdict;
 			const vars = selectedWorkflow ? (selectedWorkflow.vars ?? {}) : (debugWorkflowForTask({project:project === "pyrpl" ? "pyrpl" : "rtl-debug",files:[],seconds:0,check:{kind:"icarus",file:"tb.sv"}})?.vars ?? {});
@@ -379,7 +379,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 	const hashFolder = async (dir:string|undefined) => dir ? candidateRevision(dir).catch(()=>undefined) : undefined;
 	const claimed = "claim" in result ? result.claim === "verified" : result.verdict === "PASS";
 	// A task with an independent judge (harness mode on a workflow or debug task) needs that verdict for a verified solve, whatever the workflow claimed.
-	const judged = !values.verilog && mode === "harness" && !!(selectedWorkflow || project === "rtl-debug" || project === "rtl-recovery" || project === "rtl-devcheck" || project === "pyrpl");
+	const judged = !values.verilog && mode === "harness" && !!(selectedWorkflow || project === "rtl-debug" || project === "rtl-recovery" || project === "rtl-devcheck" || project === "rtl-accept" || project === "pyrpl");
 	const judgeRevisions = result as {deliveredFilesRevision?:string;judgedFilesRevision?:string};
 	const independent = judged ? {required:true,verdict:"privateVerdict" in result ? String(result.privateVerdict) : result.verdict,deliveredRevision:judgeRevisions.deliveredFilesRevision,judgedRevision:judgeRevisions.judgedFilesRevision} : undefined;
 	const outcome = finalizeTrial({

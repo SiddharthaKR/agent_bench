@@ -1,0 +1,1 @@
+[["2'b01: gnt <= 2'b01;","2'b01: begin gnt <= 2'b01; last <= 1'b0; end"]]

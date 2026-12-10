@@ -1,0 +1,1 @@
+[["assign a_valid = s_valid;","assign a_valid = s_valid & ~a_done;"],["assign b_valid = s_valid;","assign b_valid = s_valid & ~b_done;"],["assign s_ready = (a_ready | a_done) & (b_ready | b_done);","assign s_ready = (a_ready | a_done) | (b_ready | b_done);"]]

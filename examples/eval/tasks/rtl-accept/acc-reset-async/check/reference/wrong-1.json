@@ -1,0 +1,1 @@
+[["assign cnt = q;","assign cnt = rst ? 4'd0 : q;"]]

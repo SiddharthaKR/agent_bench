@@ -1,0 +1,1 @@
+[["if (rst_in) begin","if (rst_in) begin\n            cnt     <= 8'd0;"]]

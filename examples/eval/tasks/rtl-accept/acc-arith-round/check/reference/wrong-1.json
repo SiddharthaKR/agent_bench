@@ -1,0 +1,1 @@
+[["always_ff @(posedge clk) y <= a >>> K;","logic signed [W-1:0] t;\n    localparam logic signed [W-1:0] HALF = 1 << (K - 1);\n    assign t = a + HALF;\n    always_ff @(posedge clk) y <= t >>> K;"]]
