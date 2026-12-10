@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, writeFile, mkdir, copyFile, readdir } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -13,14 +14,12 @@ const source = path.resolve("examples/eval/fixtures/rtl-debug");
 const tasks = path.resolve("examples/eval/tasks/rtl-debug");
 const hasIverilog = spawnSync("iverilog", ["-V"], { encoding: "utf8" }).status === 0;
 
-const cases = [
-	{ id: "d2-edge-timing", family: "edge timing", wrong: { "wrong-1": true, "wrong-2": false } },
-	{ id: "d2-reset", family: "reset", wrong: { "wrong-1": true, "wrong-2": false } },
-	{ id: "d2-valid-ready", family: "valid/ready", wrong: { "wrong-1": false, "wrong-2": true } },
-	{ id: "d2-fsm", family: "fsm", wrong: { "wrong-1": true, "wrong-2": true } },
-	{ id: "d2-arithmetic", family: "arithmetic", wrong: { "wrong-1": true, "wrong-2": false } },
-	{ id: "d2-integration", family: "integration", wrong: { "wrong-1": true, "wrong-2": false } },
-] as const;
+// Every d2-* task folder is a case; check/reference/controls.json names its family and, per known-wrong
+// variant, whether it slips past the public reproducer (true) or is caught by it (false).
+const cases = (await readdir(tasks)).filter((name) => name.startsWith("d2-")).sort().map((id) => {
+	const controls = JSON.parse(readFileSync(path.join(tasks, id, "check/reference/controls.json"), "utf8")) as { family: string; wrong: Record<string, boolean> };
+	return { id, family: controls.family, wrong: controls.wrong };
+});
 
 type Edits = [string, string, string?][];
 async function workspaceFor(id: string, edits?: Edits) {
