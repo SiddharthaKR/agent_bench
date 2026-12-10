@@ -1,0 +1,24 @@
+{
+	"schema": 1,
+	"target": { "board": "AMD KCU116", "boardRevision": "1.5", "part": "xcku5p-ffvb676-2-e" },
+	"note": "Every value was copied from the repository files named in source.path. Nothing here is invented. Source hashes let a checker detect drift.",
+	"facts": [
+		{ "id": "board_revision", "value": "1.5", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "line 1 comment", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "part", "value": "xcku5p-ffvb676-2-e", "source": { "path": "examples/factory/kcu116-press-counter/checks/build.tcl", "locator": "synth_design -part", "sha256": "c7549a2fbea0d0e481ce666efd030f42fac101655e4b3ec8ef8cc7cb2bde4d69" } },
+		{ "id": "clk_p_pin", "value": "K22", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN clk_p", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "clk_n_pin", "value": "K23", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN clk_n", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "clk_iostandard", "value": "DIFF_SSTL12", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "IOSTANDARD clk_p clk_n", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "clk_period_ns", "value": "3.333", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "create_clock board_clk", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "reset_sw_pin", "value": "G11", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN reset_sw", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "led0_pin", "value": "C9", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN led[0]", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "led1_pin", "value": "D9", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN led[1]", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "led2_pin", "value": "E10", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN led[2]", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "led3_pin", "value": "E11", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "PACKAGE_PIN led[3]", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } },
+		{ "id": "single_ended_iostandard", "value": "LVCMOS33", "source": { "path": "examples/factory/kcu116-press-counter/board/board.xdc", "locator": "IOSTANDARD reset_sw button led[*]", "sha256": "6a3d1a9238967bf3a24a8be6a438ad27b6829bbe714779badc41c97ec4e15f0c" } }
+	],
+	"gaps": [
+		{ "id": "led_polarity", "blocking": false, "scope": "hardware_claims", "detail": "No repository source states whether a high LED output lights the LED. Bitstream production does not depend on it. A hardware-tested claim does." },
+		{ "id": "reset_sw_polarity", "blocking": false, "scope": "hardware_claims", "detail": "No repository source states the electrical level of an asserted reset switch. The spec treats a high synchronized level as reset. Hardware behavior is unverified." },
+		{ "id": "led_pin_note", "blocking": false, "scope": "documentation", "detail": "Pins are taken from the KCU116 example XDC, which cites the AMD board definition 1.5. The AMD board file itself is not in the repository." }
+	]
+}

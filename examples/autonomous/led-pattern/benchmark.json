@@ -1,0 +1,13 @@
+{
+	"schema": 1,
+	"id": "led-pattern",
+	"version": 1,
+	"kind": "development",
+	"allowedInputs": [
+		{ "from": "SPEC.md", "to": "spec/SPEC.md" },
+		{ "from": "board-facts.json", "to": "spec/board-facts.json" }
+	],
+	"requiredFacts": ["part", "clk_p_pin", "clk_n_pin", "clk_iostandard", "clk_period_ns", "reset_sw_pin", "led0_pin", "led1_pin", "led2_pin", "led3_pin", "single_ended_iostandard"],
+	"requiredGates": ["sim_core", "synth", "impl", "timing", "bitstream"],
+	"budgets": { "wallSeconds": 3600, "maxRequests": 400, "maxAttempts": 8 }
+}
