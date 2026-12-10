@@ -1,0 +1,1 @@
+[["        if (load) begin\n            q <= d;\n        end else if (rst) begin","        if (load && !rst) begin\n            q <= d;\n        end else if (rst && !en) begin"]]

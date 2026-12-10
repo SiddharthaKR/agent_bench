@@ -1,0 +1,1 @@
+[["        y <= a[W-1] ? -a : a;","        if (a == MIN)\n            y <= MAX;\n        else\n            y <= a[W-1] ? -a : a;"]]

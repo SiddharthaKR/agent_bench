@@ -1,0 +1,1 @@
+[["            rise  <= din & ~prev;","            rise  <= din & ~prev & ~rise;"]]

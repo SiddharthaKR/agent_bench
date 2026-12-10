@@ -1,0 +1,1 @@
+[["        if (load) begin\n            q <= d;\n        end else if (rst) begin\n            q    <= 4'd0;\n            full <= 1'b0;\n        end else begin","        if (rst) begin\n            q    <= 4'd0;\n            full <= 1'b0;\n        end else if (load) begin\n            q <= d;\n        end else begin"]]

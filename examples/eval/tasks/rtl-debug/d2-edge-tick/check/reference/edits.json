@@ -1,0 +1,1 @@
+[["        end else if (!en) begin\n            tick <= 1'b0;\n","        end else if (!en) begin\n            cnt  <= 4'd0;\n            tick <= 1'b0;\n"]]

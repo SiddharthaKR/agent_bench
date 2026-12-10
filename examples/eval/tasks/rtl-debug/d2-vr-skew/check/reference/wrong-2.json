@@ -1,0 +1,1 @@
+[["            m_data  <= d_q;","            if (m_ready) m_data <= s_data;"]]

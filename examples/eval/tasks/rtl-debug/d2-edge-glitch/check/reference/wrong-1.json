@@ -1,0 +1,1 @@
+[["                cnt <= cnt + 4'd1;\n            end\n        end\n","                cnt <= cnt + 4'd1;\n            end\n        end else if (!din) begin\n            cnt <= 4'd0;\n        end\n"]]

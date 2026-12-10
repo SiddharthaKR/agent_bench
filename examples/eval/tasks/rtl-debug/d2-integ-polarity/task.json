@@ -1,0 +1,9 @@
+{
+	"project": "rtl-debug",
+	"split": "dev",
+	"files": ["rtl/d2_integ_polarity.sv"],
+	"supportFiles": ["project.json", "factory/goal.json", "checks/factory-repro.mjs", "checks/d2_integ_polarity.sv"],
+	"publicCheck": "checks/factory-repro.mjs",
+	"check": { "kind": "icarus", "file": "tb.sv" },
+	"seconds": 300
+}

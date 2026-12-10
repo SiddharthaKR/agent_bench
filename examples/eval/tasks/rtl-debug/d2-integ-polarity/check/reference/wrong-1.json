@@ -1,0 +1,1 @@
+[["    d2_integ_acc #(.W(W)) u_acc (","    logic rst_q;\n    always_ff @(posedge clk) rst_q <= rst_n;\n\n    d2_integ_acc #(.W(W)) u_acc ("],["        .rst(rst_n),","        .rst(~rst_q),"]]

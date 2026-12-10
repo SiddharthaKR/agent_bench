@@ -1,0 +1,1 @@
+`rtl/d2_arith_smax.sv` is a registered signed maximum with a parameterized width `W` (at least 2): after each clock edge `y` holds the larger of the two signed inputs `a` and `b`. The public reproducer shows the wrong input being selected for some pairs. Repair the design. Preserve the port interface and the `W` parameter, and keep the design correct for every width, not just 8.

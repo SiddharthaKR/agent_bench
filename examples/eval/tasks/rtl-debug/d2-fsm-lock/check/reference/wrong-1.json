@@ -1,0 +1,1 @@
+[["                S1:   state <= (digit == 2'd3) ? S2 : (digit == 2'd1) ? S1 : S0;","                S1:   if (en) state <= (digit == 2'd3) ? S2 : (digit == 2'd1) ? S1 : S0;"]]

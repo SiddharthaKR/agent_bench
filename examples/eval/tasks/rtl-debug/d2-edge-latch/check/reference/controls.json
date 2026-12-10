@@ -1,0 +1,7 @@
+{
+  "family": "edge timing",
+  "wrong": {
+    "wrong-1": true,
+    "wrong-2": false
+  }
+}

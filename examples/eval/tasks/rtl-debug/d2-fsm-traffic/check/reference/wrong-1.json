@@ -1,0 +1,1 @@
+[["            light <= next;\n","            light <= next;\n            if (next != RED) cnt <= 8'd0;\n"]]

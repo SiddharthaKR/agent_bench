@@ -1,0 +1,7 @@
+{
+  "family": "valid/ready",
+  "wrong": {
+    "wrong-1": true,
+    "wrong-2": false
+  }
+}

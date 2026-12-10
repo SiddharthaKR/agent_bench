@@ -1,0 +1,1 @@
+[["        end else begin\n            m_valid <= 1'b0;\n        end","        end else if (m_ready) begin\n            m_valid <= 1'b0;\n        end"]]

@@ -1,0 +1,1 @@
+[["        else if (ack) seen <= 1'b0;\n        else if (ev) seen <= 1'b1;","        else if (ev && !seen) seen <= 1'b1;\n        else if (ack) seen <= 1'b0;"]]

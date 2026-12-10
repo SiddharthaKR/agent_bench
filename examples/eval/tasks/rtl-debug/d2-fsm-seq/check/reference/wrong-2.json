@@ -1,0 +1,1 @@
+[["                S3:      state <= bit_in ? S4 : S0;","                S3:      state <= bit_in ? S4 : S1;"]]

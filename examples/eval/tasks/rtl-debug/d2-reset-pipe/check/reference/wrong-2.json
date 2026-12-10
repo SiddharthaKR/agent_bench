@@ -1,0 +1,1 @@
+[["        v2 <= v1;\n        d2 <= d1;\n\n        out_valid <= v2;\n","        if (rst) v2 <= 1'b0;\n        else     v2 <= v1;\n        d2 <= d1;\n\n        out_valid <= v2;\n"]]
