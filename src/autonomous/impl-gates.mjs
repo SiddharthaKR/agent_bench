@@ -320,6 +320,12 @@ export function evaluateGate(gate, ctx) {
 		if (!stageOk("synth")) for (const e of logErrors) problems.push(e.slice(0, 240));
 	} else if (gate === "impl") {
 		for (const s of ["opt", "place", "route"]) stageFail(s);
+		// Critical warnings from opt, place, route and write_bitstream (everything after synthesis) are not acceptable either.
+		const logLines = (reports["vivado.log"] ?? "").split(/\r?\n/);
+		const synthEnd = logLines.findIndex(l => /^AB_STAGE synth ok/.test(l));
+		const late = (synthEnd < 0 ? [] : logLines.slice(synthEnd)).filter(l => /^CRITICAL WARNING: /.test(l));
+		if (late.length) details.lateCriticalWarnings = late.slice(0, 10);
+		for (const l of late.slice(0, 5)) problems.push(`critical warning after synthesis: ${l.slice(0, 200)}`);
 		part(reports["utilization.rpt"], "the utilization report");
 		if (reports["route_status.rpt"] !== undefined) {
 			const r = parseRouteStatus(reports["route_status.rpt"]);
@@ -335,7 +341,7 @@ export function evaluateGate(gate, ctx) {
 			const d = parseDrc(reports["drc.rpt"]);
 			details.drc = d;
 			for (const e of d.errors) problems.push(`DRC error ${e.id}: ${e.message}`);
-			for (const w of d.criticalWarnings) notes.push(`DRC critical warning ${w.id}: ${w.message}`);
+			for (const w of d.criticalWarnings) problems.push(`DRC critical warning ${w.id}: ${w.message}`);
 		}
 		if (reports["utilization.rpt"] !== undefined) {
 			const used = parseUtilization(reports["utilization.rpt"]);

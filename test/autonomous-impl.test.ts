@@ -197,14 +197,21 @@ describe("implementation gates: negative controls on captured report text (no Vi
 		expect(evaluateGate("impl", withReport("vivado.log", t => t.replace("AB_RESULT unrouted=0", "AB_RESULT unrouted=4"))).problems).toEqual(["the build script counted 4 unrouted net(s)."]);
 		expect(evaluateGate("impl", withReport("route_status.rpt", () => "garbage")).problems[0]).toMatch(/no net counts/);
 	});
-	it("a DRC error fails impl; critical warnings are listed but do not by themselves fail", () => {
+	it("a DRC error or critical warning fails impl, and so does a critical warning logged after synthesis", () => {
 		const row = (rule: string, sev: string) => `| ${rule} | ${sev} | Some rule description | 2 |`;
 		const add = (r: string) => (t: string) => t.replace("+------+----------+-------------+--------+\n+------+----------+-------------+--------+", `+------+----------+-------------+--------+\n${r}\n+------+----------+-------------+--------+`);
 		const err = evaluateGate("impl", withReport("drc.rpt", add(row("NSTD-1", "Error"))));
 		expect(err.problems).toEqual(["DRC error NSTD-1: Some rule description (2)"]);
 		const crit = evaluateGate("impl", withReport("drc.rpt", add(row("PDRC-153", "Critical Warning"))));
-		expect(crit.ok).toBe(true);
-		expect(crit.notes.join()).toMatch(/DRC critical warning PDRC-153/);
+		// Strengthened in E5 review: a DRC critical warning is a problem, never a note (plan A5: DRC severity is not downgraded).
+		expect(crit.ok).toBe(false);
+		expect(crit.problems.join()).toMatch(/DRC critical warning PDRC-153/);
+	});
+	it("a CRITICAL WARNING logged after synthesis (place, route, write_bitstream) fails impl", () => {
+		const late = withReport("vivado.log", t => t.replace("AB_STAGE route begin", "CRITICAL WARNING: [Timing 38-282] The design failed to meet the timing requirements.\nAB_STAGE route begin"));
+		const r = evaluateGate("impl", late);
+		expect(r.ok).toBe(false);
+		expect(r.problems.join("\n")).toMatch(/critical warning after synthesis: CRITICAL WARNING: \[Timing 38-282\]/);
 	});
 	it("unconstrained paths: registers with no clock, internal endpoints, and ports the spec does not declare untimed", () => {
 		const t = (cat: string, n: number) => withReport("check_timing.rpt", x => x.replace(new RegExp(`(checking ${cat}) \\(0\\)`, "g"), `$1 (${n})`));
