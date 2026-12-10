@@ -3,6 +3,7 @@ import { isAbsolute, relative } from "node:path";
 import { lineDiff } from "./diff.ts";
 import type { WorkflowFailureEvidence, WorkflowRepairEdit } from "./shared/api.ts";
 import { FAILURE_KIND_LABEL, isJsError, isJsSourceEcho, type CommandFailureKind } from "./command-failure.ts";
+import { parseMismatches } from "./error-library/timing.ts";
 import { resolveInWorkspace } from "./tools/paths.ts";
 
 const MAX_FILE_BYTES = 512 * 1024;
@@ -28,6 +29,17 @@ export function firstCommandDiagnostic(lines: string[]): string | undefined {
 	return candidates.find(line => !isJsError(line) && !summary.test(line) && diagnostic(line)) ?? candidates.find(line => !isJsError(line) && diagnostic(line)) ?? candidates.find(diagnostic);
 }
 
+/**
+ * The rows a check printed for each wrong value (expected and got, or the reverse). They say what the design
+ * did; the aggregate line that follows only counts them. Order is kept and the count is bounded.
+ */
+export function mismatchRows(lines: string[], limit = 10): string[] {
+	return lines.filter((line) => !isJsSourceEcho(line) && parseMismatches([line]).length > 0).slice(0, limit);
+}
+
+/** A line that only counts earlier failures, such as `FATAL: tb.sv:42: 3 mismatches` or `stopping after 8 mismatches`. */
+const AGGREGATE_FAILURE = /\b\d+\s+(?:mismatch(?:es)?|errors?|failures?)\b|\bstopping after\b/i;
+
 export async function commandFailureEvidence(workspace: string, lines: string[], firstFailure?: string): Promise<WorkflowFailureEvidence | undefined> {
 	if (!firstFailure) return undefined;
 	const diagnostic = prefix.exec(firstFailure);
@@ -46,6 +58,8 @@ export async function commandFailureEvidence(workspace: string, lines: string[],
 	if (contents.at(-1) === "") contents.pop();
 	const line = Number(reported[2]);
 	if (line < 1 || line > contents.length) return { message };
+	// A testbench line that only calls $fatal on an error count says nothing about the design; the printed rows do.
+	if (/\$(?:fatal|error)\b/.test(contents[line - 1] ?? "") && AGGREGATE_FAILURE.test(firstFailure)) return { message };
 	const startLine = Math.max(1, line - 3);
 	return { message, source: { path: file.rel, line, startLine, lines: contents.slice(startLine - 1, line + 3).map((text) => text.slice(0, 240)) } };
 }

@@ -18,7 +18,7 @@ export const FAILURE_KIND_LABEL: Record<CommandFailureKind, string> = {
  * location, or the version footer. None of them say what went wrong; the `Error: ...` line does.
  */
 export function isJsSourceEcho(line: string): boolean {
-	return /^(?:throw\b|\^+$|at\s|(?:file|node):\S|Node\.js v\d)/.test(line.trim());
+	return /\bthrow\s+new\s+\w*Error\b|^(?:throw\b|\^+$|at\s|(?:file|node):\S|Node\.js v\d)/.test(line.trim());
 }
 
 /** A JavaScript runtime error line such as `Error: message` or `TypeError: message` (title case, unlike simulator `ERROR:`). */
@@ -33,7 +33,9 @@ const CHECKER = /\b(?:fixture hdl must|unsupported simulator (?:task|construct)|
 const ELABORATION = /\b(?:unknown module type|unable to bind|is not a port of|port[^\n]*not found|no such port|unresolved|not found in module|failed to elaborate|elaborat\w+ (?:error|failed)|has no port|too many (?:port|parameter)|instantiation)\b/i;
 const COMPILER = /\bsyntax error\b|\bi give up\b|(?:^|\s)error:\s|^%error\b|\b(?:malformed|unexpected token|undeclared|not a valid l-value|cannot be assigned|is not declared)\b/i;
 const IMPLEMENTATION = /\b(?:ERROR|CRITICAL WARNING):\s*\[(?:DRC|Common|Place|Route|Synth|Opt|Vivado|Constraints|Netlist|Timing|Power|Project|Device|Pwropt|Physopt)\b|\b(?:setup|hold)\s+timing\s+failed\b|\btiming\s+failed\s*\(|\bwrite_bitstream\b[^\n]*\bfail/i;
-const BEHAVIOR = /\bFATAL:\s|\b(?:expected\b[^\n]*\b(?:got|but)|assertion|mismatch|\$error|\$fatal|stopping after|FAIL(?:ED)?\b|ERROR:\s)/i;
+/** A JavaScript wrapper reporting that the compiler front end, not the simulation run, exited non-zero. */
+const COMPILE_EXIT = /\b(?:iverilog|verilator|xvlog|xvhdl|xelab|ghdl|yosys)\b[^\n]*\bexited\b/i;
+const BEHAVIOR = /\bFATAL:\s|\bvvp exited\b|\b(?:expected\b[^\n]*\b(?:got|but)|assertion|mismatch|\$error|\$fatal|stopping after|FAIL(?:ED)?\b|ERROR:\s)/i;
 
 /** Class of the failure plus the line that decided it. `lines` are the command's output lines. */
 export function classifyCommandFailure(input: { lines: string[]; timedOut?: boolean; notFound?: boolean }): { kind: CommandFailureKind; diagnostic?: string } {
@@ -48,9 +50,12 @@ export function classifyCommandFailure(input: { lines: string[]; timedOut?: bool
 	}
 	// A syntax error is followed by messages that mention instantiation; the earliest line names the cause.
 	const elaboration = lines.findIndex((line) => ELABORATION.test(line));
-	const compiler = lines.findIndex((line) => COMPILER.test(line));
+	// A JavaScript `Error:` line only wraps the tool's exit status (`vvp exited with 1`); it is not a compiler message.
+	const compiler = lines.findIndex((line) => !isJsError(line) && COMPILER.test(line));
 	if (elaboration >= 0 && (compiler < 0 || elaboration <= compiler)) return { kind: "elaboration", diagnostic: lines[elaboration] };
 	if (compiler >= 0) return { kind: /^ERROR:/.test(lines[compiler]!) ? "behavior" : "compiler", diagnostic: lines[compiler] };
+	const compileExit = pick(COMPILE_EXIT);
+	if (compileExit && !pick(/\bFATAL:\s|\bexpected\b[^\n]*\bgot\b/i)) return { kind: "compiler", diagnostic: compileExit };
 	const behavior = pick(BEHAVIOR);
 	if (behavior) return { kind: "behavior", diagnostic: behavior };
 	if (pick(TIMEOUT)) return { kind: "timeout", diagnostic: pick(TIMEOUT) };
