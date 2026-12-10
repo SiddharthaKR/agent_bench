@@ -21,7 +21,7 @@
 			"type": "agent",
 			"name": "Implement the block-RAM capture and replay module",
 			"agent": "factory-rtl",
-			"task": "Read rtl/stream_capture.sv and TASK.md. Keep the stub's port directions. Replace the idle tie-offs with a real 16-bit, DEPTH-word array and three states. In FILL, make s_ready high and write the array and advance the index on input handshake. After the last write, reset the index to zero and enter READ. In READ, register the addressed array word on the clock edge and enter PRESENT. Assert m_valid throughout PRESENT, independent of m_ready. Present the registered word until the output handshake, then advance the index and enter READ for another word or FILL at index zero after the last word. Reset state and indices, leaving the array and the synchronous read register unreset. Save this module and finish. {task}",
+			"task": "Read rtl/stream_capture.sv, rtl/stream_counter.sv and TASK.md. Write the 4-bit stream_counter from TASK.md in its skeleton. Keep the stub's port directions. Replace the idle tie-offs with a real 16-bit, DEPTH-word array and three states. In FILL, make s_ready high and write the array and advance the index on input handshake. After the last write, reset the index to zero and enter READ. In READ, register the addressed array word on the clock edge and enter PRESENT. Assert m_valid throughout PRESENT, independent of m_ready. Present the registered word until the output handshake, then advance the index and enter READ for another word or FILL at index zero after the last word. Reset state and indices, leaving the array and the synchronous read register unreset. Save both modules and finish. {task}",
 			"tools": [
 				"read_file",
 				"write_file",
@@ -32,6 +32,12 @@
 					"name": "capture",
 					"kind": "hdl_source",
 					"path": "rtl/stream_capture.sv",
+					"required": true
+				},
+				{
+					"name": "counter",
+					"kind": "hdl_source",
+					"path": "rtl/stream_counter.sv",
 					"required": true
 				}
 			],
@@ -54,7 +60,7 @@
 			"type": "agent",
 			"name": "Wire capture, replay checking, and the LED counter into the board top",
 			"agent": "factory-rtl",
-			"task": "Read TASK.md, scu35/top.sv and the port declaration at the start of rtl/stream_capture.sv. Edit scu35/top.sv only. Keep the existing IBUFDS and switch synchronizer. Add CAPTURE_DEPTH and TICK_CYCLES parameters, and compare the divider to TICK_CYCLES-1 for tick. Instantiate stream_capture with named ports and connect its depth, clock and reset, s_valid to sync_second[1], s_ready to a wire, s_data to a 16-bit source sequence counter, m_valid to a wire, m_ready to sync_second[2] && tick, and m_data to a wire. Advance the source counter on s_valid && s_ready and a separate expected-word counter on m_valid && m_ready. Reset both counters with sync_second[0]. Feed existing LED counter valid with m_valid && replay payload equality and its ready with m_ready. The capture module already owns all burst sequencing. The top needs no new state machine, extra completion signal, or access to the capture module's internal signals. Save and finish. {task}",
+			"task": "Read TASK.md, scu35/top.sv and the port declaration at the start of rtl/stream_capture.sv. Edit scu35/top.sv only. Write the board top in the skeleton: an IBUFDS for clk_p/clk_n, a two-flop ASYNC_REG switch synchronizer (sync_first, sync_second), CAPTURE_DEPTH and TICK_CYCLES parameters, and a divider compared to TICK_CYCLES-1 for a one-cycle tick. Instantiate stream_capture with named ports and connect its depth, clock and reset, s_valid to sync_second[1], s_ready to a wire, s_data to a 16-bit source sequence counter, m_valid to a wire, m_ready to sync_second[2] && tick, and m_data to a wire. Advance the source counter on s_valid && s_ready and a separate expected-word counter on m_valid && m_ready. Reset both counters with sync_second[0]. Instantiate stream_counter driving led, and feed its valid with m_valid && replay payload equality and its ready with m_ready. The capture module already owns all burst sequencing. The top needs no new state machine, extra completion signal, or access to the capture module's internal signals. Save and finish. {task}",
 			"tools": [
 				"read_file",
 				"write_file",

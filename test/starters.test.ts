@@ -177,9 +177,11 @@ describe("starters", () => {
 	it("the SCU35 capture starter ships only a port skeleton for the module to write", async () => {
 		const dir = await makeTempDir("starter-scu35-skeleton-");
 		await applyStarter(dir, "factory-scu35-capture");
-		const code = (await readFile(path.join(dir, "rtl/stream_capture.sv"), "utf8")).replace(/\/\/.*$/gm, "");
-		expect(code).toMatch(/^\s*module\s+stream_capture/m);
-		expect(code).not.toMatch(/\b(?:assign|always|initial|reg)\b|<=/);
+		for (const [file, name] of [["rtl/stream_capture.sv", "stream_capture"], ["rtl/stream_counter.sv", "stream_counter"], ["scu35/top.sv", "scu35_counter"]] as const) {
+			const code = (await readFile(path.join(dir, file), "utf8")).replace(/\/\/.*$/gm, "").replace(/^\s*(?:input|output)\b.*$/gm, "");
+			expect(code).toMatch(new RegExp(`^\\s*module\\s+${name}`, "m"));
+			expect(code, file).not.toMatch(/\b(?:assign|always|initial|reg|IBUFDS)\b|<=|^\s*\w+\s+\w+\s*\(\s*\./m);
+		}
 	});
 
 	it("the stream counter starter ships the unmodified baseline, not the accepted-transfer solution", async () => {
