@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readFile, readdir } from "node:fs/promises";
+import { open, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Workflow, AgentStep } from "../shared/api.ts";
 import type { FactoryAttempt, FactoryRunState } from "../shared/factory.ts";
@@ -25,7 +24,13 @@ export async function candidateRevision(workspace: string): Promise<string> {
 				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name)) await visit(path);
 			} else if (entry.isFile()) {
 				const file = createHash("sha256");
-				for await (const data of createReadStream(join(workspace, path))) file.update(data);
+				const handle = await open(join(workspace, path));
+				try {
+					for await (const data of handle.createReadStream({ autoClose: false })) file.update(data);
+				} finally {
+					// Publication can rename the directory as soon as this revision is returned.
+					await handle.close();
+				}
 				hash.update(JSON.stringify([path, file.digest("hex")]));
 			} else {
 				throw new Error(`Factory input is not a regular file or directory: ${path}`);

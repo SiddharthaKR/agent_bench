@@ -34,6 +34,7 @@ import { checkHlsSynthesis } from "./fpga/hls-ii.ts";
 import { buildWorkflowVerification } from "./fpga/evidence.ts";
 import { dependencyIssues } from "./shared/workflow-dependencies.ts";
 import { guardCheck, guardRepair, restoreBlocked, saveBaseline } from "./factory/best.ts";
+import { FactoryPromotionError } from "./factory/candidate.ts";
 import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent, type DispatchHooks } from "./factory/supervisor.ts";
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
@@ -1315,6 +1316,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 		// boundary. A later worker or an external edit can invalidate a pass.
 		const final = await initializeFactory(deps.workspace, workflow, state.factory, undefined, undefined, deps.timeScale);
 		if (!active(owner)) return false;
+		delete final.promotionFailure;
 		state.factory = final;
 		const missing = missingFactoryChecks(final, state.round);
 		if (!missing.length && deps.factoryCheckpointDir && await restoreBlocked(deps.factoryCheckpointDir)) {
@@ -1324,7 +1326,12 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			return false;
 		}
 		if (!missing.length) {
-			if (deps.promoteFactoryCandidate) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
+			try {
+				if (deps.promoteFactoryCandidate) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
+			} catch (error) {
+				if (error instanceof FactoryPromotionError && active(owner)) final.promotionFailure = error.message;
+				throw error;
+			}
 			return active(owner);
 		}
 		state.status = "failed";

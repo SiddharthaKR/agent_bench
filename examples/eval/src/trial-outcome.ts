@@ -5,10 +5,11 @@ import { buildRunRecord, type RunRecord, type RunRecordInput } from "../../../sr
 const INFRASTRUCTURE = /ECONNREFUSED|ECONNRESET|EADDRINUSE|ENOTFOUND|fetch failed|socket hang up|server (?:is )?(?:down|unreachable)/i;
 
 /**
- * Why a trial was lost to infrastructure, or undefined. Only a model server that never answered counts: every
- * request errored with a connection failure and no response arrived. A timeout or a wrong answer is a budgeted failure.
+ * Why a trial was lost to infrastructure. A trusted publication failure can occur even after a model answered.
+ * A model connection failure counts only when the server never answered.
  */
-export function infrastructureLoss(traceDirs: readonly (string | undefined)[]): string | undefined {
+export function infrastructureLoss(traceDirs: readonly (string | undefined)[], promotionFailure?: string): string | undefined {
+	if (promotionFailure) return promotionFailure;
 	let requests = 0, responses = 0, loss: string | undefined;
 	for (const dir of traceDirs) {
 		const file = dir ? path.join(dir, "trace.jsonl") : "";

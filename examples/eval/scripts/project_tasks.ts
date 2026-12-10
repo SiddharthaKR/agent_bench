@@ -83,7 +83,7 @@ const flow: Workflow = JSON.parse(await readFile(path.join(evalRoot,"workflows/c
 interface EvalUsage { modelCalls: number; toolCalls: number; tokens: number; agents: string[]; agentAttempts?: { stepId?: string; server: string; model: string }[]; workflowStatus?: WorkflowRunState["status"]; hintFunnel?: WorkflowRunState["hintFunnel"]; factoryVerified?: boolean; verification?: VerificationSummary; openCodeStatus?: string;
 	/** Where each request count comes from: a worker trace when there is one. Feeds the run record. */
 	requestSources?: (RequestAttempt & { strategy?: string })[]; requestsIncomplete?: boolean; requestFlags?: string[];
-	gates?: GateResult[]; requiredChecks?: string[]; deliveredRevision?: string; terminalReason?: string; promptHash?: string; maxSeconds?: number }
+	gates?: GateResult[]; requiredChecks?: string[]; deliveredRevision?: string; terminalReason?: string; promotionFailure?: string; promptHash?: string; maxSeconds?: number }
 
 async function solve(workspace:string, prompt:string, files:string[], seconds:number, check:()=>Promise<CheckResult>, usage:EvalUsage, project?:string) {
 	const traces = path.join(path.dirname(workspace),"traces");
@@ -156,6 +156,7 @@ async function solve(workspace:string, prompt:string, files:string[], seconds:nu
 				maxSeconds: seconds, signal: AbortSignal.timeout(Math.max(1, Math.ceil(remaining() * 1000))),
 			});
 			usage.workflowStatus = state.status;
+			if (state.status === "failed" && state.factory?.promotionFailure) usage.promotionFailure = state.factory.promotionFailure;
 			usage.hintFunnel = state.hintFunnel;
 			usage.terminalReason = state.status;
 			usage.verification = state.verification;
@@ -396,7 +397,7 @@ for (const {project,id,level} of ids) for(let attempt=1;attempt<=repeats;attempt
 		hintFunnel:usage.workflowStatus && usage.hintFunnel ? {...usage.hintFunnel,publicPass:usage.workflowStatus === "done" && (selectedWorkflow?.factory ? usage.factoryVerified === true : true),independentPass:"privateVerdict" in result ? result.privateVerdict === "PASS" : null} : undefined,
 		claimed, requiredChecks:usage.requiredChecks, gates:usage.gates, deliveredRevision:usage.deliveredRevision,
 		independent, completed:judged ? usage.workflowStatus === "done" : undefined,
-		invalid:infrastructureLoss((usage.requestSources ?? []).map(source => source.traceDir)),
+		invalid:infrastructureLoss((usage.requestSources ?? []).map(source => source.traceDir), usage.promotionFailure),
 		artifacts:["result.json","workflow-state.json","traces"],
 	},result);
 	const record = outcome.record;

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
 import { loadProjectConfig } from "../project.ts";
 import type { AgentStep, Workflow } from "../shared/api.ts";
 import { copyProjectSources } from "../try-both.ts";
@@ -10,6 +11,42 @@ import { candidateRevision } from "./supervisor.ts";
 interface CandidateRecord {
 	source: string;
 	files: Record<string, string>;
+}
+
+export class FactoryPromotionError extends Error {
+	override name = "FactoryPromotionError";
+}
+
+async function publishedRevision(target: string) {
+	const exists = await stat(target).then(() => true).catch(error => {
+		if (error.code !== "ENOENT") throw error;
+		return false;
+	});
+	return exists ? candidateRevision(target) : undefined;
+}
+
+async function publish(staging: string, target: string, revision: string) {
+	for (let attempt = 0; ; attempt++) {
+		const existing = await publishedRevision(target);
+		if (existing !== undefined) {
+			if (existing !== revision) throw new Error("Previously published snapshot has changed.");
+			return;
+		}
+		try {
+			await rename(staging, target);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === "EEXIST" || code === "ENOTEMPTY") {
+				if (await publishedRevision(target) !== revision) throw new Error("Previously published snapshot has changed.");
+				return;
+			}
+			if (code !== "EPERM" && code !== "EBUSY" && code !== "EACCES") throw error;
+			// A filesystem reader can briefly block a directory rename on Windows.
+			if (attempt >= 6) throw new FactoryPromotionError(`Factory promotion rename failed (${code}).`, { cause: error });
+			await wait(10 * 2 ** attempt);
+		}
+	}
 }
 
 const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
@@ -102,17 +139,10 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 					});
 					if (current !== record.files[name]) throw new Error(`Source changed while the factory ran: ${name}`);
 				}
-				if (await stat(target).then(() => true).catch(error => {
-					if (error.code !== "ENOENT") throw error;
-					return false;
-				})) {
-					if (await candidateRevision(target) !== revision) throw new Error("Previously published snapshot has changed.");
-				} else {
-					await rename(staging, target);
-				}
+				await publish(staging, target, revision);
 				return target;
 			} finally {
-				await rm(staging, { recursive: true, force: true });
+				await rm(staging, { recursive: true, force: true, maxRetries: 6, retryDelay: 20 });
 			}
 		},
 		resolveFactoryCommand,

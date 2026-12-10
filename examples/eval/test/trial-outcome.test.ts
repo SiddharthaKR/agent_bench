@@ -103,6 +103,14 @@ describe("aggregation follows the final verdict", () => {
 });
 
 describe("infrastructureLoss", () => {
+	it("makes a trusted publication lock failure invalid even when the independent judge passes", () => {
+		const reason = "Factory promotion rename failed (EPERM).";
+		const invalid = infrastructureLoss([worker(3)], reason);
+		const outcome = run("promotion-lock", { workflowDone: false, public: false, invalid });
+		expect(outcome.record.verdict).toMatchObject({ status: "invalid", verified: false, invalidReason: reason });
+		expect(outcome.pass).toBe(false);
+	});
+
 	it("flags a trial whose server never answered, but not a timeout or a wrong answer", () => {
 		const down = createTrace(root, "down");
 		down.write({ type: "request", request: 1 });
