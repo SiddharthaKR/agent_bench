@@ -42,6 +42,7 @@ const PLAN_TASK = [
 	"Use only the approved board facts and requirements. This phase produces architecture and contracts before any RTL, constraints, or testbench.",
 	"Plan fields: top (module name), modules, vendor, instances, connections, domains, crossings, sources, traceability. Include each array even when empty. Sources is an object, and connection endpoints are objects. Omit unused optional fields.",
 	"Each module has name, file, owner, role (top, core, or sim-model), ports and contract.obligations. An obligation has id, text and requirements (requirement IDs).",
+	'For every module, write the nested object "contract": {"obligations": [{"id": "<local ID>", "text": "<behavior>", "requirements": ["<requirement ID>"]}]}. Put it on the module object alongside ports.',
 	"Port fields: name, direction (input or output), width as an integer, kind (data, clock or reset), domain, reset for reset ports (polarity high/low and style sync/async). Top ports include approved pins (pin fact IDs, LSB first) and ioStandard where specified.",
 	"Vendor entries have name, kind (primitive or ip), library, ports and optional simModel (file and owner). Instance entries have parent, name, module and optional params.",
 	"Connections have parent, from and to. An endpoint is a port with an optional instance name, or a documented tie ID in the from endpoint.",
