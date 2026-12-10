@@ -14,7 +14,7 @@ Check with `iverilog -V`. If `iverilog` and `vvp` are not on PATH, set `IVERILOG
 
 The slides are in [`slides/local-model-fpga-harness.pptx`](slides/local-model-fpga-harness.pptx).
 
-**New here?** Follow [SETUP.md](SETUP.md): install, check, connect a server, first result, step by step. **Want to build your own?** [python/README.md](python/README.md) explains a basic harness in one Python file, with tools, hints, skills and RAG.
+**New here?** Follow [SETUP.md](SETUP.md): install, check, connect a server, first result, step by step. **Want to build your own?** [python/README.md](python/README.md) explains a basic harness in one Python file, with tools, hints, skills and RAG. **Want it closer to Agent Bench?** [PI.md](PI.md): add `--engine pi` to run the harness arm on the Pi agent, as Agent Bench does.
 
 ## 1. See it work in 10 seconds (no model server)
 
@@ -254,7 +254,7 @@ node bench.mjs harness --server 187 --model <ID> --verilogeval verilog-eval --sp
 
 For a skill, the "after" run is the same command plus `--skills <name>`. Keep the change only if it gains more than the run-to-run noise (about 3 of 39), then confirm it once on `--split heldout`. Never tune on held-out: that set is how you show the gain is real.
 
-## The code (about 650 lines)
+## The code (about 690 lines, plus 235 for the optional Pi engine)
 
 ```
 bench.mjs             command line: replay, skills, models, raw, harness, compare
@@ -265,6 +265,7 @@ harness/icarus.mjs    compile, simulate, judge with Icarus
 harness/guard.mjs     take RTL out of a reply; refuse code that prints or stops the simulation
 harness/skills.mjs    optional skills: load skills/*.md and pick them for a spec
 harness/checks.mjs    extra tools run on every harness draft (add yours here)
+harness/pi.mjs        optional --engine pi: the harness arm on the Pi agent (npm install first)
 harness/model.mjs     OpenAI-compatible client for .126 and .187
 python/               a basic harness in one Python file (tools, hints, skills, RAG) and its guide
 skills/               six Verilog guides from Agent Bench (used only with --skills)

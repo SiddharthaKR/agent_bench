@@ -142,3 +142,28 @@ test("--skills ondemand offers a menu, serves the guide the model asks for, then
   assert.doesNotMatch(seen[0][0].content, /## Skill: reset-and-state/);    // not preloaded
   assert.match(seen[1][0].content, /## Skill: reset-and-state/);           // served on request
 });
+
+// --engine pi: skipped when the optional Pi packages are not installed.
+const pi = await import("../harness/pi.mjs").catch(() => undefined);
+const MOD = r => `module TopModule(input clk, input reset, input d, output ${r}q);\n  always @(posedge clk) q <= reset ? 1'b0 : d;\nendmodule`;
+
+test("pi engine: the model calls write_file, gets the error and hint, fixes it, and the judge passes", { skip: !pi && "Pi not installed" }, async t => {
+  const replies = [`@tool write_file\n---\n${MOD("")}\n@end`, `@tool write_file\n---\n${MOD("reg ")}\n@end`];
+  const seen = [];
+  const request = async messages => { seen.push(structuredClone(messages)); return replies[seen.length - 1]; };
+  const row = await pi.runPiTrial({ task: demo("sync-reset"), request, dir: tmp(t), seconds: 30 });
+  assert.equal(row.verdict, "PASS");
+  assert.equal(row.toolCalls, 2);
+  assert.match(seen[0][0].content, /@tool write_file/);                       // tools described in the prompt
+  assert.match(seen[1].at(-1).content, /Result of write_file:[\s\S]*Hint: only a reg/);
+});
+
+test("pi engine: a plain module reply is recovered, an unknown tool is corrected, skills on demand work", { skip: !pi && "Pi not installed" }, async t => {
+  const replies = ["@tool read_skill\nname: reset-and-state\n@end", "@tool compile\n@end", `[BEGIN]\n${MOD("reg ")}\n[DONE]`];
+  const seen = [];
+  const request = async messages => { seen.push(structuredClone(messages)); return replies[seen.length - 1]; };
+  const row = await pi.runPiTrial({ task: demo("sync-reset"), request, dir: tmp(t), seconds: 30, skills: "ondemand" });
+  assert.equal(row.verdict, "PASS");
+  assert.deepEqual(row.skills, ["reset-and-state"]);
+  assert.match(seen[2].at(-1).content, /There is no tool "compile"/);
+});

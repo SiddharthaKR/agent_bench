@@ -136,6 +136,15 @@ node bench.mjs compare --server 187 --model <ID> --skills ondemand      # the mo
 
 To add a skill, hint or tool, see [Extend the harness yourself](README.md#extend-the-harness-yourself).
 
+## Step 9 (optional). Run it on the Pi agent, as Agent Bench does
+
+```sh
+npm install                                                              # once: installs Pi
+node bench.mjs compare --server 187 --model <ID> --engine pi
+```
+
+See [PI.md](PI.md) for what changes and how to add a Pi tool.
+
 ## Troubleshooting
 
 | You see | What to do |

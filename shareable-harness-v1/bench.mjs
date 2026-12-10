@@ -40,6 +40,8 @@ Options
   --out DIR           where run folders go (default ./runs)
   --skills auto|all|NAME,NAME   preload skill guides into the prompt (raw and harness)
   --skills ondemand             list the skills; the model asks for the ones it wants
+  --engine plain|pi             harness loop: plain (default, no install) or the Pi agent
+                                as in Agent Bench (run npm install first)
 `;
 
 function int(value, name, fallback, max, min = 1) {
@@ -91,7 +93,7 @@ async function main(argv) {
     server: { type: "string" }, model: { type: "string" }, task: { type: "string" }, repeat: { type: "string" },
     time: { type: "string" }, seconds: { type: "string" }, retries: { type: "string" }, drafts: { type: "string" },
     out: { type: "string" }, verilogeval: { type: "string" },
-    split: { type: "string" }, limit: { type: "string" }, skills: { type: "string" }, help: { type: "boolean" },
+    split: { type: "string" }, limit: { type: "string" }, skills: { type: "string" }, engine: { type: "string" }, help: { type: "boolean" },
   } });
   const [command] = positionals;
   if (o.help || !command) { console.log(HELP); return 0; }
@@ -106,6 +108,18 @@ ${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/
   if (o.skills !== undefined) {
     if (command === "replay") throw new Error("--skills does not apply to replay: it plays back recorded answers.");
     pickSkills(o.skills, "");   // fails early on an unknown skill name
+  }
+
+  const engine = o.engine ?? "plain";
+  if (!["plain", "pi"].includes(engine)) throw new Error("--engine must be plain or pi.");
+  let harnessTrial = runTrial;
+  if (engine === "pi") {
+    if (!["harness", "compare"].includes(command)) throw new Error("--engine pi changes the harness arm: use harness or compare.");
+    try { ({ runPiTrial: harnessTrial } = await import("./harness/pi.mjs")); }
+    catch (error) {
+      if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
+      throw new Error("--engine pi needs the Pi agent: run npm install in shareable-harness-v1 first.");
+    }
   }
 
   if (command === "models") { console.log((await connect(o.server).models()).join("\n")); return 0; }
@@ -134,7 +148,7 @@ ${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/
     model = o.model ?? (ids.length === 1 ? ids[0] : undefined);
     if (!ids.includes(model)) throw new Error(`Pick --model from: ${ids.join(", ")}`);
     request = server.chat(model);
-    header = `Model ${model} on .${o.server}${o.skills ? `, skills: ${o.skills}` : ""}`;
+    header = `Model ${model} on .${o.server}${engine === "pi" ? ", harness engine: pi" : ""}${o.skills ? `, skills: ${o.skills}` : ""}`;
   }
   if (o.task) tasks = tasks.filter(t => t.id === o.task);
   tasks = tasks.slice(0, int(o.limit, "limit", tasks.length, 1000));
@@ -154,7 +168,7 @@ ${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/
       const order = arms.length === 2 && command !== "replay" && (i + repeat) % 2 === 0 ? [...arms].reverse() : arms;
       for (const mode of order) {
         if (mode === "harness") console.log("  harness:");
-        const row = await runTrial({
+        const row = await (mode === "harness" ? harnessTrial : runTrial)({
           task, mode, maxDrafts, seconds, log: line => console.log(`  ${line}`),
           request: request ?? playback(task, mode), skills: o.skills,
           dir: path.join(runDir, task.id, `repeat-${repeat}`, mode),
@@ -166,7 +180,7 @@ ${"".padEnd(22)} picked by auto when the spec matches /${s.match?.source ?? ""}/
     }
   }
 
-  const summary = { model, command, skills: o.skills ?? null, seconds, maxDrafts, repeats, rows };
+  const summary = { model, command, engine, skills: o.skills ?? null, seconds, maxDrafts, repeats, rows };
   writeFileSync(path.join(runDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   const infra = r => ["MODEL_ERROR", "TOOL_ERROR"].includes(r.verdict);
   console.log("Result (hidden judge)");

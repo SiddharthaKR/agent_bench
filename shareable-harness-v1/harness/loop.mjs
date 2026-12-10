@@ -16,6 +16,13 @@ import { compilerLines, simulate } from "./icarus.mjs";
 import { feedbackFor, messagesFor } from "./prompts.mjs";
 import { menuText, pickSkills, skillMenu, skillRequest, skillText } from "./skills.mjs";
 
+// The hidden judge, shared by both arms and both engines. The model never sees it.
+export function judgeFinal(final, task, dir) {
+  copyFileSync(final, path.join(dir, "TopModule.sv"));
+  const verdict = simulate(final, task.judge, path.join(dir, "judge"));
+  return { verdict: verdict.verdict, detail: verdict.detail };
+}
+
 export async function runTrial({ task, mode, request, dir, maxDrafts = 3, seconds = 120, skills, log = () => {} }) {
   mkdirSync(dir, { recursive: true });
   const started = Date.now();
@@ -106,11 +113,7 @@ export async function runTrial({ task, mode, request, dir, maxDrafts = 3, second
   }
 
   // 5. Independent judge (same for both arms).
-  if (final) {
-    copyFileSync(final, path.join(dir, "TopModule.sv"));
-    const verdict = simulate(final, task.judge, path.join(dir, "judge"));
-    outcome = { verdict: verdict.verdict, detail: verdict.detail };
-  }
+  if (final) outcome = judgeFinal(final, task, dir);
   trace("verdict", outcome);
   return { task: task.id, mode, skills: loaded, verdict: outcome.verdict, detail: outcome.detail, modelCalls, elapsedMs: Date.now() - started };
 }

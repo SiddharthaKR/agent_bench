@@ -4,9 +4,16 @@
   "private": true,
   "description": "A small Verilog harness for local models: raw vs harness on VerilogEval, from the command line.",
   "type": "module",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "replay": "node bench.mjs replay",
     "test": "node --test test/bench.test.mjs"
+  },
+  "optionalDependencies": {
+    "@earendil-works/pi-agent-core": "1.4.0",
+    "@earendil-works/pi-ai": "1.4.0",
+    "typebox": "1.3.27"
   }
 }
