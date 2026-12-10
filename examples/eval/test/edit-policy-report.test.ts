@@ -170,6 +170,15 @@ it("discovers the driver layout and writes the three output files", () => {
 	for (const f of ["report.md", "tables.md", "trials.json"]) expect(readFileSync(path.join(root, "rep", f), "utf8").length).toBeGreaterThan(10);
 });
 
+it("discovers per-arm projects without changing the default layout", () => {
+	makeTrial({ arm: "A", task: "t1", repeat: 1, pass: true });
+	makeTrial({ arm: "B", task: "t1", repeat: 1, pass: false });
+	const out = path.join(root, "out");
+	const locs = discoverE1(out, ["A", "B"], { B: "rtl-devcheck" });
+	expect(locs.find(l => l.arm === "A")?.dir).toBe(path.join(out, "A-r1", "t1", "rtl-debug", "t1"));
+	expect(locs.find(l => l.arm === "B")?.dir).toBe(path.join(out, "B-r1", "t1", "rtl-devcheck", "t1"));
+});
+
 it("the two experiment workflows differ only in editPolicy, id and name, and disable hints", () => {
 	const load = (arm: string) => JSON.parse(readFileSync(`examples/eval/workflows/factory-rtl-repair-e1-${arm}.json`, "utf8"));
 	const base = JSON.parse(readFileSync("examples/eval/workflows/factory-rtl-repair.json", "utf8"));

@@ -289,14 +289,14 @@ export function loadTrial(loc: TrialLocation, src: TrialSources): Trial {
 
 // ---------------------------------------------------------------- discovery
 
-/** E1 driver layout: <out>/<arm>-r<repeat>/<task>/rtl-debug/<task>. */
-export function discoverE1(out: string, arms: readonly string[]): TrialLocation[] {
+/** Paired driver layout: <out>/<arm>-r<repeat>/<task>/<project>/<task>. */
+export function discoverE1(out: string, arms: readonly string[], projects: Readonly<Record<string, string>> = {}): TrialLocation[] {
 	const locs: TrialLocation[] = [];
 	for (const arm of arms) for (const name of fs.existsSync(out) ? fs.readdirSync(out) : []) {
 		const m = new RegExp(`^${arm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-r(\\d+)$`).exec(name);
 		if (!m || !fs.statSync(path.join(out, name)).isDirectory()) continue;
 		for (const task of fs.readdirSync(path.join(out, name))) {
-			const dir = path.join(out, name, task, "rtl-debug", task);
+			const dir = path.join(out, name, task, projects[arm] ?? "rtl-debug", task);
 			if (fs.existsSync(path.join(out, name, task, "DONE"))) locs.push({ arm, task, repeat: Number(m[1]), dir });
 		}
 	}
