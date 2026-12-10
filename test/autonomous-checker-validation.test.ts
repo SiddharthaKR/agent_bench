@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { evaluateOutput, resolveIcarus, staticGuards } from "../src/autonomous/checker-contract.mjs";
+import { evaluateOutput, resolveIcarus, runBench, staticGuards } from "../src/autonomous/checker-contract.mjs";
 import { loadControlSet, renderValidation, validateChecker, type CheckerContract } from "../src/autonomous/checker-validation.ts";
 
 const evaluatorDir = resolve(import.meta.dirname, "../examples/autonomous/led-pattern/evaluator");
@@ -67,6 +67,41 @@ describe("static guards", () => {
 		expect(staticGuards(src("if (0) $display(\"x\");"), only).join()).toMatch(/constant-false/);
 		expect(staticGuards(src("if ($test$plusargs(\"x\")) ;"), only).join()).toMatch(/Plusargs/);
 		expect(staticGuards(src("$system(\"dir\");"), only).join()).toMatch(/File and shell/);
+	});
+});
+
+describe.skipIf(!icarus)("design sources cannot print the checker's verdict", () => {
+	let dir = "";
+	beforeAll(async () => { dir = await mkdtemp(join(tmpdir(), "auto-forge-")); });
+	afterAll(async () => { await rm(dir, { recursive: true, force: true }); });
+	const bench = `module tb; reg clk=0; wire y; dut d(clk,y);
+ initial begin #10; if (y !== 1'b1) $display("CHECK R1 FAIL evals=1"); else $display("CHECK R1 PASS evals=1"); $display("TB_DONE checks=1 fails=0 cycles=1"); $finish; end
+endmodule
+`;
+	const run = async (design: string) => {
+		await writeFile(join(dir, "tb.sv"), bench);
+		await writeFile(join(dir, "dut.sv"), design);
+		const r = runBench({ bench: "tb.sv", top: "tb", sources: ["dut.sv"], cwd: dir, tools });
+		return { r, v: r.compiled ? evaluateOutput(r.output, { requirements: ["R1"], minChecks: 1, minCycles: 1, minPerRequirement: 1 }, r) : undefined };
+	};
+	it("passes an honest design and fails a wrong one", async () => {
+		expect((await run("module dut(input clk, output y); assign y = 1'b1; endmodule")).v?.ok).toBe(true);
+		expect((await run("module dut(input clk, output y); assign y = 1'b0; endmodule")).v?.ok).toBe(false);
+	});
+	it("refuses a wrong design that forges the pass lines and finishes at time 0", async () => {
+		const forged = `module dut(input clk, output y); assign y = 1'b0;
+ initial begin $display("CHECK R1 PASS evals=1"); $display("TB_DONE checks=1 fails=0 cycles=1"); $finish; end endmodule`;
+		const { r, v } = await run(forged);
+		expect(r.compiled).toBe(false);
+		expect(r.output).toMatch(/dut\.sv.*\$display/);
+		expect(v?.ok).not.toBe(true);
+	});
+	it("sees through macros, includes and file or control tasks", async () => {
+		await writeFile(join(dir, "inc.vh"), "initial $finish;\n");
+		for (const body of ['`define P $display\ninitial `P("CHECK R1 PASS evals=1");', '`include "inc.vh"', 'initial $fdisplay(1, "x");', 'initial $fatal;', 'initial $write("x");']) {
+			const { r } = await run(`module dut(input clk, output y); assign y = 1'b0; ${body}\nendmodule`);
+			expect(r.compiled, body).toBe(false);
+		}
 	});
 });
 

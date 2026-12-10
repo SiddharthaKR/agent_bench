@@ -9,7 +9,7 @@
 // Everything else is free text. Any SKIP line, any PASS without a requirement ID, a missing or early end marker,
 // a requirement with fewer evaluations than the contract demands, or a count that does not add up fails the bench.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -108,6 +108,28 @@ export function evaluateOutput(output, contract, run = {}) {
 	return { ok: problems.length === 0, problems, perRequirement, checks: done?.checks ?? 0, fails: done?.fails ?? 0, cycles: done?.cycles ?? 0, failLines };
 }
 
+/** System tasks and directives that print, end the run, touch files or read run-time options. A design has no use for them. */
+const DESIGN_FORBIDDEN = /\$(display|write|monitor|strobe|finish|stop|fatal|error|warning|info|system|fopen|fclose|fdisplay|fwrite|fstrobe|fmonitor|fscanf|fgets|fgetc|fflush|fread|fseek|ftell|readmem|dump|test\$plusargs|value\$plusargs)/;
+
+/**
+ * Design rule. Solver-authored sources must not print or end the run: the verdict lines come only from the frozen bench,
+ * so a design cannot forge CHECK/TB_DONE output. The text is macro- and include-expanded first (iverilog -E), so a
+ * \`define or \`include cannot hide the call. Returns problem strings; empty means the sources are clean.
+ */
+export function designGuards(sources, cwd, tools = resolveIcarus()) {
+	const problems = [];
+	for (const file of sources) {
+		const expanded = spawnSync(tools.iverilog, ["-E", "-g2012", "-o", "-", file], { cwd, encoding: "utf8", windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+		let text = expanded.status === 0 && expanded.stdout ? expanded.stdout : undefined;
+		// If preprocessing fails the compile fails too; scan the raw text so the reason is still the forged output.
+		if (text === undefined) { try { text = readFileSync(join(cwd, file), "utf8"); } catch { continue; } }
+		const code = stripComments(text).replace(/"(?:[^"\\\n]|\\.)*"/g, `""`);
+		const hit = DESIGN_FORBIDDEN.exec(code);
+		if (hit) problems.push(`Design source ${file} uses ${hit[0]}: a design may not print, finish the run or touch files; only the frozen bench reports results.`);
+	}
+	return problems;
+}
+
 /** Icarus and vvp, by the same convention the factory drivers use: FACTORY_IVERILOG / FACTORY_VVP, else C:/iverilog/bin, else PATH. */
 export function resolveIcarus(env = process.env) {
 	const pick = (variable, exe) => env[variable] ?? (existsSync(`C:/iverilog/bin/${exe}.exe`) ? `C:/iverilog/bin/${exe}.exe` : exe);
@@ -116,6 +138,8 @@ export function resolveIcarus(env = process.env) {
 
 /** Compile bench plus sources and run it. The simulation image goes to a private temp folder, never into the workspace. */
 export function runBench({ bench, top, sources, cwd, timeoutSec = 60, tools = resolveIcarus() }) {
+	const forged = designGuards(sources, cwd, tools);
+	if (forged.length) return { compiled: false, output: forged.map(p => `ERROR: ${p}`).join("\n"), exitCode: 1, timedOut: false };
 	const tmp = mkdtempSync(join(tmpdir(), "bench-"));
 	try {
 		const image = join(tmp, "image.vvp");
