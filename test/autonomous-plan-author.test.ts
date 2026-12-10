@@ -10,25 +10,28 @@ import { runWorkflow, type RunWorkflowOptions } from "../src/index.ts";
 
 vi.mock("../src/index.ts", () => ({ runWorkflow: vi.fn() }));
 
-it.each(["file", "reply"])("authors a plan via %s in isolation and binds it to approved requirements", async mode => {
+it.each(["file", "reply", "repair"])("authors a plan via %s in isolation and binds it to approved requirements", async mode => {
 	const root = resolve(import.meta.dirname, "..");
 	const runDir = await mkdtemp(join(tmpdir(), "plan-author-"));
 	try {
 		const run = await createRun({ benchmarkDir: join(root, "examples/autonomous/led-pattern"), outDir: runDir, tools: {} });
 		const control = JSON.parse(await readFile(join(root, "test/fixtures/autonomous/led-pattern-plan.json"), "utf8")) as DesignPlan;
 		const inputs = await readdir(run.workspace);
-		vi.mocked(runWorkflow).mockImplementationOnce(async (options: RunWorkflowOptions) => {
+		let calls = 0;
+		vi.mocked(runWorkflow).mockImplementation(async (options: RunWorkflowOptions) => {
+			calls++;
 			expect(options.folder).not.toBe(run.workspace);
-			expect(await readdir(options.folder)).toEqual(["requirements.json", "spec"]);
+			expect(await readdir(options.folder)).toEqual(calls === 1 ? ["requirements.json", "spec"] : ["previous-plan.json", "requirements.json", "spec", "stray.txt"]);
 			if (typeof options.workflow === "string") throw new Error("Expected an inline plan workflow.");
-			expect(options.workflow.steps[0]).toMatchObject({ tools: ["read_file", "write_file"], protect: ["requirements.json", "spec/"] });
+			expect(options.workflow.steps[0]).toMatchObject({ tools: ["read_file", "write_file"], protect: ["requirements.json", "spec/", "previous-plan.json"] });
 			await writeFile(join(options.folder, "stray.txt"), "must remain isolated");
 			const draft = JSON.stringify({
 				...control, requirementsHash: "untrusted", traceability: control.traceability.map(row => ({ ...row, contentHash: "untrusted" })),
 			});
 			const traceDir = join(options.runsDir!, "worker");
 			await mkdir(traceDir, { recursive: true });
-			if (mode === "file") await writeFile(join(options.folder, "plan.json"), draft);
+			if (mode === "repair" && calls === 1) await writeFile(join(options.folder, "plan.json"), JSON.stringify({ ...control, top: "" }));
+			else if (mode === "file") await writeFile(join(options.folder, "plan.json"), draft);
 			else await writeFile(join(traceDir, "trace.jsonl"), JSON.stringify({
 				type: "run_end", reason: "done", finalText: "```json\n" + draft + "\n```",
 			}) + "\n");
@@ -45,6 +48,7 @@ it.each(["file", "reply"])("authors a plan via %s in isolation and binds it to a
 		expect(validatePlanShape(plan)).toEqual([]);
 		expect(validatePlan(plan, { parsed: analysis.parsed!, status: analysis.status }).ok).toBe(true);
 		expect(plan.requirementsHash).toBe(control.requirementsHash);
+		expect(calls).toBe(mode === "repair" ? 2 : 1);
 	} finally {
 		await rm(runDir, { force: true, recursive: true });
 	}
