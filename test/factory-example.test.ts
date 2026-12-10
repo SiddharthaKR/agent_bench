@@ -155,7 +155,7 @@ it.skipIf(!hasSimulator)("counts the hint funnel: eligible, generated, delivered
 				prompts.push(prompt);
 				// First worker leaves the stub (count is always 0), the second saves a different, still wrong design.
 				if (++calls === 2) await writeFile(join(dir, "rtl/press_counter.sv"), lateCounter(1));
-				return { ok: true, text: "done" };
+				return { ok: true, text: "done", modelCalls: 1 };
 			},
 		});
 		await new Promise<void>(done => { run.subscribe(event => { if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) done(); }); run.start(); });

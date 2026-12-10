@@ -478,7 +478,7 @@ export interface WorkflowRunState {
 	/** Structured tool evidence derived from command steps; missing checks remain NOT RUN. */
 	verification?: VerificationSummary;
 	/** Error-hint funnel for this run, present only when hints were on: checks whose output the detectors could read, hints produced, hints given to a repair worker, and workers that then saved an edit. */
-	hintFunnel?: { eligible: number; generated: number; delivered: number; relevantEdit: number };
+	hintFunnel?: { eligible: number; generated: number; /** Hints put into a repair worker's task text. Added with E3. */ attached?: number; /** Of those, hints whose request was sent to the model. Records written before E3 counted attachment here. */ delivered: number; relevantEdit: number };
 	/** Latest round where all required check/goal steps passed, preserved if a later attempt fails. */
 	verifiedCandidate?: { round: number; checkStepIds: string[] };
 }

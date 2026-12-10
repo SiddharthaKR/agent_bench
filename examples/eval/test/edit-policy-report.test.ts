@@ -53,6 +53,11 @@ it("counts added and removed lines, ignores line endings and trailing blanks, an
 	expect(diffLines(toLines("a\nb\n"), toLines("a\nb\n"))).toEqual({ added: 0, removed: 0, hunks: [] });
 });
 
+it("counts only unreadable calls as invalid", () => {
+	const stats = analyseTraces([[...usage(), { type: "tool_call", tool: "invalid_call", args: { problem: "x" } }, { type: "tool_result", tool: "invalid_call", ok: false, text: "x" }]], {});
+	expect(stats).toMatchObject({ invalidCalls: 1, failedCalls: 0, deniedCalls: 0 });
+});
+
 it("classifies write_file versus replace_lines, accepted versus refused, and measures per-edit changed lines", () => {
 	const narrowWrite = FIXTURE.replace("assign b = a;", "assign b = ~a;");
 	const stats = analyseTraces([[
@@ -65,7 +70,8 @@ it("classifies write_file versus replace_lines, accepted versus refused, and mea
 	]], { [FILE]: FIXTURE });
 	expect(stats.edits.map(e => [e.tool, e.outcome, e.changed])).toEqual([["write_file", "refused", null], ["write_file", "accepted", 1], ["replace_lines", "accepted", 1], ["replace_lines", "failed", null]]);
 	expect(stats.toolsByName).toEqual({ write_file: 2, replace_lines: 2, read_file: 1 });
-	expect(stats.invalidCalls).toBe(2);
+	// A refused edit and a failed range are tool failures, not unreadable calls.
+	expect(stats).toMatchObject({ invalidCalls: 0, failedCalls: 2, deniedCalls: 1 });
 	expect(stats.replayed[FILE]).toContain("// ONE");
 	expect(stats.replayed[FILE]).toContain("~a");
 });

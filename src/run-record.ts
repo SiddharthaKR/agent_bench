@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readTraceLedger, totalRequests, type RequestAttempt, type RequestTotal } from "./trace-ledger.ts";
+import { addHintCounts, type HintCounts, type TraceHints } from "./hint-delivery.ts";
+import { readTraceLedger, totalRequests, type RequestAttempt, type RequestTotal, type TraceLedger } from "./trace-ledger.ts";
 
 export function hashJson(value: unknown): string {
 	return createHash("sha256").update(JSON.stringify(value) ?? "null").digest("hex");
@@ -107,6 +108,13 @@ export interface HintFunnel {
 	independentPass: boolean | null;
 }
 
+/** Null counts are unknown (a trace was missing), never zero. */
+export interface HintDelivery {
+	source: "traces" | "unknown";
+	prompt: HintCounts | null;
+	toolResult: HintCounts | null;
+}
+
 export interface RunRecordInput {
 	runId: string;
 	startedAt: string;
@@ -157,6 +165,11 @@ export interface RunRecord {
 	features: Record<string, FeatureDelivery>;
 	/** Present when error hints were on or counted. */
 	hintFunnel?: HintFunnel;
+	/**
+	 * Hints found in requests that were sent, read from the traces, by scope: the task prompt (workflow retry hints)
+	 * and tool results. Independent of the funnel's own counts. Added with E3; older records lack it.
+	 */
+	hintDelivery?: HintDelivery;
 	requests: { total: number; incomplete: boolean; outputTokens: number | null; flags: string[] };
 	terminalReason: string;
 	verdict: { claimed: boolean; verified: boolean; reasons: string[]; requiredChecks: string[]; deliveredRevision?: string; checkedRevisions: string[];
@@ -177,6 +190,7 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
 	if (flags.compileAfterEdit !== undefined) features.compileAfterEdit = { enabled: flags.compileAfterEdit, delivered: sumKnown(ledgers.map(l => l.features?.compileAfterEdit?.checks)) };
 	if (flags.cheapFirst !== undefined) features.cheapFirst = { enabled: flags.cheapFirst, delivered: input.attempts.filter(a => a.strategy === "cheap first").length };
 	for (const [name, enabled] of Object.entries(flags)) if (enabled !== undefined && !(name in features)) features[name] = { enabled, delivered: null };
+	const hintDelivery = flags.errorHints === true || input.hintFunnel ? hintDeliveryOf(ledgers) : undefined;
 	const required = [...(input.requiredChecks ?? [])];
 	const verdict = finalVerdict({ claimed: input.claimed === true, required, gates: input.gates ?? [], deliveredRevision: input.deliveredRevision, independent: input.independent, completed: input.completed, invalid: input.invalid });
 	return {
@@ -193,12 +207,19 @@ export function buildRunRecord(input: RunRecordInput): RunRecord {
 		budgets: input.budgets ?? {},
 		features,
 		...(flags.errorHints === true || input.hintFunnel ? { hintFunnel: { eligible: null, generated: null, delivered: null, relevantEdit: null, publicPass: null, independentPass: null, ...input.hintFunnel } } : {}),
+		...(hintDelivery ? { hintDelivery } : {}),
 		requests: { total: requests.total, incomplete: requests.incomplete, outputTokens: requests.outputTokens, flags: requests.flags },
 		terminalReason: input.terminalReason,
 		verdict: { claimed: input.claimed === true, verified: verdict.verified, reasons: verdict.reasons, requiredChecks: required, deliveredRevision: input.deliveredRevision, checkedRevisions: [...new Set((input.gates ?? []).map(g => g.revision).filter((r): r is string => !!r))],
 			publicVerified: verdict.publicVerified, independent: verdict.independent, falseClaim: verdict.falseClaim, status: verdict.status, ...(input.invalid ? { invalidReason: input.invalid } : {}) },
 		artifacts: input.artifacts ?? [],
 	};
+}
+
+function hintDeliveryOf(ledgers: TraceLedger[]): HintDelivery {
+	if (!ledgers.length || ledgers.some(l => !l.hints)) return { source: "unknown", prompt: null, toolResult: null };
+	const sum = (pick: (hints: TraceHints) => HintCounts) => ledgers.reduce((total, l) => addHintCounts(total, pick(l.hints!)), { library: 0, rule: 0 });
+	return { source: "traces", prompt: sum(h => h.prompt), toolResult: sum(h => h.toolResult) };
 }
 
 /** Sum when every value is known; null (unknown) when any is missing. Zero is a real value. */

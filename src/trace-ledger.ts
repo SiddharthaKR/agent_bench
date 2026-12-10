@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { addHintCounts, countHintLines, type TraceHints } from "./hint-delivery.ts";
 
 /** Request and usage totals rebuilt from one agent trace, the only record written at send time. */
 export interface TraceLedger {
@@ -19,17 +20,29 @@ export interface TraceLedger {
 	summaryRequests: number | null;
 	/** What the run's switches delivered, from run_end. Unknown (undefined) for a run that never ended. */
 	features?: { errorHints?: { enabled: boolean; delivered: number }; compileAfterEdit?: { enabled: boolean; checks: number } };
+	/**
+	 * Hints present in requests that were actually sent: the first request (task prompt, which carries workflow retry hints)
+	 * and later requests (tool results). Null when the trace is missing, so unknown is never reported as zero.
+	 */
+	hints: TraceHints | null;
 	flags: string[];
+}
+
+function messageText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (Array.isArray(content)) return content.map(block => messageText((block as { text?: unknown } | null)?.text ?? "")).join("\n");
+	return "";
 }
 
 export function readTraceLedger(traceDir: string | undefined): TraceLedger {
 	const dir = traceDir ?? "";
-	const out: TraceLedger = { traceDir: dir, exists: false, requests: null, duplicateEvents: 0, ended: false, outputTokens: null, usageComplete: false, summaryRequests: null, flags: [] };
+	const out: TraceLedger = { traceDir: dir, exists: false, requests: null, duplicateEvents: 0, ended: false, outputTokens: null, usageComplete: false, summaryRequests: null, hints: null, flags: [] };
 	const file = dir ? path.join(dir, "trace.jsonl") : "";
 	if (!file || !existsSync(file)) { out.flags.push(dir ? "trace missing" : "trace path not recorded"); return out; }
 	let raw: string;
 	try { raw = readFileSync(file, "utf8"); } catch { out.flags.push("trace unreadable"); return out; }
 	out.exists = true;
+	const hints: TraceHints = { prompt: { library: 0, rule: 0 }, toolResult: { library: 0, rule: 0 } };
 	const seen = new Set<string>();
 	const requests = new Set<number>();
 	let answered = 0, tokens = 0, anyUsage = false, unparsable = 0;
@@ -41,11 +54,17 @@ export function readTraceLedger(traceDir: string | undefined): TraceLedger {
 		const key = typeof event.n === "number" ? `${event.n}:${String(type)}` : line;
 		if (seen.has(key)) { out.duplicateEvents++; continue; }
 		seen.add(key);
-		if (type === "request" && typeof event.n === "number") requests.add(event.n);
+		if (type === "request" && typeof event.n === "number") {
+			requests.add(event.n);
+			const text = Array.isArray(event.newMessages) ? event.newMessages.map(message => messageText((message as { content?: unknown } | null)?.content)).join("\n") : "";
+			const scope = event.request === 1 ? "prompt" : "toolResult";
+			hints[scope] = addHintCounts(hints[scope], countHintLines(text));
+		}
 		else if (type === "response" && event.usageReported !== false && typeof event.outputTokens === "number") { anyUsage = true; tokens += event.outputTokens; answered++; }
 		else if (type === "run_end") { out.ended = true; if (typeof event.modelCalls === "number") out.summaryRequests = event.modelCalls; if (event.features && typeof event.features === "object") out.features = event.features as TraceLedger["features"]; }
 	}
 	out.requests = requests.size;
+	out.hints = hints;
 	if (anyUsage) out.outputTokens = tokens;
 	out.usageComplete = requests.size > 0 && answered >= requests.size;
 	if (!out.ended) {

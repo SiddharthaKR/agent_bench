@@ -132,7 +132,11 @@ export interface TraceStats {
 	outputTokens: number | null;
 	toolCalls: number;
 	toolsByName: Record<string, number>;
+	/** Calls the protocol could not read (tool invalid_call). A refused or failed tool result is not one. */
 	invalidCalls: number;
+	/** Tool results that reported failure for a call that was read, and those among them refused by an edit policy. */
+	failedCalls: number;
+	deniedCalls: number;
 	edits: EditRecord[];
 	/** Replayed text of every file the edits touched (starting from the fixture). */
 	replayed: Record<string, string>;
@@ -145,7 +149,7 @@ const isEditTool = (t: unknown): t is "write_file" | "replace_lines" => t === "w
 /** Walk trace events in order, pairing each tool_call with the next tool_result of the same tool. */
 export function analyseTraces(traces: TraceEvent[][], fixtures: Record<string, string>): TraceStats {
 	const state: Record<string, string> = { ...fixtures };
-	const stats: TraceStats = { requests: 0, responses: 0, outputTokens: 0, toolCalls: 0, toolsByName: {}, invalidCalls: 0, edits: [], replayed: state, policyFields: {} };
+	const stats: TraceStats = { requests: 0, responses: 0, outputTokens: 0, toolCalls: 0, toolsByName: {}, invalidCalls: 0, failedCalls: 0, deniedCalls: 0, edits: [], replayed: state, policyFields: {} };
 	for (const events of traces) {
 		let pending: { tool: string; args: Record<string, unknown>; content?: string }[] = [];
 		for (const e of events) {
@@ -163,7 +167,8 @@ export function analyseTraces(traces: TraceEvent[][], fixtures: Record<string, s
 				const at = pending.findIndex(p => p.tool === tool);
 				const call = at >= 0 ? pending.splice(at, 1)[0] : undefined;
 				const ok = e.ok !== false;
-				if (!ok) stats.invalidCalls++;
+				if (tool === "invalid_call") stats.invalidCalls++;
+				else if (!ok) { stats.failedCalls++; if (/^Refused/.test(String(e.text ?? ""))) stats.deniedCalls++; }
 				if (!isEditTool(tool)) continue;
 				const text = String(e.text ?? "");
 				const p = String(call?.args.path ?? "").replace(/\\/g, "/");
