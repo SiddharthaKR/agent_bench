@@ -467,6 +467,8 @@ export interface WorkflowRunState {
 	factory?: import("./factory.ts").FactoryRunState;
 	pendingQuestions?: (UserQuestion & { stepId: string })[];
 	status: RunStatus;
+	/** Set when the run ended at a gate that belongs to a later phase. The status stays "failed"; the run never counts as a pass. */
+	blocked?: { stepId: string; phase: string; reason: string };
 	/** 1-based step number when a partial run stops at `toStep`. */
 	stoppedAtStep?: number;
 	round: number;

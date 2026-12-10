@@ -1,4 +1,5 @@
 import { copyFile, mkdir, open, readFile, stat } from "node:fs/promises";
+import { parsePendingPhase } from "./pending-phase.ts";
 import { resolveInWorkspace } from "./tools/paths.ts";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { AgentContextEvidence, AgentStep, CommandStep, CsvPlotStep, ResearchEvidencePacket, ResearchStep, SpecialStep, StepRun, Workflow, WorkflowEvent, WorkflowFailureEvidence, WorkflowRunState, WorkflowStep } from "./shared/api.ts";
@@ -73,6 +74,8 @@ interface StepOutcome {
 	repairEdits?: StepRun["repairEdits"];
 	/** Failed command checks only: could the hint detectors read this output, and how many hints were produced. */
 	hintStats?: { eligible: boolean; generated: number };
+	/** Failed command whose output carries the pending-phase marker: the check belongs to a later phase and cannot pass yet. */
+	pending?: { phase: string; gate: string };
 }
 
 export interface WorkflowDeps {
@@ -298,7 +301,7 @@ async function stageStepInputs(step: WorkflowStep, vars: Record<string, string>,
 	return undefined;
 }
 
-async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number } }> {
+async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number }; pending?: { phase: string; gate: string } }> {
 	const stageError = await stageStepInputs(step, vars, deps.workspace);
 	if (stageError) return { ok: false, text: stageError };
 	if (!step.projectCommand && step.command?.length === 1) {
@@ -422,7 +425,8 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		if (waveform) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${waveform}` };
 	}
 	if (failureEvidence && !normalOk) failureEvidence = { ...failureEvidence, kind: classifyCommandFailure({ lines: [firstFailure ?? "", ...lines].filter(Boolean) }).kind };
-	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}), ...(hintStats ? { hintStats } : {}) };
+	const pending = !normalOk && !step.expectFailure ? parsePendingPhase(lines) : undefined;
+	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}), ...(hintStats ? { hintStats } : {}), ...(pending ? { pending } : {}) };
 }
 
 export interface WorkflowRunOptions {
@@ -1130,6 +1134,16 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 		emitState();
 	}
 
+	/** End the run at a gate that belongs to a later phase: no loop back, no retry, never a pass. */
+	function blockOnPending(step: WorkflowStep, index: number, pending: { phase: string; gate: string }): void {
+		const reason = `${pending.gate} is a placeholder until phase ${pending.phase}; it has not been generated, so this step cannot pass.`;
+		state.status = "failed";
+		state.current = step.id;
+		state.blocked = { stepId: step.id, phase: pending.phase, reason };
+		state.log.push(`Round ${state.round}: Blocked at step ${index + 1}, ${step.name}: pending phase ${pending.phase}. ${reason}`);
+		emitState();
+	}
+
 	async function loop(index: number, owner: AbortController): Promise<void> {
 		if (workflow.steps.some((s) => (s.dependsOn?.length ?? 0) > 0 || s.condition !== undefined)) {
 			await runDag(index, owner);
@@ -1180,6 +1194,9 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 						return;
 					}
 					index++;
+				} else if (res.outcome.pending) {
+					blockOnPending(step, index, res.outcome.pending);
+					return;
 				} else if (workflow.factory && damaged.has(step.id) && (damageRetries.get(step.id) ?? 0) < 1) {
 					// The edit was undone because it damaged the best revision. Its owner, and only its owner, gets the exact reason and one more attempt;
 					// the checks that passed on the restored revision stay valid and the other owners' files are not regenerated.
@@ -1237,6 +1254,10 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				const failedIdx = indices[failedPos]!;
 				const failedStep = workflow.steps[failedIdx]!;
 				const failedOutcome = results[failedPos]!;
+				if (!failedOutcome.kept && failedOutcome.outcome.pending) {
+					blockOnPending(failedStep, failedIdx, failedOutcome.outcome.pending);
+					return;
+				}
 				const fallback = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo));
 				const target = failedOutcome.kept ? fallback : repairTarget(failedIdx, failedOutcome.outcome, fallback);
 				if (failedStep.onFail && target >= 0 && target <= failedIdx && withinBudget(failedStep, target)) {
