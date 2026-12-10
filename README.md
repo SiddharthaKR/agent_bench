@@ -14,6 +14,8 @@ Newcomers: [FPGA roadmap](docs/FPGA-ROADMAP.md) · [First-use guide](docs/GUIDE.
 | Raw vs harness | `node bench.mjs compare --server 187 --model <ID>` | `verilog_eval_raw.sh` and `verilog_eval.sh` (see [External VerilogEval](#external-verilogeval)) |
 | Extend | Add a skill, hint or tool file ([guide](shareable-harness-v1/README.md#extend-the-harness-yourself)) | Agents screen, skill and tool library, workflows |
 
+Setup, step by step: [shareable-harness-v1/SETUP.md](shareable-harness-v1/SETUP.md). To learn how a harness is built (tools, hints, skills, RAG), read the one-file Python version: [shareable-harness-v1/python/](shareable-harness-v1/python/README.md).
+
 Start with the kit if you are new: it is the same loop (rules, compile every draft, hint, revise, hidden judge) without the app. The slides are in [`shareable-harness-v1/slides/`](shareable-harness-v1/slides/local-model-fpga-harness.pptx).
 
 ## Status

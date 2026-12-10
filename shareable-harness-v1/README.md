@@ -14,6 +14,8 @@ Check with `iverilog -V`. If `iverilog` and `vvp` are not on PATH, set `IVERILOG
 
 The slides are in [`slides/local-model-fpga-harness.pptx`](slides/local-model-fpga-harness.pptx).
 
+**New here?** Follow [SETUP.md](SETUP.md): install, check, connect a server, first result, step by step. **Want to build your own?** [python/README.md](python/README.md) explains a basic harness in one Python file, with tools, hints, skills and RAG.
+
 ## 1. See it work in 10 seconds (no model server)
 
 ```sh
@@ -264,6 +266,7 @@ harness/guard.mjs     take RTL out of a reply; refuse code that prints or stops 
 harness/skills.mjs    optional skills: load skills/*.md and pick them for a spec
 harness/checks.mjs    extra tools run on every harness draft (add yours here)
 harness/model.mjs     OpenAI-compatible client for .127 and .187
+python/               a basic harness in one Python file (tools, hints, skills, RAG) and its guide
 skills/               six Verilog guides from Agent Bench (used only with --skills)
 tasks/                two demo tasks: spec, public smoke test, hidden judge
 recorded/             six real held-out runs (spec, VerilogEval test and reference, raw reply, harness drafts)
