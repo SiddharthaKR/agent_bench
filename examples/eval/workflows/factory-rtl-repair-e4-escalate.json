@@ -100,6 +100,7 @@
 			],
 			"maxSeconds": 35,
 			"dependsOn": [
+				"targeted",
 				"targeted_check"
 			],
 			"condition": "on_fail",
