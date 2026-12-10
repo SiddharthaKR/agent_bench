@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { CheckerSpec } from "./bootstrap.ts";
@@ -6,6 +6,9 @@ import { CONTRACT_PATH, PLACEHOLDER_PATH } from "./bootstrap.ts";
 import { loadControlSet, renderValidation, validateChecker, type CheckerContract, type ValidationReport } from "./checker-validation.ts";
 import { sha256, validateScaffolded, type ChecksRecord, type CleanStartManifest, type Provenance, type ScaffoldFile, type StartViolation } from "./clean-start.ts";
 import { readPlanState, recordEvidence, writePlanState } from "./plan-state.ts";
+import { analyzeRun } from "./analyze.ts";
+import type { DesignPlan } from "./plan.ts";
+import { deriveFactChecks, loadFactControlSet, renderFactReport, validateFactCheck, type FactReport } from "./fact-checks.ts";
 
 /**
  * A3 freeze. After a generated checker passes validation against the evaluator's control and wrong variants, the harness
@@ -13,6 +16,9 @@ import { readPlanState, recordEvidence, writePlanState } from "./plan-state.ts";
  * under checks/ is hashed, the workflow protects the folder, and any later change breaks the freeze and the gate.
  * project.json is protected from the model, so only this harness function rewrites it.
  */
+
+/** The fact-check driver is the shared source file with its import renamed to the workspace copy of the output contract. */
+const FACT_CHECK_SOURCE = (): string => readFileSync(new URL("./fact-check.mjs", import.meta.url), "utf8").replace("./checker-contract.mjs", "./checker_contract.mjs");
 
 /** Generic driver for a validated simulation gate. Runs the frozen bench against the design and applies the output contract. */
 export const SIM_CHECK_SCRIPT = `// Generic simulation-check driver written by the autonomous harness. It holds no task logic.
@@ -54,6 +60,8 @@ export interface InstallResult {
 	status: "frozen" | "rejected" | "blocked";
 	message?: string;
 	reports: ValidationReport[];
+	/** Validation of the fact checks (divider_rate, reset_synchronizer) that could be derived and had an evaluator control. */
+	factReports: FactReport[];
 	violations: StartViolation[];
 	files: ScaffoldFile[];
 	replaced: { gate: string; from: string; to: string }[];
@@ -83,7 +91,7 @@ export async function installChecks(input: InstallInput): Promise<InstallResult>
 	const manifestPath = join(runDir, "manifest.json");
 	const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as CleanStartManifest;
 	const command = `npx tsx examples/autonomous/scripts/checks.ts --run ${input.runDir} --install --evaluator ${input.evaluatorDir}`;
-	const out = (status: InstallResult["status"], message?: string, extra: Partial<InstallResult> = {}): InstallResult => ({ status, message, reports: [], violations: [], files: [], replaced: [], command, ...extra });
+	const out = (status: InstallResult["status"], message?: string, extra: Partial<InstallResult> = {}): InstallResult => ({ status, message, reports: [], factReports: [], violations: [], files: [], replaced: [], command, ...extra });
 	if (!manifest.scaffold) return out("blocked", "The run is not bootstrapped; there is no plan to derive checks from.");
 	if (manifest.scaffold.checks) return out("blocked", "The checks are already frozen. A change needs a separately reviewed amendment, not a second install.");
 	const goal = JSON.parse(await readFile(join(workspace, "factory/goal.json"), "utf8")) as Goal;
@@ -111,6 +119,15 @@ export async function installChecks(input: InstallInput): Promise<InstallResult>
 	await writeFile(join(runDir, "checks-validation.json"), JSON.stringify({ schema: 1, reports }, null, "\t") + "\n");
 	if (reports.some(r => !r.ok)) return out("rejected", reports.filter(r => !r.ok).map(renderValidation).join("\n"), { reports });
 
+	// Fact checks: derived by the harness from approved facts and the plan, validated against the evaluator's top-level control.
+	const plan = JSON.parse(await readFile(join(workspace, "design/plan.json"), "utf8")) as DesignPlan;
+	const factSet = await loadFactControlSet(input.evaluatorDir);
+	const facts = factSet ? deriveFactChecks(plan, await analyzeRun(runDir)) : { contracts: [], skipped: [] };
+	const factReports: FactReport[] = [];
+	for (const c of facts.contracts) factReports.push(await validateFactCheck(c, factSet!, input.tools));
+	await writeFile(join(runDir, "checks-validation.json"), JSON.stringify({ schema: 1, reports, factReports, skipped: facts.skipped }, null, "\t") + "\n");
+	if (factReports.some(r => !r.ok)) return out("rejected", factReports.filter(r => !r.ok).map(renderFactReport).join("\n"), { reports, factReports });
+
 	// All validated. Write the frozen set.
 	const files: ScaffoldFile[] = [];
 	const frozen: ChecksRecord["files"] = [];
@@ -130,6 +147,10 @@ export async function installChecks(input: InstallInput): Promise<InstallResult>
 		await put(`checks/${c.gate}.check.json`, JSON.stringify({ ...contractOf(c), benchSha256: sha256(content) }, null, "\t") + "\n", "harness", "script");
 	}
 	await put("checks/sim_check.mjs", SIM_CHECK_SCRIPT, "harness", "script");
+	if (facts.contracts.length) {
+		await put("checks/fact_check.mjs", FACT_CHECK_SOURCE(), "harness", "script");
+		for (const c of facts.contracts) await put(`checks/${c.check}.check.json`, JSON.stringify(c, null, "\t") + "\n", "harness", "script");
+	}
 	// Pre-existing harness drivers are part of the frozen set too.
 	for (const f of manifest.scaffold.files.filter(f => f.path.startsWith("checks/"))) frozen.push({ path: f.path, sha256: f.sha256, provenance: f.provenance });
 
@@ -143,6 +164,13 @@ export async function installChecks(input: InstallInput): Promise<InstallResult>
 		const to = `node checks/sim_check.mjs ${c.gate}`;
 		replaced.push({ gate: c.gate, from: entry.run, to });
 		project.commands[c.gate] = { run: to, label: `${c.gate} (generated public checker, frozen)`, seconds: Math.max(entry.seconds, c.timeoutSec * 2) };
+	}
+	for (const c of facts.contracts) {
+		const entry = project.commands[c.check];
+		if (!entry) return out("blocked", `project.json has no command ${c.check} to replace.`, { reports });
+		const to = `node checks/fact_check.mjs ${c.check}`;
+		replaced.push({ gate: c.check, from: entry.run, to });
+		project.commands[c.check] = { run: to, label: `${c.check} (deterministic fact check, frozen)`, seconds: Math.max(entry.seconds, 120) };
 	}
 	const projectText = JSON.stringify(project, null, "\t") + "\n";
 	await writeFile(projectPath, projectText);
@@ -159,14 +187,17 @@ export async function installChecks(input: InstallInput): Promise<InstallResult>
 	replace("workflow.json", workflowText);
 	const known = new Set(scaffold.files.map(f => f.path));
 	scaffold.files.push(...files.filter(f => !known.has(f.path)));
-	const gates = new Set(checkers.map(c => c.gate));
+	const gates = new Set([...checkers.map(c => c.gate), ...facts.contracts.map(c => c.check)]);
 	scaffold.placeholders = scaffold.placeholders.filter(p => !gates.has(p.name));
 	const provenance: Provenance = [...origin.values()].some(o => o.provenance === "scripted") ? "scripted" : "model";
 	scaffold.checks = {
 		schema: 1, version: 1, hash: checksHash(frozen), files: frozen.sort((a, b) => a.path < b.path ? -1 : 1),
 		authoredBy: { provenance, model: provenance === "model" ? manifest.modelSettings.model : null },
 		replaced, protect: ["checks/"],
-		validation: reports.map(r => ({ gate: r.gate, benchSha256: r.benchSha256, variants: r.variants.length, detected: r.variants.filter(v => v.detected).length, report: "checks-validation.json" })),
+		validation: [
+			...reports.map(r => ({ gate: r.gate, benchSha256: r.benchSha256, variants: r.variants.length, detected: r.variants.filter(v => v.detected).length, report: "checks-validation.json" })),
+			...factReports.map(r => ({ gate: r.check, benchSha256: sha256(JSON.stringify(facts.contracts.find(c => c.check === r.check))), variants: r.variants.filter(v => v.violates.includes(r.check)).length, detected: r.variants.filter(v => v.violates.includes(r.check) && v.detected).length, report: "checks-validation.json" })),
+		],
 	};
 	await writeFile(manifestPath, JSON.stringify(manifest, null, "\t") + "\n");
 
@@ -174,10 +205,12 @@ export async function installChecks(input: InstallInput): Promise<InstallResult>
 	const state = await readPlanState(runDir);
 	if (state) {
 		for (const c of checkers) recordEvidence(state, { id: `checker:${c.gate}`, check: "checker_validation", modules: [c.dut], requirements: c.requirements, passed: true });
+		const reqsOf = (check: string) => state.plan.traceability.filter(t => t.checks.some(a => "check" in a && a.check === check));
+		for (const c of facts.contracts) recordEvidence(state, { id: `checker:${c.check}`, check: "checker_validation", modules: [...new Set(reqsOf(c.check).flatMap(t => t.modules))], requirements: reqsOf(c.check).map(t => t.requirement), passed: true });
 		await writePlanState(runDir, state);
 	}
 	const checked = await validateScaffolded(workspace, manifest);
-	return out(checked.valid ? "frozen" : "blocked", checked.valid ? undefined : "The workspace failed the clean-start rules after the freeze.", { reports, violations: checked.violations, files, replaced });
+	return out(checked.valid ? "frozen" : "blocked", checked.valid ? undefined : "The workspace failed the clean-start rules after the freeze.", { reports, factReports, violations: checked.violations, files, replaced });
 }
 
 export interface FreezeStatus { frozen: boolean; problems: string[] }

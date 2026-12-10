@@ -1,0 +1,60 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+---------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2025.2 (win64) Build 6299465 Fri Nov 14 19:35:11 GMT 2025
+| Date         : Thu Dec 10 17:54:05 2026
+| Host         : buildhost running 64-bit major release  (build 9200)
+| Command      : report_utilization -file <out>/utilization.rpt
+| Design       : kcu116_led_pattern
+| Device       : xcku5p-ffvb676-2-e
+| Speed File   : -2
+| Design State : Routed
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+Utilization Design Information
+
+Table of Contents
+-----------------
+1. CLB Logic
+1.1 Summary of Registers by Type
+2. CLB Logic Distribution
+3. BLOCKRAM
+4. ARITHMETIC
+5. I/O
+6. CLOCK
+7. ADVANCED
+8. CONFIGURATION
+9. Primitives
+10. Black Boxes
+11. Instantiated Netlists
+
+1. CLB Logic
+------------
+
++-------------------------+------+-------+------------+-----------+-------+
+|        Site Type        | Used | Fixed | Prohibited | Available | Util% |
++-------------------------+------+-------+------------+-----------+-------+
+| CLB LUTs                |   11 |     0 |          0 |    216960 | <0.01 |
+|   LUT as Logic          |   11 |     0 |          0 |    216960 | <0.01 |
+|   LUT as Memory         |    0 |     0 |          0 |     99840 |  0.00 |
+| CLB Registers           |   32 |     0 |          0 |    433920 | <0.01 |
+|   Register as Flip Flop |   32 |     0 |          0 |    433920 | <0.01 |
+|   Register as Latch     |    0 |     0 |          0 |    433920 |  0.00 |
+| CARRY8                  |    4 |     0 |          0 |     27120 |  0.01 |
+| F7 Muxes                |    0 |     0 |          0 |    108480 |  0.00 |
+| F8 Muxes                |    0 |     0 |          0 |     54240 |  0.00 |
+| F9 Muxes                |    0 |     0 |          0 |     27120 |  0.00 |
+| Unique Control Sets     |    3 |       |          0 |     54240 | <0.01 |
++-------------------------+------+-------+------------+-----------+-------+
+* Warning! LUT value is adjusted to account for LUT combining.
+** Note: Available Control Sets calculated as Slices * 2, Review the Control Sets Report for more information regarding control sets.
+
+
+1.1 Summary of Registers by Type
+--------------------------------
+
++-------+--------------+-------------+--------------+
+| Total | Clock Enable | Synchronous | Asynchronous |
++-------+--------------+-------------+--------------+
+| 0     |            _ |           - |            - |
+| 0     |            _ |           - |          Set |
+| 0     |            _ |           - |        Reset |

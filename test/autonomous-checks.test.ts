@@ -51,27 +51,36 @@ describe.skipIf(!icarus)("install and freeze the generated checks", () => {
 		expect(JSON.parse(await readFile(join(ws, "workflow.json"), "utf8")).protect).not.toContain("checks/");
 		const r = await installChecks({ runDir, evaluatorDir, checkerFiles: scripted });
 		expect(r.status, r.message).toBe("frozen");
-		expect(r.replaced).toEqual([{ gate: "sim_core", from: "node checks/pending.mjs sim_core A3", to: "node checks/sim_check.mjs sim_core" }]);
+		expect(r.replaced).toEqual([
+			{ gate: "sim_core", from: "node checks/pending.mjs sim_core A3", to: "node checks/sim_check.mjs sim_core" },
+			{ gate: "divider_rate", from: "node checks/pending.mjs divider_rate A3", to: "node checks/fact_check.mjs divider_rate" },
+			{ gate: "reset_synchronizer", from: "node checks/pending.mjs reset_synchronizer A3", to: "node checks/fact_check.mjs reset_synchronizer" },
+		]);
 		const project = JSON.parse(await readFile(join(ws, "project.json"), "utf8"));
 		expect(project.commands.sim_core.run).toBe("node checks/sim_check.mjs sim_core");
-		expect(project.commands.reset_synchronizer.run).toBe("node checks/pending.mjs reset_synchronizer A3");
+		expect(project.commands.reset_synchronizer.run).toBe("node checks/fact_check.mjs reset_synchronizer");
+		expect(project.commands.synth.run).toBe("node checks/pending.mjs synth A5");
 		expect(JSON.parse(await readFile(join(ws, "workflow.json"), "utf8")).protect).toContain("checks/");
 		const m = await manifestOf(runDir);
 		expect(m.scaffold!.placeholders.map(p => p.name)).not.toContain("sim_core");
 		const rec = m.scaffold!.checks!;
-		expect(rec).toMatchObject({ version: 1, authoredBy: { provenance: "scripted", model: null }, protect: ["checks/"], validation: [{ gate: "sim_core", variants: 14, detected: 14 }] });
-		expect(rec.files.map(f => f.path)).toEqual(["checks/checker_contract.mjs", "checks/compile.json", "checks/compile.mjs", "checks/pending.mjs", "checks/sim_check.mjs", "checks/sim_core.check.json", "checks/sim_core_tb.sv"]);
+		expect(rec).toMatchObject({ version: 1, authoredBy: { provenance: "scripted", model: null }, protect: ["checks/"], validation: [{ gate: "sim_core", variants: 14, detected: 14 }, { gate: "divider_rate", variants: 1, detected: 1 }, { gate: "reset_synchronizer", variants: 3, detected: 3 }] });
+		expect(rec.files.map(f => f.path)).toEqual(["checks/checker_contract.mjs", "checks/compile.json", "checks/compile.mjs", "checks/divider_rate.check.json", "checks/fact_check.mjs", "checks/pending.mjs", "checks/reset_synchronizer.check.json", "checks/sim_check.mjs", "checks/sim_core.check.json", "checks/sim_core_tb.sv"]);
 		expect(m.scaffold!.files.find(f => f.path === "checks/sim_core_tb.sv")).toMatchObject({ provenance: "scripted", role: "check", sha256: sha256(await readFile(reference)) });
 		const v = await validateScaffolded(ws, m);
 		expect(v.violations).toEqual([]);
-		expect(v.authorship).toEqual({ model: 0, script: 2, harness: 10 });
+		expect(v.authorship).toEqual({ model: 0, script: 2, harness: 13 });
 		// A scripted checker can never produce an autonomous label.
 		const base: RunSummary = { mode: "clean_start", startValid: true, termination: "completed", interventions: 0, authorship: { model: 3, script: v.authorship.script, human: 0 }, requiredGates: [], gates: [], finalRevision: "r", rebuildVerified: true, artifactsFresh: true };
 		expect(classifyRun(base).label).toBe("scripted_control");
 		expect((await verifyFreeze(ws, m)).problems).toEqual([]);
 		// The validation report sits next to the manifest, outside the workspace, and the evidence is bound to the plan contract.
 		expect(JSON.parse(await readFile(join(runDir, "checks-validation.json"), "utf8")).reports[0].ok).toBe(true);
-		expect((await readPlanState(runDir))!.evidence).toEqual([expect.objectContaining({ id: "checker:sim_core", status: "passed", modules: ["led_pattern"] })]);
+		expect((await readPlanState(runDir))!.evidence).toEqual([
+			expect.objectContaining({ id: "checker:sim_core", status: "passed", modules: ["led_pattern"] }),
+			expect.objectContaining({ id: "checker:divider_rate", status: "passed", requirements: ["TOP.STEP-RATE"] }),
+			expect.objectContaining({ id: "checker:reset_synchronizer", status: "passed", requirements: ["TOP.RESET-SYNCHRONIZER"] }),
+		]);
 	}, 120_000);
 
 	it("records model provenance when the author step wrote the bench in the workspace", async () => {
@@ -80,7 +89,7 @@ describe.skipIf(!icarus)("install and freeze the generated checks", () => {
 		expect(r.status, r.message).toBe("frozen");
 		const m = await manifestOf(runDir);
 		expect(m.scaffold!.checks!.authoredBy).toEqual({ provenance: "model", model: "test-model" });
-		expect((await validateScaffolded(ws, m)).authorship).toEqual({ model: 1, script: 1, harness: 10 });
+		expect((await validateScaffolded(ws, m)).authorship).toEqual({ model: 1, script: 1, harness: 13 });
 	}, 120_000);
 
 	it("rejects a vacuous checker and leaves the workspace and manifest untouched", async () => {
@@ -267,12 +276,14 @@ describe.skipIf(!icarus)("integrated factory run (scripted solver, no model)", (
 		expect(run.state.round).toBe(1);
 	}, 120_000);
 
-	it("after the freeze the frozen checker passes the correct design and the run then blocks at the next pending gate", async () => {
+	it("after the freeze the frozen checks pass the correct design and the run then blocks at the first pending A5 gate", async () => {
 		const { run, agentCalls } = await drive("control", true);
 		const text = (id: string) => run.state.steps.find(s => s.stepId === id)!;
 		expect(text("sim_core").status, text("sim_core").text).toBe("passed");
 		expect(text("sim_core").text).toMatch(/SIM_CHECK ok gate=sim_core/);
-		expect(run.state.blocked).toMatchObject({ stepId: "reset_synchronizer", phase: "A3" });
+		for (const id of ["divider_rate", "reset_synchronizer"]) expect(text(id).status, text(id).text).toBe("passed");
+		expect(text("divider_rate").text).toMatch(/FACT_CHECK ok check=divider_rate/);
+		expect(run.state.blocked).toMatchObject({ stepId: "synth", phase: "A5" });
 		expect(run.state.status).toBe("failed");
 		expect(agentCalls.length).toBe(4);
 		expect(run.state.verifiedCandidate).toBeUndefined();

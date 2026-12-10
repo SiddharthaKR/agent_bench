@@ -44,7 +44,7 @@ export interface CleanStartManifest {
 
 /** Who wrote a file. Harness scaffolding is generic and never counts as authorship; a plan is model or scripted. */
 export type Provenance = "harness" | "model" | "scripted";
-export type ScaffoldRole = "project" | "workflow" | "goal" | "plan" | "script" | "check";
+export type ScaffoldRole = "project" | "workflow" | "goal" | "plan" | "script" | "check" | "constraints";
 export interface ScaffoldFile { path: string; sha256: string; provenance: Provenance; role: ScaffoldRole }
 export interface ScaffoldRecord {
 	schema: 1;
@@ -73,6 +73,8 @@ export interface ChecksRecord {
 	validation: { gate: string; benchSha256: string; variants: number; detected: number; report: string }[];
 	/** Workflow protection entries added by the freeze. */
 	protect: string[];
+	/** Added by A5: the target constraints and build gates frozen with the checks. The XDC is harness-generated from facts or model-authored; the same checker judges both. */
+	build?: { specSha256: string; xdc: { path: string; provenance: Provenance; sha256: string }; gates: string[]; part: string };
 }
 
 export function sha256(data: string | Uint8Array): string {
@@ -134,7 +136,8 @@ export async function validateCleanStart(workspace: string, allowed: AllowedInpu
 const SCAFFOLD_PATHS: { role: ScaffoldRole; test: RegExp }[] = [
 	{ role: "project", test: /^project\.json$/ }, { role: "workflow", test: /^workflow(-author)?\.json$/ },
 	{ role: "goal", test: /^factory\/goal\.json$/ }, { role: "plan", test: /^design\/plan\.json$/ },
-	{ role: "script", test: /^(?:scaffold|checks)\/[a-z0-9_-]+(\.check)?\.(mjs|json)$/ },
+	{ role: "script", test: /^(?:scaffold|checks)\/[a-z0-9_-]+(\.check)?\.(mjs|json|tcl)$/ },
+	{ role: "constraints", test: /^constraints\/[a-z0-9_-]+\.xdc$/ },
 	{ role: "check", test: /^checks\/[A-Za-z0-9_.-]+\.(sv|v|svh)$/ },
 ];
 export function scaffoldRoleOf(path: string): ScaffoldRole | undefined { return SCAFFOLD_PATHS.find(p => p.test.test(path))?.role; }
@@ -147,7 +150,7 @@ export async function validateScaffolded(workspace: string, manifest: Pick<Clean
 		if (scaffoldRoleOf(f.path) !== f.role) early.push({ path: f.path, kind: f.role === "script" || f.role === "plan" ? "unexpected_file" : classify(f.path), detail: `${f.path} cannot be declared as ${f.role} scaffolding. RTL, testbenches and constraints are model output, never harness scaffolding.` });
 		else if (f.role === "plan" && f.provenance === "harness") early.push({ path: f.path, kind: "unexpected_file", detail: "A design plan is written by the model or supplied as a scripted control, never by the harness." });
 		else if (f.role === "check" && f.provenance === "harness") early.push({ path: f.path, kind: "testbench", detail: "A public check is written by the model or supplied as a scripted control, never by the harness." });
-		else if (f.role !== "plan" && f.role !== "check" && f.provenance !== "harness") early.push({ path: f.path, kind: "unexpected_file", detail: `${f.path} is generic scaffolding and must have harness provenance.` });
+		else if (f.role !== "plan" && f.role !== "check" && f.role !== "constraints" && f.provenance !== "harness") early.push({ path: f.path, kind: "unexpected_file", detail: `${f.path} is generic scaffolding and must have harness provenance.` });
 	}
 	const allowed: AllowedInput[] = [...manifest.inventory.map(i => ({ to: i.path, sha256: i.sha256 })), ...scaffold.filter(f => !early.some(e => e.path === f.path)).map(f => ({ to: f.path, sha256: f.sha256 }))];
 	const checked = await validateCleanStart(workspace, allowed);

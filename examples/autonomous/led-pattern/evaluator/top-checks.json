@@ -1,0 +1,18 @@
+{
+	"schema": 1,
+	"note": "Evaluator-side control for the fact checks (divider_rate, reset_synchronizer). Keys are workspace-relative paths; values are files in this folder. A variant replaces some of the control files.",
+	"control": {
+		"files": {
+			"rtl/led_pattern.sv": "control/led_pattern.sv",
+			"rtl/reset_sync.sv": "top-control/reset_sync.sv",
+			"rtl/kcu116_led_pattern.sv": "top-control/kcu116_led_pattern.sv",
+			"sim/ibufds_model.sv": "top-control/ibufds_model.sv"
+		}
+	},
+	"variants": [
+		{ "id": "dr-wrong-divider", "violates": ["divider_rate"], "description": "DIVIDER 100000000 on the board: a step every 0.333 s, not 0.5 s.", "files": { "rtl/kcu116_led_pattern.sv": "top-variants/top-divider-wrong.sv" } },
+		{ "id": "rs-missing", "violates": ["reset_synchronizer"], "description": "The reset switch drives rst directly.", "files": { "rtl/kcu116_led_pattern.sv": "top-variants/top-no-sync.sv" } },
+		{ "id": "rs-bypass", "violates": ["reset_synchronizer"], "description": "A two-flop synchronizer exists but the raw switch is ANDed into rst, so release follows the switch asynchronously.", "files": { "rtl/kcu116_led_pattern.sv": "top-variants/top-sync-bypass.sv" } },
+		{ "id": "rs-one-stage", "violates": ["reset_synchronizer"], "description": "A one-flop synchronizer releases reset after one clock edge.", "files": { "rtl/reset_sync.sv": "top-variants/reset_sync_one_stage.sv" } }
+	]
+}

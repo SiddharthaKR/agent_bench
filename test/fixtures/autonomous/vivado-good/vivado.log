@@ -1,0 +1,21 @@
+#-----------------------------------------------------------
+# Vivado v2025.2 (64-bit)
+# SW Build 6299465 on Fri Nov 14 19:35:11 GMT 2025
+AB_STAGE read begin
+AB_STAGE read ok
+AB_STAGE synth begin
+AB_STAGE synth ok
+AB_STAGE opt begin
+AB_STAGE opt ok
+AB_STAGE place begin
+AB_STAGE place ok
+AB_STAGE route begin
+AB_STAGE route ok
+AB_STAGE reports begin
+AB_PART xcku5p-ffvb676-2-e
+AB_RESULT wns=1.895 whs=0.066
+AB_RESULT unrouted=0
+AB_STAGE reports ok
+AB_STAGE bitstream begin
+AB_STAGE bitstream ok
+AB_FLOW ok
