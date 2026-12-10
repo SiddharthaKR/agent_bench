@@ -50,3 +50,28 @@ describe("workflow hint funnel", () => {
 		expect(funnel.delivered).toBe(0);
 	});
 });
+
+describe("hint delivery on a conditional (on_fail) repair step", () => {
+	it("keeps the check's hints and counts them as attached and delivered", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "hint-dag-"));
+		const library = await mkdtemp(join(tmpdir(), "hint-lib-"));
+		const prompts: string[] = [];
+		const dag: Workflow = { id: "w", name: "W", task: "", vars: {}, steps: [
+			{ id: "check", type: "command", name: "Check", command: ["sim"], dependsOn: [] },
+			{ id: "fix", type: "agent", name: "Fix", agent: "a", task: "Fix the design.", dependsOn: ["check"], condition: "on_fail" },
+		] };
+		try {
+			const workflowRun = createWorkflowRun("dag-funnel", dag, "", {
+				workspace: dir, exec: async () => failing, errorLibrary: makeLibraryContext({ hints: true, dir: library }),
+				runAgent: async (_step, prompt) => { prompts.push(prompt); return { ok: true, text: "done", modelCalls: 1 }; },
+			});
+			await new Promise<void>(done => { workflowRun.subscribe(event => { if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) done(); }); workflowRun.start(); });
+			expect(prompts).toHaveLength(1);
+			expect(prompts[0]).toContain("Hint:");
+			expect(workflowRun.state.hintFunnel).toMatchObject({ generated: 1, attached: 1, delivered: 1 });
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+			await rm(library, { recursive: true, force: true });
+		}
+	});
+});

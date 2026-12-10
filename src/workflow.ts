@@ -710,10 +710,14 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const failedCheck = step.condition === "on_fail" ? workflow.steps.find(previous => previous.type === "command"
 					&& step.dependsOn?.includes(previous.id) && state.steps.some(result => result.stepId === previous.id && result.status === "failed")) : undefined;
 				const failedRun = failedCheck ? state.steps.find(result => result.stepId === failedCheck.id) : undefined;
-				const diagnostic: typeof failure = failedCheck && failedRun ? {
-					stepId: failedCheck.id, name: failedCheck.name, round: failedRun.round,
-					text: failedRun.failureEvidence ? failureContext(failedRun.failureEvidence) : failedRun.text,
-				} : ownsRepair ? failure : undefined;
+				// A recorded failure of the same check keeps its hint, repeat and routing state; otherwise build it from the step result.
+				const recorded = failedCheck && failure?.stepId === failedCheck.id && failure.round === failedRun?.round ? failure : undefined;
+				const diagnostic: typeof failure = failedCheck && failedRun ? recorded ?? (() => {
+					const report = failedRun.failureEvidence ? failureContext(failedRun.failureEvidence) : failedRun.text;
+					// The result text carries the hints; keep it beside the evidence, as rememberFailure does.
+					const text = failedRun.failureEvidence && failedRun.failureEvidence.message !== failedRun.text && failedRun.text ? `${report}\n\nCheck output:\n${failedRun.text.slice(0, 1600)}` : report;
+					return { stepId: failedCheck.id, name: failedCheck.name, round: failedRun.round, text, hinted: totalHintLines(text) };
+				})() : ownsRepair ? failure : undefined;
 				let settings = step;
 				if (count > 0 && ownsRepair && step.retry) {
 					const { server, model, ...retry } = step.retry;
