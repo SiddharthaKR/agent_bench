@@ -1,0 +1,9 @@
+{
+	"requirements": [
+		{
+			"id": "behavior",
+			"text": "Implement the requested RTL behavior while preserving the task's interface and other requirements.",
+			"checks": ["regression"]
+		}
+	]
+}

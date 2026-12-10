@@ -1,0 +1,5 @@
+{
+	"commands": {
+		"regression": "node checks/factory-repro.mjs"
+	}
+}
