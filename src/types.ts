@@ -59,6 +59,8 @@ export interface CommandConfig {
 export interface ToolContext {
 	/** Text of spec files read during this run, shared across tool calls. */
 	specTexts?: Map<string, string>;
+	/** Per file, what the model has seen since its first replace_lines in this run (see tools/edit_view.ts). */
+	editViews?: Map<string, import("./tools/edit_view.ts").EditView>;
 	onQuestion?: (question: Question, signal?: AbortSignal) => Promise<string | undefined>;
 	/** Absolute path of the project folder. Tools must never touch files outside it. */
 	workspace: string;

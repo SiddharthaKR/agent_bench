@@ -42,6 +42,7 @@ export const writeFile: ToolSpec = {
 		} catch (err) {
 			return { ok: false, text: `Could not write ${p.rel}: ${(err as Error).message}` };
 		}
+		ctx.editViews?.delete(p.rel);
 		return { ok: true, text: [`${existed ? "Wrote" : "Created"} ${p.rel}, ${lines.length} lines.`, ...repaired.notes].join("\n") };
 	},
 };

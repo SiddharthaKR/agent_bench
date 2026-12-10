@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
 import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
+import { recordEdit, staleRefusal } from "./edit_view.ts";
 import { isNotFound, joinLines, lineNumber, numbered, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
@@ -33,11 +34,13 @@ export const replaceLines: ToolSpec = {
 		const to = t.value;
 
 		let lines: string[];
+		let onDisk = "";
 		try {
 			if ((await fs.stat(p.abs)).isDirectory()) {
 				return { ok: false, text: `${p.rel} is a folder, not a file.` };
 			}
-			lines = splitLines(await fs.readFile(p.abs, "utf8"));
+			onDisk = (await fs.readFile(p.abs, "utf8")).replace(/\r\n?/g, "\n");
+			lines = splitLines(onDisk);
 		} catch (err) {
 			if (isNotFound(err)) return { ok: false, text: `File not found: ${p.rel}` };
 			return { ok: false, text: `Could not read ${p.rel}: ${(err as Error).message}` };
@@ -53,6 +56,10 @@ export const replaceLines: ToolSpec = {
 		if (from > to) return { ok: false, text: `from ${from} is after to ${to}.` };
 
 		const body = typeof args.content === "string" ? args.content : "";
+		// The file changed outside this tool since our last edit: the recorded view says nothing about it.
+		if (ctx.editViews?.get(p.rel) && ctx.editViews.get(p.rel)!.text !== onDisk) ctx.editViews.delete(p.rel);
+		const stale = staleRefusal(ctx.editViews?.get(p.rel), p.rel, from, to, body, count);
+		if (stale) return { ok: false, text: stale };
 		const added = body === "" ? [] : splitLines(body.endsWith("\n") || body.endsWith("\r") ? body : body + "\n");
 		const combined = joinLines([...lines.slice(0, from - 1), ...added, ...lines.slice(to)]);
 		const malformed = hdlContentRefusal(p.rel, combined, ctx, "replace_lines");
@@ -70,6 +77,9 @@ export const replaceLines: ToolSpec = {
 		let echo = numbered(next.slice(first - 1, last), first);
 		if (echo.length > ECHO_CAP) echo = [...echo.slice(0, 20), "...", ...echo.slice(-20)];
 
+		const nextText = joinLines(next);
+		const shown: Array<[number, number]> = last - first + 1 > ECHO_CAP ? [[first, first + 19], [last - 19, last]] : [[first, last]];
+		recordEdit(ctx, p.rel, nextText, from, to, body, shown);
 		const head = `Replaced lines ${from}-${to} of ${p.rel} with ${added.length} lines. File now has ${next.length} lines.`;
 		return { ok: true, text: [head, ...echo, ...repaired.notes].join("\n") };
 	},

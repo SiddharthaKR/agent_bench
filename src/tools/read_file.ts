@@ -1,6 +1,7 @@
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
 import { resolveInWorkspace } from "./paths.ts";
+import { recordRead } from "./edit_view.ts";
 import { isNotFound, lineNumber, numbered, splitLines } from "./util.ts";
 
 const MAX_LINES = 200;
@@ -58,6 +59,7 @@ export const readFile: ToolSpec = {
 
 		const wanted = Math.min(to ?? total, total);
 		const end = Math.min(wanted, from + MAX_LINES - 1);
+		recordRead(ctx, p.rel, source.replace(/\r\n?/g, "\n"), from, end);
 		const shown = numbered(lines.slice(from - 1, end), from);
 		let text = `${p.rel}, lines ${from}-${end} of ${total}\n${shown.join("\n")}`;
 		if (end < wanted) {

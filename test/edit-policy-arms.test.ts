@@ -260,9 +260,19 @@ describe("scripted replace_lines edits", () => {
 		}
 	});
 
-	it("line numbers move after an earlier edit; the model sees the new numbering", async () => {
+	it("line numbers move after an earlier edit; a shifted range is refused until the model reads, then applies", async () => {
 		const r = await run({
 			replies: [REPLACE("m.v", 5, 5, "wire a1;\nwire a2;\nwire a3;"), REPLACE("m.v", 12, 12, "wire fixed;"), "Done."],
+			policy: "minimal", files: { "m.v": lines(20) }, outputs: ["m.v"],
+		});
+		expect(r.results[1]!.ok).toBe(false);
+		expect(String(r.results[1]!.text)).toContain("m.v now has 22 lines");
+		expect(await r.read("m.v")).not.toContain("wire fixed;");
+	});
+
+	it("line numbers move after an earlier edit; the model sees the new numbering", async () => {
+		const r = await run({
+			replies: [REPLACE("m.v", 5, 5, "wire a1;\nwire a2;\nwire a3;"), "@tool read_file\npath: m.v\nfrom: 10\nto: 14\n@end", REPLACE("m.v", 12, 12, "wire fixed;"), "Done."],
 			policy: "minimal", files: { "m.v": lines(20) }, outputs: ["m.v"],
 		});
 		const out = (await r.read("m.v")).split("\n");
