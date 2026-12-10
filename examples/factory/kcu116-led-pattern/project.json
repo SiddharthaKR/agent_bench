@@ -1,0 +1,18 @@
+{
+	"commands": {
+		"simulate_core": "node checks/simulate.mjs core",
+		"simulate": "node checks/simulate.mjs",
+		"synthesis": {
+			"run": "node checks/synthesis.mjs",
+			"exitCodeOnly": true
+		},
+		"implementation": {
+			"run": "node checks/implementation.mjs",
+			"exitCodeOnly": true
+		}
+	},
+	"factory": {
+		"wallSeconds": 1200,
+		"maxAttempts": 5
+	}
+}

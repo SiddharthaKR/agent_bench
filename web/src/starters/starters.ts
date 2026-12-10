@@ -6,7 +6,8 @@ export type StarterId =
 	| "vitis-app"
 	| "git-hdl-repo"
 	| "factory-project"
-	| "factory-kcu116-press";
+	| "factory-kcu116-press"
+	| "factory-kcu116-led";
 
 export interface StarterFieldOption {
 	value: string;

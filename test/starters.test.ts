@@ -72,6 +72,7 @@ describe("starters", () => {
 			"git-hdl-repo",
 			"factory-project",
 			"factory-kcu116-press",
+			"factory-kcu116-led",
 		]);
 		expect(BOARD_PRESETS.some((b) => b.part === "xczu48dr-fsvg1517-2-e")).toBe(true);
 		expect(PART_PRESETS.map((p) => p.value)).toEqual([
@@ -106,6 +107,62 @@ describe("starters", () => {
 		expect(validateWorkflow(JSON.parse(text) as Workflow)).toEqual([]);
 		expect(await readFile(path.join(dir, "board/board.xdc"), "utf8")).toContain("create_clock -name board_clk -period 3.333");
 		expect(files.every(file => !/judge|^runs\//.test(file.path))).toBe(true);
+	});
+
+	it.each([
+		{ starter: "factory-kcu116-led", label: "KCU116 LED pattern (Factory)", mustHave: ["TASK.md", "workflow.json", "rtl/led_pattern.sv", "board/board.xdc", "spec/SPEC.md", "spec/board-facts.json", "checks/led_tb.sv", "checks/board_tb.sv"] },
+	])("$starter previews, applies a valid model-free workflow, leaks no judge or evaluator files and preserves existing files", async ({ starter, label, mustHave }) => {
+		const dir = await makeTempDir("starter-example-");
+		const base = await startServer();
+		const listed = await fetch(`${base}/api/starters?folder=${encodeURIComponent(dir)}`).then(response => response.json()) as { starters: StarterInfo[] };
+		expect(listed.starters).toContainEqual(expect.objectContaining({ id: starter, label, fields: [] }));
+		const apply = (dryRun: boolean) => fetch(`${base}/api/starters/apply`, {
+			method: "POST", headers: { "content-type": "application/json" },
+			body: JSON.stringify({ folder: dir, starter, dryRun }),
+		});
+		const preview = await apply(true);
+		expect(preview.ok).toBe(true);
+		const planned = (await preview.json() as ApplyStarterResult).files;
+		for (const file of mustHave) expect(planned).toContainEqual({ path: file, status: "create" });
+		await expect(stat(path.join(dir, "workflow.json"))).rejects.toMatchObject({ code: "ENOENT" });
+
+		await writeFile(path.join(dir, "TASK.md"), "Keep the local task\n");
+		const applied = await apply(false);
+		expect(applied.ok).toBe(true);
+		const { files } = await applied.json() as ApplyStarterResult;
+		expect(files).toContainEqual({ path: "TASK.md", status: "skipped" });
+		expect(await readFile(path.join(dir, "TASK.md"), "utf8")).toBe("Keep the local task\n");
+		const text = await readFile(path.join(dir, "workflow.json"), "utf8");
+		const workflow = JSON.parse(text) as Workflow;
+		expect(validateWorkflow(workflow)).toEqual([]);
+		// The model comes from the UI picker, never from the workflow file.
+		expect(text).not.toMatch(/"(?:model|server)"\s*:/);
+		expect(files.every(file => !/judge|evaluator|reserved|eval-repro|^runs\/|^check\//i.test(file.path))).toBe(true);
+	});
+
+	it("the LED starter emits only public material: no evaluator files and no hidden control or variant sources", async () => {
+		const dir = await makeTempDir("starter-led-public-");
+		const { files } = await applyStarter(dir, "factory-kcu116-led");
+		expect(files.every(file => file.status === "written")).toBe(true);
+		expect(files.some(file => /evaluator|variants|control|reference-checker|reserved-a7/.test(file.path))).toBe(false);
+		// Starter pack, not a solution: RTL files are port skeletons with no behavior.
+		for (const rtl of ["rtl/led_pattern.sv", "board/top.sv"]) {
+			const code = (await readFile(path.join(dir, rtl), "utf8")).replace(/\/\/.*$/gm, "");
+			expect(code).toMatch(/^\s*module\s/m);
+			expect(code).not.toMatch(/\b(?:assign|always|initial|reg|IBUFDS)\b|<=/);
+		}
+		const workflow = JSON.parse(await readFile(path.join(dir, "workflow.json"), "utf8")) as Workflow;
+		const ids = workflow.steps.map(step => step.id);
+		expect(ids.indexOf("simulation")).toBeLessThan(ids.indexOf("synthesis"));
+		expect(ids.indexOf("synthesis")).toBeLessThan(ids.indexOf("implementation"));
+		const spec = await readFile(path.join(dir, "spec/SPEC.md"), "utf8");
+		expect(spec).toBe(await readFile("examples/autonomous/led-pattern/SPEC.md", "utf8"));
+		// Pins come only from the facts file: every XDC pin and I/O standard is a facts value.
+		const facts = JSON.parse(await readFile(path.join(dir, "spec/board-facts.json"), "utf8")) as { facts: { value: string }[] };
+		const values = new Set(facts.facts.map(fact => fact.value));
+		const xdc = await readFile(path.join(dir, "board/board.xdc"), "utf8");
+		for (const [, pin] of xdc.matchAll(/PACKAGE_PIN (\w+)/g)) expect(values.has(pin!)).toBe(true);
+		for (const [, standard] of xdc.matchAll(/IOSTANDARD (\w+)/g)) expect(values.has(standard!)).toBe(true);
 	});
 
 	it("checks KCU116 RTL tokens while ignoring verification words inside comments", async () => {

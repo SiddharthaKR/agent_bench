@@ -141,15 +141,38 @@ const STARTERS: StarterInfo[] = [
 		summary: "KCU116 v1.5 project with a 300 MHz constraint, an unfinished press counter, and factory simulation and Vivado checks.",
 		fields: [],
 	},
+	{
+		id: "factory-kcu116-led",
+		label: "KCU116 LED pattern (Factory)",
+		summary: "KCU116 v1.5 project with an unfinished walking LED pattern, the public spec and board facts, the 300 MHz constraint, and factory simulation and Vivado checks.",
+		fields: [],
+	},
 ];
 
-// Match the runnable fixture, excluding run outputs and the separate judge.
-const KCU116_FILES = [
-	"TASK.md", "project.json", "workflow.json", "factory/goal.json",
-	"rtl/press_counter.sv", "board/top.sv", "board/board.xdc", "checks/build.tcl",
-	"checks/board_tb.sv", "checks/press_tb.sv", "checks/portable-hdl.mjs",
-	"checks/simulate.mjs", "checks/implementation.mjs",
-];
+// Factory examples that apply as a copy of a repository folder. Each lists its public files explicitly,
+// excluding run outputs, judges and evaluators. A [from, to] pair copies from another repository path.
+type ExampleFile = string | readonly [from: string, to: string];
+const EXAMPLE_STARTERS: Partial<Record<StarterId, { dir: string; files: readonly ExampleFile[] }>> = {
+	"factory-kcu116-press": {
+		dir: "examples/factory/kcu116-press-counter-dev",
+		files: [
+			"TASK.md", "project.json", "workflow.json", "factory/goal.json",
+			"rtl/press_counter.sv", "board/top.sv", "board/board.xdc", "checks/build.tcl",
+			"checks/board_tb.sv", "checks/press_tb.sv", "checks/portable-hdl.mjs",
+			"checks/simulate.mjs", "checks/implementation.mjs",
+		],
+	},
+	"factory-kcu116-led": {
+		dir: "examples/factory/kcu116-led-pattern",
+		files: [
+			"README.md", "TASK.md", "project.json", "workflow.json", "factory/goal.json",
+			"spec/SPEC.md", "spec/board-facts.json",
+			"rtl/led_pattern.sv", "board/top.sv", "board/board.xdc", "checks/build.tcl",
+			"checks/board_tb.sv", "checks/led_tb.sv", "checks/portable-hdl.mjs", "checks/synth.tcl", "checks/synthesis.mjs",
+			"checks/simulate.mjs", "checks/implementation.mjs",
+		],
+	},
+};
 
 export function listStarters(): StarterInfo[] {
 	return STARTERS;
@@ -216,14 +239,15 @@ export async function applyStarter(
 		case "factory-project":
 			planned = buildFactoryProject(answers);
 			break;
-		case "factory-kcu116-press": {
+		default: {
+			const example = EXAMPLE_STARTERS[starter];
+			if (!example) throw new Error(`Unknown starter "${starter}".`);
 			const root = options.root ?? fileURLToPath(new URL("../../", import.meta.url));
-			const fixture = path.join(root, "examples", "factory", "kcu116-press-counter-dev");
-			planned = await Promise.all(KCU116_FILES.map(async file => ({
-				path: file,
-				content: await readFile(path.join(fixture, file), "utf8"),
-			})));
-			break;
+			planned = await Promise.all(example.files.map(async entry => {
+				const [from, to] = typeof entry === "string" ? [entry, entry] : entry;
+				const source = typeof entry === "string" ? path.join(root, example.dir, from) : path.join(root, from);
+				return { path: to, content: await readFile(source, "utf8") };
+			}));
 		}
 	}
 

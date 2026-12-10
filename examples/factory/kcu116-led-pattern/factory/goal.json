@@ -1,0 +1,25 @@
+{
+	"goalChecks": [
+		"simulation",
+		"synthesis",
+		"implementation"
+	],
+	"requirements": [
+		{
+			"id": "pattern",
+			"text": "Walk a single lit LED from leds[0] to leds[3] every DIVIDER enabled edges, wrapping, with synchronous reset priority and enable hold.",
+			"checks": [
+				"simulation"
+			]
+		},
+		{
+			"id": "target",
+			"text": "Write the KCU116 board top from the spec, synthesize it for the facts-file part, then place, route and meet setup and hold timing at the 300 MHz facts-file clock.",
+			"checks": [
+				"simulation",
+				"synthesis",
+				"implementation"
+			]
+		}
+	]
+}

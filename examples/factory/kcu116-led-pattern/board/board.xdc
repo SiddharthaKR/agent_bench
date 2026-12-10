@@ -1,0 +1,13 @@
+# Pin assignments from the AMD KCU116 1.5 board definition (public facts: spec/board-facts.json).
+set_property PACKAGE_PIN K22 [get_ports clk_p]
+set_property PACKAGE_PIN K23 [get_ports clk_n]
+set_property IOSTANDARD DIFF_SSTL12 [get_ports {clk_p clk_n}]
+set_property PACKAGE_PIN G11 [get_ports reset_sw]
+set_property PACKAGE_PIN C9 [get_ports {led[0]}]
+set_property PACKAGE_PIN D9 [get_ports {led[1]}]
+set_property PACKAGE_PIN E10 [get_ports {led[2]}]
+set_property PACKAGE_PIN E11 [get_ports {led[3]}]
+set_property IOSTANDARD LVCMOS33 [get_ports {reset_sw led[*]}]
+create_clock -name board_clk -period 3.333 [get_ports clk_p]
+set_false_path -from [get_ports reset_sw]
+set_false_path -to [get_ports {led[*]}]
