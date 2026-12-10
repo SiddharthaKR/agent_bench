@@ -12,7 +12,7 @@ export type TerminationReason = typeof TERMINATION_REASONS[number];
 
 export interface InventoryEntry { path: string; sha256: string; bytes: number }
 export interface AllowedInput { to: string; sha256: string }
-export type ViolationKind = "rtl" | "testbench" | "constraints" | "workflow" | "project_template" | "stale_output" | "modified_input" | "missing_input" | "unexpected_file" | "not_regular_file";
+export type ViolationKind = "scaffold_content" | "rtl" | "testbench" | "constraints" | "workflow" | "project_template" | "stale_output" | "modified_input" | "missing_input" | "unexpected_file" | "not_regular_file";
 export interface StartViolation { path: string; kind: ViolationKind; detail: string }
 
 export interface BenchmarkSpec {
@@ -38,6 +38,22 @@ export interface CleanStartManifest {
 	requiredGates: string[];
 	blockingGaps: string[];
 	createdAt: string;
+	/** Added after the start by the A2 bootstrap. The start itself is still defined by `inventory` and `inputHash`. */
+	scaffold?: ScaffoldRecord;
+}
+
+/** Who wrote a file. Harness scaffolding is generic and never counts as authorship; a plan is model or scripted. */
+export type Provenance = "harness" | "model" | "scripted";
+export type ScaffoldRole = "project" | "workflow" | "goal" | "plan" | "script";
+export interface ScaffoldFile { path: string; sha256: string; provenance: Provenance; role: ScaffoldRole }
+export interface ScaffoldRecord {
+	schema: 1;
+	generator: "autonomous-bootstrap";
+	planHash: string;
+	requirementsHash: string;
+	files: ScaffoldFile[];
+	/** Commands and steps that stand in for a later phase and always fail until that phase supplies the real check. */
+	placeholders: { name: string; phase: string }[];
 }
 
 export function sha256(data: string | Uint8Array): string {
@@ -90,6 +106,33 @@ export async function validateCleanStart(workspace: string, allowed: AllowedInpu
 	}
 	for (const [to] of expected) if (!byPath.has(to)) violations.push({ path: to, kind: "missing_input", detail: "Allowed input is absent." });
 	return { valid: violations.length === 0, violations, inventory: files };
+}
+
+/**
+ * Files the bootstrap may add after the start, and the role each plays. Scaffolding is project, workflow and ownership
+ * metadata plus one generic placeholder script. RTL, testbenches and constraints are never scaffolding.
+ */
+const SCAFFOLD_PATHS: { role: ScaffoldRole; test: RegExp }[] = [
+	{ role: "project", test: /^project\.json$/ }, { role: "workflow", test: /^workflow\.json$/ },
+	{ role: "goal", test: /^factory\/goal\.json$/ }, { role: "plan", test: /^design\/plan\.json$/ },
+	{ role: "script", test: /^scaffold\/[a-z0-9_-]+\.mjs$/ },
+];
+export function scaffoldRoleOf(path: string): ScaffoldRole | undefined { return SCAFFOLD_PATHS.find(p => p.test.test(path))?.role; }
+
+/** Validate a bootstrapped workspace: start inputs plus declared scaffolding, nothing else, every hash unchanged. */
+export async function validateScaffolded(workspace: string, manifest: Pick<CleanStartManifest, "inventory" | "scaffold">): Promise<{ valid: boolean; violations: StartViolation[]; authorship: { model: number; script: number; harness: number } }> {
+	const scaffold = manifest.scaffold?.files ?? [];
+	const early: StartViolation[] = [];
+	for (const f of scaffold) {
+		if (scaffoldRoleOf(f.path) !== f.role) early.push({ path: f.path, kind: f.role === "script" || f.role === "plan" ? "unexpected_file" : classify(f.path), detail: `${f.path} cannot be declared as ${f.role} scaffolding. RTL, testbenches and constraints are model output, never harness scaffolding.` });
+		else if (f.role === "plan" && f.provenance === "harness") early.push({ path: f.path, kind: "unexpected_file", detail: "A design plan is written by the model or supplied as a scripted control, never by the harness." });
+		else if (f.role !== "plan" && f.provenance !== "harness") early.push({ path: f.path, kind: "unexpected_file", detail: `${f.path} is generic scaffolding and must have harness provenance.` });
+	}
+	const allowed: AllowedInput[] = [...manifest.inventory.map(i => ({ to: i.path, sha256: i.sha256 })), ...scaffold.filter(f => !early.some(e => e.path === f.path)).map(f => ({ to: f.path, sha256: f.sha256 }))];
+	const checked = await validateCleanStart(workspace, allowed);
+	const violations = [...early, ...checked.violations.filter(v => !early.some(e => e.path === v.path))];
+	const count = (p: Provenance) => scaffold.filter(f => f.provenance === p).length;
+	return { valid: violations.length === 0, violations, authorship: { model: count("model"), script: count("scripted"), harness: count("harness") } };
 }
 
 /** Facts that the spec requires but the facts file does not provide, plus blocking gaps. */

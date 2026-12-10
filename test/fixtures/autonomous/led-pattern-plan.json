@@ -1,0 +1,591 @@
+{
+	"schema": 1,
+	"spec": "led-pattern",
+	"requirementsHash": "dd9b453ae56628c0e556988cf38e09a44216d5945cd88856ad0b25fb875aba38",
+	"context": {
+		"target": "6b0f230da40f",
+		"clocks": "ea90f59b69bd",
+		"resets": "5f923374c65d",
+		"rates": "e3c1c7ebadcf",
+		"resourceLimits": "74234e98afe7",
+		"checks": "7a6885a727c2",
+		"ports": {
+			"core:clk": "275b8bb88b5c",
+			"core:rst": "029c47f2d8e2",
+			"core:en": "351f900ea81b",
+			"core:leds": "4ff3e9f77c01",
+			"top:clk_p": "572ea665a652",
+			"top:clk_n": "bf47f76b6926",
+			"top:reset_sw": "a37ece5ebdc7",
+			"top:leds": "0c9895bfed32"
+		}
+	},
+	"target": {
+		"board": "AMD KCU116",
+		"boardRevision": "1.5",
+		"part": "xcku5p-ffvb676-2-e"
+	},
+	"top": "kcu116_led_pattern",
+	"modules": [
+		{
+			"name": "led_pattern",
+			"file": "rtl/led_pattern.sv",
+			"owner": "worker-core",
+			"role": "core",
+			"ports": [
+				{
+					"name": "clk",
+					"direction": "input",
+					"width": 1,
+					"kind": "clock",
+					"domain": "board_clk"
+				},
+				{
+					"name": "rst",
+					"direction": "input",
+					"width": 1,
+					"kind": "reset",
+					"domain": "board_clk",
+					"reset": {
+						"polarity": "high",
+						"style": "sync"
+					}
+				},
+				{
+					"name": "en",
+					"direction": "input",
+					"width": 1,
+					"domain": "board_clk"
+				},
+				{
+					"name": "leds",
+					"direction": "output",
+					"width": 4,
+					"domain": "board_clk"
+				}
+			],
+			"contract": {
+				"obligations": [
+					{
+						"id": "O1",
+						"text": "Reset wins over enable and clears the step index and divider count.",
+						"requirements": [
+							"CORE.RESET-PRIORITY",
+							"CORE.POWER-UP-STATE"
+						]
+					},
+					{
+						"id": "O2",
+						"text": "With reset low and enable low, state holds.",
+						"requirements": [
+							"CORE.ENABLE-HOLD"
+						]
+					},
+					{
+						"id": "O3",
+						"text": "The index advances once per DIVIDER enabled edges and wraps from 3 to 0.",
+						"requirements": [
+							"CORE.DIVIDER-STEP",
+							"CORE.WRAP"
+						]
+					},
+					{
+						"id": "O4",
+						"text": "leds is 4'b0001 shifted by the index, updated on the same edge as the index.",
+						"requirements": [
+							"CORE.WALKING-OUTPUT",
+							"CORE.OUTPUT-LATENCY"
+						]
+					}
+				]
+			},
+			"latency": {
+				"minCycles": 0,
+				"maxCycles": 0,
+				"note": "leds follows the step index on the same edge"
+			},
+			"resources": {
+				"lut": 64,
+				"ff": 40
+			}
+		},
+		{
+			"name": "reset_sync",
+			"file": "rtl/reset_sync.sv",
+			"owner": "worker-top",
+			"role": "core",
+			"ports": [
+				{
+					"name": "clk",
+					"direction": "input",
+					"width": 1,
+					"kind": "clock",
+					"domain": "board_clk"
+				},
+				{
+					"name": "arst_in",
+					"direction": "input",
+					"width": 1,
+					"kind": "reset",
+					"domain": "async_in",
+					"reset": {
+						"polarity": "high",
+						"style": "async"
+					}
+				},
+				{
+					"name": "rst_out",
+					"direction": "output",
+					"width": 1,
+					"kind": "reset",
+					"domain": "board_clk",
+					"reset": {
+						"polarity": "high",
+						"style": "sync"
+					}
+				}
+			],
+			"contract": {
+				"obligations": [
+					{
+						"id": "O1",
+						"text": "Assert rst_out as soon as arst_in is high and release it after two clock edges with arst_in low.",
+						"requirements": [
+							"TOP.RESET-SYNCHRONIZER"
+						]
+					}
+				]
+			},
+			"latency": {
+				"minCycles": 2,
+				"maxCycles": 2,
+				"note": "release after two edges"
+			},
+			"resources": {
+				"ff": 2
+			}
+		},
+		{
+			"name": "kcu116_led_pattern",
+			"file": "rtl/kcu116_led_pattern.sv",
+			"owner": "worker-top",
+			"role": "top",
+			"ports": [
+				{
+					"name": "clk_p",
+					"direction": "input",
+					"width": 1,
+					"domain": "board_clk",
+					"pins": [
+						"clk_p_pin"
+					],
+					"ioStandard": "clk_iostandard"
+				},
+				{
+					"name": "clk_n",
+					"direction": "input",
+					"width": 1,
+					"domain": "board_clk",
+					"pins": [
+						"clk_n_pin"
+					],
+					"ioStandard": "clk_iostandard"
+				},
+				{
+					"name": "reset_sw",
+					"direction": "input",
+					"width": 1,
+					"kind": "reset",
+					"domain": "async_in",
+					"reset": {
+						"polarity": "high",
+						"style": "async"
+					},
+					"pins": [
+						"reset_sw_pin"
+					],
+					"ioStandard": "single_ended_iostandard"
+				},
+				{
+					"name": "leds",
+					"direction": "output",
+					"width": 4,
+					"domain": "board_clk",
+					"pins": [
+						"led0_pin",
+						"led1_pin",
+						"led2_pin",
+						"led3_pin"
+					],
+					"ioStandard": "single_ended_iostandard"
+				}
+			],
+			"contract": {
+				"obligations": [
+					{
+						"id": "O1",
+						"text": "Buffer the differential clock, synchronize the reset switch and run led_pattern with DIVIDER 150000000 and enable tied high.",
+						"requirements": [
+							"TOP.DIFFERENTIAL-CLOCK-INPUT",
+							"TOP.RESET-SYNCHRONIZER",
+							"TOP.STEP-RATE"
+						]
+					}
+				]
+			},
+			"latency": {
+				"minCycles": 0,
+				"maxCycles": 0
+			},
+			"resources": {
+				"lut": 2,
+				"ff": 0
+			},
+			"dependsOn": []
+		}
+	],
+	"vendor": [
+		{
+			"name": "IBUFDS",
+			"kind": "primitive",
+			"library": "unisim",
+			"ports": [
+				{
+					"name": "I",
+					"direction": "input",
+					"width": 1,
+					"domain": "board_clk"
+				},
+				{
+					"name": "IB",
+					"direction": "input",
+					"width": 1,
+					"domain": "board_clk"
+				},
+				{
+					"name": "O",
+					"direction": "output",
+					"width": 1,
+					"kind": "clock",
+					"domain": "board_clk"
+				}
+			],
+			"simModel": {
+				"file": "sim/ibufds_model.sv",
+				"owner": "worker-top"
+			}
+		}
+	],
+	"instances": [
+		{
+			"parent": "kcu116_led_pattern",
+			"name": "u_ibufds",
+			"module": "IBUFDS"
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"name": "u_sync",
+			"module": "reset_sync"
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"name": "u_core",
+			"module": "led_pattern",
+			"params": {
+				"DIVIDER": 150000000
+			}
+		}
+	],
+	"connections": [
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"port": "clk_p"
+			},
+			"to": {
+				"instance": "u_ibufds",
+				"port": "I"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"port": "clk_n"
+			},
+			"to": {
+				"instance": "u_ibufds",
+				"port": "IB"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"instance": "u_ibufds",
+				"port": "O"
+			},
+			"to": {
+				"instance": "u_sync",
+				"port": "clk"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"instance": "u_ibufds",
+				"port": "O"
+			},
+			"to": {
+				"instance": "u_core",
+				"port": "clk"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"port": "reset_sw"
+			},
+			"to": {
+				"instance": "u_sync",
+				"port": "arst_in"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"instance": "u_sync",
+				"port": "rst_out"
+			},
+			"to": {
+				"instance": "u_core",
+				"port": "rst"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"tie": "1'b1"
+			},
+			"to": {
+				"instance": "u_core",
+				"port": "en"
+			}
+		},
+		{
+			"parent": "kcu116_led_pattern",
+			"from": {
+				"instance": "u_core",
+				"port": "leds"
+			},
+			"to": {
+				"port": "leds"
+			}
+		}
+	],
+	"domains": [
+		{
+			"name": "board_clk",
+			"source": "board_clk",
+			"reset": {
+				"polarity": "high",
+				"style": "sync"
+			}
+		},
+		{
+			"name": "async_in",
+			"source": "async"
+		}
+	],
+	"crossings": [
+		{
+			"name": "reset_to_board_clk",
+			"from": "async_in",
+			"to": "board_clk",
+			"kind": "reset_synchronizer",
+			"module": "reset_sync"
+		}
+	],
+	"sources": {
+		"synthesis": [
+			"rtl/led_pattern.sv",
+			"rtl/reset_sync.sv",
+			"rtl/kcu116_led_pattern.sv"
+		],
+		"simulation": [
+			"rtl/led_pattern.sv",
+			"rtl/reset_sync.sv",
+			"rtl/kcu116_led_pattern.sv",
+			"sim/ibufds_model.sv"
+		]
+	},
+	"traceability": [
+		{
+			"requirement": "CORE.RESET-PRIORITY",
+			"contentHash": "6e5aaea7f82e",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "CORE.ENABLE-HOLD",
+			"contentHash": "de9872f1de9f",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "CORE.DIVIDER-STEP",
+			"contentHash": "1e9c35eb71e2",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "CORE.WRAP",
+			"contentHash": "5dd6846b9842",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "CORE.WALKING-OUTPUT",
+			"contentHash": "6289688324a8",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "CORE.OUTPUT-LATENCY",
+			"contentHash": "23fc18e7779e",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "CORE.POWER-UP-STATE",
+			"contentHash": "f9c89c3b35ab",
+			"modules": [
+				"led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "sim_core"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.TARGET-PART",
+			"contentHash": "3f910446fb7d",
+			"modules": [
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "synth"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.DIFFERENTIAL-CLOCK-INPUT",
+			"contentHash": "e07c79570616",
+			"modules": [
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "synth"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.RESET-SYNCHRONIZER",
+			"contentHash": "2144c7a76884",
+			"modules": [
+				"reset_sync",
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"check": "reset_synchronizer"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.STEP-RATE",
+			"contentHash": "c54be8a8a1a9",
+			"modules": [
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"check": "divider_rate"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.PIN-ASSIGNMENT",
+			"contentHash": "c5c1526ae0fa",
+			"modules": [
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "impl"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.TIMING-CLOSURE",
+			"contentHash": "9151c8a624c8",
+			"modules": [
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "timing"
+				}
+			]
+		},
+		{
+			"requirement": "TOP.BITSTREAM",
+			"contentHash": "4fdf92d199d5",
+			"modules": [
+				"kcu116_led_pattern"
+			],
+			"checks": [
+				{
+					"gate": "bitstream"
+				}
+			]
+		}
+	]
+}
