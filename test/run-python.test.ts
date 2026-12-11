@@ -111,7 +111,7 @@ describe("chatTools", () => {
 	it("loadAgent for fpga adds run_shell only when chat is set", async () => {
 		const fpga = path.resolve("agents/fpga");
 		const file = JSON.parse(await readFile(path.join(fpga, "agent.json"), "utf8")) as { tools: string[]; chatTools: string[] };
-		expect(file.chatTools).toEqual(["run_shell"]);
+		expect(file.chatTools).toEqual(["run_shell", "vivado_build", "vivado_report"]);
 		expect(file.tools).not.toContain("run_shell");
 		const workflow = await loadAgent(fpga);
 		expect(workflow.specs.map((s) => s.name)).not.toContain("run_shell");

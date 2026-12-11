@@ -359,7 +359,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => mode === "plan" ? planSystemPrompt : actSystemPrompt;
 		const hostManager = new HostManager(path.resolve(options.workspace));
-		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number; hostCallApproved?: boolean } = {
+		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number; hostCallApproved?: boolean; vivadoRoot?: string } = {
 			smallFileLines: agentFile.smallFileLines,
 			protect: options.protect,
 			workspace: path.resolve(options.workspace),
@@ -367,6 +367,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			commands: options.commands,
 			notesLimit,
 			vivadoLogDigest: options.vivadoLogDigest,
+			vivadoRoot: options.vivadoRoot,
 			errorLibrary: makeLibraryContext({ hints: options.errorLibraryHints, collect: options.collectErrorCandidates, runId: options.id }),
 			hosts: options.hosts,
 			askRemote: options.askRemote,

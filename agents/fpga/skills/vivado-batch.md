@@ -23,3 +23,10 @@ Always drive Vivado non-interactively with `vivado -mode batch -source <script.t
 - Run them in order, only after simulation passes: simulation, then synthesis, then implementation.
 - Read the summary they return. Fix the RTL or the constraints the task owns for each error or critical warning. For negative WNS, shorten the failing path: add a register stage only where the spec allows the extra latency, and delay matching valid signals by the same number of cycles.
 - Never edit the check scripts, the Tcl they call, or reports to make a build pass.
+
+## vivado_build
+- Use vivado_build when the folder has no project build tools. Give top, part, sources (and xdc). The harness writes the Tcl; you cannot change it.
+- Stages: synth (default) reads, synthesizes and reports utilization and timing. impl adds opt, place, route and the route, timing, utilization and DRC reports. bitstream adds a timing gate (setup WNS, hold WHS and unrouted nets must all be clean) and then writes the bitstream.
+- stage bitstream needs an xdc with clocks and pin locations. Without clocks, timing is unchecked and the result says so.
+- Read WNS and WHS in the result. A negative value means timing failed: fix the path, then run again.
+- Use vivado_report after a build: kind summary first, then timing, paths, clocks, utilization, power or drc. It reads the report files vivado_build wrote and says which stage produces a missing one.

@@ -31,7 +31,9 @@
 		"run_workflow"
 	],
 	"chatTools": [
-		"run_shell"
+		"run_shell",
+		"vivado_build",
+		"vivado_report"
 	],
 	"chatSubagents": [
 		"python"
