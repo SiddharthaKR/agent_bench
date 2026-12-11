@@ -13,6 +13,13 @@
 			"exitCodeOnly": true
 		}
 	},
+	"agentTools": [
+		"baseline",
+		"acceptance",
+		"worker_sim",
+		"synthesis",
+		"implementation"
+	],
 	"factory": {
 		"wallSeconds": 1200,
 		"maxAttempts": 5

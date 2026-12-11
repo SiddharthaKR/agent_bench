@@ -11,6 +11,12 @@
 			"exitCodeOnly": true
 		}
 	},
+	"agentTools": [
+		"simulate_core",
+		"simulate",
+		"synthesis",
+		"implementation"
+	],
 	"factory": {
 		"wallSeconds": 1200,
 		"maxAttempts": 5

@@ -541,3 +541,18 @@ describe("starter HTTP routes", () => {
 		expect(badRes.status).toBe(400);
 	});
 });
+
+describe("factory starter build tools", () => {
+	it.each(["kcu116-led-pattern", "scu35-capture-starter", "stream-counter-starter"])(
+		"%s lets a chat agent run every simulation, synthesis and implementation command",
+		async (name) => {
+			const raw = await readFile(path.join("examples", "factory", name, "project.json"), "utf8");
+			const parsed = parseProjectConfig(raw);
+			expect(parsed.ok).toBe(true);
+			if (!parsed.ok) return;
+			const exposed = parsed.config.commands.filter((cmd) => cmd.agentTool).map((cmd) => cmd.name);
+			expect(exposed).toEqual(parsed.config.commands.map((cmd) => cmd.name));
+			expect(exposed).toEqual(expect.arrayContaining(["synthesis", "implementation"]));
+		},
+	);
+});

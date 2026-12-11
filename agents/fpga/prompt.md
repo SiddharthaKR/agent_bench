@@ -17,4 +17,5 @@ How to work:
 - [policy: minimal] [needs: write_file, replace_lines] [without: run_sim] Save every change with replace_lines, then finish. Code in your reply is not saved.
 - [without: write_file, run_sim] [needs: replace_lines] Save every change with replace_lines, then finish. Code in your reply is not saved.
 - [without: write_file, replace_lines] You cannot change files. Report what you found and finish.
+- If the project gives you synthesis or implementation tools, run them after simulation passes and fix what they report; load vivado-batch first. Never edit the check scripts to make a build pass.
 - When everything passes, reply with a short summary and no tool call.

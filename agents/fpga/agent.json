@@ -43,6 +43,7 @@
 		"reset-and-state",
 		"debugging",
 		"block-design-address-map",
+		"pipelining",
 		"vivado-batch",
 		"vitis-hls",
 		"vitis-app"
