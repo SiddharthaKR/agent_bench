@@ -215,3 +215,11 @@ describe("vivado_build source reading", () => {
 		expect(tcl).toMatch(/else \{ read_verilog \$f \}/);
 	});
 });
+
+describe("vivado-batch skill", () => {
+	it("teaches read_verilog -sv for SystemVerilog and never the nonexistent read_sv", async () => {
+		const skill = await readFile(path.resolve("agents/fpga/skills/vivado-batch.md"), "utf8");
+		expect(skill).toContain("read_verilog -sv");
+		expect(skill).not.toMatch(/`read_sv`/);
+	});
+});

@@ -7,7 +7,11 @@ Always drive Vivado non-interactively with `vivado -mode batch -source <script.t
 
 ## Project vs Non-Project Mode
 - Project mode: `create_project` / `open_project`, `launch_runs synth_1 -jobs 4`, `wait_on_run synth_1`, `launch_runs impl_1 -to_step write_bitstream -jobs 4`, `wait_on_run impl_1`.
-- Non-project mode: `read_verilog` / `read_sv` / `read_xdc`, `synth_design -top <top> -part <part>`, `opt_design`, `place_design`, `route_design`, `write_bitstream`.
+- Non-project mode: read sources by language, then `read_xdc`, `synth_design -top <top> -part <part>`, `opt_design`, `place_design`, `route_design`, `write_bitstream`.
+  - `.sv` files: `read_verilog -sv <files>`. Without `-sv`, Vivado parses them as plain Verilog and SystemVerilog syntax fails.
+  - `.v` files: `read_verilog <files>` (no `-sv`).
+  - `.vhd` files: `read_vhdl <files>`. There is no read_sv command.
+  - `.vh` / `.svh` headers are not read; pass their folders with `synth_design -include_dirs {<dirs>}`.
 
 ## Block Designs in Git
 - Open the BD with `open_bd_design [get_files <name>.bd]`.
