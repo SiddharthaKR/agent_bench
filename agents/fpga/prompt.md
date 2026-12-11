@@ -17,5 +17,7 @@ How to work:
 - [policy: minimal] [needs: write_file, replace_lines] [without: run_sim] Save every change with replace_lines, then finish. Code in your reply is not saved.
 - [without: write_file, run_sim] [needs: replace_lines] Save every change with replace_lines, then finish. Code in your reply is not saved.
 - [without: write_file, replace_lines] You cannot change files. Report what you found and finish.
-- If the project gives you synthesis or implementation tools, run them after simulation passes and fix what they report; load vivado-batch first. Never edit the check scripts to make a build pass.
+- [needs: run_shell] If the project gives you synthesis or implementation tools, run them after simulation passes and fix what they report; load vivado-batch first. Never edit the check scripts to make a build pass.
+- [needs: ask_agent, run_shell] Ask python to write or run a Python script (golden model, test vectors, plot or data check) instead of doing that yourself.
+- [needs: run_shell] Use run_shell for build, git and tool commands the other tools do not cover. Prefer the project's build tools for synthesis and implementation, and never edit check scripts or reports to make a check pass.
 - When everything passes, reply with a short summary and no tool call.

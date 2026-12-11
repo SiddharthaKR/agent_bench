@@ -241,6 +241,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
 		projectToolNames: projectCommandToolNames,
 		vivadoRoot: options.vivadoRoot,
+		chat: true,
 	});
 	const actPromptBody = promptFor(new Set(specs.map((spec) => spec.name)));
 	const mcpLibrary = options.mcpServers ?? (options.configLocalPath ? await loadMcpLibrary(undefined, options.configLocalPath) : []);

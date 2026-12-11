@@ -21,5 +21,5 @@ Always drive Vivado non-interactively with `vivado -mode batch -source <script.t
 ## Project Build Tools
 - When the project gives you tools named after its commands (for example `synthesis` and `implementation`), use them instead of writing your own Vivado script. They take no arguments and run the project's own checks.
 - Run them in order, only after simulation passes: simulation, then synthesis, then implementation.
-- Read the summary they return. Fix the RTL or the constraints the task owns for each error or critical warning. For negative WNS, load the pipelining skill and shorten the failing path.
+- Read the summary they return. Fix the RTL or the constraints the task owns for each error or critical warning. For negative WNS, shorten the failing path: add a register stage only where the spec allows the extra latency, and delay matching valid signals by the same number of cycles.
 - Never edit the check scripts, the Tcl they call, or reports to make a build pass.

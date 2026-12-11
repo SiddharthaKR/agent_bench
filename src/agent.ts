@@ -62,6 +62,10 @@ export interface AgentFile {
 	trimContext?: boolean;
 	maxSeconds?: number;
 	subagents?: string[];
+	/** Tools added only in chat sessions, never in workflow steps. */
+	chatTools?: string[];
+	/** Subagents added only in chat sessions, never in workflow steps. */
+	chatSubagents?: string[];
 	mcp?: AgentMcpEntry[];
 }
 
@@ -138,6 +142,8 @@ export interface LoadAgentOptions {
 	connectors?: ConnectorsConfig;
 	fetchFn?: typeof fetch;
 	projectToolNames?: readonly string[];
+	/** Chat sessions set this to add the agent file's chatTools. */
+	chat?: boolean;
 }
 
 export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time";
@@ -319,6 +325,9 @@ function unavailableToolMentions(prompt: string, declared: readonly string[], ha
 export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}) {
 	const agentFile = JSON.parse(await readFile(path.join(agentDir, "agent.json"), "utf8")) as AgentFile;
 	const prompt = (await readFile(path.join(agentDir, "prompt.md"), "utf8")).trim();
+	const chatTools = agentFile.chatTools ?? [];
+	if (!Array.isArray(chatTools) || chatTools.some((name) => typeof name !== "string")) throw new Error(`chatTools of agent "${agentFile.name}" must be a list of tool names.`);
+	if (agentFile.chatSubagents !== undefined && (!Array.isArray(agentFile.chatSubagents) || agentFile.chatSubagents.some((name) => typeof name !== "string"))) throw new Error(`chatSubagents of agent "${agentFile.name}" must be a list of agent names.`);
 	const selected = options.overrides?.tools;
 	for (const name of selected ?? []) {
 		if (name === "use_skill" || name === "ask_agent") continue;
@@ -329,7 +338,7 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const keepAgents = selected === undefined || selected.includes("ask_agent");
 	const researchNames = new Set(RESEARCH_TOOL_LIST.map((tool) => tool.name));
 	const projectNames = new Set(options.projectToolNames ?? []);
-	const requestedTools = selected ?? agentFile.tools;
+	const requestedTools = [...(selected ?? agentFile.tools), ...(options.chat === true && selected === undefined ? chatTools.filter((name) => !agentFile.tools.includes(name)) : [])];
 	const specs = pickTools(requestedTools.filter((name) => name !== "ask_cloud" && name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && name !== "propose_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
 	if (options.cloud?.enabled === true && requestedTools.includes("ask_cloud")) specs.push(createCloudTool(options.cloud, options.hosts, options.sendCloud));
 	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
@@ -345,8 +354,10 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const skills = allSkills.filter((skill) => !excluded.has(skill.name) && (preloaded.has(skill.name) || agentSkillEnabled(skill, agentFile.skills)));
 	const optional = skills.filter((skill) => !skill.always && !preloaded.has(skill.name));
 	if (optional.length && keepSkills) specs.push(skillTool(optional, options.onSkillLoad));
-	if (agentFile.subagents?.length && (options.depth ?? 0) === 0 && keepAgents) {
-		specs.push(await subagentTool(agentDir, agentFile.subagents, options.runSubagent));
+	const chatSubagents = options.chat === true && selected === undefined ? (agentFile.chatSubagents ?? []).filter((name) => !(agentFile.subagents ?? []).includes(name)) : [];
+	const subagents = [...(agentFile.subagents ?? []), ...chatSubagents];
+	if (subagents.length && (options.depth ?? 0) === 0 && keepAgents) {
+		specs.push(await subagentTool(agentDir, subagents, options.runSubagent));
 	}
 	const pinned = skills.filter((skill) => skill.always || preloaded.has(skill.name));
 	const have: ReadonlySet<string> = new Set(specs.map((spec) => spec.name));

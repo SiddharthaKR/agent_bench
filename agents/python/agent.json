@@ -1,0 +1,5 @@
+{
+	"name": "Python helper",
+	"tools": ["read_file", "write_file", "replace_lines", "run_python", "csv_summary", "csv_plot", "golden_compare"],
+	"maxTurns": 25
+}

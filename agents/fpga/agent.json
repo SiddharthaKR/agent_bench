@@ -30,6 +30,12 @@
 		"regmap_generate",
 		"run_workflow"
 	],
+	"chatTools": [
+		"run_shell"
+	],
+	"chatSubagents": [
+		"python"
+	],
 	"maxTurns": 40,
 	"subagents": [
 		"testbench",
@@ -43,7 +49,6 @@
 		"reset-and-state",
 		"debugging",
 		"block-design-address-map",
-		"pipelining",
 		"vivado-batch",
 		"vitis-hls",
 		"vitis-app"
