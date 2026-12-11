@@ -53,10 +53,12 @@ const prose = (text: string) => text.replace(/<\|[a-z_]+\|>/g, "").trim();
 
 function findIn(text: string): { text: string; source: NativeSource } | undefined {
 	// Qwen3-Coder: <tool_call><function=NAME><parameter=KEY>value</parameter>...</function></tool_call>
-	const xml = /<function=([A-Za-z_][\w.-]*)>([\s\S]*?)<\/function>/.exec(text);
+	// Small models drop closing tags: </tool_call> may stand in for </function>, and the next tag for
+	// </parameter>. A call with no closing tag at all may be a reply cut off mid-file, so it is not run.
+	const xml = /<function=([A-Za-z_][\w.-]*)>([\s\S]*?)(?:<\/function>|<\/tool_call>)/.exec(text);
 	if (xml) {
 		const args: Record<string, unknown> = {};
-		for (const p of xml[2]!.matchAll(/<parameter=([A-Za-z_][\w.-]*)>\n?([\s\S]*?)\n?<\/parameter>/g)) {
+		for (const p of xml[2]!.matchAll(/<parameter=([A-Za-z_][\w.-]*)>\n?([\s\S]*?)\n?(?:<\/parameter>|(?=<parameter=)|$)/g)) {
 			// The format wraps each value in newlines; file text keeps its own final newline.
 			const raw = p[2]!;
 			args[p[1]!] = raw.includes("\n") || p[1] === "content" ? `${raw}\n` : raw.trim();
