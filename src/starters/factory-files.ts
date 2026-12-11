@@ -194,11 +194,11 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-const sourceDirs = ["rtl", "board"]; // all *.sv files in these folders
+const sourceDirs = ["rtl", "board"]; // all *.sv and *.v files in these folders
 const benchDir = "checks";           // benches are *_tb.sv; module name = file name
 
-const list = dir => readdirSync(dir).filter(f => f.endsWith(".sv")).sort().map(f => \`\${dir}/\${f}\`);
-const sources = sourceDirs.flatMap(list);
+const list = (dir, ext = /\\.sv$/) => readdirSync(dir).filter(f => ext.test(f)).sort().map(f => \`\${dir}/\${f}\`);
+const sources = sourceDirs.flatMap(dir => list(dir, /\\.s?v$/));
 const benches = list(benchDir).filter(f => f.endsWith("_tb.sv"));
 if (!benches.length) { console.log("ERROR: no checks/*_tb.sv bench found"); process.exit(1); }
 
@@ -260,8 +260,10 @@ else if (!result.stdout.split(/\\r?\\n/).includes("FACTORY_IMPLEMENTATION_PASS")
 		content: `# Fill the placeholders: <PART> (e.g. xcku5p-ffvb676-2-e), <TOP> (top module name in board/top.sv).
 set_param general.maxThreads 4
 set root [file dirname [file dirname [file normalize [info script]]]]
-set sources [concat [glob -nocomplain [file join $root rtl *.sv]] [glob -nocomplain [file join $root board *.sv]]]
-read_verilog -sv $sources
+set sv [concat [glob -nocomplain [file join $root rtl *.sv]] [glob -nocomplain [file join $root board *.sv]]]
+set v [concat [glob -nocomplain [file join $root rtl *.v]] [glob -nocomplain [file join $root board *.v]]]
+if {[llength $sv]} { read_verilog -sv $sv }
+if {[llength $v]} { read_verilog $v }
 read_xdc [file join $root board board.xdc]
 synth_design -top <TOP> -part <PART>
 opt_design

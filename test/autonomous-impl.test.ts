@@ -59,6 +59,10 @@ describe("target constraints are a function of approved facts and the plan's top
 		for (const cmd of ["opt_design", "place_design", "route_design", "report_timing_summary -report_unconstrained", "check_timing -verbose", "report_drc", "report_utilization", "report_route_status", "write_bitstream -force $bitfile"]) expect(tcl).toContain(cmd);
 		expect(tcl).toContain("read_verilog -sv [file join $root rtl/led_pattern.sv]");
 		expect(tcl).not.toContain("sim/ibufds_model.sv");
+		const mixed = generateBuildTcl({ ...spec, sources: ["rtl/core.sv", "rtl/legacy.v"] });
+		expect(mixed).toContain("read_verilog -sv [file join $root rtl/core.sv]");
+		expect(mixed).toContain("read_verilog [file join $root rtl/legacy.v]");
+		expect(mixed).not.toContain("read_verilog -sv [file join $root rtl/legacy.v]");
 		expect(tcl).not.toMatch(/set_false_path|set_msg_config|SEVERITY|-quiet/);
 	});
 });

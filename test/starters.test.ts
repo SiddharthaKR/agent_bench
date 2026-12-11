@@ -556,3 +556,16 @@ describe("factory starter build tools", () => {
 		},
 	);
 });
+
+describe("factory-project build scripts", () => {
+	it("read .sv as SystemVerilog and .v as plain Verilog, and leave no .v file out", async () => {
+		const { FACTORY_FILES: FACTORY_PROJECT_FILES } = await import("../src/starters/factory-files.ts");
+		for (const name of ["checks/build.tcl", "checks/synth.tcl"]) {
+			const file = (FACTORY_PROJECT_FILES as { path: string; content: string }[]).find((f) => f.path === name);
+			if (!file) continue;
+			expect(file.content).toMatch(/read_verilog -sv \$sv/);
+			expect(file.content).toMatch(/read_verilog \$v\b/);
+			expect(file.content).toMatch(/\*\.v\]/);
+		}
+	});
+});
