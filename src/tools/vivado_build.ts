@@ -45,7 +45,7 @@ export function generateVivadoBuildTcl(opts: { top: string; part: string; stage:
 		"\tab_stage read {",
 		"\t\tset incdirs {}",
 		"\t\tforeach f $srcs {",
-		"\t\t\tif {[regexp -nocase {\\.s?vh$} $f]} { lappend incdirs [file dirname $f] } else { read_verilog -sv $f }",
+		"\t\t\tif {[regexp -nocase {\\.s?vh$} $f]} { lappend incdirs [file dirname $f] } elseif {[regexp -nocase {\\.sv$} $f]} { read_verilog -sv $f } else { read_verilog $f }",
 		"\t\t}",
 		...(opts.xdc ? ["\t\tread_xdc $xdcfile"] : []),
 		"\t}",

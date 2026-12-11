@@ -206,3 +206,12 @@ describe("vivado_build is chat-only for the FPGA agent", () => {
 		expect(chat.systemPrompt).toContain("use vivado_build to synthesize");
 	});
 });
+
+describe("vivado_build source reading", () => {
+	it("reads .sv as SystemVerilog, .v as plain Verilog, and headers only as include folders", () => {
+		const tcl = generateVivadoBuildTcl({ top: "t", part: "xcku5p-ffvb676-2-e", stage: "synth", xdc: false });
+		expect(tcl).toMatch(/\\\.s\?vh\$\}.*lappend incdirs/);
+		expect(tcl).toMatch(/\\\.sv\$\}.*read_verilog -sv \$f/);
+		expect(tcl).toMatch(/else \{ read_verilog \$f \}/);
+	});
+});
