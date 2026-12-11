@@ -59,6 +59,8 @@ export interface SessionOptions {
 	id: string;
 	agentDir: string;
 	globalSkillDirs?: readonly string[];
+	/** Agents folders to search for subagents after the parent agent's own folder. */
+	agentsDirs?: readonly string[];
 	workspace: string;
 	server: ServerConfig;
 	serverId?: string;
@@ -236,6 +238,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 	let { agentFile, specs, systemPrompt, skillNotes, promptFor } = await loadAgent(options.agentDir, {
 		editPolicy: options.editPolicy,
 		globalSkillDirs: options.globalSkillDirs,
+		agentsDirs: options.agentsDirs,
 		cloud: options.cloud,
 		hosts: options.hosts,
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),

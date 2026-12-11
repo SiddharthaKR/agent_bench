@@ -86,7 +86,7 @@ export async function readAgentDetail(agentsDirs: AgentDirs, id: string, options
 	const folder = await existing(agentsDirs, id);
 	const globalSkillDirs = globalSkillDirsForAgents(toDirs(agentsDirs));
 	const projectToolNames = [...(options?.projectTools?.map((tool) => tool.name) ?? []), ...(options?.extraToolNames ?? [])];
-	const { agentFile: file, systemPrompt } = await loadAgent(folder, { projectToolNames, globalSkillDirs });
+	const { agentFile: file, systemPrompt } = await loadAgent(folder, { projectToolNames, globalSkillDirs, agentsDirs: toDirs(agentsDirs) });
 	const raw = JSON.parse(await readFile(path.join(folder, "agent.json"), "utf8")) as Record<string, unknown>;
 	const library = options?.mcpLibrary ?? [];
 	const mcp: McpServerInfo[] = (file.mcp ?? []).map((entry) => {

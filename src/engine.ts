@@ -180,6 +180,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				askFirst: request.askFirst,
 				yolo: request.yolo,
 				globalSkillDirs,
+				agentsDirs,
 				mode: reqExtra.mode,
 				branch: request.branch,
 				loadNotes: request.loadNotes,
@@ -429,6 +430,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							const agentId = selectResearchAgent(searchTools);
 							const result = await runAgent({
 								globalSkillDirs,
+								agentsDirs,
 								workspace,
 								factoryOutputs: candidate ? [] : undefined,
 								agentDir: await agentDirOf(agentId),
@@ -470,6 +472,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						factoryOutputs: candidate?.workerOutputs(step),
 						captureEdits,
 						globalSkillDirs,
+						agentsDirs,
 						ipPins: switches?.ipPins === false || step.ipPins === false ? false : step.ipPins,
 						// Factory HDL steps are checked by default inside runAgent; an explicit false wins here.
 						compileAfterEdit: switches?.compileAfterEdit === false || step.compileAfterEdit === false ? false : (step.compileAfterEdit ?? switches?.compileAfterEdit),

@@ -143,3 +143,35 @@ describe("agent overrides", () => {
 		expect(result.reason).toBe("limit");
 	});
 });
+
+describe("subagents of an agent saved in the user's own agents folder", () => {
+	it("finds subagents that live only in a later agents folder", async () => {
+		const userAgents = path.join(root, "user", "agents");
+		const repoAgents = path.join(root, "repo", "agents");
+		await mkdir(path.join(userAgents, "lead"), { recursive: true });
+		await mkdir(path.join(repoAgents, "helper"), { recursive: true });
+		await writeFile(path.join(userAgents, "lead", "agent.json"), JSON.stringify({ name: "Lead", tools: ["read_file"], subagents: ["helper"] }));
+		await writeFile(path.join(userAgents, "lead", "prompt.md"), "Lead.");
+		await writeFile(path.join(repoAgents, "helper", "agent.json"), JSON.stringify({ name: "Helper", tools: ["read_file"] }));
+		await writeFile(path.join(repoAgents, "helper", "prompt.md"), "Helper.");
+		await expect(loadAgent(path.join(userAgents, "lead"))).rejects.toThrow(/helper/);
+		const loaded = await loadAgent(path.join(userAgents, "lead"), { agentsDirs: [userAgents, repoAgents] });
+		const ask = loaded.specs.find((spec) => spec.name === "ask_agent");
+		expect(ask?.args[0]?.help).toContain("helper: Helper");
+	});
+
+	it("prefers the copy next to the agent over a later agents folder", async () => {
+		const userAgents = path.join(root, "user2", "agents");
+		const repoAgents = path.join(root, "repo2", "agents");
+		for (const [dir, name] of [[path.join(userAgents, "helper"), "Saved helper"], [path.join(repoAgents, "helper"), "Repo helper"]] as const) {
+			await mkdir(dir, { recursive: true });
+			await writeFile(path.join(dir, "agent.json"), JSON.stringify({ name, tools: ["read_file"] }));
+			await writeFile(path.join(dir, "prompt.md"), "Helper.");
+		}
+		await mkdir(path.join(userAgents, "lead"), { recursive: true });
+		await writeFile(path.join(userAgents, "lead", "agent.json"), JSON.stringify({ name: "Lead", tools: ["read_file"], subagents: ["helper"] }));
+		await writeFile(path.join(userAgents, "lead", "prompt.md"), "Lead.");
+		const loaded = await loadAgent(path.join(userAgents, "lead"), { agentsDirs: [userAgents, repoAgents] });
+		expect(loaded.specs.find((spec) => spec.name === "ask_agent")?.args[0]?.help).toContain("helper: Saved helper");
+	});
+});

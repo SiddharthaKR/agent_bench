@@ -94,6 +94,8 @@ export interface RunOptions {
 	excludedSkills?: string[];
 	excludedMcpServers?: string[];
 	globalSkillDirs?: readonly string[];
+	/** Agents folders to search for subagents after the parent agent's own folder. */
+	agentsDirs?: readonly string[];
 	/** Folder holding agent.json and prompt.md. */
 	agentDir: string;
 	/** Project folder the agent works in. */
@@ -135,6 +137,8 @@ export interface LoadAgentOptions {
 	excludedSkills?: string[];
 	onSkillLoad?: (name: string) => void;
 	globalSkillDirs?: readonly string[];
+	/** Agents folders to search for subagents after the parent agent's own folder. */
+	agentsDirs?: readonly string[];
 	depth?: number;
 	overrides?: RunOptions["overrides"];
 	editPolicy?: EditPolicy;
@@ -357,7 +361,7 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const chatSubagents = options.chat === true && selected === undefined ? (agentFile.chatSubagents ?? []).filter((name) => !(agentFile.subagents ?? []).includes(name)) : [];
 	const subagents = [...(agentFile.subagents ?? []), ...chatSubagents];
 	if (subagents.length && (options.depth ?? 0) === 0 && keepAgents) {
-		specs.push(await subagentTool(agentDir, subagents, options.runSubagent));
+		specs.push(await subagentTool(agentDir, subagents, options.runSubagent, options.agentsDirs));
 	}
 	const pinned = skills.filter((skill) => skill.always || preloaded.has(skill.name));
 	const have: ReadonlySet<string> = new Set(specs.map((spec) => spec.name));
@@ -404,6 +408,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		excludedSkills: options.excludedSkills,
 		onSkillLoad: (name) => loadedSkills.add(name),
 		globalSkillDirs: options.globalSkillDirs,
+		agentsDirs: options.agentsDirs,
 		overrides: options.overrides,
 		runSubagent: (...args) => runSubagent(...args),
 		connectors: options.connectors,

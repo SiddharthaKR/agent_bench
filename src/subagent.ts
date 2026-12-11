@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
 import type { AgentFile, RunOptions } from "./agent.ts";
@@ -6,14 +6,22 @@ import type { ToolOutput, ToolSpec, TraceWriter } from "./types.ts";
 
 export type SubagentRunner = (id: string, task: string, signal?: AbortSignal) => Promise<ToolOutput>;
 
-function agentDirOf(parentDir: string, id: string): string {
+/** The folder of subagent id: next to the parent agent first, then each agents folder in order. */
+export async function agentDirOf(parentDir: string, id: string, agentsDirs: readonly string[] = []): Promise<string> {
 	if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`Invalid agent id "${id}".`);
-	return path.join(path.dirname(parentDir), id);
+	const candidates = [path.dirname(parentDir), ...agentsDirs].map((dir) => path.join(dir, id));
+	for (const dir of candidates) {
+		try {
+			await access(path.join(dir, "agent.json"));
+			return dir;
+		} catch {}
+	}
+	throw new Error(`Subagent "${id}" has no agent.json in ${[...new Set(candidates)].join(" or ")}.`);
 }
 
-export async function subagentTool(parentDir: string, ids: string[], runner?: SubagentRunner): Promise<ToolSpec> {
+export async function subagentTool(parentDir: string, ids: string[], runner?: SubagentRunner, agentsDirs?: readonly string[]): Promise<ToolSpec> {
 	const agents = await Promise.all(ids.map(async (id) => {
-		const file = JSON.parse(await readFile(path.join(agentDirOf(parentDir, id), "agent.json"), "utf8")) as AgentFile;
+		const file = JSON.parse(await readFile(path.join(await agentDirOf(parentDir, id, agentsDirs), "agent.json"), "utf8")) as AgentFile;
 		return `${id}: ${file.name}`;
 	}));
 	return {
@@ -36,7 +44,7 @@ export function createSubagentRunner(options: RunOptions, trace: TraceWriter, re
 	return async (id, task, signal) => {
 		let name = id;
 		try {
-			const agentDir = agentDirOf(options.agentDir, id);
+			const agentDir = await agentDirOf(options.agentDir, id, options.agentsDirs);
 			const file = JSON.parse(await readFile(path.join(agentDir, "agent.json"), "utf8")) as AgentFile;
 			name = file.name;
 			const result = await runAgent({
