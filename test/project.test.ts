@@ -90,6 +90,6 @@ describe("HLS launcher", () => {
 		const { chooseHlsLauncher } = await import("../src/command-presets.ts");
 		expect(chooseHlsLauncher((c) => c === "vitis_hls" || c === "vitis-run")).toBe("vitis_hls -f");
 		expect(chooseHlsLauncher((c) => c === "vitis-run")).toBe("vitis-run --mode hls --tcl");
-		expect(chooseHlsLauncher(() => false)).toBe("vitis_hls -f");
+		expect(chooseHlsLauncher(() => false)).toBe("vitis-run --mode hls --tcl");
 	});
 });

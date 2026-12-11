@@ -1,3 +1,4 @@
+import { hlsLauncher } from "../command-presets.ts";
 import { FACTORY_FILES } from "./factory-files.ts";
 import { benchHeaders } from "../tbgen.ts";
 import {
@@ -432,8 +433,9 @@ export function buildVitisHlsNew(answers: Record<string, string>): PlannedFile[]
 		? [
 			"#pragma once",
 			"#include <stdint.h>",
+			"#include <hls_stream.h>",
 			"",
-			`void ${top}(const int32_t *in_stream, int32_t *out_stream, int len);`,
+			`void ${top}(hls::stream<int32_t> &in_stream, hls::stream<int32_t> &out_stream, int len);`,
 			"",
 		].join("\n")
 		: [
@@ -448,14 +450,14 @@ export function buildVitisHlsNew(answers: Record<string, string>): PlannedFile[]
 		? [
 			`#include "${top}.h"`,
 			"",
-			`void ${top}(const int32_t *in_stream, int32_t *out_stream, int len) {`,
+			`void ${top}(hls::stream<int32_t> &in_stream, hls::stream<int32_t> &out_stream, int len) {`,
 			"#pragma HLS INTERFACE axis port=in_stream",
 			"#pragma HLS INTERFACE axis port=out_stream",
 			"#pragma HLS INTERFACE s_axilite port=len bundle=control",
 			"#pragma HLS INTERFACE s_axilite port=return bundle=control",
 			"\tfor (int i = 0; i < len; ++i) {",
 			"#pragma HLS PIPELINE II=1",
-			"\t\tout_stream[i] = in_stream[i] + 1;",
+			"\t\tout_stream.write(in_stream.read() + 1);",
 			"\t}",
 			"}",
 			"",
@@ -476,27 +478,51 @@ export function buildVitisHlsNew(answers: Record<string, string>): PlannedFile[]
 			"",
 		].join("\n");
 
-	const tb = [
-		"#include <iostream>",
-		`#include "${top}.h"`,
-		`#include "${top}.cpp"`,
-		"",
-		"int main() {",
-		"\tconst int N = 8;",
-		"\tint32_t in_data[N] = {0, 1, 2, 3, 4, 5, 6, 7};",
-		"\tint32_t out_data[N] = {};",
-		`\t${top}(in_data, out_data, N);`,
-		"\tfor (int i = 0; i < N; ++i) {",
-		"\t\tif (out_data[i] != in_data[i] + 1) {",
-		"\t\t\tstd::cerr << \"FAIL at index \" << i << \"\\n\";",
-		"\t\t\treturn 1;",
-		"\t\t}",
-		"\t}",
-		"\tstd::cout << \"PASS\\n\";",
-		"\treturn 0;",
-		"}",
-		"",
-	].join("\n");
+	// The header lives in src/ and the testbench in tb/, so include it by relative path. Never include the .cpp:
+	// the top file is compiled on its own too, and the function would be defined twice.
+	const tb = ifaceMode === "axis"
+		? [
+			"#include <iostream>",
+			`#include "../src/${top}.h"`,
+			"",
+			"int main() {",
+			"\tconst int N = 8;",
+			"\thls::stream<int32_t> in_stream, out_stream;",
+			"\tfor (int i = 0; i < N; ++i) in_stream.write(i);",
+			`\t${top}(in_stream, out_stream, N);`,
+			"\tfor (int i = 0; i < N; ++i) {",
+			"\t\tconst int32_t got = out_stream.read();",
+			"\t\tif (got != i + 1) {",
+			"\t\t\tstd::cerr << \"FAIL at index \" << i << \": got \" << got << \"\\n\";",
+			"\t\t\treturn 1;",
+			"\t\t}",
+			"\t}",
+			"\tstd::cout << \"PASS\\n\";",
+			"\treturn 0;",
+			"}",
+			"",
+		].join("\n")
+		: [
+			"#include <iostream>",
+			`#include "../src/${top}.h"`,
+			"",
+			"int main() {",
+			"\t// Co-simulation reads depth (64) elements per m_axi port, so the buffers must be at least that large.",
+			"\tconst int DEPTH = 64, N = 8;",
+			"\tint32_t in_data[DEPTH] = {}, out_data[DEPTH] = {};",
+			"\tfor (int i = 0; i < N; ++i) in_data[i] = i;",
+			`\t${top}(in_data, out_data, N);`,
+			"\tfor (int i = 0; i < N; ++i) {",
+			"\t\tif (out_data[i] != in_data[i] + 1) {",
+			"\t\t\tstd::cerr << \"FAIL at index \" << i << \"\\n\";",
+			"\t\t\treturn 1;",
+			"\t\t}",
+			"\t}",
+			"\tstd::cout << \"PASS\\n\";",
+			"\treturn 0;",
+			"}",
+			"",
+		].join("\n");
 
 	const hlsTcl = [
 		`open_project -reset ${name}`,
@@ -529,12 +555,11 @@ export function buildVitisHlsNew(answers: Record<string, string>): PlannedFile[]
 
 	const projectJson = json({
 		commands: {
-			csim: { run: "vitis_hls -f scripts/hls.tcl -tclargs csim", label: "C Sim (vitis_hls)", seconds: 600 },
-			csynth: { run: "vitis_hls -f scripts/hls.tcl", label: "C Synth (vitis_hls)", seconds: 1800 },
-			cosim: { run: "vitis_hls -f scripts/hls.tcl", label: "Co-sim (vitis_hls)", seconds: 1800 },
-			export: { run: "vitis_hls -f scripts/hls.tcl", label: "Export IP (vitis_hls)", seconds: 1800 },
-			csim_unified: { run: "vitis-run --mode hls --csim --config hls_config.cfg", label: "C Sim (Vitis unified)", seconds: 600 },
-			csynth_unified: { run: "vitis-run --mode hls --csynth --config hls_config.cfg", label: "C Synth (Vitis unified)", seconds: 1800 },
+			csim: { run: "vitis-run --mode hls --csim --config hls_config.cfg --work_dir hls_ws", label: "C Sim", seconds: 600 },
+			csynth: { run: "v++ -c --mode hls --config hls_config.cfg --work_dir hls_ws", label: "C Synth", seconds: 1800 },
+			cosim: { run: "vitis-run --mode hls --cosim --config hls_config.cfg --work_dir hls_ws", label: "Co-sim (after C Synth)", seconds: 1800 },
+			package: { run: "vitis-run --mode hls --package --config hls_config.cfg --work_dir hls_ws", label: "Export IP (after C Synth)", seconds: 1800 },
+			full_tcl: { run: `${hlsLauncher} scripts/hls.tcl`, label: "Full flow (Tcl script)", seconds: 3600 },
 		},
 		agentTools: ["csim"],
 	});
@@ -547,8 +572,8 @@ export function buildVitisHlsNew(answers: Record<string, string>): PlannedFile[]
 		`- Part: \`${part}\`, target clock: \`${clock} ns\`, interface: \`${ifaceMode}\``,
 		"",
 		"## Flows",
-		"- Classic: `vitis_hls -f scripts/hls.tcl`",
-		"- Unified (2023.2+): `vitis-run --mode hls --csim --config hls_config.cfg`",
+		"- Per step (Vitis 2023.2+, same --work_dir each time): C sim `vitis-run --mode hls --csim --config hls_config.cfg --work_dir hls_ws`, C synthesis `v++ -c --mode hls --config hls_config.cfg --work_dir hls_ws`, then co-sim `vitis-run --mode hls --cosim ...` and IP export `vitis-run --mode hls --package ...`.",
+		`- Whole Tcl script: \`${hlsLauncher} scripts/hls.tcl\`. vitis_hls was removed in 2025.2; vitis-run --mode hls --tcl runs the same script.`,
 		"",
 	].join("\n");
 
@@ -569,14 +594,16 @@ export function buildVitisApp(answers: Record<string, string>): PlannedFile[] {
 	const osName = assertSafeIdentifier(answers.os || "standalone", "OS");
 
 	const pyScript = [
+		"import os",
 		"import vitis",
 		"",
 		"client = vitis.create_client()",
 		"client.set_workspace(path=\"./vitis_ws\")",
 		`platform = client.create_platform_component(name="platform", hw_design="${xsa}", os="${osName}", cpu="${processor}")`,
 		"platform.build()",
-		"domain = platform.get_domain(name=\"standalone_domain\") if \"standalone\" in \"" + osName + "\" else platform.list_domains()[0]",
-		"app = client.create_app_component(name=\"app\", platform=platform.get_xpfm_path(), domain=domain.name)",
+		"# Vitis names the domain <os>_<cpu> and exports the platform to <workspace>/<name>/export/<name>/<name>.xpfm.",
+		`xpfm = os.path.abspath("./vitis_ws/platform/export/platform/platform.xpfm")`,
+		`app = client.create_app_component(name="app", platform=xpfm, domain="${osName}_${processor}")`,
 		"app.import_files(from_loc=\"src\", files=[\"main.c\"])",
 		"app.build()",
 		"vitis.dispose()",
@@ -618,7 +645,7 @@ export function buildVitisApp(answers: Record<string, string>): PlannedFile[] {
 		commands: {
 			platform: { run: "vitis -s scripts/create_platform_app.py", label: "Create platform & app", seconds: 1800 },
 			build: { run: "vitis -s scripts/create_platform_app.py", label: "Build app", seconds: 1200 },
-			clean: { run: "rm -rf vitis_ws", label: "Clean workspace", seconds: 60 },
+			clean: { run: "node -e \"require('fs').rmSync('vitis_ws', { recursive: true, force: true })\"", label: "Clean workspace", seconds: 60 },
 		},
 		agentTools: [],
 	});
@@ -632,7 +659,8 @@ export function buildVitisApp(answers: Record<string, string>): PlannedFile[] {
 		"",
 		"## Build",
 		"- Unified Python API: `vitis -s scripts/create_platform_app.py`",
-		"- Classic XSCT: `xsct scripts/create_platform_app.tcl`",
+		"- Classic XSCT: `xsct scripts/create_platform_app.tcl` (deprecated in 2025.2 but still works).",
+		"- On Windows keep the project path short (for example C:/work/app): the board support package build fails on paths near the 260-character limit.",
 		"- Use `xparameters.h` base addresses with `Xil_In32` / `Xil_Out32`.",
 		"",
 	].join("\n");

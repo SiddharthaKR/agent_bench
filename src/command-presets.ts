@@ -6,7 +6,8 @@ import { resolveProjectFile } from "./wave/vcd.ts";
 
 /** Classic `vitis_hls` when present; otherwise unified `vitis-run` (2025.x ships no vitis_hls launcher). */
 export function chooseHlsLauncher(has: (command: string) => boolean): string {
-	return !has("vitis_hls") && has("vitis-run") ? "vitis-run --mode hls --tcl" : "vitis_hls -f";
+	// vitis_hls was removed in Vitis 2025.2, while vitis-run exists since 2023.2. Use vitis_hls only where it is installed.
+	return has("vitis_hls") ? "vitis_hls -f" : "vitis-run --mode hls --tcl";
 }
 
 function onPath(command: string): boolean {
