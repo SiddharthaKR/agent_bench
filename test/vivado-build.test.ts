@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadAgent } from "../src/agent.ts";
 import { realExec } from "../src/tools/index.ts";
 import { generateVivadoBuildTcl, vivadoBuild } from "../src/tools/vivado_build.ts";
+import { vivadoReport } from "../src/tools/vivado_report.ts";
 import type { ToolContext } from "../src/types.ts";
 
 const tempDirs: string[] = [];
@@ -17,7 +18,7 @@ async function tmp(prefix: string): Promise<string> {
 }
 const ctx = (workspace: string): ToolContext => ({ workspace, exec: realExec, commands: { compile: [], simulate: [] } });
 
-const FAKE = `import { readFileSync, writeFileSync } from "node:fs";
+const FAKE = `import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const a = process.argv.slice(2);
 const tclargs = a.slice(a.indexOf("-tclargs") + 1);
@@ -25,6 +26,8 @@ const tcl = readFileSync(a[a.indexOf("-source") + 1], "utf8");
 const [outdir, bit] = tclargs;
 const scenario = process.env.FAKE_SCENARIO || "pass";
 console.log("FAKEARGS " + JSON.stringify(tclargs));
+if (scenario === "crash") process.exit(3);
+if (scenario === "snapshot") copyFileSync(path.join(outdir, "build.json"), path.join(outdir, "..", "snapshot.json"));
 console.log("AB_STAGE read begin");
 console.log("AB_STAGE read ok");
 if (scenario === "synth-error") {
@@ -47,7 +50,7 @@ if (tcl.includes("route_design")) {
   console.log("AB_RESULT wns=1.2 whs=0.03");
   console.log("AB_RESULT unrouted=0");
 }
-if (tcl.includes("write_bitstream")) writeFileSync(bit, "BIT");
+if (tcl.includes("write_bitstream") && scenario !== "no-bit") writeFileSync(bit, scenario === "empty-bit" ? "" : "BIT");
 console.log("AB_STAGE done ok");
 console.log("AB_FLOW ok");
 `;
@@ -186,6 +189,190 @@ describe("vivado_build with a fake Vivado", () => {
 		const r = await vivadoBuild.run(base, ctx(ws));
 		expect(r.ok).toBe(false);
 		expect(r.text).toContain("AB_ERROR synth: [Synth 8-439]");
+	});
+});
+
+describe("vivado_build binds reports and artifacts to the attempt that wrote them", () => {
+	const bitArgs = { ...base, stage: "bitstream", xdc: "pins.xdc" };
+	const dirOf = (ws: string) => path.join(ws, "runs/vivado_build/top");
+	const record = async (ws: string) => JSON.parse(await readFile(path.join(dirOf(ws), "build.json"), "utf8")) as Record<string, any>;
+	const summary = async (ws: string) => (await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws))).text;
+	const lastGood = "Last successful bitstream: runs/vivado_build/top/last-good/top.bit (attempt 1";
+
+	it("writes build.json with the attempt, outcome and files of each run", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		const r1 = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r1.text).toContain("Build attempt 1");
+		const b1 = await record(ws);
+		expect(b1).toMatchObject({ attempt: 1, stage: "bitstream", ok: true, top: "top", part: "xcku5p-ffvb676-2-e", xdc: "pins.xdc" });
+		expect(b1.sources).toEqual(["rtl/top.sv"]);
+		expect(b1.reports).toContain("utilization.rpt");
+		expect(b1.bitstream).toMatchObject({ path: "runs/vivado_build/top/top.bit", bytes: 3 });
+		expect(typeof b1.startedAt).toBe("string");
+		expect(typeof b1.finishedAt).toBe("string");
+		process.env.FAKE_SCENARIO = "timing-fail";
+		const r2 = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r2.text).toContain("Build attempt 2");
+		const b2 = await record(ws);
+		expect(b2).toMatchObject({ attempt: 2, ok: false, bitstream: null });
+		expect(typeof b2.failure).toBe("string");
+	});
+
+	it("success then timing-gate failure: old bitstream moves to last-good and the report does not present it as current", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		process.env.FAKE_SCENARIO = "timing-fail";
+		const r = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain(lastGood);
+		expect(existsSync(path.join(dirOf(ws), "top.bit"))).toBe(false);
+		expect(existsSync(path.join(dirOf(ws), "last-good", "top.bit"))).toBe(true);
+		const lg = JSON.parse(await readFile(path.join(dirOf(ws), "last-good", "build.json"), "utf8")) as { attempt: number };
+		expect(lg.attempt).toBe(1);
+		const s = await summary(ws);
+		expect(s.split("\n")[0]).toMatch(/^Reading reports from build attempt 2/);
+		expect(s.split("\n")[0]).toContain("FAILED");
+		expect(s).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+		expect(s).toContain("Bitstream: not written by attempt 2");
+		expect(s).toContain(lastGood);
+	});
+
+	it("success then failed synth: stale reports are removed and the failure text does not quote them", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		await writeFile(path.join(dirOf(ws), "vivado.log"), "previous Vivado log");
+		await writeFile(path.join(dirOf(ws), "vivado.jou"), "previous Vivado journal");
+		process.env.FAKE_SCENARIO = "synth-error";
+		const r = await vivadoBuild.run(base, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).not.toContain("Utilization:");
+		expect(r.text).not.toContain("post_synth_utilization.rpt");
+		expect(r.text).not.toContain("vivado.log");
+		expect(existsSync(path.join(dirOf(ws), "vivado.jou"))).toBe(false);
+		expect(existsSync(path.join(dirOf(ws), "post_synth_utilization.rpt"))).toBe(false);
+		expect(existsSync(path.join(dirOf(ws), "utilization.rpt"))).toBe(false);
+		expect(existsSync(path.join(dirOf(ws), "top.bit"))).toBe(false);
+		expect(r.text).toContain(lastGood);
+		const s = await summary(ws);
+		expect(s).not.toContain("LUT 121");
+		expect(s).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+		expect(s).toContain("Bitstream: not written by attempt 2");
+	});
+
+	it("bitstream then synth-only success: no implementation results or bitstream shown as current", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		const r = await vivadoBuild.run(base, ctx(ws));
+		expect(r.ok).toBe(true);
+		expect(r.text).toContain("Build attempt 2");
+		expect(r.text).toContain("LUT 120");
+		expect(r.text).not.toMatch(/Reports in [^\n]*(^|[ ,])utilization\.rpt/);
+		expect(r.text).not.toContain("route_status.rpt");
+		const b = await record(ws);
+		expect(b.reports).not.toContain("utilization.rpt");
+		expect(b.reports).toContain("post_synth_utilization.rpt");
+		const s = await summary(ws);
+		expect(s.split("\n")[0]).toMatch(/^Reading reports from build attempt 2/);
+		expect(s).not.toContain("LUT 121");
+		expect(s).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+		expect(s).toContain("Bitstream: not written by attempt 2");
+		expect(s).toContain(lastGood);
+	});
+
+	it("a successful bitstream command that wrote no file is not ok", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		process.env.FAKE_SCENARIO = "no-bit";
+		const ws = await project();
+		const r = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("write_bitstream reported success but runs/vivado_build/top/top.bit is missing");
+		expect(await record(ws)).toMatchObject({ ok: false, bitstream: null });
+	});
+
+	it("a successful bitstream command that wrote an empty file is not ok", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		process.env.FAKE_SCENARIO = "empty-bit";
+		const ws = await project();
+		const r = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("write_bitstream reported success but runs/vivado_build/top/top.bit is empty");
+		expect(r.text).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+		expect((await record(ws)).bitstream).toBeNull();
+	});
+
+	it("a bitstream left by an earlier attempt does not count when this attempt writes none", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		process.env.FAKE_SCENARIO = "no-bit";
+		const r = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("is missing");
+		expect(existsSync(path.join(dirOf(ws), "top.bit"))).toBe(false);
+		expect((await stat(path.join(dirOf(ws), "last-good", "top.bit"))).size).toBe(3);
+	});
+});
+
+describe("vivado_build in-progress and unrecorded states", () => {
+	const bitArgs = { ...base, stage: "bitstream", xdc: "pins.xdc" };
+	const dirOf = (ws: string) => path.join(ws, "runs/vivado_build/top");
+	const summary = async (ws: string) => (await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws))).text;
+
+	it("build.json is an in-progress record for the new attempt before Vivado starts", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		process.env.FAKE_SCENARIO = "snapshot";
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		const snap = JSON.parse(await readFile(path.join(ws, "runs/vivado_build/snapshot.json"), "utf8")) as Record<string, any>;
+		expect(snap).toMatchObject({ attempt: 2, ok: false, lastStage: "running", bitstream: null, reports: [] });
+	});
+
+	it("a Vivado crash leaves a record for the new attempt and no stale bitstream claim", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		process.env.FAKE_SCENARIO = "crash";
+		const r = await vivadoBuild.run(bitArgs, ctx(ws));
+		expect(r.ok).toBe(false);
+		const b = JSON.parse(await readFile(path.join(dirOf(ws), "build.json"), "utf8")) as Record<string, any>;
+		expect(b).toMatchObject({ attempt: 2, ok: false, bitstream: null });
+		const s = await summary(ws);
+		expect(s).toMatch(/^Reading reports from build attempt 2/);
+		expect(s).not.toContain("(attempt 1)");
+		expect(s).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+	});
+
+	for (const [label, damage] of [["missing", "missing"], ["corrupt", "corrupt"]] as const) {
+		it(`with a ${label} build.json an existing bitstream is copied to last-good before removal`, async () => {
+			process.env.AGENT_BENCH_VIVADO = await setupFake();
+			const ws = await project();
+			await vivadoBuild.run(bitArgs, ctx(ws));
+			if (damage === "missing") await rm(path.join(dirOf(ws), "build.json"));
+			else await writeFile(path.join(dirOf(ws), "build.json"), "{not json");
+			process.env.FAKE_SCENARIO = "timing-fail";
+			const r = await vivadoBuild.run(bitArgs, ctx(ws));
+			expect(r.ok).toBe(false);
+			expect(existsSync(path.join(dirOf(ws), "top.bit"))).toBe(false);
+			expect(await readFile(path.join(dirOf(ws), "last-good", "top.bit"), "utf8")).toBe("BIT");
+			expect(r.text).toContain("Last successful bitstream: runs/vivado_build/top/last-good/top.bit");
+			const s = await summary(ws);
+			expect(s).toContain("Last successful bitstream: runs/vivado_build/top/last-good/top.bit");
+			expect(s).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+		});
+	}
+
+	it("a corrupt build.json does not crash the report", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await vivadoBuild.run(bitArgs, ctx(ws));
+		await writeFile(path.join(dirOf(ws), "build.json"), "{not json");
+		const r = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws));
+		expect(r.text.split("\n")[0]).toContain("No build record (build.json)");
 	});
 });
 

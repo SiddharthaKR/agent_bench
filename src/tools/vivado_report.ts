@@ -5,6 +5,7 @@ import { parseClockPeriods, parseCheckTiming, parseDesignTiming, parseDrc, parse
 import { parseRouteStatus } from "../autonomous/impl-gates.mjs";
 import type { ToolSpec } from "../types.ts";
 import { resolveInWorkspace } from "./paths.ts";
+import { lastGoodLine, readBuildRecord, type BuildRecord } from "./vivado_build.ts";
 
 const KINDS = ["summary", "utilization", "timing", "clocks", "paths", "power", "drc"] as const;
 const MAX_LINES = 60;
@@ -46,12 +47,13 @@ function pickDir(workspace: string, args: Record<string, string | number>): Foun
 	return resolveInWorkspace(workspace, `${BUILD_ROOT}/${newest.name}`);
 }
 
-function readReport(dir: Found & { ok: true }, ...names: string[]): { text: string; file: string } | { missing: string } {
+function readReport(dir: Found & { ok: true }, record: BuildRecord | undefined, ...names: string[]): { text: string; file: string } | { missing: string } {
 	for (const n of names) {
 		const f = path.join(dir.abs, n);
-		if (existsSync(f)) return { text: readFileSync(f, "utf8"), file: n };
+		if (record ? record.reports.includes(n) && existsSync(f) : existsSync(f)) return { text: readFileSync(f, "utf8"), file: n };
 	}
 	const n = names[0]!;
+	if (record) return { missing: `${dir.rel}/${n} was not produced by the latest build (attempt ${record.attempt}, stage ${record.stage}).` };
 	return { missing: `${dir.rel}/${n} is missing; the vivado_build stage ${PRODUCER[n] ?? "impl"} writes it${PRODUCER[n] === "impl" ? " (run stage impl or bitstream)" : ""}.` };
 }
 
@@ -199,54 +201,64 @@ export const vivadoReport: ToolSpec = {
 		if (!(KINDS as readonly string[]).includes(kind)) return { ok: false, text: `kind must be one of ${KINDS.join(", ")}.` };
 		const dir = pickDir(ctx.workspace, args);
 		if (!dir.ok) return { ok: false, text: dir.text };
+		const record = readBuildRecord(dir.abs);
 		const fail = (r: { missing: string }) => ({ ok: false, text: r.missing });
-		const lines: string[] = [];
+		const lines: string[] = [record
+			? `Reading reports from build attempt ${record.attempt} (stage ${record.stage}, ${record.ok ? "OK" : "FAILED"}: ${record.lastStage})`
+			: `No build record (build.json) in ${dir.rel}; these files may come from an older attempt.`];
 		const finish = () => ({ ok: true, text: lines.slice(0, MAX_LINES).join("\n") });
 		if (kind === "utilization") {
-			const r = readReport(dir, "utilization.rpt", "post_synth_utilization.rpt");
+			const r = readReport(dir, record, "utilization.rpt", "post_synth_utilization.rpt");
 			if ("missing" in r) return fail(r);
 			lines.push(...utilText(r.text, r.file));
 		} else if (kind === "timing") {
-			const r = readReport(dir, "timing_summary.rpt", "post_synth_timing_summary.rpt");
+			const r = readReport(dir, record, "timing_summary.rpt", "post_synth_timing_summary.rpt");
 			if ("missing" in r) return fail(r);
 			lines.push(`Timing (${r.file}):`, ...timingBlock(r.text));
 		} else if (kind === "clocks") {
-			const r = readReport(dir, "clocks.rpt");
+			const r = readReport(dir, record, "clocks.rpt");
 			if ("missing" in r) return fail(r);
 			lines.push(...clockText(clockRows(r.text)));
-			const ci = readReport(dir, "clock_interaction.rpt");
+			const ci = readReport(dir, record, "clock_interaction.rpt");
 			if (!("missing" in ci)) {
 				const rows = interactionRows(ci.text);
 				lines.push(rows.length ? `Clock interaction, not fully timed (${rows.length}):` : "Clock interaction: all crossings timed.", ...rows.slice(0, 15));
 			}
-			const cu = readReport(dir, "clock_utilization.rpt");
+			const cu = readReport(dir, record, "clock_utilization.rpt");
 			if (!("missing" in cu)) lines.push(`Clock resources: ${clockUtil(cu.text) || "none found"}`);
 		} else if (kind === "paths") {
-			const s = readReport(dir, "worst_setup_paths.rpt");
+			const s = readReport(dir, record, "worst_setup_paths.rpt");
 			if ("missing" in s) return fail(s);
 			lines.push(...pathText("Worst setup paths", s.text));
-			const h = readReport(dir, "worst_hold_paths.rpt");
+			const h = readReport(dir, record, "worst_hold_paths.rpt");
 			if ("missing" in h) lines.push(h.missing); else lines.push(...pathText("Worst hold paths", h.text));
 		} else if (kind === "power") {
-			const r = readReport(dir, "power.rpt");
+			const r = readReport(dir, record, "power.rpt");
 			if ("missing" in r) return fail(r);
 			lines.push(...powerText(r.text));
 		} else if (kind === "drc") {
-			const r = readReport(dir, "drc.rpt");
+			const r = readReport(dir, record, "drc.rpt");
 			if ("missing" in r) return fail(r);
 			lines.push(...drcText(r.text));
 		} else {
 			lines.push(`Summary of ${dir.rel}:`);
-			const t = readReport(dir, "timing_summary.rpt", "post_synth_timing_summary.rpt");
+			const t = readReport(dir, record, "timing_summary.rpt", "post_synth_timing_summary.rpt");
 			if ("missing" in t) lines.push(t.missing); else { const d = parseDesignTiming(t.text); lines.push(d ? `Timing (${t.file}): WNS ${d.wns}, TNS ${d.tns}, WHS ${d.whs}, THS ${d.ths}  ${d.wns < 0 || d.whs < 0 ? "FAILED" : "met"}` : `Timing (${t.file}): no Design Timing Summary table.`); }
-			const u = readReport(dir, "utilization.rpt", "post_synth_utilization.rpt");
+			const u = readReport(dir, record, "utilization.rpt", "post_synth_utilization.rpt");
 			if ("missing" in u) lines.push(u.missing); else lines.push(`Utilization (${u.file}): ${utilRows(u.text).filter((r) => ["LUT", "FF", "BRAM tiles", "DSP"].includes(r.label)).map((r) => `${r.label} ${r.used}/${r.avail} (${r.pct}%)`).join(", ") || "no rows"}`);
-			const c = readReport(dir, "clocks.rpt");
+			const c = readReport(dir, record, "clocks.rpt");
 			if ("missing" in c) lines.push(c.missing); else { const cl = clockRows(c.text); lines.push(`Clocks: ${cl.length ? cl.map((x) => `${x.name} ${x.period} ns (${(1000 / x.period).toFixed(1)} MHz)`).join(", ") : "none (no clock constraints)"}`); }
-			const rs = readReport(dir, "route_status.rpt");
+			const rs = readReport(dir, record, "route_status.rpt");
 			lines.push(`Route: ${"missing" in rs ? "not run (stage synth)" : routeStatus(rs.text)}`);
-			const bit = readdirSync(dir.abs).find((f) => f.endsWith(".bit"));
-			lines.push(bit ? `Bitstream: ${dir.rel}/${bit}` : "Bitstream: not written");
+			if (record) {
+				const bitSize = record.bitstream ? (() => { try { return statSync(path.join(dir.abs, `${record.top}.bit`)).size; } catch { return 0; } })() : 0;
+				const current = record.bitstream && bitSize > 0;
+				lines.push(current && record.bitstream ? `Bitstream: ${record.bitstream.path} (attempt ${record.attempt})` : `Bitstream: not written by attempt ${record.attempt}`);
+				if (!current) { const lg = lastGoodLine(dir.abs, dir.rel, record.top); if (lg) lines.push(lg); }
+			} else {
+				const bit = readdirSync(dir.abs).find((f) => f.endsWith(".bit"));
+				lines.push(bit ? `Bitstream: ${dir.rel}/${bit} (no build record)` : "Bitstream: not written");
+			}
 		}
 		return finish();
 	},

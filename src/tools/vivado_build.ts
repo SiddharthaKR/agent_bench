@@ -3,7 +3,7 @@
 // and the timing gate before write_bitstream cannot be relaxed.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
 import { killTree } from "./exec.ts";
@@ -206,6 +206,27 @@ function utilizationHeadline(file: string): string {
 	return wanted.flatMap(([name, re]) => { const m = re.exec(text); return m ? [`${name} ${m[1]}`] : []; }).join(", ");
 }
 
+/** What one vivado_build attempt wrote, saved as build.json next to its reports. */
+export interface BuildRecord {
+	attempt: number; stage: string; ok: boolean; lastStage: string; startedAt: string; finishedAt: string; part: string; top: string;
+	sources: string[]; xdc: string | null; reports: string[]; bitstream: { path: string; bytes: number } | null; failure?: string;
+}
+
+/** Reads <dir>/build.json; undefined when it is missing or unreadable. */
+export function readBuildRecord(dir: string): BuildRecord | undefined {
+	try {
+		const r = JSON.parse(readFileSync(path.join(dir, "build.json"), "utf8")) as BuildRecord;
+		return typeof r?.attempt === "number" ? r : undefined;
+	} catch { return undefined; }
+}
+
+/** The line that points at the bitstream kept from the last successful attempt, if there is one. */
+export function lastGoodLine(dir: string, rel: string, top: string): string | undefined {
+	if (!isFile(path.join(dir, "last-good", `${top}.bit`))) return undefined;
+	const r = readBuildRecord(path.join(dir, "last-good"));
+	return `Last successful bitstream: ${rel}/last-good/${top}.bit${r ? ` (attempt ${r.attempt}, ${r.finishedAt})` : " (no build record)"}`;
+}
+
 export const vivadoBuild: ToolSpec = {
 	name: "vivado_build",
 	summary: "Synthesize, implement or write a bitstream with Vivado from any folder, with no project file.",
@@ -231,21 +252,25 @@ export const vivadoBuild: ToolSpec = {
 		const expanded = expandSources(ctx.workspace, sourceText);
 		if (!expanded.ok) return { ok: false, text: expanded.text };
 		const sources: string[] = [];
+		const sourceRels: string[] = [];
 		for (const rel of expanded.rels) {
 			if (!HDL.test(rel)) return { ok: false, text: `${rel} is not a .v, .sv, .vh or .svh file.` };
 			const resolved = resolveInWorkspace(ctx.workspace, rel);
 			if (!resolved.ok) return { ok: false, text: resolved.text };
 			if (!isFile(resolved.abs)) return { ok: false, text: `The source ${resolved.rel} does not exist.` };
 			sources.push(resolved.abs);
+			sourceRels.push(resolved.rel);
 		}
 		if (sources.every((s) => HEADER.test(s))) return { ok: false, text: "sources has only header files; give at least one .v or .sv file." };
 		let xdcAbs = "-";
+		let xdcRel: string | null = null;
 		if (xdcText) {
 			if (!/\.xdc$/i.test(xdcText)) return { ok: false, text: `${xdcText} is not an .xdc file.` };
 			const resolved = resolveInWorkspace(ctx.workspace, xdcText);
 			if (!resolved.ok) return { ok: false, text: resolved.text };
 			if (!isFile(resolved.abs)) return { ok: false, text: `The constraints file ${resolved.rel} does not exist.` };
 			xdcAbs = resolved.abs;
+			xdcRel = resolved.rel;
 		}
 		const requested = Number(args.seconds);
 		const seconds = Math.min(requested > 0 ? requested : DEFAULT_SECONDS, MAX_SECONDS);
@@ -257,11 +282,36 @@ export const vivadoBuild: ToolSpec = {
 		await mkdir(outDir, { recursive: true });
 		const tclFile = path.join(outDir, "build.tcl");
 		const bitFile = path.join(outDir, `${top}.bit`);
+		const previous = readBuildRecord(outDir);
+		let warning = "";
+		let bitSize = 0;
+		try { bitSize = statSync(bitFile).size; } catch { /* none */ }
+		if (bitSize > 0 && (!previous || (previous.ok && previous.bitstream))) {
+			try {
+				await mkdir(path.join(outDir, "last-good"), { recursive: true });
+				await copyFile(bitFile, path.join(outDir, "last-good", `${top}.bit`));
+				if (previous) await copyFile(path.join(outDir, "build.json"), path.join(outDir, "last-good", "build.json"));
+				else await rm(path.join(outDir, "last-good", "build.json"), { force: true });
+			} catch (err) { warning = `Warning: could not keep the previous bitstream in last-good/: ${String(err)}`; }
+		}
+		for (const f of readdirSync(outDir)) {
+			if (/\.rpt$/i.test(f) || f === "vivado.log" || f === "vivado.jou") await rm(path.join(outDir, f), { force: true });
+		}
+		await rm(bitFile, { force: true });
+		const attempt = (previous?.attempt ?? 0) + 1;
+		const startedAt = new Date().toISOString();
 		await writeFile(tclFile, generateVivadoBuildTcl({ top, part, stage, xdc: xdcAbs !== "-" }));
 		const slash = (p: string) => p.split("\\").join("/");
 		const argv = ["-mode", "batch", "-log", slash(path.join(outDir, "vivado.log")), "-journal", slash(path.join(outDir, "vivado.jou")), "-notrace", "-source", slash(tclFile), "-tclargs", slash(outDir), slash(bitFile), slash(xdcAbs), ...sources.map(slash)];
+		const writeRecord = (r: Pick<BuildRecord, "ok" | "lastStage" | "reports" | "bitstream" | "failure">) => writeFile(path.join(outDir, "build.json"),
+			JSON.stringify({ attempt, stage, ok: r.ok, lastStage: r.lastStage, startedAt, finishedAt: new Date().toISOString(), part, top, sources: sourceRels, xdc: xdcRel, reports: r.reports, bitstream: r.bitstream, ...(r.failure ? { failure: r.failure } : {}) }, null, 2) + "\n");
+		await writeRecord({ ok: false, lastStage: "running", reports: [], bitstream: null });
 		const result = await runVivado(vivado, argv, outDir, seconds * 1000, ctx.signal);
-		if (result.spawnError) return { ok: false, text: /ENOENT/.test(result.spawnError) ? NOT_FOUND : `Could not start Vivado: ${result.spawnError}` };
+		if (result.spawnError) {
+			const text = /ENOENT/.test(result.spawnError) ? NOT_FOUND : `Could not start Vivado: ${result.spawnError}`;
+			await writeRecord({ ok: false, lastStage: "none", reports: [], bitstream: null, failure: text });
+			return { ok: false, text };
+		}
 
 		const out = result.output.replace(/\r\n/g, "\n");
 		const lines = out.replace(/\n$/, "").split("\n");
@@ -270,19 +320,31 @@ export const vivadoBuild: ToolSpec = {
 		const reached = [...lines].reverse().find((l) => /^AB_STAGE \S+ (ok|failed|begin)/.test(l));
 		const stageLine = reached ? reached.replace("AB_STAGE ", "") : "none";
 		const results = lines.filter((l) => l.startsWith("AB_RESULT")).map((l) => l.slice("AB_RESULT ".length));
-		const ok = flowOk && !result.timedOut && result.code === 0;
-		const head: string[] = [];
+		let bitProblem = "";
+		let bytes = 0;
+		if (stage === "bitstream" && flowOk && !result.timedOut && result.code === 0) {
+			try { bytes = statSync(bitFile).size; } catch { bitProblem = `write_bitstream reported success but ${outRel}/${top}.bit is missing`; }
+			if (!bitProblem && bytes === 0) bitProblem = `write_bitstream reported success but ${outRel}/${top}.bit is empty`;
+		}
+		const ok = flowOk && !result.timedOut && result.code === 0 && !bitProblem;
+		const head: string[] = [`Build attempt ${attempt}`];
+		if (warning) head.push(warning);
 		head.push(result.timedOut ? `Timed out after ${seconds} s.` : `${ok ? "OK" : "FAILED"}: vivado_build ${stage} for ${top} on ${part} (exit code ${result.code ?? "none"})`);
 		head.push(`Last stage: ${stageLine}`);
+		if (bitProblem) head.push(bitProblem);
 		for (const e of abErrors) head.push(e);
 		if (results.length) head.push(`Results: ${results.join("; ")}`);
 		if (stage !== "synth" && xdcAbs === "-") head.push("No clock constraints: no xdc was given, so timing is unchecked.");
 		const util = utilizationHeadline(path.join(outDir, stage === "synth" ? "post_synth_utilization.rpt" : "utilization.rpt"));
 		if (util) head.push(`Utilization: ${util}`);
-		const reports = ["post_synth_utilization.rpt", "post_synth_timing_summary.rpt", "route_status.rpt", "timing_summary.rpt", "utilization.rpt", "drc.rpt", "clocks.rpt", "power.rpt", "vivado.log"].filter((f) => existsSync(path.join(outDir, f)));
+		const written = readdirSync(outDir).filter((f) => /\.rpt$/i.test(f)).sort();
+		const reports = ["post_synth_utilization.rpt", "post_synth_timing_summary.rpt", "route_status.rpt", "timing_summary.rpt", "utilization.rpt", "drc.rpt", "clocks.rpt", "power.rpt", "vivado.log"].filter((f) => written.includes(f) || (f === "vivado.log" && existsSync(path.join(outDir, f))));
 		if (reports.length) head.push(`Reports in ${outRel}/: ${reports.join(", ")}`);
-		if (ok && stage === "bitstream" && existsSync(bitFile)) head.push(`Bitstream: ${outRel}/${top}.bit`);
+		if (ok && stage === "bitstream") head.push(`Bitstream: ${outRel}/${top}.bit`);
 		else if (stage === "bitstream") head.push("No bitstream was written.");
+		if (!ok) { const lg = lastGoodLine(outDir, outRel, top); if (lg) head.push(lg); }
+		const failure = ok ? undefined : bitProblem || (result.timedOut ? `timed out after ${seconds} s` : abErrors[0] ?? `exit code ${result.code ?? "none"}, last stage ${stageLine}`);
+		await writeRecord({ ok, lastStage: stageLine, reports: written, bitstream: ok && stage === "bitstream" ? { path: `${outRel}/${top}.bit`, bytes } : null, failure });
 		const digest = await digestXilinxLog({ command: "vivado", output: result.output, exitCode: result.code, timedOut: result.timedOut, timeoutSeconds: seconds, workspace: ctx.workspace, maxLines: 60, enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest });
 		const tail = digest ? digest.text : (lines.length > 60 ? `(last 60 of ${lines.length} lines)\n` : "") + lines.slice(-60).join("\n");
 		return { ok, text: `${head.join("\n")}\n\n${tail}`.trimEnd() };

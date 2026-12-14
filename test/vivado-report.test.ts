@@ -157,3 +157,79 @@ describe("vivado_report", () => {
 		expect(chat.systemPrompt).toContain("vivado_report");
 	});
 });
+
+describe("vivado_report build records", () => {
+	const record = (over: Record<string, unknown>) => JSON.stringify({ attempt: 3, stage: "impl", ok: true, lastStage: "done ok", startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:01:00.000Z", part: "xcku5p-ffvb676-2-e", top: "top", sources: ["rtl/top.sv"], xdc: null, reports: ["utilization.rpt", "timing_summary.rpt"], bitstream: null, ...over });
+
+	it("without build.json the first line warns and a .bit is labeled as unrecorded", async () => {
+		const r = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(await reports(all)));
+		expect(r.text.split("\n")[0]).toContain("No build record (build.json)");
+		expect(r.text).toMatch(/Bitstream: [^\n]*top\.bit[^\n]*no build record/);
+	});
+
+	it("reads only the reports listed for the attempt and says which were not produced", async () => {
+		const ws = await reports({ ...all, "build.json": record({}) });
+		const first = (await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws))).text.split("\n")[0]!;
+		expect(first).toMatch(/^Reading reports from build attempt 3/);
+		expect(first).toContain("impl");
+		expect(first).toContain("OK");
+		const p = await vivadoReport.run({ kind: "power", top: "top" }, ctx(ws));
+		expect(p.ok).toBe(false);
+		expect(p.text).toContain("not produced by the latest build");
+		expect(p.text).not.toContain("0.812");
+		const u = await vivadoReport.run({ kind: "utilization", top: "top" }, ctx(ws));
+		expect(u.text).toContain("LUT | 120");
+	});
+
+	it("labels the bitstream with its attempt only when that attempt wrote it", async () => {
+		const wrote = await reports({ ...all, "build.json": record({ stage: "bitstream", reports: ["utilization.rpt"], bitstream: { path: "runs/vivado_build/top/top.bit", bytes: 1 } }) });
+		const a = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(wrote));
+		expect(a.text).toContain("Bitstream: runs/vivado_build/top/top.bit (attempt 3)");
+		const stale = await reports({ ...all, "build.json": record({ ok: false, lastStage: "gate failed", reports: ["utilization.rpt"] }) });
+		const b = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(stale));
+		expect(b.text.split("\n")[0]).toContain("FAILED");
+		expect(b.text).toContain("Bitstream: not written by attempt 3");
+		expect(b.text).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+	});
+
+	it("shows the last good bitstream when one exists", async () => {
+		const ws = await reports({ ...all, "build.json": record({ ok: false, lastStage: "gate failed", reports: ["utilization.rpt"] }) });
+		await mkdir(path.join(ws, "runs/vivado_build/top/last-good"), { recursive: true });
+		await writeFile(path.join(ws, "runs/vivado_build/top/last-good/top.bit"), "x");
+		await writeFile(path.join(ws, "runs/vivado_build/top/last-good/build.json"), record({ attempt: 2, stage: "bitstream" }));
+		const r = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws));
+		expect(r.text).toContain("Last successful bitstream: runs/vivado_build/top/last-good/top.bit (attempt 2");
+	});
+});
+
+describe("vivado_report build record checks", () => {
+	const rec = (over: Record<string, unknown>) => JSON.stringify({ attempt: 1, stage: "bitstream", ok: true, lastStage: "done ok", startedAt: "a", finishedAt: "b", part: "p", top: "top", sources: [], xdc: "x.xdc", reports: ["utilization.rpt"], bitstream: { path: "runs/vivado_build/top/top.bit", bytes: 3 }, ...over });
+	const { "top.bit": _bit, ...noBit } = all;
+
+	it("does not call a recorded bitstream current when the file is gone", async () => {
+		const r = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(await reports({ ...noBit, "build.json": rec({}) })));
+		expect(r.text).not.toContain("(attempt 1)");
+		expect(r.text).not.toContain("Bitstream: runs/vivado_build/top/top.bit");
+	});
+
+	it("does not call a recorded bitstream current when the file is empty", async () => {
+		const r = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(await reports({ ...noBit, "top.bit": "", "build.json": rec({}) })));
+		expect(r.text).not.toContain("(attempt 1)");
+	});
+
+	it("gives each top its own record when called back to back", async () => {
+		const ws = await reports({ ...all, "build.json": rec({ attempt: 4, stage: "impl", bitstream: null }) });
+		const other = path.join(ws, "runs", "vivado_build", "other");
+		await mkdir(other, { recursive: true });
+		await writeFile(path.join(other, "utilization.rpt"), UTIL);
+		await writeFile(path.join(other, "build.json"), rec({ attempt: 7, stage: "impl", ok: false, lastStage: "gate failed", top: "other", bitstream: null }));
+		const first = (t: string) => t.split("\n")[0]!;
+		const a = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws));
+		const b = await vivadoReport.run({ kind: "summary", top: "other" }, ctx(ws));
+		const c = await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws));
+		expect(first(a.text)).toMatch(/^Reading reports from build attempt 4/);
+		expect(first(b.text)).toMatch(/^Reading reports from build attempt 7/);
+		expect(first(b.text)).toContain("FAILED");
+		expect(first(c.text)).toBe(first(a.text));
+	});
+});
