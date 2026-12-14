@@ -361,7 +361,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
 			const server = options.getServer ? options.getServer() : options.server;
 			const messages = toChatMessages(context.messages);
-			const n = ++requestNo;
+			let n = ++requestNo;
 			const chars = messages.reduce((sum, m) => sum + m.content.length, 0);
 			// Only the messages added since the last request are written, to keep the trace small.
 			const fresh = messages.length >= sentCount ? messages.slice(sentCount) : messages;
@@ -409,15 +409,37 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				options.onDelta?.(kind, delta);
 			};
 			try {
-				const response = await doFetch(`${server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
+				const send = (requestBody: Record<string, unknown>) => doFetch(`${server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
 					method: "POST",
 					headers: {
 						"content-type": "application/json",
 						...(server.apiKey ? { authorization: `Bearer ${server.apiKey}` } : {}),
 					},
-					body: JSON.stringify(body),
+					body: JSON.stringify(requestBody),
 					signal: streamOptions?.signal,
 				});
+				let response = await send(body);
+				if (response.status === 500 && body.tools === undefined && options.tools.length > 0) {
+					const detail = (await response.text()).slice(0, 500);
+					if (!detail.includes("in tool call")) {
+						return fail("error", `Model server answered ${response.status}: ${detail}`);
+					}
+					if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
+					const reminder: ChatMessage = {
+						role: "user",
+						content: "The model server could not parse your previous tool call. Continue the same task. For a tool call, use a plain-text @tool block ending with @end.",
+					};
+					// Keep the reminder local to this request and the roles alternating for Gemma.
+					const last = messages.at(-1);
+					const retryMessages = last?.role === "user"
+						? [...messages.slice(0, -1), { ...last, content: `${last.content}\n\n${reminder.content}` }]
+						: [...messages, reminder];
+					const retryOf = n;
+					n = ++requestNo;
+					options.trace.write({ type: "request", request: n, messages: retryMessages.length, chars: retryMessages.reduce((sum, m) => sum + m.content.length, 0), newMessages: [reminder], retryOf, retryReason: "native_tool_parse" });
+					options.onSend?.(n);
+					response = await send({ ...body, messages: retryMessages });
+				}
 				if (!response.ok) {
 					const detail = (await response.text()).slice(0, 500);
 					return fail("error", `Model server answered ${response.status}: ${detail}`);
