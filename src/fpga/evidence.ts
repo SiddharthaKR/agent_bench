@@ -1,4 +1,4 @@
-import type { CommandStep, StepRun, VerificationCheck, VerificationKind, VerificationSummary, Workflow } from "../shared/api.ts";
+import type { CommandStep, StepRun, TurnVerdict, VerificationCheck, VerificationKind, VerificationSummary, Workflow } from "../shared/api.ts";
 
 import { checkFromOutput, evaluateCompletion } from "./tool-output.ts";
 
@@ -80,6 +80,10 @@ export interface ToolCheckInput {
 	output?: string;
 	/** Exact command to rerun this check, when the run recorded one. */
 	command?: string;
+	/** Overrides the kind the tool name implies (vivado_build depends on its stage). */
+	kind?: VerificationKind;
+	/** Further kinds a passing run satisfies. */
+	satisfies?: VerificationKind[];
 }
 
 export interface ToolEvidenceExtra {
@@ -89,7 +93,9 @@ export interface ToolEvidenceExtra {
 
 /** Default required checks for an edit: compile and simulation for RTL, nothing declared otherwise. */
 export function defaultRequiredChecks(changedFiles: readonly string[]): VerificationKind[] {
-	return changedFiles.some((f) => /\.(?:s?vh?|vhdl?)$/i.test(f)) ? ["compile", "simulation"] : [];
+	const rtl = changedFiles.some((f) => /\.(?:s?vh?|vhdl?)$/i.test(f));
+	const constraints = changedFiles.some((f) => /\.(?:xdc|sdc)$/i.test(f));
+	return [...(rtl ? ["compile", "simulation"] as const : []), ...(constraints ? ["implementation"] as const : [])];
 }
 
 /** Build unified verification evidence from interactive/agent check calls. */
@@ -99,13 +105,15 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 	// Keep the latest outcome per (tool, target) without inventing unrun checks.
 	for (let i = checks.length - 1; i >= 0; i--) {
 		const item = checks[i]!;
-		const key = `${item.tool}\0${item.target}`;
+		const key = `${item.tool}\0${item.target}\0${item.kind ?? ""}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
 		const name = item.target ? `${item.tool} ${item.target}` : item.tool;
 		const firstLine = item.error?.split(/\r?\n/).find((line) => line.trim())?.trim();
 		// The tool name decides first: a target path such as sim/tb.sv must not turn a compile into a simulation.
-		const kind = TOOL_KINDS[item.tool] ?? classifyCheckText(`${item.tool} ${item.target}`);
+		const kind = item.kind ?? TOOL_KINDS[item.tool] ?? classifyCheckText(`${item.tool} ${item.target}`);
+		// run_sim compiles before it simulates.
+		const satisfies = item.passed ? [...new Set([...(item.satisfies ?? []), ...(kind === "simulation" ? ["compile" as const] : [])])] : [];
 		const parsed = item.output ? checkFromOutput({ kind, name, command: item.command ?? name, output: item.output, exitCode: item.passed ? 0 : 1 }) : undefined;
 		out.unshift({
 			...parsed,
@@ -116,6 +124,8 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 			command: item.command ?? name,
 			expectation: "success",
 			ms: 0,
+			...(satisfies.length ? { satisfies } : {}),
+			...(item.ranBeforeLastEdit ? { stale: true } : {}),
 			...(item.passed ? {} : (parsed?.firstFailure ?? firstLine) ? { firstFailure: parsed?.firstFailure ?? firstLine! } : {}),
 		});
 	}
@@ -136,5 +146,18 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 	// Stale checks (before the last edit) cannot satisfy the gate.
 	const fresh = buildToolVerification(false, checks.filter((item) => !item.ranBeforeLastEdit));
 	const gate = evaluateCompletion(fresh, { sourceEdit: hasSourceEdits, required });
-	return { ...summary, completion: gate.state, unverified: [...unverified, ...gate.missing.map((m) => `Required ${m}`)] };
+	return { ...summary, completion: gate.state, required: [...required], unverified: [...unverified, ...gate.missing.map((m) => `Required ${m}`)] };
+}
+
+/** The single verdict for a turn's edits. "passed" needs every required kind freshly passed and nothing freshly failed. */
+export function turnVerdict(summary: VerificationSummary | undefined, opts: { hasEdits: boolean }): TurnVerdict {
+	if (!opts.hasEdits) return { state: "not-applicable", passed: [], remaining: [] };
+	const required = summary?.required ?? [];
+	const checks = summary?.checks ?? [];
+	const fresh = checks.filter((c) => !c.stale);
+	const passed = [...new Set(fresh.filter((c) => c.status === "pass").flatMap((c) => [c.kind, ...(c.satisfies ?? [])]))];
+	const remaining = required.filter((kind) => !passed.includes(kind));
+	if (fresh.some((c) => c.status === "fail")) return { state: "failed", passed, remaining };
+	if (fresh.length === 0) return { state: checks.length > 0 ? "stale" : "not-run", passed: [], remaining: [...required] };
+	return { state: remaining.length === 0 && summary?.completion !== "unverified" ? "passed" : "incomplete", passed, remaining };
 }

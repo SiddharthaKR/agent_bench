@@ -1,8 +1,8 @@
-import type { SessionEvent, VerificationKind, VerificationSummary } from "./shared/api.ts";
-import { buildToolVerification, defaultRequiredChecks, type ToolCheckInput } from "./fpga/evidence.ts";
+import type { SessionEvent, TurnVerdict, VerificationKind, VerificationSummary } from "./shared/api.ts";
+import { buildToolVerification, defaultRequiredChecks, turnVerdict, type ToolCheckInput } from "./fpga/evidence.ts";
 
 /** Code a check (test, build, compile, simulation) can verify; a page or note such as index.html is not. */
-export const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|kts|c|cc|cpp|cxx|h|hh|hpp|v|sv|vh|svh|vhd|vhdl|tcl|sh|bash)$/i;
+export const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|py|rs|go|java|kt|kts|c|cc|cpp|cxx|h|hh|hpp|v|sv|vh|svh|vhd|vhdl|xdc|sdc|tcl|sh|bash)$/i;
 
 export interface WalkthroughFile {
 	path: string;
@@ -25,7 +25,9 @@ export interface WalkthroughEvent {
 	branch?: string;
 	files: WalkthroughFile[];
 	checks: WalkthroughCheck[];
-	verification: "passed" | "failed" | "stale" | "not-run" | "not-applicable";
+	verification: TurnVerdict["state"];
+	/** The one verdict; `verification` is its state. */
+	verdict?: TurnVerdict;
 	evidence?: VerificationSummary;
 	modelCalls: number;
 	toolCalls: number;
@@ -47,9 +49,18 @@ export interface BuildWalkthroughInput {
 	checkpoint?: string;
 }
 
-const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
+const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "vivado_build", "terminal-free"]);
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
 const CHECK_SHELL_CALL_RE = /(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
+
+/** Stage of a vivado_build step: the call's stage argument, else the result text. */
+function vivadoBuildStage(call: string, result: string): "synth" | "impl" | "bitstream" {
+	const arg = /^\s*stage\s*[:=]\s*(\w+)/im.exec(call)?.[1]?.toLowerCase() ?? /vivado_build\s+(synth|impl|bitstream)\b/i.exec(result)?.[1]?.toLowerCase();
+	if (arg === "bitstream" || arg === "impl" || arg === "synth") return arg;
+	if (/bitstream/i.test(result)) return "bitstream";
+	if (/implementation|\bimpl\b|place|route/i.test(result)) return "impl";
+	return "synth";
+}
 
 function firstErrorLine(result: string): string | undefined {
 	const lines = result.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
@@ -107,14 +118,23 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	const evidenceInputs: ToolCheckInput[] = [];
 	for (let i = 0; i < steps.length; i++) {
 		const step = steps[i]!;
-		const isCheck = CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)
-			|| (step.tool === "run_shell" && CHECK_SHELL_CALL_RE.test(step.call));
+		// A report reads an existing run; it never checks the edit.
+		const isCheck = step.tool !== "vivado_report" && (CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)
+			|| (step.tool === "run_shell" && CHECK_SHELL_CALL_RE.test(step.call)));
 		if (!isCheck || step.status === "running" || step.status === "waiting") continue;
 		const passed = step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
 		const stale = lastEditIndex > i;
 		const call = step.call.trim();
-		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
+		let build: Pick<ToolCheckInput, "kind" | "satisfies"> = {};
+		if (step.tool === "vivado_build") {
+			let stage = vivadoBuildStage(step.call, step.result);
+			// A build without an xdc: argument did not read the edited constraints, so it cannot cover them.
+			const constraintEdit = [...fileMap.keys()].some((f) => /\.(?:xdc|sdc)$/i.test(f));
+			if (constraintEdit && stage !== "synth" && !/^\s*xdc\s*[:=]\s*\S/im.test(step.call)) stage = "synth";
+			build = stage === "synth" ? { kind: "synthesis" } : stage === "impl" ? { kind: "implementation" } : { kind: "implementation", satisfies: ["timing"] };
+		}
+		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
 		checks.push({
 			tool: step.tool,
 			target: step.target,
@@ -127,13 +147,17 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	// No card for a turn that only wrote pages or notes (an index.html from a plain chat): nothing ran, nothing is required.
 	const required = input.requiredChecks ?? defaultRequiredChecks([...fileMap.keys()]);
 	const needsVerification = checks.length > 0 || (fileMap.size > 0 && (required.length > 0 || [...fileMap.keys()].some((file) => SOURCE_FILE_RE.test(file))));
+	const evidence = needsVerification ? buildToolVerification(fileMap.size > 0, evidenceInputs, required, { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) : undefined;
+	const verdict = evidence ? turnVerdict(evidence, { hasEdits: fileMap.size > 0 }) : undefined;
+	if (verdict?.state === "stale" && lastEditPath) verdict.staleAfter = lastEditPath;
 	const out: WalkthroughEvent = {
 		type: "walkthrough",
 		id: input.id,
 		files: [...fileMap.values()],
 		checks,
-		verification: needsVerification ? verificationState([...fileMap.values()], checks) : "not-applicable",
-		...(needsVerification ? { evidence: buildToolVerification(fileMap.size > 0, evidenceInputs, required, { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) } : {}),
+		verification: verdict?.state ?? "not-applicable",
+		...(verdict ? { verdict } : {}),
+		...(evidence ? { evidence } : {}),
 		modelCalls: input.modelCalls,
 		toolCalls: steps.length,
 		seconds: Math.round(Math.max(0, input.seconds) * 10) / 10,
@@ -143,13 +167,4 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	}
 	if (input.model) out.model = input.model;
 	return out;
-}
-
-function verificationState(files: readonly WalkthroughFile[], checks: readonly WalkthroughCheck[]): WalkthroughEvent["verification"] {
-	if (files.length === 0) return "not-applicable";
-	const fresh = checks.filter((check) => !check.ranBeforeLastEdit);
-	if (fresh.length === 0) return checks.length > 0 ? "stale" : "not-run";
-	const latest = new Map<string, WalkthroughCheck>();
-	for (const check of fresh) latest.set(`${check.tool}\0${check.target}`, check);
-	return [...latest.values()].every((check) => check.passed) ? "passed" : "failed";
 }

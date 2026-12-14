@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { approvePlan, filesAffectedFromTurn, summarizeRestorePreview, walkthroughVerification } from "./safety.ts";
+import { approvePlan, filesAffectedFromTurn, summarizeRestorePreview, verificationLabel, walkthroughVerification } from "./safety.ts";
 import { initialState, reduce } from "./reduce.ts";
 
 describe("work safety helpers", () => {
@@ -49,6 +49,28 @@ describe("work safety helpers", () => {
 		expect(walkthroughVerification({ ...base, checks: [] })).toBe("not-run");
 		expect(walkthroughVerification({ ...base, checks: [{ tool: "test", target: "", passed: true, ranBeforeLastEdit: true }] })).toBe("stale");
 		expect(walkthroughVerification({ ...base, checks: [{ tool: "test", target: "", passed: true }] })).toBe("passed");
+	});
+
+	it("passes the server's incomplete verdict through and labels every state", () => {
+		const base = { type: "walkthrough" as const, id: "w", files: [{ path: "a.sv", added: 1, removed: 0 }], checks: [], modelCalls: 1, toolCalls: 1, seconds: 1 };
+		const item = (verification: string, verdict?: object) => ({ ...base, verification, ...(verdict ? { verdict } : {}) }) as never;
+		expect(walkthroughVerification(item("incomplete"))).toBe("incomplete");
+		expect(verificationLabel(item("passed", { state: "passed", passed: ["compile", "simulation"], remaining: [] }))).toBe("Verified");
+		expect(verificationLabel(item("incomplete", { state: "incomplete", passed: ["compile"], remaining: ["simulation"] }))).toBe("Partly verified: simulation not run");
+		expect(verificationLabel(item("passed", { state: "incomplete", passed: ["compile"], remaining: ["simulation"] }))).toBe("Partly verified: simulation not run");
+		expect(verificationLabel(item("failed", { state: "failed", passed: [], remaining: [] }))).toBe("Check failed");
+		expect(verificationLabel(item("stale", { state: "stale", passed: [], remaining: [], staleAfter: "rtl/c.sv" }))).toBe("Stale: rtl/c.sv edited after the last check");
+		expect(verificationLabel(item("not-run", { state: "not-run", passed: [], remaining: [] }))).toBe("Not verified");
+	});
+
+	it("labels a saved walkthrough with no verdict from its verification field", () => {
+		const base = { type: "walkthrough" as const, id: "w", files: [{ path: "a.sv", added: 1, removed: 0 }], checks: [], modelCalls: 1, toolCalls: 1, seconds: 1 };
+		const label = (verification: string) => verificationLabel({ ...base, verification } as never);
+		expect(label("passed")).toBe("Verified");
+		expect(label("failed")).toBe("Check failed");
+		expect(label("not-run")).toBe("Not verified");
+		expect(label("stale")).toMatch(/^Stale/);
+		expect(label("incomplete")).toMatch(/^Partly verified/);
 	});
 
 	it("groups restore preview items into restore, delete, conflict, and notRestorable", () => {

@@ -124,6 +124,8 @@ export type SessionEvent =
 	/** A file in the project changed (by the agent). */
 	| { type: "file"; path: string }
 	| { type: "speculative"; active: boolean; draftModel?: string; statusLine?: string }
+	/** One turn's summary: files, checks and the verdict. */
+	| import("../walkthrough.ts").WalkthroughEvent
 	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number; server?: string; model?: string; /** The context budget the session trims to. */ contextLimit?: number; /** Sampling temperature sent; absent means the server's default. */ temperature?: number };
 
 export interface CreateSessionRequest {
@@ -449,6 +451,10 @@ export interface VerificationCheck {
 	resources?: Partial<Record<VerificationResource, number>>;
 	/** Present only for Vitis HLS csynth checks. */
 	hls?: { ii?: number; latencyCycles?: number; diagnostics?: string[] };
+	/** Other required kinds this passing check also satisfies (a simulation compiles first; a bitstream build implements and times). */
+	satisfies?: VerificationKind[];
+	/** Ran before the last edit, so it cannot satisfy a gate. */
+	stale?: boolean;
 }
 export type VerificationResource = "lut" | "ff" | "bram" | "uram" | "dsp";
 export interface VerificationSummary {
@@ -463,6 +469,18 @@ export interface VerificationSummary {
 	reproduction?: string;
 	/** Set once a source edit is known; "verified" needs every required check to pass. */
 	completion?: "verified" | "unverified";
+	/** Required check kinds the gate used; lets the turn verdict be recomputed from the summary. */
+	required?: VerificationKind[];
+}
+
+export type TurnVerdictState = "passed" | "incomplete" | "failed" | "stale" | "not-run" | "not-applicable";
+/** The one verdict for a turn's edits: the walkthrough, the reminder and the web labels all derive from it. */
+export interface TurnVerdict {
+	state: TurnVerdictState;
+	passed: VerificationKind[];
+	remaining: VerificationKind[];
+	/** The file edited after the last check (stale only). */
+	staleAfter?: string;
 }
 
 export interface WorkflowRunState {

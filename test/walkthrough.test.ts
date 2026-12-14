@@ -91,6 +91,7 @@ describe("buildWalkthrough", () => {
 				},
 			],
 			verification: "failed",
+			verdict: expect.objectContaining({ state: "failed" }),
 			evidence: expect.objectContaining({ completion: "unverified", changedFiles: ["mux.v", "tb.v"] }),
 			modelCalls: 2,
 			toolCalls: 3,
@@ -178,8 +179,10 @@ describe("buildWalkthrough", () => {
 			id: "w2",
 			files: [{ path: "a.v", added: 3, removed: 1 }],
 			checks: [{ tool: "run_sim", target: "a.v", passed: true }],
+			// run_sim compiles before it simulates, so a passing simulation also satisfies compile.
 			verification: "passed",
-			evidence: expect.objectContaining({ completion: "unverified", changedFiles: ["a.v"], unverified: expect.arrayContaining(["Required compile: NOT RUN"]) }),
+			verdict: expect.objectContaining({ state: "passed", remaining: [] }),
+			evidence: expect.objectContaining({ completion: "verified", changedFiles: ["a.v"] }),
 			modelCalls: 1,
 			toolCalls: 4,
 			seconds: 1,
@@ -230,13 +233,17 @@ describe("buildWalkthrough", () => {
 		expect(buildWalkthrough({ id: "stale", events: [oldCheck, edit, proposal], modelCalls: 1, seconds: 1 })?.verification).toBe("stale");
 	});
 
-	it("counts a successful test command run through the shell as verification", () => {
+	it("records a successful shell test and uses it to satisfy a declared command gate", () => {
 		const events: SessionEvent[] = [
 			{ type: "step", id: "e", tool: "write_file", target: "a.ts", status: "ok", thinking: "", call: "", result: "Saved" },
 			{ type: "proposal", id: "e", path: "a.ts", isNew: true, diff: [{ kind: "add", text: "x", line: 1 }], state: "accepted" },
 			{ type: "step", id: "c", tool: "run_shell", target: "", status: "ok", thinking: "", call: "@tool run_shell\ncommand: npm test\n@end", result: "PASS" },
 		];
-		expect(buildWalkthrough({ id: "shell", events, modelCalls: 1, seconds: 1 })?.verification).toBe("passed");
+		const input = { id: "shell", events, modelCalls: 1, seconds: 1 };
+		const undeclared = buildWalkthrough(input);
+		expect(undeclared?.checks).toMatchObject([{ tool: "run_shell", passed: true }]);
+		expect(undeclared?.verification).toBe("incomplete");
+		expect(buildWalkthrough({ ...input, requiredChecks: ["command"] })?.verification).toBe("passed");
 	});
 });
 

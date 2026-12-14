@@ -68,7 +68,7 @@ afterEach(async () => {
 	await rm(root, { recursive: true, force: true });
 });
 
-function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec = okExec, vivadoRoot?: string, compileAfterEdit?: boolean) {
+function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec = okExec, vivadoRoot?: string, compileAfterEdit?: boolean, verifyAfterEdit = false) {
 	return createSession({
 		id: "s1",
 		vivadoRoot,
@@ -78,7 +78,7 @@ function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec
 		commands: { compile: ["iverilog"], simulate: ["vvp"] },
 		runsDir: path.join(root, "runs"),
 		askFirst,
-		verifyAfterEdit: false,
+		verifyAfterEdit,
 		compileAfterEdit,
 		exec,
 		fetchFn: model.fetchFn,
@@ -153,6 +153,33 @@ describe("session", () => {
 		await done;
 		expect(model.requests).toHaveLength(4);
 		expect(model.requests[2]!.messages.at(-1)!.content).toContain("no successful check ran");
+		// No simulator is configured, so simulation stays required and unrun: the honest verdict is incomplete, not verified.
+		expect(session.events).toContainEqual(expect.objectContaining({ type: "walkthrough", verification: "incomplete" }));
+	});
+
+	it("reminds once when only a compile followed an RTL edit, naming the missing simulation", async () => {
+		const model = fakeModel([WRITE, "@tool compile\nfiles: a.v\n@end", "Done.", "Done again."]);
+		const session = await open(model, false, okExec, undefined, false, true);
+		const done = idleAfterWork(session);
+		session.send("Create it.");
+		await done;
+		const reminders = model.requests.at(-1)!.messages.filter((m, i) => i > 0 && m.role === "user" && /simulation/i.test(m.content));
+		expect(model.requests).toHaveLength(4);
+		expect(reminders).toHaveLength(1);
+		expect(reminders[0]!.content).toMatch(/simulation/i);
+		const walkthroughs = session.events.filter((e) => e.type === "walkthrough");
+		expect(walkthroughs).toHaveLength(1);
+		expect(walkthroughs[0]).toMatchObject({ verification: "incomplete" });
+	});
+
+	it("does not remind after compile and run_sim both passed", async () => {
+		const model = fakeModel([WRITE, "@tool compile\nfiles: a.v\n@end", "@tool run_sim\nfiles: a.v\n@end", "Verified."]);
+		const passExec: Exec = async () => ({ code: 0, stdout: "PASS: 4 checks\n", stderr: "", timedOut: false, notFound: false });
+		const session = await open(model, false, passExec, undefined, false, true);
+		const done = idleAfterWork(session);
+		session.send("Create it.");
+		await done;
+		expect(model.requests).toHaveLength(4);
 		expect(session.events).toContainEqual(expect.objectContaining({ type: "walkthrough", verification: "passed" }));
 	});
 

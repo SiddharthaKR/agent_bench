@@ -20,6 +20,14 @@ describe("VerificationCard", () => {
 });
 
 describe("VerificationCard HLS and verdict", () => {
+	it("renders the Work chat verdict in the evidence card", () => {
+		const card = createElement(VerificationCard, {
+			verification: { overall: "pass", checks: [], unverified: [], completion: "unverified" },
+			turnStatus: { label: "Partly verified: simulation not run", tone: "warn" },
+		});
+		expect(renderToStaticMarkup(card)).toContain("Partly verified: simulation not run");
+	});
+
 	const hlsCheck: VerificationCheck = { stepId: "csynth", name: "csynth", kind: "synthesis", status: "fail", command: "v++", expectation: "success", ms: 0, firstFailure: "II 2 exceeds target 1", hls: { ii: 2, latencyCycles: 130, diagnostics: ["memory ports on array 'a' limit II to 2"] } };
 	it("shows II, latency and the bottleneck explanation", () => {
 		const html = renderToStaticMarkup(createElement(VerificationCard, { verification: { overall: "fail", checks: [hlsCheck], unverified: [] } }));

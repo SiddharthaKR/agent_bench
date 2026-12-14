@@ -33,7 +33,7 @@ import type { SubagentRunner } from "./subagent.ts";
 import type { CommandConfig, Exec, ToolSpec } from "./types.ts";
 import { checkpointsDir, finalizeTurnCheckpoint, initTurnCheckpoint, listCheckpoints, previewRestoreToTurn, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary, type RestorePreview } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
-import { buildWalkthrough, SOURCE_FILE_RE } from "./walkthrough.ts";
+import { buildWalkthrough } from "./walkthrough.ts";
 import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
 import { loadProjectConfig } from "./project.ts";
 import { buildProjectCommandTools } from "./project-tools.ts";
@@ -125,8 +125,14 @@ const READ_ONLY_TOOLS = new Set([
 	"propose_workflow",
 ]);
 const NET_REMOTE_TOOLS = new Set(["net_iperf", "net_counters", "net_capture", "net_latency"]);
-const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
-const CHECK_COMMAND_RE = /(?:^|[;&|]\s*|\s)(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
+/** Names what the turn verdict still lacks; the generic text when it names nothing. */
+export function verificationReminder(verdict: import("./shared/api.ts").TurnVerdict): string {
+	if (verdict.state === "not-run" || verdict.remaining.length === 0) return VERIFY_AFTER_EDIT_REMINDER;
+	const need = verdict.remaining.join(" and ");
+	const lead = verdict.state === "stale" ? `Files changed after the last check. Required ${need} has not run after the last edit.` : `Required ${need} has not run after the last edit.`;
+	return `${lead} Run it now and fix failures if possible; if it cannot run, say exactly why instead of claiming verification.`;
+}
+
 export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
 const MEMORY_CAP = 6000;
 
@@ -398,9 +404,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let lastContextTokens = 0;
 		let saved = false;
 		let reminded = false;
-		let sourceEditedSinceCheck = false;
 		let verificationReminded = false;
-		const verificationCalls = new Set<string>();
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
 		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
 		const applyCompaction = (messages: AgentMessage[]): AgentMessage[] => {
@@ -747,12 +751,17 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						agent.followUp({ role: "user", content: SAVE_REMINDER, timestamp: Date.now() });
 						return;
 					}
-					if (mode !== "plan" && options.verifyAfterEdit === true && sourceEditedSinceCheck && !verificationReminded) {
-						verificationReminded = true;
-						trace.write({ type: "guard", reason: VERIFY_AFTER_EDIT_REMINDER, stop: false });
-						note(VERIFY_AFTER_EDIT_REMINDER);
-						agent.followUp({ role: "user", content: VERIFY_AFTER_EDIT_REMINDER, timestamp: Date.now() });
-						return;
+					if (mode !== "plan" && options.verifyAfterEdit === true && !verificationReminded) {
+						// Same function as the walkthrough card, over this turn's events so far.
+						const verdict = buildWalkthrough({ id: "verdict", events: events.slice(currentTurnStart), modelCalls: 0, seconds: 0, checkTools: projectToolNames, ...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}) })?.verdict;
+						if (verdict && (verdict.state === "not-run" || verdict.state === "stale" || verdict.state === "incomplete" && verdict.remaining.length > 0)) {
+							verificationReminded = true;
+							const reminder = verificationReminder(verdict);
+							trace.write({ type: "guard", reason: reminder, stop: false });
+							note(reminder);
+							agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
+							return;
+						}
 					}
 					const answer = text.join("\n").trim();
 					const thought = reasoning.join("\n\n").trim();
@@ -763,10 +772,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 			} else if (event.type === "tool_execution_start") {
 				const args = (event.args ?? {}) as Record<string, unknown>;
-				if (CHECK_TOOLS.has(event.toolName) || projectToolNames.has(event.toolName)
-					|| (event.toolName === "run_shell" && CHECK_COMMAND_RE.test(String(args.command ?? "")))) {
-					verificationCalls.add(event.toolCallId);
-				}
 				const invalid = event.toolName === INVALID_CALL;
 				const { content, ...plain } = args;
 				const call = invalid
@@ -798,12 +803,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const proposal = proposals.get(event.toolCallId);
 				const status: StepStatus = refused.get(event.toolCallId) ?? (event.isError ? "error" : "ok");
 				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) saved = true;
-				if (status === "ok" && CODE_EDIT_TOOLS.has(event.toolName)) {
-					const editedPath = proposal?.path ?? step?.target ?? "";
-					if (SOURCE_FILE_RE.test(editedPath)) sourceEditedSinceCheck = true;
-				}
-				if (status === "ok" && verificationCalls.has(event.toolCallId)) sourceEditedSinceCheck = false;
-				verificationCalls.delete(event.toolCallId);
 				if (status === "ok" && (event.toolName === "read_file" || EDIT_TOOLS.has(event.toolName)) && step?.target) {
 					noteRecentFile(step.target);
 				}
@@ -817,9 +816,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			busy = true;
 			saved = false;
 			reminded = false;
-			sourceEditedSinceCheck = false;
 			verificationReminded = false;
-			verificationCalls.clear();
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 			const turnEventStart = Math.max(0, events.length - 1);

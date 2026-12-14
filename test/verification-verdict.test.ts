@@ -1,0 +1,166 @@
+import { describe, expect, it } from "vitest";
+import type { SessionEvent } from "../src/shared/api.ts";
+import { buildToolVerification, defaultRequiredChecks, turnVerdict } from "../src/fpga/evidence.ts";
+import { buildWalkthrough } from "../src/walkthrough.ts";
+
+const step = (id: string, tool: string, target: string, extra: { call?: string; result?: string; status?: "ok" | "error" } = {}): SessionEvent => ({
+	type: "step", id, tool, target, status: extra.status ?? "ok", thinking: "", call: extra.call ?? "", result: extra.result ?? "ok",
+});
+/** An accepted edit: the step plus the proposal the session emits for it. */
+const edit = (id: string, tool: string, file: string): SessionEvent[] => [
+	step(id, tool, file),
+	{ type: "proposal", id, path: file, isNew: false, diff: [{ kind: "add", text: "x", line: 1 }], state: "accepted" },
+];
+const vivado = (id: string, stage: string, extra: { result?: string; status?: "ok" | "error"; xdc?: string } = {}) => {
+	const { xdc, ...rest } = extra;
+	return step(id, "vivado_build", "", { call: `@tool vivado_build\nstage: ${stage}\n${xdc ? `xdc: ${xdc}\n` : ""}@end`, ...rest });
+};
+const walk = (events: SessionEvent[], extra: object = {}) => buildWalkthrough({ id: "w", events, modelCalls: 1, seconds: 1, ...extra })!;
+
+describe("turnVerdict", () => {
+	const summary = (checks: { tool: string; target?: string; passed: boolean; stale?: boolean }[], files = ["rtl/c.sv"]) =>
+		buildToolVerification(true, checks.map((c) => ({ tool: c.tool, target: c.target ?? "", passed: c.passed, ...(c.stale ? { ranBeforeLastEdit: true } : {}) })), defaultRequiredChecks(files), { changedFiles: files });
+
+	it("is not-applicable without edits or evidence, and not-run for edits with no checks", () => {
+		expect(turnVerdict(undefined, { hasEdits: false }).state).toBe("not-applicable");
+		expect(turnVerdict(undefined, { hasEdits: true }).state).toBe("not-run");
+	});
+
+	it("is passed only when every required kind passed", () => {
+		const v = turnVerdict(summary([{ tool: "compile", passed: true }, { tool: "run_sim", passed: true }]), { hasEdits: true });
+		expect(v).toMatchObject({ state: "passed", remaining: [] });
+		expect(v.passed).toEqual(expect.arrayContaining(["compile", "simulation"]));
+	});
+
+	it("is incomplete when a required kind is missing", () => {
+		const v = turnVerdict(summary([{ tool: "compile", passed: true }]), { hasEdits: true });
+		expect(v.state).toBe("incomplete");
+		expect(v.remaining).toEqual(["simulation"]);
+		expect(v.passed).toContain("compile");
+	});
+
+	it("is failed when a fresh check failed, even if others passed", () => {
+		expect(turnVerdict(summary([{ tool: "compile", passed: true }, { tool: "run_sim", passed: false }]), { hasEdits: true }).state).toBe("failed");
+	});
+
+	it("is stale when every check ran before the last edit", () => {
+		expect(turnVerdict(summary([{ tool: "compile", passed: true, stale: true }, { tool: "run_sim", passed: true, stale: true }]), { hasEdits: true }).state).toBe("stale");
+	});
+});
+
+describe("defaultRequiredChecks", () => {
+	it("maps file types to required checks", () => {
+		expect(defaultRequiredChecks(["rtl/a.sv"])).toEqual(["compile", "simulation"]);
+		for (const f of ["a.v", "a.vh", "a.svh", "a.vhd", "a.vhdl"]) expect(defaultRequiredChecks([f])).toEqual(["compile", "simulation"]);
+		expect(defaultRequiredChecks(["pins.xdc"])).toEqual(["implementation"]);
+		expect(defaultRequiredChecks(["timing.sdc"])).toEqual(["implementation"]);
+		expect([...defaultRequiredChecks(["rtl/a.sv", "pins.xdc"])].sort()).toEqual(["compile", "implementation", "simulation"]);
+		expect(defaultRequiredChecks(["notes.txt"])).toEqual([]);
+	});
+});
+
+describe("walkthrough verdict", () => {
+	it("keeps the verdict and evidence unverified when there is no configured gate", () => {
+		const wt = walk([...edit("e", "replace_lines", "src/a.ts"), step("c", "compile", "src/a.ts")]);
+		expect(wt.evidence?.completion).toBe("unverified");
+		expect(wt.verdict).toMatchObject({ state: "incomplete", remaining: [] });
+	});
+
+	it("RTL edit plus only a passing compile is incomplete, naming the missing simulation", () => {
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv")]);
+		expect(wt.verification).toBe("incomplete");
+		expect(wt.verdict).toMatchObject({ state: "incomplete", remaining: ["simulation"] });
+		expect(wt.verdict!.passed).toContain("compile");
+		expect(wt.evidence?.completion).toBe("unverified");
+	});
+
+	it("RTL edit with compile and simulation is passed with nothing remaining", () => {
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "tb/tb.sv")]);
+		expect(wt.verification).toBe("passed");
+		expect(wt.verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("a failing check is failed", () => {
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv", { status: "error", result: "c.sv:1: error: bad" })]);
+		expect(wt.verification).toBe("failed");
+		expect(wt.verdict?.state).toBe("failed");
+	});
+
+	it("an edit after a passing check is stale and names the edited file", () => {
+		const wt = walk([...edit("e1", "write_file", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "tb/tb.sv"), ...edit("e2", "replace_lines", "rtl/d.sv")]);
+		expect(wt.verification).toBe("stale");
+		expect(wt.verdict).toMatchObject({ state: "stale", staleAfter: "rtl/d.sv" });
+	});
+
+	it("keeps a non-source page not-applicable", () => {
+		const wt = walk(edit("e", "write_file", "index.html"));
+		expect(wt.verification).toBe("not-applicable");
+		expect(wt.verdict?.state ?? "not-applicable").toBe("not-applicable");
+	});
+});
+
+describe("vivado_build as a check", () => {
+	it("XDC-only edit: not-run without a check, passed after an impl build", () => {
+		expect(walk(edit("e", "replace_lines", "pins.xdc")).verification).toBe("not-run");
+		const wt = walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", "impl", { xdc: "pins.xdc" })]);
+		expect(wt.verification).toBe("passed");
+		expect(wt.verdict).toMatchObject({ state: "passed", remaining: [] });
+		expect(wt.checks).toEqual([expect.objectContaining({ tool: "vivado_build", passed: true })]);
+	});
+
+	it("XDC-only edit followed only by vivado_report stays not-run, even if the host lists it as a check tool", () => {
+		const events = [...edit("e", "replace_lines", "pins.xdc"), step("r", "vivado_report", "", { call: "@tool vivado_report\nreport: timing\n@end", result: "WNS 1.2" })];
+		expect(walk(events).verification).toBe("not-run");
+		const wt = walk(events, { checkTools: new Set(["vivado_report"]) });
+		expect(wt.verification).toBe("not-run");
+		expect(wt.checks).toEqual([]);
+	});
+
+	it("an XDC edit needs the build to name an xdc file before an impl build counts", () => {
+		const without = walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", "impl")]);
+		expect(without.verification).not.toBe("passed");
+		expect(without.verdict?.remaining).toEqual(["implementation"]);
+		expect(walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", "impl", { xdc: "pins.xdc" })]).verification).toBe("passed");
+	});
+
+	it("an RTL-only edit still counts an impl build without an xdc argument as implementation", () => {
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), vivado("b", "impl")], { requiredChecks: ["implementation"] });
+		expect(wt.verification).toBe("passed");
+		expect(wt.verdict?.passed).toContain("implementation");
+	});
+
+	it("a synth build alone does not satisfy an XDC edit", () => {
+		const wt = walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", "synth")]);
+		expect(wt.verification).not.toBe("passed");
+		expect(wt.verdict?.remaining).toEqual(["implementation"]);
+	});
+
+	it("a failed vivado_build is a failed check", () => {
+		const wt = walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", "impl", { xdc: "pins.xdc", status: "error", result: "ERROR: [Place 30-99] unroutable" })]);
+		expect(wt.verification).toBe("failed");
+		expect(wt.checks[0]).toMatchObject({ tool: "vivado_build", passed: false });
+	});
+
+	it("classifies the build kind from the stage", () => {
+		const kinds = (stage: string) => walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", stage, { xdc: "pins.xdc" })]).evidence!.checks.map((c) => c.kind);
+		expect(kinds("synth")).toEqual(["synthesis"]);
+		expect(kinds("impl")).toEqual(["implementation"]);
+		expect(kinds("bitstream")).toEqual(expect.arrayContaining(["implementation"]));
+	});
+
+	it("a successful bitstream build satisfies implementation and timing", () => {
+		const wt = walk([...edit("e", "replace_lines", "pins.xdc"), vivado("b", "bitstream", { xdc: "pins.xdc", result: "Bitstream written: out/top.bit\nWNS 0.4 ns" })], { requiredChecks: ["implementation", "timing"] });
+		expect(wt.verification).toBe("passed");
+		expect(wt.verdict?.passed).toEqual(expect.arrayContaining(["implementation", "timing"]));
+	});
+
+	it("takes the stage from the result text when the call does not show it", () => {
+		const wt = walk([...edit("e", "replace_lines", "pins.xdc"), step("b", "vivado_build", "", { call: "@tool vivado_build\nxdc: pins.xdc\n@end", result: "Implementation complete. WNS 0.8 ns" })]);
+		expect(wt.verification).toBe("passed");
+	});
+
+	it("RTL edit then compile, simulation and a synth build passes the default RTL gate", () => {
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "tb/tb.sv"), vivado("b", "synth")]);
+		expect(wt.verification).toBe("passed");
+	});
+});

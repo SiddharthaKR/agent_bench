@@ -36,7 +36,7 @@ export interface CheckpointInfo {
 	files: CheckpointFile[];
 }
 
-import type { VerificationSummary } from "../../../src/shared/api.ts";
+import type { TurnVerdict, VerificationSummary } from "../../../src/shared/api.ts";
 
 export interface WalkthroughItem {
 	type: "walkthrough";
@@ -44,7 +44,8 @@ export interface WalkthroughItem {
 	branch?: string;
 	files: { path: string; added: number; removed: number }[];
 	checks: { tool: string; target: string; passed: boolean; error?: string; ranBeforeLastEdit?: boolean; editedAfter?: string }[];
-	verification?: "passed" | "failed" | "stale" | "not-run" | "not-applicable";
+	verification?: TurnVerdict["state"];
+	verdict?: TurnVerdict;
 	evidence?: VerificationSummary;
 	modelCalls: number;
 	toolCalls: number;
@@ -54,12 +55,37 @@ export interface WalkthroughItem {
 }
 
 /** Reads new walkthrough evidence while keeping older saved sessions truthful. */
+// Saved walkthroughs without a `verdict` fall back to their stored verification (old semantics).
 export function walkthroughVerification(item: WalkthroughItem): NonNullable<WalkthroughItem["verification"]> {
+	if (item.verdict) return item.verdict.state;
 	if (item.verification) return item.verification;
 	if (item.files.length === 0) return "not-applicable";
 	const fresh = item.checks.filter((check) => !check.ranBeforeLastEdit);
 	if (fresh.length === 0) return item.checks.length > 0 ? "stale" : "not-run";
 	return fresh.every((check) => check.passed) ? "passed" : "failed";
+}
+
+/** One label for the verdict the server computed; older saved sessions fall back to the checks. */
+export function verificationLabel(item: WalkthroughItem): string {
+	const state = walkthroughVerification(item);
+	const verdict = item.verdict;
+	if (state === "passed") return "Verified";
+	if (state === "incomplete") return verdict?.remaining.length
+		? `Partly verified: ${verdict.remaining.join(", ")} not run`
+		: "Partly verified: no required checks configured";
+	if (state === "failed") return "Check failed";
+	if (state === "stale") {
+		const file = verdict?.staleAfter ?? item.checks.find((c) => c.editedAfter)?.editedAfter;
+		return file ? `Stale: ${file} edited after the last check` : "Stale: edited after the last check";
+	}
+	if (state === "not-run") return "Not verified";
+	return "No code verification needed";
+}
+
+/** Green only for a full pass or nothing to check. */
+export function verificationTone(item: WalkthroughItem): "tone-ok" | "tone-warn" {
+	const state = walkthroughVerification(item);
+	return state === "passed" || state === "not-applicable" ? "tone-ok" : "tone-warn";
 }
 
 export function filesAffectedFromTurn(

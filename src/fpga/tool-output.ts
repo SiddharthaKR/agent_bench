@@ -133,7 +133,7 @@ export function evaluateCompletion(summary: VerificationSummary, policy: Complet
 	const seen = new Set<VerificationKind>();
 	const note = (kind: VerificationKind) => {
 		if (seen.has(kind)) return;
-		const checks = summary.checks.filter((c) => c.kind === kind);
+		const checks = summary.checks.filter((c) => c.kind === kind || c.status === "pass" && c.satisfies?.includes(kind));
 		const state = checks.some((c) => c.status === "fail") ? "FAIL" : checks.length > 0 && checks.every((c) => c.status === "pass") ? "" : "NOT RUN";
 		if (state) { seen.add(kind); missing.push(`${kind}: ${state}`); }
 	};

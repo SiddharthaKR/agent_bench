@@ -20,15 +20,22 @@ function detail(check: VerificationCheck): string[] {
 }
 
 /** Shared FPGA verification evidence summary across Workflows, Work, Trace and Evals. Absent data is never invented. */
-export function VerificationCard({ verification, compact = false }: { verification: VerificationSummary; compact?: boolean }) {
+export function VerificationCard({ verification, compact = false, turnStatus }: {
+	verification: VerificationSummary;
+	compact?: boolean;
+	turnStatus?: { label: string; tone: "ok" | "warn" };
+}) {
 	if (!useShowVerificationCards()) return null;
 	const tone = verification.overall === "pass" ? "ok" : verification.overall === "fail" ? "bad" : "warn";
+	const status = turnStatus ?? (verification.completion
+		? { label: verification.completion === "verified" ? "VERIFIED" : "NOT VERIFIED", tone: verification.completion === "verified" ? "ok" : "warn" }
+		: { label: verification.overall.toUpperCase(), tone });
 	const checks = verification.checks.map((check) => `${check.kind}: ${check.status === "not_run" ? "NOT RUN" : check.status.toUpperCase()}`).join(" · ");
 	const details = verification.checks.flatMap((check) => { const d = detail(check); return d.length ? [`${check.name}: ${d.join("; ")}`] : []; });
 	const deltas = verification.deltas && Object.entries(verification.deltas).map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" · ");
 	const content = (
 		<>
-			<div className="wf-row"><strong>Verification</strong>{!verification.completion && <span className={`pill ${tone}`}>{verification.overall.toUpperCase()}</span>}{verification.completion && <span className={`pill ${verification.completion === "verified" ? "ok" : "warn"}`}>{verification.completion === "verified" ? "VERIFIED" : "NOT VERIFIED"}</span>}</div>
+			<div className="wf-row"><strong>Verification</strong><span className={`pill ${status.tone}`}>{status.label}</span></div>
 			<div className="small mono">{checks || "No command checks recorded."}</div>
 			{details.map((line) => <div className="small mono" key={line}>{line}</div>)}
 			{deltas && <div className="small mono">vs baseline: {deltas}</div>}
