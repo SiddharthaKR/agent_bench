@@ -8,30 +8,39 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 
 ## Execution queue
 
-This is the single progress record. Follow the user's requested scope. For open-ended implementation, take the first ready unfinished ID, read its section and the verification rules, and complete one testable change at a time. Paths are relative to the repository root. Small-context assistants can skip unrelated phases.
+**Next release decision — [REL1 desktop preview](#rel1-desktop-preview).** Start with the four checks below. Stop expanding scope once they pass. A developer preparing the preview can skip the long roadmap and evidence history. Keep existing assignments and active runs intact. For other work, read one row, its linked instructions and [the handoff rules](#one-change-per-handoff).
+
+- **Daily FPGA chat first.** Continue [R9.4a](#r94-track-real-changes) if unclaimed, then R10.1 and the REL1 decision. An independent developer can prepare REL1.1 now. After the preview, resume D4 → R11. Finish remaining R9 coverage before claiming general verification support.
+- **Claude's existing factory work.** Continue the current assignment. For the blocked smoke comparison use [A4.2](#a42-recover-the-plan-stage). A3.1 stays paused. Do not launch scoring or another GPU batch to check a documentation change.
+- **Secondary work.** Reserve about one task in ten for [software development](#software-development) when it does not delay FPGA release checks. Prefer shared fixes. After REL1, prioritize project import (V3), reliable builds (R12) and a verified repair (E6). Defer extra agent roles, training, broad UI changes and speculative caching.
 
 | Order | Task | Depends on | State |
 |---|---|---|---|
+| REL1 | [Decide whether to release a desktop preview](#rel1-desktop-preview) | REL1.1 now, R9.4a and R10.1 for signoff | READY for baseline and packaging checks. HOLD for distribution until evidence is recorded. |
 | R7 | Bind Vivado reports and artifacts to the build that produced them | — | DONE as a tested code fix in `5a1b097`. Per-attempt `build.json`, stale reports, logs, journals and bitstreams removed, last good bitstream retained. Fake-Vivado checks passed. Real Vivado has not been rerun. |
 | R8 | One authoritative verification verdict for reminder, walkthrough and comparison view | — | DONE as a tested code fix in `18ae048`. `turnVerdict` drives walkthrough, reminder, Feed and Try-both labels. Integrated live effect in measurement. |
 | C1 | [Measure the daily FPGA chat baseline](#daily-fpga-development-in-work-chat) | Existing Work chat | DONE. 15/15 trials recorded, 4/12 first-patch and final code passes, 0/3 read-only passes. Report in `runs/c1-baseline-20261214/measure/summary.md`. |
 | C2 | Test a smaller tool set for everyday FPGA work | C1 baseline | DONE. 5/12 independent passes versus 4/12 in C1. Calls per pass rose from 3 to 6 and timing missed the retention rule. Full agent stays default. |
-| C3 | Improve code accuracy and measure the daily chat experience | C1 failure traces | DONE for the isolated live comparison. `dcf7d28` passed 7/12 first-patch and final checks versus C1’s 4/12. Three write trials passed after retry. Integration remains open. |
+| C3 | Improve code accuracy and measure the daily chat experience | C1 failure traces | DONE for the isolated live comparison. `dcf7d28` passed 7/12 first-patch and final checks versus C1’s 4/12. Three write trials passed after retry. See the completed integration row below. |
 | C3 integration | Measure the R7, R8 and C3 commits together | R7, R8, C3 | DONE. `684c139` 7/12 first and final vs C1 4/12, gains write-r1..r3, no losses, 0 false Verified. Kept. Repair unmeasured (silent first response aborted at 240 s). See `runs/c3-integration-20261215/measure/summary.md`. |
-| C4 | Stop runaway native tool calls on local Ollama | C3 integration, silent-response diagnosis | DONE (measured, uncommitted). 4096-token default reply cap for loopback Ollama on `684c139`: 12/12 first and final code passes vs 7/12, gains repair-r1..r3 and diagnose-r1..r2, no losses, 0 stalls. Applied to the main checkout. Question remains 0/3. |
+| C4 | Stop runaway native tool calls on local Ollama | C3 integration, silent-response diagnosis | DONE (measured on the C4 candidate, implemented in `68a2c23`). 4096-token default reply cap for loopback Ollama on `684c139`: 12/12 first and final code passes vs 7/12, gains repair-r1..r3 and diagnose-r1..r2, no losses, 0 stalls. Applied to the main checkout. Question remains 0/3. |
 | C5 | Ground answers and stop self-testbench loops | C4 | DONE. C5a (read named files before answering) adopted 38dba9f: question 2/3 vs 0/3, code 12/12 unchanged. C5b (testbench re-check) rejected: final 11/12, higher cost. |
-| R9 | [Bind checks to edited inputs](#r9-input-coverage) | R8 | ACTIVE. R9.1–R9.3 implemented and reviewed for built-in compile, simulation and Vivado constraints, uncommitted. Next: R9.4 (includes, synthesis/lint coverage of RTL, shell/delegated edits, cocotb, edits during a run, content hashes). |
-| T1 | [Keep copied test suites out of counts](#t1-test-discovery) | — | READY. Independent offline work if the evidence files are busy. |
-| R10 | [Distinguish simulation outcomes](#r10-simulation-outcomes) | R9 | TODO. Coordinate cocotb changes with A3.1. |
-| R11 | [Separate Vivado execution from signoff](#r11-vivado-signoff) | R7, R9 | TODO. Reuse A5. |
-| R12 | [Isolate build attempts and persist jobs](#r12-build-jobs) | R7, R11 | TODO. |
-| C4 | [Answer read-only project questions](#c4-project-answers) | C1 | READY for offline work outside occupied files. Live comparisons follow C2/C3. |
+| R9 | [Bind checks to edited inputs](#r94-track-real-changes) | R8 | ACTIVE. Path coverage in `3374b8f`. Next R9.4a, then b–d. No general content-hash guarantee yet. |
+| R10 | [Distinguish simulation outcomes](#r10-simulation-outcomes) | R9.4a | TODO. Start with no-check completion. Cocotb integration is offline only during the A3.1 pause. |
+| D4 | [Stop repeated RTL rewrites](#d4-diagnose-before-rewriting) | R10.1 | TODO. Reproduce both a faulty bench and a faulty DUT before changing the guard. |
+| R11 | [Separate Vivado execution from signoff](#r11-vivado-signoff) | R7, R9 path coverage | READY for isolated fixture tests. Begin with R11.0. Full signoff also requires revision coverage. |
+| C6 | [Answer read-only project questions](#c6-project-answers) | C5a | READY. C6.1 cold XDC search is independent. |
 | V3 | [Import an existing Vivado project](#v3-project-import) | R9 | TODO. Start from sanitized captured facts. |
-| C5 | [Check edits quickly and reuse valid results](#c5-edit-feedback) | V3, R10, C2/C3 decisions | TODO. |
-| D3 | [Reproduce a bug and deliver a report](#d3-debugging) | C4, C5, R11 | TODO. |
-| M3 | [Qualify Qwen and GPT-OSS servers](#m3-server-qualification) | C2/C3 decisions | TODO. Offline protocol fixtures can be prepared separately. |
-| E6 | [Prove a real project repair through implementation](#e6-project-acceptance) | D3, M3, R12, E5 | TODO. Existing-design track. |
+| R12 | [Isolate build attempts and persist jobs](#r12-build-jobs) | R7, R11 | TODO. |
+| M3 | [Qualify Qwen and GPT-OSS servers](#m3-server-qualification) | C2/C3 decisions | READY after higher priorities. Offline protocol fixtures can be prepared separately. |
+| D3 | [Reproduce a bug and deliver a report](#d3-debugging) | C6, D4, R11 | TODO. |
+| E6 | [Prove a real project repair through implementation](#e6-project-acceptance) | D3, V3, R12, E5 | TODO. Use M3 before comparing servers. |
+| C7 | [Check edits quickly and reuse valid results](#c7-edit-feedback) | V3, R10, D4 | TODO. Measure only after correctness holds. |
 | S2 | [Qualify installed desktop builds](#s2-desktop-release) | E6 for end-to-end release | TODO. Packaging probes can run earlier. |
+| SW1 | [General coding in Work](#software-development) | Existing General agent | READY as secondary work. Start with one small Python repair. |
+| SW2 | [Multi-file changes and diagnostics](#software-development) | SW1 | TODO. Measure before adding language servers. |
+| SW3 | [Software factory and comparisons](#software-development) | SW2, M3 | TODO. Later, outside REL1. |
+| T1 | [Keep copied test suites out of counts](#t1-test-discovery) | — | TODO. Prioritize only if copied suites affect measurement. Use exclusions meanwhile. |
 | 1 | H1 Align instructions with allowed tools | — | DONE |
 | 2 | H2 Deliver compile feedback consistently | H1 | DONE for dispatch. Project correctness reopened in R1 |
 | 3 | H3 Validate edits and stop futile calls | H1 | DONE |
@@ -59,20 +68,53 @@ This is the single progress record. Follow the user's requested scope. For open-
 | A1 | Convert the specification and board facts into requirements | A0 | DONE for deterministic exit (`096086d`); model-drafted requirements block open |
 | A2 | Generate architecture, module contracts and project files | A1 | DONE for validator, invalidation and scaffold (`fef5afc`); model-authored plan step open |
 | A3 | Generate and validate verification before RTL | A2 | DONE for deterministic exit (`ade38b4`, `172f484`); model-authored checker unmeasured |
-| A4 | Generate, repair and integrate RTL hierarchically | A3 | ACTIVE (plan author merged; six live attempts, none past plan validation; prompt field fix `ca28621` cleared pin mismatches; model still fails domains, I/O standards, module split and traceability) |
+| A4 | Generate, repair and integrate RTL hierarchically | A3 | ACTIVE. Early attempts failed plan validation. A4.1 later passed once. See A4.2 for repeatability and A6.1 for downstream evidence. |
 | A5 | Generate constraints and close implementation and timing | A4 | DONE for harness XDC, Tcl, gates and a real scripted-control build (`a15327f`) |
 | A6 | Publish, rebuild and prove unattended completion | A5 | DONE for scripted control with real clean rebuild (`e32aa6a`); unattended model run open |
 | A7 | Measure fresh designs and expand complexity | A6 | TODO |
+| A4.2 | [Recover the plan stage](#a42-recover-the-plan-stage) | A6.1 smoke diagnostics | READY for the existing factory track. Isolate direct protocol errors and factory connection errors separately. |
 | A4.1 | [Repair the local model's architecture planning](#local-model-implementation-sequence) | A2 validator, six recorded A4 attempts | DONE for a live plan pass (n=1, recovered on connections repair, 531 s, run 5 on 43f10bb). 4096 cap did not truncate plan JSON. Next: first-pass reliability across repeats; downstream stages via A6.1 |
 | A3.1 | Pilot model-authored cocotb and SV public checks | A3 checker controls | PAUSED by the user after 5/24 matrix trials (evals/a31/work/matrix-20261215, resumable). Resume only when the GPU is otherwise idle |
 | A6.1 | Compare a direct agent and factory from the same clean start | A4.1 live plan pass for the factory, existing A5/A6 controls | BLOCKED. Two live smoke pairs stop at the plan stage in both arms (direct: double native-call 500 from the long plan prompt; factory: connections repair quality). Staged live plan pass rate 1/3. Scored pairs not started. |
 | — | S1 Share the Verilog CLI and team presentation | User-scoped delivery | DONE (replay verified; live .127/.187 comparison pending) |
 
-States are TODO, READY, ACTIVE, BLOCKED and DONE. Mark a task ACTIVE when starting. Split large tasks into numbered substeps and record the next incomplete one. DONE requires the task's checks and a log entry. Move the next eligible item to READY. If blocked, name the missing dependency and continue independent work. Never label a skipped check as passed. Distinguish deterministic tests from live performance measurements.
+States are TODO, READY, ACTIVE, BLOCKED, PAUSED and DONE. Mark a task ACTIVE when starting. Split large tasks into numbered substeps and record the next incomplete one. DONE requires the task's checks and a log entry. Move the next eligible item to READY. If blocked, name the missing dependency and continue independent work. Never label a skipped check as passed. Distinguish deterministic tests from live performance measurements.
 
-**Where to resume.** Current owners continue C2/C3 and A4.1/A3.1 in their existing checkouts. C1 is complete. For new general work start at R9.1, then follow the first eligible review task in queue order. If another session owns the files, use T1 or C4 offline where independent. For explicit factory work follow the [local model sequence](#local-model-implementation-sequence). Keep existing experiments, model locks, run directories and adoption rules intact. These new tasks do not change the frozen comparisons or restart any run.
+**Concurrent work.** An ACTIVE row is not an invitation to duplicate its owner's work. Check `git status --short`, `git worktree list`, existing claims and the current diff. If ownership is unclear, use a non-overlapping fixture task. Never clear another session's lock, edit its inputs, restart its job or overwrite its log. A user pause takes precedence over an idle GPU. Use unique IDs. C4 and C5 retain the measured experiment names. The older project-answer and edit-feedback proposals are now C6 and C7.
 
-For a small context, find the ID with `rg -n "^### R9 " docs/HARNESS-IMPROVEMENT-PLAN.md` and read to the next heading. Start with [one change per handoff](#one-change-per-handoff). Use the E-series results to select experiments and measure them in Work before adoption.
+For a small context, search for the exact substep, for example `rg -n "^### R9\.4" docs/HARNESS-IMPROVEMENT-PLAN.md`. Work only to the next handoff. If the queue and checkout disagree, verify the current behavior before coding.
+
+## REL1 Desktop preview
+
+**Scope freeze.** Ship candidate for one tested desktop OS and one named local model configuration. Support Work chat for Verilog/SystemVerilog questions, approved edits and Icarus simulation. General coding remains experimental. Defer other platforms, full Vivado signoff, autonomous delivery, hardware validation and OpenCode/Claude comparisons to later milestones. S2 still governs the full end-to-end release. An excluded feature that can silently claim success or change files without approval must be fixed or disabled in the preview.
+
+| Check | Evidence needed to pass |
+|---|---|
+| REL1.1 Freeze and build | Record a clean candidate revision, unique version, OS, model digest, settings, tool versions and test cases. Build locally outside active sessions. An early baseline can expose packaging issues. Repeat on the final revision. |
+| REL1.2 Trust the result | R9.4a and R10.1 tests pass. Verify wrong inputs, a changed bench, no effective checks, a failing assertion and missing simulator never produce Verified. A valid, fresh rerun passes. Include refusal, cancellation and restore. |
+| REL1.3 Test the installed app | Install outside the checkout on a clean profile. With the real local model, answer a project question with a correct file reference, repair one small RTL bug against an immutable bench and complete a follow-up edit. Require all three, an independent functional pass after each edit, no unrelated changes and no session deadline exit. Restart and reopen the evidence. Check the package for private settings, internal endpoints, traces, test fixtures and secrets. |
+| REL1.4 Decide and stop | Record PASS, FAIL or UNAVAILABLE for each check, logs, installer SHA-256, known limitations and rollback instructions. Any missing or failed required check means HOLD. Fix only the blocker, rebuild and retest. All pass means READY FOR USER RELEASE DECISION. Preserve the prior installer or a tested uninstall path. Do not publish automatically. |
+
+Use a clean checkout with dependencies installed. Run the applicable regression suite before release. These are the minimum targeted Windows commands. On Linux substitute `npm test` for `npm run test:windows`.
+
+```sh
+npm run test:windows -- --maxWorkers=1 --exclude=.build/** --exclude=shareable-harness-v1/** test/desktop-package.test.ts test/desktop-startup.test.mjs test/session.test.ts test/checkpoints.test.ts test/tools.test.ts test/walkthrough.test.ts test/verification-verdict.test.ts web/src/work/safety.test.ts
+npm run typecheck
+npm --prefix web run typecheck
+npm run desktop:dist -- --publish never
+```
+
+Keep a single decision line in the REL1 queue row. Append details to the evidence log using `revision | OS/model | checks 1–4 | installer/hash | blocker or rollback | decision | owner/date`. Never reuse a previous build's evidence for a changed installer.
+
+## Software development
+
+Use `agents/general` and the shared session, editing, approval and evidence code. Run these as small independent tasks. No SW task blocks REL1.
+
+1. **SW1 — Everyday repair.** Start in `src/project-context.ts`, `src/project-tools.ts` and `src/session.ts`. Reproduce a failing Python test, locate the source, apply an approved patch and rerun the test plus a preservation test. Repeat later for TypeScript and C/C++ with their own project commands. Respect existing manifests, lockfiles and environments. Missing dependencies are an environment issue. Show the proposed install and obtain approval before changing them. Verify unrelated tests and zero collected tests cannot certify the fix.
+2. **SW2 — Safe refactoring.** In `src/repo-map.ts` and the shared edit and checkpoint paths, test a rename across a definition, callers and tests, including an unrelated same-name symbol. Check references, stale edits, a rejected second write, rollback and project typecheck/build. Compare search plus compiler diagnostics with optional LSP on the same tasks. Keep LSP only where it improves correct localization or time without regressions.
+3. **SW3 — Software factory.** Reuse the existing workflow supervisor for baseline → bounded change → regression → restore or deliver. Freeze fresh repository tasks. Compare Agent Bench and OpenCode with the same server and budgets. Report Claude Code separately when available. Measure independent passes, regressions, interventions and time per solve. Never infer software parity from RTL scores.
+
+For SW1–SW2 add the failing scenario first. Run `test/project-context.test.ts test/project-tools.test.ts test/repo-map.test.ts test/session.test.ts test/checkpoints.test.ts` and the affected FPGA regressions using the handoff rules. Keep experimental software defaults separate from FPGA checks.
 
 ## Daily FPGA development in Work chat
 
@@ -118,7 +160,7 @@ Reuse `src/starters/`, `src/workflow.ts`, `src/factory/`, project commands, cand
 
 ### Local model implementation sequence
 
-Claude leads this track. Use Sonnet subagents to develop and review the harness. Use the configured local model as the solver in measured trials. Start with A4.1, then run the A4–A6 delivery experiment in A6.1 as soon as a live plan passes. A3.1 can proceed independently and must not delay that experiment. Reserve A7 for fresh acceptance.
+Claude leads this track. Keep existing work assignments. Use the configured local model as solver in measured trials. A4.1 established one plan pass. Both later smoke pairs failed before RTL. Follow A4.2 before retrying A6.1. A3.1 remains paused under its queue entry. Reserve A7 for fresh acceptance.
 
 **A4.1 · Get one valid model-authored plan.** Assign a Sonnet implementer to the plan author and a second Sonnet to regression tests. Read the evidence for attempts 005–006, then reproduce a remaining diagnostic through the existing validator. Begin in `src/autonomous/agent-hooks.ts`, `plan.ts` and `test/autonomous-plan-author.test.ts`. Keep the current author available as a baseline.
 
@@ -346,9 +388,19 @@ Retain the six D2 cases and add four per family following the original D2 contro
 
 ## FPGA engineering review tasks
 
+### A4.2 Recover the plan stage
+
+**A4.2a Direct arm.** Reproduce the double HTTP 500 from the A6.1 smoke with a fake endpoint in `test/model.test.ts`. Verify the existing bounded retry and an explicit terminal error. On the next authorized model window, vary only the plan-field presentation using the same required fields, model, template, tools and budget. A short unrelated task is a diagnostic control, never a scored replacement. Record request counts, finish reason, valid plan and semantic validation separately. Avoid raising every reply cap or adding unbounded retries.
+
+**A4.2b Factory arm.** In `test/autonomous-plan-author-split.test.ts`, start with an accepted contract, reversed boundary direction and an undeclared instance. In `src/autonomous/agent-hooks.ts` and `src/autonomous/plan-sections.ts` derive legal endpoints from the accepted contract. A top input drives the design, a child input consumes a signal. Reverse those roles for outputs. Preserve declared directions, widths, clocks and resets. Reject unknown endpoints with available names. Allow a new module only through the existing validated additions path. Never invent a synchronizer, tie off a required port or relax the validator. Test correct wiring, reversed wiring, missing instance, conflicting duplicate and exhausted budget. Run the split suite plus `test/autonomous-plan.test.ts test/autonomous-plan-author.test.ts`.
+
+**Stop rule.** Separate invalid JSON, valid JSON with incorrect connectivity and an unavailable server. Reuse the bounded re-ask in `e236c98`. Re-run a development smoke pair only after testing the identified cause. Keep A6.1 scoring blocked until both arms produce valid plans and reach the next stage under the frozen comparison protocol. Record any downstream failure at its own stage. No expensive Vivado run to diagnose malformed plans.
+
 ### One change per handoff
 
 Read the queue row, the matching heading here and [verification and handoff](#verification-and-handoff). Each numbered step is a separate change. Check current git status, worktrees, active claims and the actual files first. A DONE row may describe uncommitted code absent from your branch. Confirm prerequisites locally. Coordinate with the current owner before touching overlapping files. Claim only your substep in the queue with session, branch, paths and date. Re-read the plan before patching it. Preserve other sessions' rows and log entries. Do not launch a second live batch on an occupied host.
+
+**Before selecting a fix**, write one sentence each for the violated requirement, evidence, likely owner (DUT, checker, runner, project inputs or infrastructure) and the control that would disprove that diagnosis. If two explanations fit, run the cheapest discriminating check. Never supply private judge output to the solver. Change the shared decision point first. A special case for a benchmark name, signal, board or prompt is not a fix.
 
 1. Reproduce with the smallest local fixture. Record expected and actual results. Make the test fail for that reason before modifying production code. If it already passes, prove why and inspect the next boundary.
 2. Implement one shared fix. Start with the named test files below, relative to the repository root. Include both a failing example and a known-good control. Use sanitized fixtures and fake servers or tools first. Keep graders independent of model output.
@@ -376,7 +428,7 @@ Reproduce duplicate collection with a focused model test when a copy exists belo
 
 ### R9 Input coverage
 
-**R9.1 First red test.** In `test/verification-verdict.test.ts` use its existing helpers. This recipe exercises the current production walkthrough without a model or FPGA tool.
+**R9.1–R9.3 reference only.** Path checks already landed. Keep the controls below and start new work at R9.4. In `test/verification-verdict.test.ts` use its existing helpers. This recipe exercises the current production walkthrough without a model or FPGA tool.
 
 ```ts
 it("does not verify an edit with another design's simulation", () => {
@@ -398,14 +450,45 @@ Add an independent XDC test with `edit("e", "write_file", "a.xdc")` and `vivado(
 
 **R9.3 Decide once.** In `src/walkthrough.ts` and `src/fpga/evidence.ts` require fresh evidence covering every affected file for each applicable check. A simulation can cover compilation only for what it compiled. Combine independent checks when appropriate. Keep failures visible and show missing coverage. Extend to project commands, shell and delegated edits via observed file changes and trusted manifests. Retain old saved sessions as historical evidence. Do not silently upgrade unknown inputs to verified. Test two edited modules with only one checked, same basename in two folders, changed include, different top, external edit while running, rejected edit, and valid rerun. Reminder, Feed, Try Both and saved walkthrough must agree. Use the example command above.
 
+### R9.4 Track real changes
+
+**R9.4a First handoff.** In `test/verification-verdict.test.ts` use the helpers above. Test this sequence with actual session-shaped events.
+
+| Sequence after editing the DUT | Required result |
+|---|---|
+| Successful simulation of DUT and bench, then successful `tb_checks` on that bench | Prior simulation is stale. Show the changed bench and request a rerun. |
+| Same, with a rejected edit or a read-only report | The last valid result remains usable. |
+| Same, followed by simulation of a different bench | Coverage still missing for the changed bench. |
+| Same, followed by a successful rerun of the changed bench and DUT | Fresh coverage can pass. |
+
+Trace `src/tools/tb_checks.ts` and `tb_skeleton.ts` through `src/session.ts` and `src/walkthrough.ts`. Use one shared description of planned and actual file changes. Resolve output defaults and helper files, never use the design input as the bench output. Preserve approval and checkpoint behavior before writes. After execution invalidate affected evidence for files actually changed, including a partial write followed by an error. An unchanged rejection has no effect. Do not just add tool names to a list or change a UI label. Repeat with a fake-model session, refusal and restore. Run the R9 command above plus `test/checkpoints.test.ts test/tools.test.ts`. Hand off here.
+
+**R9.4b** Capture executed inputs, including transitive headers, parameters, top, part, XDC order, tool version and configuration. Compare snapshots before and after execution. An edit during a run or an unresolved dependency leaves affected coverage incomplete. Test an include-only change and an unrelated README change.
+
+**R9.4c** Cover synthesis and lint against the affected RTL. Pass observed mutations from register generation, delegation and shell commands through the same decision path. When the change set is unknown, show uncertainty and require a relevant rerun. Never infer coverage from a command name.
+
+**R9.4d** Verify UI and saved-session parity after R10.2 adds cocotb evidence. Test a checker-only change, unchanged controls, and an old record without hashes. Preserve historical labels without granting fresh coverage.
+
 ### R10 Simulation outcomes
 
-1. Feed `src/tools/run_sim.ts` a successful process with no assertions or markers. It returns success text containing “no PASS or FAIL lines”, which `src/fpga/tool-output.ts` can classify as a failure. Return structured completion and check counts from the runner. Distinguish compile error, assertion failure, timeout, unavailable tool, completed without proof and checked pass. Only the last establishes functional success. Preserve useful diagnostics. A clean exit or a PASS followed by a failure must never override a failed check.
-2. The opt-in `cocotb_sim` tool is missing from the walkthrough check set. Carry the backend verdict and covered inputs into the same path. Test wrong RTL, fixed RTL, zero checks, premature end and simulator unavailable. Verify the UI and reminder after each edit. Keep the default agent and A3.1 trial arms unchanged.
+**R10.1** Feed `src/tools/run_sim.ts` a successful process with no assertions or markers. It returns success text containing “no PASS or FAIL lines”, which `src/fpga/tool-output.ts` can classify as a failure. Return structured completion and check counts from the runner. Distinguish compile error, assertion failure, timeout, unavailable tool, completed without proof and checked pass. Only the last establishes functional success. Preserve useful diagnostics. A clean exit or a PASS followed by a failure must never override a failed check.
+
+**Decision rule.** Use structured runner status before parsing human-facing summaries. A timeout or launch failure cannot prove a DUT defect. A checked mismatch or fatal assertion fails even when the process exits zero. No effective checks, missing completion evidence or an unrecognized summary leaves verification incomplete. Count actual assertions or comparisons when provided by the checker. Do not count a final summary line as another check. Test each outcome through the runner, walkthrough and reminder before D4. Keep diagnostic text separate from the verdict.
+
+**R10.2** The opt-in `cocotb_sim` tool is missing from the walkthrough check set. Carry the backend verdict and covered inputs into the same path. Test wrong RTL, fixed RTL, zero checks, premature end and simulator unavailable. Verify the UI and reminder after each edit. Keep the default agent and A3.1 trial arms unchanged.
 
 Run `test/tools.test.ts test/verification-verdict.test.ts test/cocotb-backend.test.ts test/cocotb-chat-session.test.ts`. Count environment failures separately.
 
+### D4 Diagnose before rewriting
+
+1. **Replay before changing the guard.** Build two small public fixtures using a counter and a separate ready/valid example. Pair correct RTL with a checker that advances an extra cycle, then faulty RTL with a correct checker. Add a missing simulator, a timeout and a valid design as controls. Keep any supplied bench immutable. A model-authored bench is provisional until independently checked.
+2. **Detect lack of progress.** In `src/guard.ts` and `src/session.ts` compare the check identity, input stimulus, first failing cycle or transaction, signal, expected and observed values. Keep revision hashes separately so a superficial rewrite cannot reset the count. Ignore log timestamps and temporary paths. Reset on a changed check, relevant new stimulus, resolved mismatch or real progress. Preserve existing denial and budget limits.
+3. **Route the failure.** Start with three equivalent failures across revisions as an experimental trigger. Inspect reset, drive edge, sampling edge, accepted transfers and the first mismatch before another RTL write. If a trusted control contradicts a generated bench, repair only that bench and test it against a known wrong public example. If a trusted check exposes the DUT, make a bounded RTL repair and rerun preservation checks. When uncertain, retain the best candidate and report the conflict. A repeated failure alone proves neither cause. Never delete assertions, change expected values to match the DUT or mark a skipped check successful.
+4. **Decide on evidence.** Run `test/guard.test.ts test/sim_hints.test.ts test/session.test.ts test/verification-verdict.test.ts`. Then compare with C5a at matched settings and budget on both failure types plus fresh designs. Count independent first and final passes, user-visible failures on correct designs, session deadline exits, outer timeouts, repeated revisions, requests and active seconds per solve. Reject any new false verification, loss of passing behavior, weakened test or permission regression. Keep the change only if correctness holds and measured cost or unresolved conflicts decrease. Do not repeat the rejected C5b reminder alone.
+
 ### R11 Vivado signoff
+
+**R11.0 First offline check.** In `test/autonomous-impl.test.ts`, copy the existing good fixture in memory. Replace only `drc.rpt` with truncated text and compare with a recognized empty violation table and an actual blocking violation. In `src/autonomous/impl-gates.mjs` distinguish missing, unreadable, recognized clean and recognized failing reports. An empty parsed array alone proves nothing. Repeat with a declared DSP or BRAM ceiling and no corresponding utilization row. Require explicit usage evidence, including for zero, or report incomplete. Test a measured zero and an exceeded limit. In `src/tools/vivado_report.ts` distinguish an unrecognized clock interaction table from a confirmed clean result. Do not infer CDC safety from timed paths. Keep routing, timing and DRC conclusions separate.
 
 1. Replay an implementation that finishes with WNS below zero, then one with WHS below zero. Hold the correct XDC constant. Record stage completion separately from timing and release eligibility. Positive control uses a fully constrained routed design. A synthesis-only request can finish without a timing signoff claim.
 2. Inspect `src/starters/templates.ts`, `src/workflow.ts`, `src/tools/vivado_build.ts` and `vivado_report.ts`. For project mode check the actual run and requested step after waiting. Test a terminated failed run with a zero wrapper exit and a report-only command reading an older run. Neither proves a fresh pass. For non-project mode require stage evidence from the requested attempt.
@@ -422,7 +505,11 @@ AMD references for fixture design include [UG906 Check Timing](https://docs.amd.
 
 Run `test/factory-jobs.test.ts test/session.test.ts test/vivado-build.test.ts test/vivado-report.test.ts` and a real long job before enabling unattended use.
 
-### C4 Project answers
+### C6 Project answers
+
+**C6.1 Independent offline task.** In `test/repo-map.test.ts` create an XDC whose filename does not contain the query. Search for `PACKAGE_PIN` with a cold cache, repeat, change the XDC and repeat again. Require matching file and line on the first query and after modification. Also test a missing term and a non-HDL text file. In `src/repo-map.ts` ensure a requested content search reads eligible text even when the extension has no declaration summarizer. Keep size, path and result limits. Do not fix it by running every search twice. Run `test/repo-map.test.ts test/project-context.test.ts`.
+
+**C6.2 After search is reliable**
 
 1. In `src/session.ts` inspect the Plan allowlist and the prompt generated for it. Ask for the worst path from an existing report with no edits. Test scoped read-only `vivado_report` access, with no build, shell, project command or write permission added. Missing, ambiguous and stale reports must be identified. Keep existing Plan behavior for planning tasks.
 2. In `src/project-context.ts` and `src/repo-map.ts` supply relevant file, section and run references. Test two similar modules with different clocks, a changed open file and a missing fact. Answer with evidence or state what is unknown. Score fact coverage, correct citations, latency and zero mutations using the C1 question separately from fresh questions. Do not hardcode benchmark answers.
@@ -435,7 +522,7 @@ Run `test/session.test.ts test/project-context.test.ts test/vivado-report.test.t
 2. Add an approved inspection path for an existing XPR in an isolated copy. Treat project Tcl as executable input. Do not automatically source it on folder open. Compare exported part, source sets, tops, VHDL libraries, Verilog defines and includes, simulation files, generated IP, block designs and ordered XDC against Vivado. Preserve independent synthesis and simulation orders per [AMD UG893 Compile Order](https://docs.amd.com/r/2025.2-English/ug893-vivado-ide/Compile-Order-View).
 3. Add hierarchy, interfaces, clocks, resets, address maps, test ownership and report links incrementally. Reuse `src/fpga/bd-connectivity.ts` and `bd-address-map.ts`. Bind snapshots to input hashes and invalidate dependents. Verify a changed header, reordered XDC, changed IP and unrelated README. Show provenance in Work. Compare one existing XPR and one non-project build to their approved reference commands before claiming parity.
 
-### C5 Edit feedback
+### C7 Edit feedback
 
 1. Inspect `src/tools/compile_settings.ts`, `edit_compile.ts` and `src/session.ts`. Compare one opt-in, project-aware check after an accepted coherent edit against current behavior. Preserve explicit off, skip rejected edits, defer incomplete multi-file saves and avoid duplicate compilation. Test `test/compile-feedback.test.ts test/session.test.ts test/project-tools.test.ts`.
 2. Reuse only complete, successful evidence for identical dependencies, checker, tool version, target and options. Force a miss for uncertain inputs. Test cold and warm runs, changed include, changed checker, stale output and explicit rerun. Never reuse a prior run to satisfy a required clean rebuild.
@@ -603,6 +690,12 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-15 · REL1 and SW1–SW3 planning.** Added a limited desktop preview decision before the full S2 milestone and a secondary software track. The preview is on HOLD pending evidence. No OS or server has been qualified by this plan update. Next, record REL1.1 on an isolated candidate while existing owners continue their assignments.
+
+**2026-12-15 · FPGA work order and implementation guidance, planning only.** Retained the measured C4/C5 names and assigned C6/C7 to the duplicate proposals. Current baseline `d3077b4`. R9.4a follows the stale bench replay. R11.0 follows the truncated DRC and missing resource evidence replays. C6.1 follows the cold XDC query miss. No fixes or live gains claimed.
+
+**D4 baseline.** In `runs/c5a-20261215/measure/summary-numbers.md` the independent judge passed 12/12 code trials. The write-r1 and write-r2 walkthroughs still failed, and their events recorded session time limits despite no outer timeout. The event replay counted 14 and 10 failed simulations. From the third consecutive identical result to the final simulation, those intervals totaled about 697 s of 3,470 active seconds. This is diagnostic time to investigate, not a promised saving or proof of a faulty bench. A4.2 uses the two A6.1 smoke failures below. No experiment restarted.
 
 **2026-12-15 · A6.1 smoke pairs: both arms stop at the plan stage.** Vivado 2025.2, Icarus 12.0 and model digest 61d4626b… were confirmed.
 
