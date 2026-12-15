@@ -65,7 +65,7 @@ This is the single progress record. Follow the user's requested scope. For open-
 | A7 | Measure fresh designs and expand complexity | A6 | TODO |
 | A4.1 | [Repair the local model's architecture planning](#local-model-implementation-sequence) | A2 validator, six recorded A4 attempts | DONE for a live plan pass (n=1, recovered on connections repair, 531 s, run 5 on 43f10bb). 4096 cap did not truncate plan JSON. Next: first-pass reliability across repeats; downstream stages via A6.1 |
 | A3.1 | Pilot model-authored cocotb and SV public checks | A3 checker controls | PAUSED by the user after 5/24 matrix trials (evals/a31/work/matrix-20261215, resumable). Resume only when the GPU is otherwise idle |
-| A6.1 | Compare a direct agent and factory from the same clean start | A4.1 live plan pass for the factory, existing A5/A6 controls | READY. A4.1 live plan passed; run the smoke pair next |
+| A6.1 | Compare a direct agent and factory from the same clean start | A4.1 live plan pass for the factory, existing A5/A6 controls | BLOCKED. Two live smoke pairs stop at the plan stage in both arms (direct: double native-call 500 from the long plan prompt; factory: connections repair quality). Staged live plan pass rate 1/3. Scored pairs not started. |
 | — | S1 Share the Verilog CLI and team presentation | User-scoped delivery | DONE (replay verified; live .127/.187 comparison pending) |
 
 States are TODO, READY, ACTIVE, BLOCKED and DONE. Mark a task ACTIVE when starting. Split large tasks into numbered substeps and record the next incomplete one. DONE requires the task's checks and a log entry. Move the next eligible item to READY. If blocked, name the missing dependency and continue independent work. Never label a skipped check as passed. Distinguish deterministic tests from live performance measurements.
@@ -603,6 +603,31 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-15 · A6.1 smoke pairs: both arms stop at the plan stage.** Vivado 2025.2, Icarus 12.0 and model digest 61d4626b… were confirmed.
+
+Two fixes before and between the smoke runs:
+- The factory arm had been using the single plan author. It now uses the staged one (`bbcadfb`).
+- A staged step that saves no usable JSON is asked once more within budget (`e236c98`, with tests).
+
+Results:
+- **Smoke 1, direct arm:** Ollama returned the 500 "expected '{' in tool call" twice, after 2 requests and about 12 s.
+- **Smoke 1, factory arm:** connections were rejected. The repair answered in prose and hit the 4096 cap after 271 s.
+- **Smoke 2, direct arm:** the same double 500. The full direct task fails 4/4 in isolation, while a short task passes 2/2. The long plan-field text in the prompt appears to trigger the native call format. The cause is not isolated.
+- **Smoke 2, factory arm:** the re-ask produced valid JSON, but connections were still wrong: inverted top-port directions and an undeclared `rst_sync`. It used 22 requests and 1,073 s.
+
+Live staged plan pass rate is now 1/3: run 5 passed and both smoke runs failed.
+
+Scored pairs were not started.
+
+Other notes:
+- The scripted-control dry run is flaky: 3 of 5 runs passed. The failure is a Windows EPERM on renaming `package.partial-*` in the package stage.
+- The `compile` question is still open, because no worker stage ran.
+
+Next:
+- Factory: improve first-pass plan reliability, starting with the connections direction repair.
+- Direct arm: find which part of the prompt triggers the native call format.
+- Package stage: make the rename robust on Windows.
 
 **2026-12-15 · C5a adopted, C5b rejected, first A4.1 live plan pass.** Both C5 candidates ran 15 trials each, at the same settings as C4 (reps 3, turn timeout 900 s). Each was compared with the C4 run (`runs/c4-reply-cap-20261215/measure`). Master has gained R9 and other changes since C4, so a difference cannot be attributed to the candidate alone.
 
