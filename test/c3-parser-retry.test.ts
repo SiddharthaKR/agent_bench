@@ -77,9 +77,10 @@ it("recovers a malformed native call through Work chat and applies the approved 
 });
 
 it.each([
-	{ label: "repeated parser rejection", model: server.model, status: 500, message: parseMessage, count: 2 },
-	{ label: "alternate parser wording", model: server.model, status: 500, message: "unexpected EOF in tool call", count: 2 },
-	{ label: "invalid tool-call arguments", model: server.model, status: 500, message: "invalid arguments in call to tool read_file", count: 2 },
+	{ label: "repeated parser rejection", model: server.model, status: 500, message: parseMessage, count: 3 },
+	{ label: "alternate parser wording", model: server.model, status: 500, message: "unexpected EOF in tool call", count: 3 },
+	{ label: "invalid tool-call arguments", model: server.model, status: 500, message: "invalid arguments in call to tool read_file", count: 3 },
+	{ label: "call prefix wording", model: server.model, status: 500, message: "expected 'call:' prefix", count: 3 },
 	{ label: "unrelated HTTP 500", model: server.model, status: 500, message: "model unavailable", count: 1 },
 	{ label: "another HTTP status", model: server.model, status: 400, message: parseMessage, count: 1 },
 	{ label: "native tool schema enabled", model: "gpt-oss-120b", status: 500, message: parseMessage, count: 1 },
@@ -97,8 +98,15 @@ it.each([
 	expect(fetchFn).toHaveBeenCalledTimes(count);
 	for (const [, init] of fetchFn.mock.calls) expect(init?.signal).toBe(signal);
 	expect(onSend.mock.calls).toEqual(Array.from({ length: count }, (_, i) => [i + 1]));
-	if (count === 2) expect(trace.write).toHaveBeenCalledWith(expect.objectContaining({ type: "request", request: 2, retryOf: 1, retryReason: "native_tool_parse" }));
-	expect(events.at(-1)).toMatchObject({ type: "error", reason: "error" });
+	if (count > 1) expect(trace.write).toHaveBeenCalledWith(expect.objectContaining({ type: "request", request: 2, retryOf: 1, retryReason: "native_tool_parse" }));
+	if (count === 3) {
+		expect(trace.write).toHaveBeenCalledWith(expect.objectContaining({ type: "request", request: 3, retryOf: 2, retryReason: "native_tool_parse" }));
+		const last = JSON.parse(String(fetchFn.mock.calls[2]?.[1]?.body)).messages.at(-1).content;
+		expect(last).toContain("Reply with plain text only, no tool call, if you cannot form a valid @tool block");
+		expect(events.at(-1)).toMatchObject({ type: "error", reason: "error", error: { errorMessage: "The local model produced a tool call the server could not parse. Send your message again." } });
+	} else {
+		expect(events.at(-1)).toMatchObject({ type: "error", reason: "error" });
+	}
 });
 
 it("honors cancellation before issuing the recovery request", async () => {

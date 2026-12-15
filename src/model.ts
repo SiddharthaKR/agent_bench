@@ -67,6 +67,8 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
  * parse error, which the bounded native_tool_parse retry handles.
  */
 export const LOCAL_OLLAMA_REPLY_CAP = 4096;
+const MAX_PARSE_RETRIES = 2;
+const TOOL_PARSE_ERROR = /in tool call|in call to tool|expected '[^']*' prefix/;
 export function replyTokenLimit(server: ServerConfig): unknown {
 	const set = server.maxTokens ?? server.extra?.max_tokens;
 	if (set !== undefined) return set;
@@ -427,16 +429,23 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					signal: streamOptions?.signal,
 				});
 				let response = await send(body);
-				if (response.status === 500 && body.tools === undefined && options.tools.length > 0) {
+				// Ollama's gemma4 parser rejects a malformed native call with 500 and wording like
+				// "expected 'call:' prefix", "expected '{' in tool call" or "invalid arguments in call to tool <name>".
+				// Retry at most twice; the last reminder asks for plain text so the turn ends with a message.
+				for (let attempt = 1; response.status === 500 && body.tools === undefined && options.tools.length > 0; attempt++) {
 					const detail = (await response.text()).slice(0, 500);
-					// Ollama's native parser words this "... in tool call" or "invalid arguments in call to tool <name>".
-					if (!/in tool call|in call to tool/.test(detail)) {
+					if (!TOOL_PARSE_ERROR.test(detail)) {
 						return fail("error", `Model server answered ${response.status}: ${detail}`);
+					}
+					if (attempt > MAX_PARSE_RETRIES) {
+						return fail("error", "The local model produced a tool call the server could not parse. Send your message again.");
 					}
 					if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
 					const reminder: ChatMessage = {
 						role: "user",
-						content: "The model server could not parse your previous tool call. Continue the same task. For a tool call, use a plain-text @tool block ending with @end.",
+						content: attempt < MAX_PARSE_RETRIES
+							? "The model server could not parse your previous tool call. Continue the same task. For a tool call, use a plain-text @tool block ending with @end."
+							: "The model server could not parse your previous tool call. Reply with plain text only, no tool call, if you cannot form a valid @tool block ending with @end.",
 					};
 					// Keep the reminder local to this request and the roles alternating for Gemma.
 					const last = messages.at(-1);
