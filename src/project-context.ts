@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { loadProjectConfig } from "./project.ts";
+import { collectProjectFacts, summarizeProjectFacts, type ProjectFacts } from "./fpga/project-facts.ts";
 import { buildRepoMap, type RepoMapResult } from "./repo-map.ts";
 
 const MAX_CONTEXT_CHARS = 5000;
@@ -22,6 +23,8 @@ export interface ProjectContext {
 	importantFiles: string[];
 	checks: string[];
 	repoMap: RepoMapResult;
+	/** REL2-X offline project facts; present only for a Vivado project or an HDL folder. */
+	facts?: ProjectFacts;
 }
 
 function unique(values: string[]): string[] {
@@ -62,7 +65,7 @@ function packageChecks(manifest: PackageManifest | null): string[] {
 }
 
 /** Build a bounded, deterministic repository profile for a coding session. */
-export async function buildProjectContext(folder: string): Promise<ProjectContext> {
+export async function buildProjectContext(folder: string, options: { cacheDir?: string } = {}): Promise<ProjectContext> {
 	const repoMap = await buildRepoMap(folder);
 	const paths = new Set(repoMap.entries.map((entry) => entry.path.replace(/\\/g, "/")));
 	const importantFiles = IMPORTANT_FILES.filter((name) => paths.has(name));
@@ -82,6 +85,16 @@ export async function buildProjectContext(folder: string): Promise<ProjectContex
 	const checks = unique([...configuredChecks, ...packageChecks(packageManifest)]);
 	const packageName = typeof packageManifest?.name === "string" ? packageManifest.name : undefined;
 
+	let facts: ProjectFacts | undefined;
+	if (repoMap.entries.some((entry) => /\.(xpr|v|sv|vhd|vhdl)$/i.test(entry.path))) {
+		try {
+			const collected = await collectProjectFacts(folder, options);
+			if (collected.kind !== "empty") facts = collected;
+		} catch {
+			facts = undefined;
+		}
+	}
+
 	const lines = [
 		"## Project profile (detected automatically)",
 		packageName ? `Project: ${packageName}` : "",
@@ -90,12 +103,13 @@ export async function buildProjectContext(folder: string): Promise<ProjectContex
 		importantFiles.length ? `Important files: ${importantFiles.join(", ")}` : "Important files: none detected",
 		project.error ? `project.json problem: ${project.error}` : "",
 		checks.length ? `Available checks:\n${checks.map((check) => `- ${check}`).join("\n")}` : "Available checks: none detected; inspect the repository before choosing a command.",
+		facts ? summarizeProjectFacts(facts) : "",
 		"Compact source map:",
 		repoMap.text || "(empty folder)",
 	].filter(Boolean);
 	let text = lines.join("\n");
 	if (text.length > MAX_CONTEXT_CHARS) text = `${text.slice(0, MAX_CONTEXT_CHARS - 35)}\n… project profile truncated`;
-	return { text, languages, buildSystems: unique(buildSystems), importantFiles, checks, repoMap };
+	return { text, languages, buildSystems: unique(buildSystems), importantFiles, checks, repoMap, facts };
 }
 
 export const CODING_WORKFLOW_GUIDANCE = `## Coding workflow

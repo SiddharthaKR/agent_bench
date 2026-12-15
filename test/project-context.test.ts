@@ -39,4 +39,19 @@ describe("project context", () => {
 		expect(profile.text).toContain("Languages: not detected yet");
 		expect(profile.text).toContain("Available checks: none detected");
 	});
-});
+
+	it("adds a short facts summary for a Vivado project and for an RTL folder, and none for plain software", async () => {
+		const fixtures = path.resolve(import.meta.dirname, "fixtures", "projects");
+		const xpr = await buildProjectContext(path.join(fixtures, "xpr-demo"));
+		expect(xpr.text).toContain("## Project facts");
+		expect(xpr.text).toContain("top: top (from demo.xpr)");
+		expect(xpr.facts?.kind).toBe("xpr");
+		const rtl = await buildProjectContext(path.join(fixtures, "rtl-only"));
+		expect(rtl.text).toContain("top: top_rtl (inferred");
+		const root = await mkdtemp(path.join(os.tmpdir(), "project-context-sw-"));
+		dirs.push(root);
+		await writeFile(path.join(root, "main.py"), "def main():\n    pass\n");
+		const sw = await buildProjectContext(root);
+		expect(sw.text).not.toContain("## Project facts");
+		expect(sw.facts).toBeUndefined();
+	});});
