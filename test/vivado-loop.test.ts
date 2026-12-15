@@ -77,6 +77,8 @@ describe("report parsers", () => {
 		const drc = "| Rule      | Severity         | Description | Checks |\n| NSTD-1    | Critical Warning | Unspecified I/O | 1 |\n| DPIP-1    | Error            | Input pipelining | 2 |\n| DPOP-2    | Warning          | MREG | 4 |\n";
 		expect(parseDrc(drc)).toEqual({ errors: 2, criticalWarnings: 1, warnings: 4, rules: ["DPIP-1"] });
 		expect(parseDrc(await fixture("drc-clean.rpt"))).toMatchObject({ errors: 0 });
+		expect(parseDrc(await fixture("drc-clean.rpt")).unverified).toBeUndefined();
+		expect(parseDrc("").unverified).toMatch(/no violation table/);
 		expect(parseUtilization(await fixture("util.rpt"))).toMatchObject({ lut: 114, ff: 149, bram: 0, dsp: 0 });
 		expect(parseClockPeriods(await fixture("clocks.rpt"))).toEqual({ clk: 2 });
 		expect(parseCheckTiming(await fixture("check-timing.rpt"))).toMatchObject({ no_clock: 0, unconstrained_internal_endpoints: 0 });

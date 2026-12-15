@@ -121,6 +121,19 @@ describe("vivado_report", () => {
 		expect(d.text).toContain("1 errors, 6 critical warnings");
 		expect(d.text).toContain("NSTD-1");
 	});
+	it("REL2-V: an empty clock interaction table is unverified, not 'all crossings timed'", async () => {
+		const empty = await vivadoReport.run({ kind: "clocks" }, ctx(await reports({ ...all, "clock_interaction.rpt": "Clock Interaction Summary\n(report truncated)\n" })));
+		expect(empty.text).toMatch(/Clock interaction: table missing or empty/);
+		expect(empty.text).toMatch(/crossings are unverified/);
+		expect(empty.text).not.toContain("all crossings timed");
+		const clean = await vivadoReport.run({ kind: "clocks" }, ctx(await reports({ ...all, "clock_interaction.rpt": "| From Clock | To Clock | WNS(ns) | TNS(ns) | Path Req (WNS)(ns) | Clock Pair Classification | Inter-Clock Constraints |\n| clk | clk2 | 1.0 | 0.0 | 10.0 | Timed | Default |\n" })));
+		expect(clean.text).toContain("Clock interaction: all crossings timed.");
+	});
+	it("REL2-V: an empty or truncated drc.rpt is unverified, not 0 errors", async () => {
+		const r = await vivadoReport.run({ kind: "drc" }, ctx(await reports({ ...all, "drc.rpt": "" })));
+		expect(r.text).toMatch(/DRC unverified: no violation table/);
+		expect(r.text).not.toMatch(/0 errors/);
+	});
 	it("summary combines the headlines", async () => {
 		const r = await vivadoReport.run({ kind: "summary" }, ctx(await reports(all)));
 		expect(r.text).toContain("WNS -0.512");

@@ -4,6 +4,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { VerificationResource } from "../shared/api.ts";
 import { parseUtilization } from "./tool-output.ts";
+import { drcUnverified } from "../autonomous/impl-gates.mjs";
 import type { TimingGoals } from "./timing-goals.ts";
 
 /*
@@ -65,8 +66,10 @@ export function parseWorstPath(text: string): PathEvidence | undefined {
 }
 
 /** DRC rule rows by severity from report_drc. */
-export function parseDrc(text: string): { errors: number; criticalWarnings: number; warnings: number; rules: string[] } {
-	const out = { errors: 0, criticalWarnings: 0, warnings: 0, rules: [] as string[] };
+export function parseDrc(text: string): { errors: number; criticalWarnings: number; warnings: number; rules: string[]; unverified?: string } {
+	const out: { errors: number; criticalWarnings: number; warnings: number; rules: string[]; unverified?: string } = { errors: 0, criticalWarnings: 0, warnings: 0, rules: [] };
+	const unverified = drcUnverified(text);
+	if (unverified) out.unverified = unverified;
 	for (const line of text.split(/\r?\n/)) {
 		const cells = line.split("|").map((c) => c.trim());
 		if (cells.length < 5 || !/^\d+$/.test(cells[4]!)) continue;

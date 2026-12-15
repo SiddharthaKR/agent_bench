@@ -137,6 +137,9 @@ function interactionRows(text: string): string[] {
 	return out;
 }
 
+/** Rows of the clock interaction table that carry a classification, timed or not. Zero means the table is missing or unrecognized. */
+const interactionTableRows = (text: string) => text.split(/\r?\n/).filter((l) => l.startsWith("|") && cellsOf(l).some((x) => CLASS_RE.test(x))).length;
+
 function clockUtil(text: string): string {
 	const found: string[] = [];
 	const seen = new Set<string>();
@@ -180,6 +183,7 @@ function drcText(text: string): string[] {
 		const c = cellsOf(line);
 		if (c.length >= 5 && /^(Error|Critical Warning|Warning)$/.test(c[2]!) && /^\d+$/.test(c[4]!)) rules.push(`${c[1]} (${c[2]}, ${c[4]}): ${c[3]}`);
 	}
+	if (d.unverified) return [`DRC unverified: ${d.unverified}. Zero errors parsed is not a clean result.`];
 	return [`DRC violations: ${d.errors} errors, ${d.criticalWarnings} critical warnings, ${d.warnings} warnings`, ...rules.slice(0, 40)];
 }
 
@@ -222,7 +226,8 @@ export const vivadoReport: ToolSpec = {
 			const ci = readReport(dir, record, "clock_interaction.rpt");
 			if (!("missing" in ci)) {
 				const rows = interactionRows(ci.text);
-				lines.push(rows.length ? `Clock interaction, not fully timed (${rows.length}):` : "Clock interaction: all crossings timed.", ...rows.slice(0, 15));
+				const seen = interactionTableRows(ci.text);
+				lines.push(rows.length ? `Clock interaction, not fully timed (${rows.length}):` : seen ? "Clock interaction: all crossings timed." : "Clock interaction: table missing or empty, so crossings are unverified (timed paths do not prove CDC safety).", ...rows.slice(0, 15));
 			}
 			const cu = readReport(dir, record, "clock_utilization.rpt");
 			if (!("missing" in cu)) lines.push(`Clock resources: ${clockUtil(cu.text) || "none found"}`);
