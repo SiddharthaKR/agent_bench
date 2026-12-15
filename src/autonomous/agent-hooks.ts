@@ -200,14 +200,21 @@ async function authorStaged(options: ModelHookOptions, ctx: HookContext, workspa
 					outputs: [{ name, path: out, kind: "file", required: true }],
 				}],
 			};
-			const state = await runStage(options, { ...ctx, workspace, remainingSeconds }, workflow, label);
 			let draft: unknown;
-			let issues: PlanIssue[];
-			try {
-				draft = await planDraft(ctx, workspace, state, label, out, name);
-				issues = isObject(draft) ? [] : [{ code: "schema", severity: "error", path: "$", message: "The section must be a JSON object." }];
-			} catch (error) {
-				issues = [{ code: "schema", severity: "error", path: out, message: error instanceof Error ? error.message : String(error) }];
+			let issues: PlanIssue[] = [];
+			// A step that wrote no usable JSON file (prose reply, truncated, missing) is asked once more with a short reminder; the validator is unchanged.
+			for (let ask = 0; ask < 2; ask++) {
+				const left = ctx.remainingSeconds - (Date.now() - started) / 1000;
+				if (ask && left <= 0) break;
+				if (ask) { workflow.task = task + "\nYour last reply did not save a usable " + out + ". Write only " + out + " with write_file: valid JSON, no prose."; await rm(join(workspace, out), { force: true }); }
+				const state = await runStage(options, { ...ctx, workspace, remainingSeconds: ask ? left : remainingSeconds }, workflow, ask ? label + "-reask" : label);
+				try {
+					draft = await planDraft(ctx, workspace, state, ask ? label + "-reask" : label, out, name);
+					issues = isObject(draft) ? [] : [{ code: "schema", severity: "error", path: "$", message: "The section must be a JSON object." }];
+					break;
+				} catch (error) {
+					issues = [{ code: "schema", severity: "error", path: out, message: error instanceof Error ? error.message : String(error) }];
+				}
 			}
 			let section: Section = {};
 			let contracts = accepted.contracts;

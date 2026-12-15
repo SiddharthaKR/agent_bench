@@ -80,7 +80,7 @@ const sectionFiles = (files: Record<string, string>) => Object.entries(files)
 	.flatMap(([name, text]) => { try { return [[name, text, JSON.parse(text) as Section] as const]; } catch { return []; } });
 
 /** Scripted model: script[step] lists section drafts by attempt; the last repeats. */
-function scriptModel(script: Partial<Record<Step, Section[]>>, onCall?: (call: Call, folder: string) => Promise<void>) {
+function scriptModel(script: Partial<Record<Step, Array<Section | null>>>, onCall?: (call: Call, folder: string) => Promise<void>) {
 	const attempts: Record<string, number> = {};
 	vi.mocked(runWorkflow).mockImplementation(async (options: RunWorkflowOptions) => {
 		if (typeof options.workflow === "string") throw new Error("Expected an inline workflow.");
@@ -94,7 +94,8 @@ function scriptModel(script: Partial<Record<Step, Section[]>>, onCall?: (call: C
 		const drafts = script[step] ?? [good()[step]];
 		const out = wf.steps[0]!.outputs?.[0]?.path;
 		if (!out) throw new Error("The step must declare its output file.");
-		await writeFile(join(options.folder, out), JSON.stringify(drafts[Math.min(n, drafts.length) - 1]));
+		const draft = drafts[Math.min(n, drafts.length) - 1];
+		if (draft) await writeFile(join(options.folder, out), JSON.stringify(draft)); // null: the model answered in prose and saved nothing
 		return { status: "done", round: 1, current: null, log: [], steps: [{
 			stepId: wf.steps[0]!.id, status: "passed", round: 1, text: "", ms: 1, agentContext: { traceDir: join(options.runsDir!, "worker"), skills: [] },
 		}] };
@@ -133,6 +134,24 @@ describe("staged plan authoring", () => {
 		expect(seen(calls[1]!)).toContain("modules");
 		expect(seen(calls[1]!)).not.toContain("traceability");
 		expect(seen(calls[2]!)).toEqual(expect.arrayContaining(["modules", "connections"]));
+	});
+
+	it("asks a step once more, with a short reminder, when it saved no usable JSON", async () => {
+		scriptModel({ connections: [null, good().connections] });
+		const run = await author("staged");
+		await run.promise;
+		const again = calls.filter(c => c.step === "connections");
+		expect(again).toHaveLength(2);
+		expect(again[1]!.task).toContain("Write only connections.json with write_file: valid JSON, no prose.");
+		expect((await run.read()).connections).toEqual(control.connections);
+	});
+
+	it("rejects when the step saves nothing usable after the one re-ask", async () => {
+		scriptModel({ connections: [null] });
+		const run = await author("staged");
+		await expect(run.promise).rejects.toThrow(/rejected after one repair \(connections\)/);
+		expect(calls.filter(c => c.step === "connections")).toHaveLength(4);
+		expect(await run.promoted()).toBe(false);
 	});
 
 	it("repairs an invalid domain reference using only domain diagnostics", async () => {
