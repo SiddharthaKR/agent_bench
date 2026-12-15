@@ -16,7 +16,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 
 | Order | Task | Depends on | State |
 |---|---|---|---|
-| REL1 | [Decide whether to release a desktop preview](#rel1-desktop-preview) | REL1.1 now, R9.4a and R10.1 for signoff | READY for baseline and packaging checks. HOLD for distribution until evidence is recorded. |
+| REL1 | [Decide whether to release a desktop preview](#rel1-desktop-preview) | REL1.1 now, R9.4a, R10.1 and installed Vivado smoke check in REL1.3 | READY for baseline and packaging checks. HOLD for distribution until evidence is recorded. |
 | R7 | Bind Vivado reports and artifacts to the build that produced them | — | DONE as a tested code fix in `5a1b097`. Per-attempt `build.json`, stale reports, logs, journals and bitstreams removed, last good bitstream retained. Fake-Vivado checks passed. Real Vivado has not been rerun. |
 | R8 | One authoritative verification verdict for reminder, walkthrough and comparison view | — | DONE as a tested code fix in `18ae048`. `turnVerdict` drives walkthrough, reminder, Feed and Try-both labels. Integrated live effect in measurement. |
 | C1 | [Measure the daily FPGA chat baseline](#daily-fpga-development-in-work-chat) | Existing Work chat | DONE. 15/15 trials recorded, 4/12 first-patch and final code passes, 0/3 read-only passes. Report in `runs/c1-baseline-20261214/measure/summary.md`. |
@@ -86,7 +86,9 @@ For a small context, search for the exact substep, for example `rg -n "^### R9\.
 
 ## REL1 Desktop preview
 
-**Scope freeze.** Ship candidate for one tested desktop OS and one named local model configuration. Support Work chat for Verilog/SystemVerilog questions, approved edits and Icarus simulation. General coding remains experimental. Defer other platforms, full Vivado signoff, autonomous delivery, hardware validation and OpenCode/Claude comparisons to later milestones. S2 still governs the full end-to-end release. An excluded feature that can silently claim success or change files without approval must be fixed or disabled in the preview.
+**Scope freeze.** Qualify one desktop OS and one named local model configuration. Include Work chat for Verilog/SystemVerilog questions, approved edits, Icarus simulation and **existing Vivado synthesis, implementation, timing-gated bitstream generation and report inspection**. Use the user's installed Vivado and existing device support. General coding remains experimental.
+
+**Reuse what ships today.** Keep `vivado_build` and `vivado_report` in FPGA Work chat, plus existing project commands and workflows. The built-in flow takes HDL files, top, part and optional XDC (required for bitstream). Fix only reproduced release blockers. New XPR import, background jobs, automatic timing closure, comprehensive signoff, autonomous delivery, board programming and extra platforms are outside REL1. S2 covers later full qualification. Fix or disable any path that silently claims success or modifies files without approval.
 
 | Check | Evidence needed to pass |
 |---|---|
@@ -95,10 +97,14 @@ For a small context, search for the exact substep, for example `rg -n "^### R9\.
 | REL1.3 Test the installed app | Install outside the checkout on a clean profile. With the real local model, answer a project question with a correct file reference, repair one small RTL bug against an immutable bench and complete a follow-up edit. Require all three, an independent functional pass after each edit, no unrelated changes and no session deadline exit. Restart and reopen the evidence. Check the package for private settings, internal endpoints, traces, test fixtures and secrets. |
 | REL1.4 Decide and stop | Record PASS, FAIL or UNAVAILABLE for each check, logs, installer SHA-256, known limitations and rollback instructions. Any missing or failed required check means HOLD. Fix only the blocker, rebuild and retest. All pass means READY FOR USER RELEASE DECISION. Preserve the prior installer or a tested uninstall path. Do not publish automatically. |
 
+**REL1.3 also requires one real Vivado smoke check.** From the installed app, use a temporary copy of a known-good small design with approved part, top and matching clock and pin XDC. Run `vivado_build` at `stage: bitstream` once. This exercises synthesis, placement, routing and bitstream generation in one run. Confirm each stage in the log, inspect the current attempt with `vivado_report` and record Vivado version, part, attempt, setup/hold slack, routing, utilization, DRC and fresh nonempty `.bit` path. Check against the raw reports. Do not program hardware.
+
+Use existing automated tests for missing XDC, failed timing and stale artifacts. A completed implementation alone cannot establish timing closure. Never present a previous bitstream as current. If Vivado or device support is unavailable, record UNAVAILABLE and keep qualification pending. Fake tools cannot replace the installed-app run.
+
 Use a clean checkout with dependencies installed. Run the applicable regression suite before release. These are the minimum targeted Windows commands. On Linux substitute `npm test` for `npm run test:windows`.
 
 ```sh
-npm run test:windows -- --maxWorkers=1 --exclude=.build/** --exclude=shareable-harness-v1/** test/desktop-package.test.ts test/desktop-startup.test.mjs test/session.test.ts test/checkpoints.test.ts test/tools.test.ts test/walkthrough.test.ts test/verification-verdict.test.ts web/src/work/safety.test.ts
+npm run test:windows -- --maxWorkers=1 --exclude=.build/** --exclude=shareable-harness-v1/** test/desktop-package.test.ts test/desktop-startup.test.mjs test/session.test.ts test/checkpoints.test.ts test/tools.test.ts test/walkthrough.test.ts test/verification-verdict.test.ts web/src/work/safety.test.ts test/vivado-build.test.ts test/vivado-report.test.ts
 npm run typecheck
 npm --prefix web run typecheck
 npm run desktop:dist -- --publish never
@@ -690,6 +696,8 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-15 · REL1 scope clarification.** Existing Vivado builds and reports are included. REL1.3 uses one installed-app build through bitstream plus the existing negative tests. Confirmed tool registration in `agents/fpga/agent.json` and stage support in `src/tools/vivado_build.ts`. Documentation only. Real candidate qualification remains pending.
 
 **2026-12-15 · REL1 and SW1–SW3 planning.** Added a limited desktop preview decision before the full S2 milestone and a secondary software track. The preview is on HOLD pending evidence. No OS or server has been qualified by this plan update. Next, record REL1.1 on an isolated candidate while existing owners continue their assignments.
 
