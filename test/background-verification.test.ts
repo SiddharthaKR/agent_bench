@@ -46,6 +46,16 @@ it("modified reports and bitstreams cannot inherit a completed verdict", () => {
 		expect(buildJobEvidence(ws, dir, rec as any).status).toBe("incomplete");
 	}
 });
+it("partial persisted manifests cannot certify the design or an unbound artifact", () => {
+	for (const mode of ["inputs", "artifact"]) {
+		const { ws, dir, rec } = fixture();
+		const record = JSON.parse(readFileSync(path.join(dir, "build.json"), "utf8"));
+		if (mode === "inputs") { rec.inputHashes = {}; record.inputHashes = {}; }
+		else delete record.artifactHashes["top.bit"];
+		writeFileSync(path.join(dir, "build.json"), JSON.stringify(record));
+		expect(buildJobEvidence(ws, dir, rec as any).status).toBe("incomplete");
+	}
+});
 it("quoted include changes invalidate the launched design revision", () => {
 	const { ws, dir, rec } = fixture();
 	writeFileSync(path.join(ws, "top.sv"), '`include "defs.svh"\nmodule top; endmodule');
