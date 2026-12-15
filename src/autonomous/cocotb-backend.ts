@@ -211,6 +211,9 @@ export async function runCocotbBench(input: CocotbRunInput): Promise<CocotbRun> 
 		if (existsSync(resultsFile)) tests = parseResults(readFileSync(resultsFile, "utf8"));
 		const errors = lines.filter((l) => /^(\w+\.)*\w*(Error|Exception)\b|\bbench_guard\b/.test(l)).slice(0, 6);
 		const failedTests = tests.filter((t) => !t.passed);
+		// results.xml only says "Test failed"; the AssertionError line in the log carries the count and first messages.
+		const assertions = errors.filter((l) => /^AssertionError:/.test(l)).map((l) => l.slice(0, 300).replace(/^AssertionError:\s*/, ""));
+		failedTests.forEach((t, i) => { if (assertions[i] && /^Test failed/.test(t.message ?? "")) t.message = assertions[i]; });
 		const diagnostics = [
 			...verdict.filter((l) => /\bFAIL\b|^TB_DONE/.test(l)), ...details.slice(0, 8),
 			...failedTests.map((t) => `cocotb test ${t.name} raised: ${t.message}`), ...errors,

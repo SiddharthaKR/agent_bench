@@ -18,6 +18,7 @@ _evals = {}
 _fails = {}
 _first = {}
 _state = {"cycles": 0}
+_log = []  # every failed evaluation, in order: "REQ: detail"
 _DETAIL_LIMIT = 5
 
 
@@ -27,7 +28,7 @@ def _emit(line):
 
 
 def check(req, cond, msg=""):
-    """Record one evaluation of requirement `req`. A failure is counted, reported and then raises AssertionError so the test fails in results.xml."""
+    """Record one evaluation of requirement `req`. A failure is counted and reported and the test keeps running, like the SystemVerilog bench; the test fails at its end with the failure count and the first messages."""
     req = str(req)
     ok = bool(cond)
     _evals[req] = _evals.get(req, 0) + 1
@@ -38,9 +39,37 @@ def check(req, cond, msg=""):
         _first.setdefault(req, detail)
         if _fails[req] <= _DETAIL_LIMIT:
             _emit("DETAIL %s %s" % (req, detail))
-        # A failed evaluation also fails the cocotb test, so results.xml shows it to any external runner.
-        raise AssertionError("%s: %s" % (req, detail))
+        _log.append("%s: %s" % (req, detail))
     return ok
+
+
+def _end_of_test(fn):
+    """Wrap a cocotb test coroutine: after it returns, fail it if any check() inside it failed."""
+    import functools
+
+    @functools.wraps(fn)
+    async def run(*a, **k):
+        start = len(_log)
+        await fn(*a, **k)
+        bad = _log[start:]
+        if bad:
+            raise AssertionError("%d check(s) failed; first: %s" % (len(bad), " | ".join(bad[:3])))
+
+    return run
+
+
+_orig_test = cocotb.test
+
+
+def _test(*args, **kwargs):
+    """Same as cocotb.test, plus the end-of-test failure for the non-raising check()."""
+    if len(args) == 1 and callable(args[0]) and not kwargs:
+        return _orig_test()(_end_of_test(args[0]))
+    deco = _orig_test(*args, **kwargs)
+    return lambda fn: deco(_end_of_test(fn))
+
+
+cocotb.test = _test
 
 
 def param(name, default):

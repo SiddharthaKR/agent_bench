@@ -73,7 +73,7 @@ module ${protocol.benchRules.top};
   end
 endmodule
 \`\`\``;
-const PY_API = `Write one Python cocotb file. Imports: cocotb, cocotb.triggers (RisingEdge, Timer), random/math if needed, and "from bench_contract import check, start_clock". The DUT top is led_pattern. Call start_clock(dut.clk) once per test, drive dut.rst and dut.en with .value, wait with await RisingEdge(dut.clk) then await Timer(1, "ns"), read outputs with int(dut.leds.value), and record every evaluation with check("<ID>", condition, "detail"). Only check() results count; do not print, open files or import other modules. Keep a reference model in Python. A failing check() ends that test with a failure, so use separate tests for separate scenarios.
+const PY_API = `Write one Python cocotb file. Imports: cocotb, cocotb.triggers (RisingEdge, Timer), random/math if needed, and "from bench_contract import check, start_clock". The DUT top is led_pattern. Call start_clock(dut.clk) once per test, drive dut.rst and dut.en with .value, wait with await RisingEdge(dut.clk) then await Timer(1, "ns"), read outputs with int(dut.leds.value), and record every evaluation with check("<ID>", condition, "detail"). Only check() results count; do not print, open files or import other modules. Keep a reference model in Python. A failed check() is counted and the test keeps running; the test is reported as failed at its end.
 Every test must use exactly this signature, with the dut argument (structure only):
 \`\`\`python
 @cocotb.test()

@@ -60,6 +60,16 @@ describe.skipIf(!available)("cocotb backend", () => {
 		expect(run.diagnostics).toMatch(/CNT\.COUNT/);
 	});
 
+	it("counts through failures, then fails the test at the end with the count and first messages", async () => {
+		const run = await runCocotbBench({ benchSource: GOOD, sources: [badRtl], top: "cnt", timeoutSec: 60 });
+		const v = judgeCocotbRun(run, rules);
+		expect(v.checks).toBe(5);
+		expect(run.output).toMatch(/TB_DONE checks=5 fails=5/);
+		expect(run.tests.find((t) => t.name === "count")?.passed).toBe(false);
+		expect(run.tests.find((t) => t.name === "count")?.message).toMatch(/5 check\(s\) failed.*CNT\.COUNT/);
+		expect(run.diagnostics).toMatch(/5 check\(s\) failed/);
+	});
+
 	it("reports a bench with zero effective checks as vacuous, not a pass", async () => {
 		const run = await runCocotbBench({ benchSource: VACUOUS, sources: [rtl], top: "cnt", timeoutSec: 60 });
 		const v = judgeCocotbRun(run, rules);
