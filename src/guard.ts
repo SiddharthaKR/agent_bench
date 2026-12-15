@@ -10,6 +10,19 @@ export interface GuardOptions {
 	checkTools?: string[];
 }
 
+/** What a failing check says about itself. Edited files ride along but are not part of its identity. */
+export interface FailureFingerprint {
+	check: string;
+	time?: string;
+	expected?: string;
+	observed?: string;
+	files: string[];
+}
+
+export function fingerprintKey(fp: FailureFingerprint): string {
+	return JSON.stringify([fp.check, fp.time ?? "", fp.expected ?? "", fp.observed ?? ""]);
+}
+
 const LONG_VALUE = 200;
 const MAX_CYCLE = 4;
 
@@ -47,6 +60,7 @@ export class LoopGuard {
 	private readonly maxDenials: number;
 	private readonly denials = new Map<string, number>();
 	private readonly checkTools: Set<string>;
+	private failure?: { key: string; count: number; revisions: Set<string> };
 	private readonly results = new Map<string, { text: string; count: number }>();
 
 	constructor(options: GuardOptions = {}) {
@@ -64,6 +78,22 @@ export class LoopGuard {
 		this.results.set(call.name, { text, count });
 		if (count >= 3) return "Same result 3 times. Your edits are not fixing it. Read the whole file, then rewrite it completely with write_file.";
 		return undefined;
+	}
+
+	/**
+	 * Call with the fingerprint of each failing check. The count is of identical fingerprints (check, first failing time,
+	 * expected and observed), whatever the output text or the file revision; a pass or any other fingerprint resets it.
+	 * From the third, the reply names the failure, the number of distinct revisions and tells the model not to rewrite.
+	 */
+	noteFailure(fp: FailureFingerprint | undefined, revision: string, passed = false): string | undefined {
+		if (!fp || passed) { this.failure = undefined; return undefined; }
+		const key = fingerprintKey(fp);
+		if (this.failure?.key !== key) this.failure = { key, count: 0, revisions: new Set() };
+		this.failure.count++;
+		this.failure.revisions.add(revision);
+		if (this.failure.count < 3) return undefined;
+		const seen = [fp.time && `at ${fp.time}`, fp.expected !== undefined && `expected ${fp.expected}`, fp.observed !== undefined && `got ${fp.observed}`].filter(Boolean).join(", ");
+		return `Same failure ${this.failure.count} times across ${this.failure.revisions.size} edits: ${fp.check}${seen ? ` (${seen})` : ""}. Do not rewrite the design again. Look at the waveform and the testbench around the first failing time, then decide whether the design or the testbench is wrong.`;
 	}
 
 	/**
