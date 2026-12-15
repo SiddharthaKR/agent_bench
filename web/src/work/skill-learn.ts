@@ -4,9 +4,10 @@ export interface LearnedSkillDraft {
 	text: string;
 }
 
-export function hasRecoveredCheck(checks: readonly { passed: boolean }[]): boolean {
+export function hasRecoveredCheck(checks: readonly { passed: boolean; incomplete?: boolean }[]): boolean {
 	let sawFailure = false;
 	for (const check of checks) {
+		if (check.incomplete) continue;
 		if (!check.passed) sawFailure = true;
 		else if (sawFailure) return true;
 	}

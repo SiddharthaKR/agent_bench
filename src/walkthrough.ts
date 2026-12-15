@@ -1,5 +1,5 @@
 import type { SessionEvent, TurnVerdict, VerificationKind, VerificationSummary } from "./shared/api.ts";
-import { simOutcomeFromText } from "./fpga/tool-output.ts";
+import { isInconclusiveSim, simOutcomeFromText } from "./fpga/tool-output.ts";
 import { FILE_EDIT_TOOLS } from "./tools/file_changes.ts";
 import { buildToolVerification, defaultRequiredChecks, turnVerdict, type ToolCheckInput } from "./fpga/evidence.ts";
 
@@ -16,9 +16,16 @@ export interface WalkthroughCheck {
 	tool: string;
 	target: string;
 	passed: boolean;
+	/** The check neither passed nor failed the design (no effective checks, timeout, tool missing). Shown as not verified. */
+	incomplete?: boolean;
 	error?: string;
 	ranBeforeLastEdit?: boolean;
 	editedAfter?: string;
+}
+
+/** One line per check for a commit message: the same word the card and verdict use. */
+export function checkLine(c: WalkthroughCheck): string {
+	return `${c.incomplete ? "INCOMPLETE" : c.passed ? "PASS" : "FAIL"} ${c.tool}${c.target ? ` (${c.target})` : ""}${c.error && !c.incomplete ? `: ${c.error}` : ""}`;
 }
 
 export interface WalkthroughEvent {
@@ -156,6 +163,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 			tool: step.tool,
 			target: step.target,
 			passed,
+			...(isInconclusiveSim(simOutcome) ? { incomplete: true } : {}),
 			...(error ? { error } : {}),
 			...(stale ? { ranBeforeLastEdit: true, editedAfter: lastEditPath } : {}),
 		});

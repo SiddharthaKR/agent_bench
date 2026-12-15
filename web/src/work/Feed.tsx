@@ -2,7 +2,7 @@ import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
 import type { FeedItem, ProposalEvent } from "./reduce.ts";
-import { filesAffectedFromTurn, summarizeRestorePreview, verificationLabel, verificationTone, walkthroughVerification, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
+import { filesAffectedFromTurn, summarizeRestorePreview, checkMark, verificationLabel, verificationTone, walkthroughVerification, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
 import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
 import { NetResultCard } from "./NetResultCard.tsx";
 import { PlotChart } from "./PlotChart.tsx";
@@ -211,9 +211,9 @@ export function Feed({
 			</div>}
 			{item.checks.length > 0 && <div className="work-walkthrough-checks">
 				{item.checks.map((c, idx) => <div key={`${c.tool}:${idx}`} className={`small ${c.passed && !c.ranBeforeLastEdit ? "tone-ok" : "tone-warn"}`}>
-					<span>{c.passed ? "✓" : "×"} {c.tool}{c.target ? ` (${c.target})` : ""}</span>
+					<span>{checkMark(c).symbol} {c.tool}{c.target ? ` (${c.target})` : ""}{c.incomplete && <> <span className="pill warn">not verified</span></>}</span>
 					{c.ranBeforeLastEdit && <> <span className="pill warn">ran before last edit{c.editedAfter ? `: ${c.editedAfter}` : ""}</span></>}
-					{!c.passed && c.error && <div className="mono">{c.error}</div>}
+					{!c.passed && !c.incomplete && c.error && <div className="mono">{c.error}</div>}
 				</div>)}
 			</div>}
 			{onProposeSkill && hasRecoveredCheck(item.checks) && !skillDraft && !skillSaved && <div className="work-actions">

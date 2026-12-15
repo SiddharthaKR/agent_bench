@@ -3,7 +3,7 @@ import { parseUnifiedDiff } from "./git.ts";
 import { discardTryBothRun, fetchTryBoth, keepTryBothChoice, type TryBothChange, type TryBothStateResponse } from "./try-both.ts";
 import type { WalkthroughItem } from "./safety.ts";
 import type { SessionEvent } from "../../../src/shared/api.ts";
-import { verificationLabel, verificationTone } from "./safety.ts";
+import { checkMark, verificationLabel, verificationTone } from "./safety.ts";
 
 interface TryBothViewProps {
 	id: string;
@@ -40,7 +40,7 @@ function AttemptColumn({ label, server, events, changes }: {
 						<div className="work-walkthrough-checks">
 							{wt.checks.map((c, idx) => (
 								<div key={idx} className={`small ${c.passed && !c.ranBeforeLastEdit ? "tone-ok" : "tone-warn"}`}>
-									{c.passed ? "✓" : "×"} {c.tool}{c.target ? ` (${c.target})` : ""}
+									{checkMark(c).symbol} {c.tool}{c.target ? ` (${c.target})` : ""}{c.incomplete && <> <span className="pill warn">not verified</span></>}
 									{c.ranBeforeLastEdit && <> <span className="pill warn">ran before last edit{c.editedAfter ? `: ${c.editedAfter}` : ""}</span></>}
 								</div>
 							))}

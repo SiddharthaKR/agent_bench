@@ -33,7 +33,7 @@ import type { SubagentRunner } from "./subagent.ts";
 import type { CommandConfig, Exec, ToolSpec } from "./types.ts";
 import { checkpointsDir, finalizeTurnCheckpoint, initTurnCheckpoint, listCheckpoints, previewRestoreToTurn, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary, type RestorePreview } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
-import { buildWalkthrough } from "./walkthrough.ts";
+import { buildWalkthrough, checkLine } from "./walkthrough.ts";
 import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
 import { loadProjectConfig } from "./project.ts";
 import { buildProjectCommandTools } from "./project-tools.ts";
@@ -888,7 +888,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						? `${fileCount} ${fileCount === 1 ? "file" : "files"} changed (${wt.modelCalls} model, ${wt.toolCalls} tools, ${wt.seconds} s)`
 						: `${fileCount} ${fileCount === 1 ? "file" : "files"} changed`;
 					const checkLines = wt?.checks.length
-						? wt.checks.map((c) => `${c.passed ? "PASS" : "FAIL"} ${c.tool}${c.target ? ` (${c.target})` : ""}${c.error ? `: ${c.error}` : ""}`)
+						? wt.checks.map(checkLine)
 						: ["No checks run."];
 					try {
 						await commitAll(ctx.workspace, `${subject}\n\n${checkLines.join("\n")}`);

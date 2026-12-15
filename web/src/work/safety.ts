@@ -43,7 +43,7 @@ export interface WalkthroughItem {
 	id: string;
 	branch?: string;
 	files: { path: string; added: number; removed: number }[];
-	checks: { tool: string; target: string; passed: boolean; error?: string; ranBeforeLastEdit?: boolean; editedAfter?: string }[];
+	checks: { tool: string; target: string; passed: boolean; incomplete?: boolean; error?: string; ranBeforeLastEdit?: boolean; editedAfter?: string }[];
 	verification?: TurnVerdict["state"];
 	verdict?: TurnVerdict;
 	evidence?: VerificationSummary;
@@ -62,7 +62,8 @@ export function walkthroughVerification(item: WalkthroughItem): NonNullable<Walk
 	if (item.files.length === 0) return "not-applicable";
 	const fresh = item.checks.filter((check) => !check.ranBeforeLastEdit);
 	if (fresh.length === 0) return item.checks.length > 0 ? "stale" : "not-run";
-	return fresh.every((check) => check.passed) ? "passed" : "failed";
+	if (fresh.some((check) => !check.passed && !check.incomplete)) return "failed";
+	return fresh.some((check) => check.incomplete) ? "incomplete" : "passed";
 }
 
 /** One label for the verdict the server computed; older saved sessions fall back to the checks. */
@@ -80,6 +81,12 @@ export function verificationLabel(item: WalkthroughItem): string {
 	}
 	if (state === "not-run") return "Not verified";
 	return "No code verification needed";
+}
+
+/** One mark per check: a check that proved nothing is "not verified", never a failure. */
+export function checkMark(check: { passed: boolean; incomplete?: boolean }): { symbol: string; label: string } {
+	if (check.incomplete) return { symbol: "?", label: "not verified" };
+	return check.passed ? { symbol: "✓", label: "passed" } : { symbol: "×", label: "failed" };
 }
 
 /** Green only for a full pass or nothing to check. */
