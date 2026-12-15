@@ -53,6 +53,15 @@ const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "vivado_buil
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
 const CHECK_SHELL_CALL_RE = /(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
 
+/** Files a check used: the ones the tool recorded at execution, else the call's own file arguments. Never inferred from prose. */
+function checkInputs(step: Extract<SessionEvent, { type: "step" }>): string[] | undefined {
+	if (step.tool !== "compile" && step.tool !== "run_sim" && step.tool !== "vivado_build") return undefined;
+	if (step.inputs) return step.inputs;
+	const names = [...step.call.matchAll(/^\s*(?:files|sources|xdc)\s*[:=]\s*(.+)$/gim)].flatMap((m) => [...m[1]!.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((t) => t[1] ?? t[2] ?? t[3] ?? ""));
+	if (names.length === 0 && step.tool !== "vivado_build") names.push(...step.target.split(/\s+/));
+	return names.filter(Boolean);
+}
+
 /** Stage of a vivado_build step: the call's stage argument, else the result text. */
 function vivadoBuildStage(call: string, result: string): "synth" | "impl" | "bitstream" {
 	const arg = /^\s*stage\s*[:=]\s*(\w+)/im.exec(call)?.[1]?.toLowerCase() ?? /vivado_build\s+(synth|impl|bitstream)\b/i.exec(result)?.[1]?.toLowerCase();
@@ -134,7 +143,8 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 			if (constraintEdit && stage !== "synth" && !/^\s*xdc\s*[:=]\s*\S/im.test(step.call)) stage = "synth";
 			build = stage === "synth" ? { kind: "synthesis" } : stage === "impl" ? { kind: "implementation" } : { kind: "implementation", satisfies: ["timing"] };
 		}
-		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
+		const inputs = checkInputs(step);
+		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(inputs ? { inputs } : {}), ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
 		checks.push({
 			tool: step.tool,
 			target: step.target,

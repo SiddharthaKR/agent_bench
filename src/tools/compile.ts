@@ -295,7 +295,8 @@ export const compile: ToolSpec = {
 	summary: "Compile Verilog files and report errors.",
 	args: [{ name: "files", type: "string", required: true, help: "files to compile, separated by spaces" }],
 	async run(args, ctx) {
-		const { ok, text } = await compileFiles(args.files, ctx);
+		const { ok, text, files } = await compileFiles(args.files, ctx);
+		if (files.length) ctx.recordInputs?.(files);
 		return { ok, text };
 	},
 };

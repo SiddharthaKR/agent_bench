@@ -347,6 +347,7 @@ export const vivadoBuild: ToolSpec = {
 		await writeRecord({ ok, lastStage: stageLine, reports: written, bitstream: ok && stage === "bitstream" ? { path: `${outRel}/${top}.bit`, bytes } : null, failure });
 		const digest = await digestXilinxLog({ command: "vivado", output: result.output, exitCode: result.code, timedOut: result.timedOut, timeoutSeconds: seconds, workspace: ctx.workspace, maxLines: 60, enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest });
 		const tail = digest ? digest.text : (lines.length > 60 ? `(last 60 of ${lines.length} lines)\n` : "") + lines.slice(-60).join("\n");
+		ctx.recordInputs?.([...sourceRels, ...(xdcRel ? [xdcRel] : [])]);
 		return { ok, text: `${head.join("\n")}\n\n${tail}`.trimEnd() };
 	},
 };

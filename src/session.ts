@@ -797,6 +797,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				ctx.hostCallApproved = false;
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
+				const inputs = (event.result?.details as { inputs?: string[] } | undefined)?.inputs;
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
 				const step = steps.get(event.toolCallId);
@@ -807,7 +808,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					noteRecentFile(step.target);
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
-				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
+				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
 				if (status === "ok" && proposal && EDIT_TOOLS.has(event.toolName)) emit({ type: "file", path: proposal.path });
 			}
 		});

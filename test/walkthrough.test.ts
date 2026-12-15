@@ -249,7 +249,7 @@ describe("buildWalkthrough", () => {
 
 describe("walkthrough completion gate", () => {
 	const step = (id: string, tool: string, target: string, call = "", result = "ok"): SessionEvent => ({ type: "step", id, tool, target, status: "ok", thinking: "", call, result });
-	const run = (extra: object) => buildWalkthrough({ id: "w", modelCalls: 1, seconds: 1, events: [step("1", "write_file", "rtl/a.sv"), step("2", "compile", "rtl/a.sv", "iverilog -g2012 rtl/a.sv"), step("3", "run_sim", "tb/tb.sv", "vvp .build/sim.out", "TEST PASSED")], ...extra })!.evidence!;
+	const run = (extra: object) => buildWalkthrough({ id: "w", modelCalls: 1, seconds: 1, events: [step("1", "write_file", "rtl/a.sv"), step("2", "compile", "rtl/a.sv", "iverilog -g2012 rtl/a.sv"), step("3", "run_sim", "rtl/a.sv tb/tb.sv", "vvp .build/sim.out", "TEST PASSED")], ...extra })!.evidence!;
 
 	it("verifies an RTL edit once the default compile and simulation checks pass, with changed files, checkpoint and repro", () => {
 		const e = run({ checkpoint: "turn 2" });

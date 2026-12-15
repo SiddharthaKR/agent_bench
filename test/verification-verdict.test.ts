@@ -19,7 +19,7 @@ const walk = (events: SessionEvent[], extra: object = {}) => buildWalkthrough({ 
 
 describe("turnVerdict", () => {
 	const summary = (checks: { tool: string; target?: string; passed: boolean; stale?: boolean }[], files = ["rtl/c.sv"]) =>
-		buildToolVerification(true, checks.map((c) => ({ tool: c.tool, target: c.target ?? "", passed: c.passed, ...(c.stale ? { ranBeforeLastEdit: true } : {}) })), defaultRequiredChecks(files), { changedFiles: files });
+		buildToolVerification(true, checks.map((c) => ({ tool: c.tool, target: c.target ?? "", passed: c.passed, inputs: files, ...(c.stale ? { ranBeforeLastEdit: true } : {}) })), defaultRequiredChecks(files), { changedFiles: files });
 
 	it("is not-applicable without edits or evidence, and not-run for edits with no checks", () => {
 		expect(turnVerdict(undefined, { hasEdits: false }).state).toBe("not-applicable");
@@ -75,7 +75,7 @@ describe("walkthrough verdict", () => {
 	});
 
 	it("RTL edit with compile and simulation is passed with nothing remaining", () => {
-		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "tb/tb.sv")]);
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "rtl/c.sv tb/tb.sv")]);
 		expect(wt.verification).toBe("passed");
 		expect(wt.verdict).toMatchObject({ state: "passed", remaining: [] });
 	});
@@ -160,7 +160,52 @@ describe("vivado_build as a check", () => {
 	});
 
 	it("RTL edit then compile, simulation and a synth build passes the default RTL gate", () => {
-		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "tb/tb.sv"), vivado("b", "synth")]);
+		const wt = walk([...edit("e", "replace_lines", "rtl/c.sv"), step("c", "compile", "rtl/c.sv"), step("s", "run_sim", "rtl/c.sv tb/tb.sv"), vivado("b", "synth")]);
 		expect(wt.verification).toBe("passed");
+	});
+});
+
+describe("R9 input coverage", () => {
+	const sim = (id: string, files: string) => step(id, "run_sim", files, { call: `@tool run_sim\nfiles: ${files}\n@end`, result: "Simulation passed: 1 pass lines, 0 failures." });
+
+	it("does not verify an edit with another design's simulation", () => {
+		const result = walk([...edit("e", "write_file", "dut.sv"), sim("s", "other.sv tb_other.sv")]);
+		expect(result.verdict?.state).not.toBe("passed");
+		expect(result.verdict?.remaining).toContain("simulation");
+	});
+
+	it("does not verify an edited XDC with a build that used a different XDC", () => {
+		const result = walk([...edit("e", "write_file", "a.xdc"), vivado("v", "impl", { xdc: "b.xdc", result: "Implementation complete. WNS 0.8 ns WHS 0.1 ns" })]);
+		expect(result.verdict?.state).not.toBe("passed");
+	});
+
+	it("still passes when the simulation includes the edited RTL", () => {
+		const result = walk([...edit("e", "write_file", "dut.sv"), step("c", "compile", "dut.sv"), sim("s", "dut.sv tb_dut.sv")]);
+		expect(result.verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("still passes when the implementation build uses the edited XDC", () => {
+		const result = walk([...edit("e", "write_file", "a.xdc"), vivado("v", "impl", { xdc: "a.xdc", result: "Implementation complete. WNS 0.8 ns WHS 0.1 ns" })]);
+		expect(result.verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("two edited modules with only one simulated is not passed", () => {
+		const result = walk([...edit("e1", "write_file", "rtl/a.sv"), ...edit("e2", "write_file", "rtl/b.sv"), step("c", "compile", "rtl/a.sv rtl/b.sv"), sim("s", "rtl/a.sv tb/tb_a.sv")]);
+		expect(result.verdict?.state).not.toBe("passed");
+		expect(result.verdict?.remaining).toContain("simulation");
+	});
+
+	it("same basename in two folders: simulating the other folder's file is not passed", () => {
+		const result = walk([...edit("e", "write_file", "rtl/a/dut.sv"), step("c", "compile", "rtl/a/dut.sv"), sim("s", "rtl/b/dut.sv tb/tb.sv")]);
+		expect(result.verdict?.state).not.toBe("passed");
+		expect(result.verdict?.remaining).toContain("simulation");
+	});
+
+	it("a rerun covering both edited modules is passed", () => {
+		const result = walk([
+			...edit("e1", "write_file", "rtl/a.sv"), ...edit("e2", "write_file", "rtl/b.sv"),
+			step("c", "compile", "rtl/a.sv rtl/b.sv"), sim("s1", "rtl/a.sv tb/tb_a.sv"), sim("s2", "rtl/a.sv rtl/b.sv tb/tb_ab.sv")
+		]);
+		expect(result.verdict).toMatchObject({ state: "passed", remaining: [] });
 	});
 });

@@ -57,6 +57,8 @@ export interface CommandConfig {
 }
 
 export interface ToolContext {
+	/** A check tool reports the project-relative files it actually used, once resolved; the session records them on the step. */
+	recordInputs?: (files: string[]) => void;
 	/** Text of spec files read during this run, shared across tool calls. */
 	specTexts?: Map<string, string>;
 	/** Per file, what the model has seen since its first replace_lines in this run (see tools/edit_view.ts). */

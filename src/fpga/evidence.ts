@@ -84,6 +84,8 @@ export interface ToolCheckInput {
 	kind?: VerificationKind;
 	/** Further kinds a passing run satisfies. */
 	satisfies?: VerificationKind[];
+	/** Files the check used. Undefined = not recorded (coverage not enforced); [] = recorded but none known (covers nothing). */
+	inputs?: readonly string[];
 }
 
 export interface ToolEvidenceExtra {
@@ -96,6 +98,34 @@ export function defaultRequiredChecks(changedFiles: readonly string[]): Verifica
 	const rtl = changedFiles.some((f) => /\.(?:s?vh?|vhdl?)$/i.test(f));
 	const constraints = changedFiles.some((f) => /\.(?:xdc|sdc)$/i.test(f));
 	return [...(rtl ? ["compile", "simulation"] as const : []), ...(constraints ? ["implementation"] as const : [])];
+}
+
+const RTL_RE = /\.(?:s?vh?|vhdl?)$/i;
+const CONSTRAINT_RE = /\.(?:xdc|sdc)$/i;
+
+/** Full-path form used to compare edited files with check inputs: no basename or substring matching. */
+export function normalizeInput(file: string): string {
+	return file.trim().replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").replace(/\/{2,}/g, "/");
+}
+
+/**
+ * Edited files that no fresh passing check of a required kind covered. Compile and simulation must have used
+ * every edited HDL file; implementation and timing every edited constraint file. A check with unknown
+ * inputs (undefined, e.g. shell or custom tools) or an empty list covers nothing.
+ */
+export function inputCoverage(checks: readonly VerificationCheck[], changedFiles: readonly string[], required: readonly VerificationKind[]): { kind: VerificationKind; files: string[]; reason?: string }[] {
+	const out: { kind: VerificationKind; files: string[]; reason?: string }[] = [];
+	for (const kind of required) {
+		const pattern = kind === "compile" || kind === "simulation" ? RTL_RE : kind === "implementation" || kind === "timing" ? CONSTRAINT_RE : undefined;
+		if (!pattern) continue;
+		const edited = changedFiles.filter((f) => pattern.test(f));
+		const covering = checks.filter((c) => !c.stale && c.status === "pass" && (c.kind === kind || c.satisfies?.includes(kind)));
+		if (edited.length === 0) continue;
+		const used = new Set(covering.flatMap((c) => c.inputs ?? []));
+		const files = edited.filter((f) => !used.has(normalizeInput(f)));
+		if (files.length) out.push({ kind, files, ...(covering.some((c) => !c.inputs) ? { reason: "coverage unknown for shell or custom checks" } : {}) });
+	}
+	return out;
 }
 
 /** Build unified verification evidence from interactive/agent check calls. */
@@ -126,6 +156,7 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 			ms: 0,
 			...(satisfies.length ? { satisfies } : {}),
 			...(item.ranBeforeLastEdit ? { stale: true } : {}),
+			...(item.inputs ? { inputs: [...new Set(item.inputs.map(normalizeInput))] } : {}),
 			...(item.passed ? {} : (parsed?.firstFailure ?? firstLine) ? { firstFailure: parsed?.firstFailure ?? firstLine! } : {}),
 		});
 	}
@@ -146,7 +177,8 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 	// Stale checks (before the last edit) cannot satisfy the gate.
 	const fresh = buildToolVerification(false, checks.filter((item) => !item.ranBeforeLastEdit));
 	const gate = evaluateCompletion(fresh, { sourceEdit: hasSourceEdits, required });
-	return { ...summary, completion: gate.state, required: [...required], unverified: [...unverified, ...gate.missing.map((m) => `Required ${m}`)] };
+	const uncovered = inputCoverage(out, extra.changedFiles ?? [], required);
+	return { ...summary, completion: uncovered.length ? "unverified" : gate.state, required: [...required], unverified: [...unverified, ...gate.missing.map((m) => `Required ${m}`), ...uncovered.map((u) => `Required ${u.kind}: no coverage of ${u.files.join(", ")}${u.reason ? ` (${u.reason})` : ""}`)] };
 }
 
 /** The single verdict for a turn's edits. "passed" needs every required kind freshly passed and nothing freshly failed. */
@@ -156,8 +188,10 @@ export function turnVerdict(summary: VerificationSummary | undefined, opts: { ha
 	const checks = summary?.checks ?? [];
 	const fresh = checks.filter((c) => !c.stale);
 	const passed = [...new Set(fresh.filter((c) => c.status === "pass").flatMap((c) => [c.kind, ...(c.satisfies ?? [])]))];
-	const remaining = required.filter((kind) => !passed.includes(kind));
-	if (fresh.some((c) => c.status === "fail")) return { state: "failed", passed, remaining };
+	const uncovered = inputCoverage(checks, summary?.changedFiles ?? [], required.filter((kind) => passed.includes(kind)));
+	const remaining = required.filter((kind) => !passed.includes(kind) || uncovered.some((u) => u.kind === kind));
+	const cover = uncovered.length ? { uncovered } : {};
+	if (fresh.some((c) => c.status === "fail")) return { state: "failed", passed, remaining, ...cover };
 	if (fresh.length === 0) return { state: checks.length > 0 ? "stale" : "not-run", passed: [], remaining: [...required] };
-	return { state: remaining.length === 0 && summary?.completion !== "unverified" ? "passed" : "incomplete", passed, remaining };
+	return { state: remaining.length === 0 && summary?.completion !== "unverified" ? "passed" : "incomplete", passed, remaining, ...cover };
 }

@@ -23,6 +23,7 @@ export const runSim: ToolSpec = {
 		const key = `sim ${String(args.files ?? "")}`;
 		const built = await compileFiles(args.files, ctx);
 		if (!built.ok) return { ok: false, text: built.text };
+		ctx.recordInputs?.(built.files);
 		const failed = async (text: string) => ({ ok: false, text: [text, ...await interfaceHints(built.files, ctx)].join("\n") });
 
 		const template = ctx.commands.simulate;

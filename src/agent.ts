@@ -221,10 +221,11 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 		parameters: Type.Object(props),
 		execute: async (_id, params, signal) => {
 			try {
-				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal });
+				let inputs: string[] | undefined;
+				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal, recordInputs: (files) => { inputs = [...files]; } });
 				return {
 					content: [{ type: "text", text: out.text }],
-					details: { ok: out.ok, ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}) },
+					details: { ok: out.ok, ...(inputs ? { inputs } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}) },
 					isError: !out.ok,
 				};
 			} catch (error) {

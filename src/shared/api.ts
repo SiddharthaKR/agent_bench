@@ -105,6 +105,8 @@ export type SessionEvent =
 			result: string;
 			ms?: number;
 			netResult?: NetResult;
+			/** Files the check really used, recorded at execution; absent for old sessions and tools that do not record them. */
+			inputs?: string[];
 			plotData?: CsvPlotData;
 			workflowDraft?: DraftWorkflowSuccess;
 	  }
@@ -455,6 +457,8 @@ export interface VerificationCheck {
 	satisfies?: VerificationKind[];
 	/** Ran before the last edit, so it cannot satisfy a gate. */
 	stale?: boolean;
+	/** Normalized project-relative files the check used. Absent means unknown (legacy); an empty list means none could be resolved. */
+	inputs?: string[];
 }
 export type VerificationResource = "lut" | "ff" | "bram" | "uram" | "dsp";
 export interface VerificationSummary {
@@ -479,6 +483,8 @@ export interface TurnVerdict {
 	state: TurnVerdictState;
 	passed: VerificationKind[];
 	remaining: VerificationKind[];
+	/** Edited files a required check did not cover, per kind. */
+	uncovered?: { kind: VerificationKind; files: string[]; reason?: string }[];
 	/** The file edited after the last check (stale only). */
 	staleAfter?: string;
 }
