@@ -1,0 +1,21 @@
+{
+	"vivado": { "root": "" },
+	"gtkwave": "",
+	"servers": {
+		"local12": {
+			"baseUrl": "http://127.0.0.1:11434/v1",
+			"model": "gemma4-12b-ctx16k",
+			"temperature": 0.2,
+			"extra": {
+				"reasoning_effort": "none"
+			}
+		}
+	},
+	"commands": {
+		"lint": ["verilator", "--lint-only", "-Wall", "{files}"],
+		"synth": ["yosys", "-q", "-p", "read_verilog -sv {files}; synth; check -assert"],
+		"compile": ["iverilog", "-g2012", "-o", "{out}", "{files}"],
+		"simulate": ["vvp", "{out}"]
+	},
+	"mcpServers": []
+}

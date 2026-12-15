@@ -1,6 +1,6 @@
 {
 	"name": "agent-bench",
-	"version": "0.0.1",
+	"version": "0.1.0-preview.1",
 	"private": true,
 	"description": "Light agent harness for local models doing hardware coding (FPGA, DPU, GPU).",
 	"type": "module",
@@ -18,7 +18,7 @@
 		"preapp": "node desktop/web-build.mjs",
 		"app": "tsx src/server/main.ts",
 		"desktop": "node desktop/launch.mjs",
-		"desktop:dist": "npm run web:build && node desktop/build-server.mjs && electron-builder",
+		"desktop:dist": "npm run web:build && node desktop/build-server.mjs && electron-builder --config desktop/electron-builder.cjs",
 		"desktop:dist:evals": "npm run web:build && node desktop/build-server.mjs --evals && electron-builder --config desktop/electron-builder-evals.cjs",
 		"result": "tsx examples/eval/src/cli-result.ts",
 		"quality": "tsx src/cli-quality.ts",
@@ -60,6 +60,8 @@
 			"!desktop/launch.mjs",
 			"!desktop/build-server.mjs",
 			"!desktop/electron-builder-evals.cjs",
+			"!desktop/electron-builder.cjs",
+			"!desktop/build-config.cjs",
 			"!desktop/icon.svg",
 			"package.json"
 		],
