@@ -195,6 +195,8 @@ interface Reply {
 	skippedCalls?: string[];
 	/** An error object the server sent in a 200 reply or inside the stream. */
 	error?: string;
+	/** Name of a native call whose arguments were cut off by the reply limit; it is not run. */
+	cutOffCall?: string;
 }
 
 function errorText(raw: unknown): string | undefined {
@@ -268,6 +270,10 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	};
 	const addNativeCall = () => {
 		if (!native.name || /^\s*@tool\b/m.test(reply.text)) return;
+		if (/^(?:length|max_tokens)$/i.test(reply.finish ?? "") && native.args.trim() && !validArgs(native.args)) {
+			reply.cutOffCall = native.name;
+			return;
+		}
 		emit("text", `${reply.text && !reply.text.endsWith("\n") ? "\n" : ""}${nativeCallText(native.name, native.args)}`);
 	};
 	const type = response.headers.get("content-type") ?? "";
@@ -322,6 +328,15 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	addNativeCall();
 	splitLoneThinkClose(reply);
 	return reply;
+}
+
+function validArgs(json: string): boolean {
+	try {
+		JSON.parse(json);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -528,7 +543,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			if (reasoning.trim()) content.push({ type: "thinking", thinking: reasoning.trim() });
 			let kind: string = parsed.kind;
 			let final = parsed.kind === "final";
-			if (parsed.kind === "final" && parsed.text === "") {
+			if (parsed.kind === "final" && parsed.text === "" && !reply.cutOffCall) {
 				// An empty reply is never "finished": tell the model and let it try again.
 				kind = "empty";
 				final = false;
@@ -537,6 +552,20 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
 					arguments: { problem: "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.", raw: "(empty reply)" },
+				});
+			} else if (parsed.kind === "final" && reply.cutOffCall) {
+				// The reply limit cut the call's arguments. Running half a file would be worse than asking again.
+				kind = "invalid";
+				final = false;
+				if (parsed.text) content.push({ type: "text", text: parsed.text });
+				content.push({
+					type: "toolCall",
+					id: `call_${callTag}_${n}`,
+					name: INVALID_CALL,
+					arguments: {
+						problem: `Your ${reply.cutOffCall} call was cut off by the reply length limit, so it was not run. Send it again with less text, or split it into smaller steps.`,
+						raw: `(${reply.cutOffCall} call cut off)`,
+					},
 				});
 			} else if (parsed.kind === "final" && reply.finish === "tool_calls") {
 				// The server says the model made a tool call, but none came through (not as an @tool block

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createStreamFn, makeModel, nativeToolList, readReply } from "../src/model.ts";
-import { parseReply } from "../src/protocol.ts";
+import { INVALID_CALL, parseReply } from "../src/protocol.ts";
 import type { ToolHelp, TraceWriter } from "../src/types.ts";
 
 function sse(chunks: string[]): Response {
@@ -102,5 +102,19 @@ describe("REL2-P protocol fixtures", () => {
 		expect(traceOut).toContainEqual(expect.objectContaining({ type: "model_error" }));
 		const json = await runTurn({ baseUrl: "http://h:1234/v1", model: "m" }, Response.json({ error: "model crashed" }));
 		expect(json.end.error?.errorMessage).toContain("model crashed");
+	});
+
+	it("6. arguments cut off by finish_reason length become an invalid-call retry, not a crash or a half call", async () => {
+		const cut = "{\"path\":\"rtl/a.sv\",\"content\":\"module a;\\nassign";
+		const { content, end } = await runTurn({ baseUrl: "http://h:1234/v1", model: "m" }, sse([
+			delta({ tool_calls: [{ index: 0, id: "a", function: { name: "write_file", arguments: cut } }] }, { finish_reason: "length" }),
+			DONE,
+		]));
+		expect(end.type).toBe("done");
+		expect(end.message?.stopReason).toBe("toolUse");
+		const call = content.find((b) => b.type === "toolCall");
+		expect(call).toMatchObject({ name: INVALID_CALL });
+		expect(String(call?.arguments?.problem)).toMatch(/cut off|too long|length/i);
+		expect(String(call?.arguments?.problem)).toContain("write_file");
 	});
 });
