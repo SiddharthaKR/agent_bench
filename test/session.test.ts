@@ -193,6 +193,37 @@ describe("session", () => {
 		expect(model.requests).toHaveLength(1);
 	});
 
+
+	it("asks once to read the referenced project file before answering a question about it", async () => {
+		await writeFile(path.join(workspace, "a.v"), "module a;\nendmodule\n");
+		const model = fakeModel(["It takes effect at the next period start in a.v.", "@tool read_file\npath: a.v\n@end", "After reading a.v: next period."]);
+		const session = await open(model, false);
+		const done = idleAfterWork(session);
+		session.send("When does duty take effect in a.v? Do not change any files.");
+		await done;
+		expect(model.requests).toHaveLength(3);
+		const reminder = model.requests[1]!.messages.at(-1)!;
+		expect(reminder.role).toBe("user");
+		expect(reminder.content).toMatch(/read_file/);
+		expect(session.events.filter((e) => e.type === "agent").map((e) => (e as { text: string }).text)).toEqual(["After reading a.v: next period."]);
+	});
+
+	it("does not ask for a read when the turn already read the file or names no project file", async () => {
+		await writeFile(path.join(workspace, "a.v"), "module a;\nendmodule\n");
+		const read = fakeModel(["@tool read_file\npath: a.v\n@end", "Answer about a.v."]);
+		const s1 = await open(read, false);
+		const d1 = idleAfterWork(s1);
+		s1.send("What does a.v do?");
+		await d1;
+		expect(read.requests).toHaveLength(2);
+		const plain = fakeModel(["Pipelining adds latency."]);
+		const s2 = await open(plain, false);
+		const d2 = idleAfterWork(s2);
+		s2.send("What is pipelining?");
+		await d2;
+		expect(plain.requests).toHaveLength(1);
+	});
+
 	it("compacts context above 85%, keeps full history in snapshot, and handles manual compact and failure", async () => {
 		const model = fakeModel(["Done 1.", "Done 2.", "Done 3.", "Done 4."]);
 		let summaryCalls = 0;
