@@ -90,4 +90,17 @@ describe("REL2-P protocol fixtures", () => {
 		expect(body.reasoning).toBe("");
 		expect(body.text).toContain("</think>");
 	});
+
+	it("5. an error object inside the stream surfaces as an error, not an empty reply", async () => {
+		const error = `data: ${JSON.stringify({ error: { message: "Context size exceeded", type: "server_error" } })}\n\n`;
+		const reply = await readReply(sse([delta({ content: "par" }), error, DONE]));
+		expect(reply.error).toBe("Context size exceeded");
+		const traceOut: unknown[] = [];
+		const { end } = await runTurn({ baseUrl: "http://h:1234/v1", model: "m" }, sse([error, DONE]), traceOut);
+		expect(end.type).toBe("error");
+		expect(end.error?.errorMessage).toContain("Context size exceeded");
+		expect(traceOut).toContainEqual(expect.objectContaining({ type: "model_error" }));
+		const json = await runTurn({ baseUrl: "http://h:1234/v1", model: "m" }, Response.json({ error: "model crashed" }));
+		expect(json.end.error?.errorMessage).toContain("model crashed");
+	});
 });

@@ -193,6 +193,15 @@ interface Reply {
 	finish: string | null;
 	/** Names of tool calls after the first in one reply. They are not run. */
 	skippedCalls?: string[];
+	/** An error object the server sent in a 200 reply or inside the stream. */
+	error?: string;
+}
+
+function errorText(raw: unknown): string | undefined {
+	if (raw === undefined || raw === null || raw === "") return undefined;
+	if (typeof raw === "string") return raw;
+	const message = (raw as { message?: unknown }).message;
+	return typeof message === "string" && message ? message : JSON.stringify(raw).slice(0, 500);
 }
 
 /**
@@ -265,6 +274,8 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	if (!type.includes("text/event-stream") || !response.body) {
 		const data = (await response.json()) as any;
 		const choice = data?.choices?.[0];
+		const failure = errorText(data?.error);
+		if (failure) reply.error = failure;
 		emit("thinking", choice?.message?.reasoning || choice?.message?.reasoning_content || "");
 		content(typeof choice?.message?.content === "string" ? choice.message.content : "", true);
 		collect(choice?.message?.tool_calls);
@@ -287,6 +298,8 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 			return;
 		}
 		const choice = data?.choices?.[0];
+		const failure = errorText(data?.error);
+		if (failure) reply.error = failure;
 		const delta = choice?.delta;
 		const thought = delta?.reasoning || delta?.reasoning_content;
 		if (typeof thought === "string") emit("thinking", thought);
@@ -494,6 +507,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					return fail("error", `Model server answered ${response.status}: ${detail}`);
 				}
 				reply = await readReply(response, onDelta);
+				if (reply.error) return fail("error", `Model server reported an error: ${reply.error.slice(0, 500)}`);
 			} catch (error) {
 				if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
 				return fail("error", `Could not reach the model server at ${server.baseUrl}: ${(error as Error).message}`);
