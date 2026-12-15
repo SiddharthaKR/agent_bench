@@ -141,7 +141,13 @@ describe("vivado_report", () => {
 		expect(r.text).toContain("clk 10 ns (100.0 MHz)");
 		expect(r.text).toContain("unrouted nets 0");
 		expect(r.text).toContain("Bitstream: runs/vivado_build/top/top.bit");
+		expect(r.text).toMatch(/Signoff: failed .*setup timing fails: WNS -0\.512/);
 		expect(r.text.split("\n").length).toBeLessThan(60);
+	});
+	it("REL2-V: a summary without timing or DRC evidence is never signed-off", async () => {
+		const r = await vivadoReport.run({ kind: "summary" }, ctx(await reports({ "utilization.rpt": UTIL })));
+		expect(r.text).toMatch(/Signoff: unverified/);
+		expect(r.text).not.toMatch(/signed-off/);
 	});
 	it("names a missing report and its stage", async () => {
 		const ws = await reports({ "post_synth_utilization.rpt": UTIL });

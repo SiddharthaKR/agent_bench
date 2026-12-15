@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import * as path from "node:path";
 import { parseClockPeriods, parseCheckTiming, parseDesignTiming, parseDrc, parseWorstPath } from "../fpga/vivado-loop.ts";
 import { parseRouteStatus } from "../autonomous/impl-gates.mjs";
+import { signoffFromReports } from "../fpga/signoff.ts";
 import type { ToolSpec } from "../types.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { lastGoodLine, readBuildRecord, type BuildRecord } from "./vivado_build.ts";
@@ -255,15 +256,20 @@ export const vivadoReport: ToolSpec = {
 			if ("missing" in c) lines.push(c.missing); else { const cl = clockRows(c.text); lines.push(`Clocks: ${cl.length ? cl.map((x) => `${x.name} ${x.period} ns (${(1000 / x.period).toFixed(1)} MHz)`).join(", ") : "none (no clock constraints)"}`); }
 			const rs = readReport(dir, record, "route_status.rpt");
 			lines.push(`Route: ${"missing" in rs ? "not run (stage synth)" : routeStatus(rs.text)}`);
+			let bitFresh = false;
 			if (record) {
 				const bitSize = record.bitstream ? (() => { try { return statSync(path.join(dir.abs, `${record.top}.bit`)).size; } catch { return 0; } })() : 0;
 				const current = record.bitstream && bitSize > 0;
+				bitFresh = !!current;
 				lines.push(current && record.bitstream ? `Bitstream: ${record.bitstream.path} (attempt ${record.attempt})` : `Bitstream: not written by attempt ${record.attempt}`);
 				if (!current) { const lg = lastGoodLine(dir.abs, dir.rel, record.top); if (lg) lines.push(lg); }
 			} else {
 				const bit = readdirSync(dir.abs).find((f) => f.endsWith(".bit"));
 				lines.push(bit ? `Bitstream: ${dir.rel}/${bit} (no build record)` : "Bitstream: not written");
 			}
+			const text = (n: string) => { const x = readReport(dir, record, n); return "missing" in x ? undefined : x.text; };
+			const sg = signoffFromReports({ implCompleted: !!record?.ok && record.stage !== "synth" && text("route_status.rpt") !== undefined, timing: text("timing_summary.rpt"), route: text("route_status.rpt"), drc: text("drc.rpt"), utilization: text("utilization.rpt"), bitstreamFresh: bitFresh });
+			lines.push(`Signoff: ${sg.status}${[...sg.failed, ...sg.unverified].length ? ` (${[...sg.failed, ...sg.unverified].join("; ")})` : ""}`);
 		}
 		return finish();
 	},
