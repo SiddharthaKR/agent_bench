@@ -21,8 +21,8 @@
 	--pill: #2a2a2a;
 	--addink: #9ad8ea;
 	--ring: #007FD4;
-	--sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-	--mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+	--sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
 	color-scheme: dark;
 }
 :root[data-theme="light"] {
@@ -239,7 +239,7 @@ textarea.input {
 	border-bottom: 1px solid var(--line);
 }
 .topbar .brand {
-	font: 600 18px "Bricolage Grotesque", var(--sans);
+	font: 600 18px var(--sans);
 }
 .project-name {
 	overflow: hidden;

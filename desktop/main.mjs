@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { loadWindowState, saveWindowState } from "./window-state.mjs";
 import { isAppPage, isSafeExternal } from "./links.mjs";
+import { installCsp } from "./csp.mjs";
 import { withIcarusOnPath } from "./icarus-path.mjs";
 import { filterPreferences, isOwnedPreferenceKey, loadPreferences, savePreferences } from "./preferences.mjs";
 import { claimInstance, loadAppPage } from "./startup.mjs";
@@ -159,6 +160,7 @@ if (primaryInstance) app.whenReady().then(async () => {
 	mainWindow.on("close", persistBounds);
 
 	const serverOrigin = new URL(serverHandle.url).origin;
+	installCsp(mainWindow.webContents.session, serverOrigin);
 	let preferencesDelivered = false;
 	const isTrustedAppFrame = (event) => event.sender === mainWindow?.webContents
 		&& event.senderFrame === event.sender.mainFrame

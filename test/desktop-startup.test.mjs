@@ -53,3 +53,17 @@ describe("desktop startup", () => {
 		expect(window.loadURL).toHaveBeenCalledOnce();
 	});
 });
+
+describe("desktop content security policy", () => {
+	it("limits the app origin to itself and leaves other origins alone", async () => {
+		const { APP_CSP, installCsp } = await import("../desktop/csp.mjs");
+		let handler;
+		installCsp({ webRequest: { onHeadersReceived: (fn) => { handler = fn; } } }, "http://127.0.0.1:5");
+		const run = (url) => { let out; handler({ url, responseHeaders: { A: ["b"] } }, (r) => { out = r.responseHeaders; }); return out; };
+		expect(run("http://127.0.0.1:5/")["Content-Security-Policy"]).toEqual([APP_CSP]);
+		expect(run("http://127.0.0.1:6/")["Content-Security-Policy"]).toBeUndefined();
+		expect(APP_CSP).toMatch(/default-src 'self'/);
+		expect(APP_CSP).toMatch(/font-src 'self'/);
+		expect(APP_CSP).not.toMatch(/https?:\/\/(?!127)/);
+	});
+});
