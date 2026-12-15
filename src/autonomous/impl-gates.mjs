@@ -298,11 +298,14 @@ const CRITICAL_RE = /^CRITICAL WARNING: \[(Vivado 12-\d+|Constraints [\d-]+|Timi
 /** Pure: judge one gate from a build summary, its reports and the artifact on disk. Never throws; every failure is a problem string. */
 export function evaluateGate(gate, ctx) {
 	const problems = [], notes = [], details = {};
+	/** Problems that mean evidence is missing or unreadable, not that a check failed. Each is also in problems. */
+	const unverified = [];
+	const unv = (m) => { problems.push(m); unverified.push(m); };
 	const { spec, summary, reports } = ctx;
 	if (!GATES.includes(gate)) return { ok: false, problems: [`unknown gate ${gate}`], notes, details };
-	if (!summary) return { ok: false, problems: [`no build output exists for this project; the synth gate runs the build, and ${gate} cannot pass without it.`], notes, details };
+	if (!summary) { const m = `no build output exists for this project; the synth gate runs the build, and ${gate} cannot pass without it.`; return { ok: false, problems: [m], unverified: [m], notes, details }; }
 	if (summary.inputsHash !== ctx.currentInputsHash) return { ok: false, problems: [`stale build: the sources, constraints or build script changed since build ${summary.id}. Rerun the synth gate; an older result is never accepted.`], notes, details };
-	for (const name of REQUIRED[gate]) if (reports[name] === undefined) problems.push(`missing report ${name}: the build did not produce it, so ${gate} cannot be judged.`);
+	for (const name of REQUIRED[gate]) if (reports[name] === undefined) unv(`missing report ${name}: the build did not produce it, so ${gate} cannot be judged.`);
 	const log = parseAbLog(reports["vivado.log"] ?? "");
 	details.stages = log.stages;
 	const stageOk = (s) => log.stages[s] === "ok";
@@ -340,7 +343,7 @@ export function evaluateGate(gate, ctx) {
 		if (reports["route_status.rpt"] !== undefined) {
 			const r = parseRouteStatus(reports["route_status.rpt"]);
 			details.route = r;
-			if (r.unrouted === undefined || r.routingErrors === undefined) problems.push("route_status.rpt has no net counts, so routing completeness cannot be judged.");
+			if (r.unrouted === undefined || r.routingErrors === undefined) unv("route_status.rpt has no net counts, so routing completeness cannot be judged.");
 			else {
 				if (r.unrouted > 0) problems.push(`routing is incomplete: ${r.unrouted} unrouted net(s).`);
 				if (r.routingErrors > 0) problems.push(`routing has errors: ${r.routingErrors} net(s) with routing errors.`);
@@ -350,7 +353,7 @@ export function evaluateGate(gate, ctx) {
 		if (reports["drc.rpt"] !== undefined) {
 			const d = parseDrc(reports["drc.rpt"]);
 			details.drc = d;
-			if (d.unverified) problems.push(`DRC report is unverified: ${d.unverified}, so DRC cleanliness cannot be established.`);
+			if (d.unverified) unv(`DRC report is unverified: ${d.unverified}, so DRC cleanliness cannot be established.`);
 			for (const e of d.errors) problems.push(`DRC error ${e.id}: ${e.message}`);
 			for (const w of d.criticalWarnings) problems.push(`DRC critical warning ${w.id}: ${w.message}`);
 		}
@@ -358,7 +361,7 @@ export function evaluateGate(gate, ctx) {
 			const used = parseUtilization(reports["utilization.rpt"]);
 			details.utilization = used;
 			for (const [what, limits] of [["requirement limit", spec.resourceLimits ?? {}], ["plan budget", spec.budget ?? {}]]) for (const [k, limit] of Object.entries(limits)) {
-				if (used[k] === undefined) { problems.push(`utilization report has no ${k.toUpperCase()} row, so the ${what} cannot be verified.`); continue; }
+				if (used[k] === undefined) { unv(`utilization report has no ${k.toUpperCase()} row, so the ${what} cannot be verified.`); continue; }
 				if (used[k] > limit) problems.push(`resource ${k.toUpperCase()} ${used[k]} exceeds the ${what} ${limit}.`);
 			}
 			if (!problems.some(p => p.startsWith("resource "))) notes.push(`resources within limits: ${Object.entries(used).map(([k, v]) => `${k.toUpperCase()} ${v}`).join(", ")}.`);
@@ -369,7 +372,7 @@ export function evaluateGate(gate, ctx) {
 		if (reports["check_timing.rpt"] !== undefined) {
 			const ct = parseCheckTiming(reports["check_timing.rpt"]);
 			details.checkTiming = ct.counts;
-			if (!Object.keys(ct.counts).length) problems.push("check_timing.rpt has no categories, so unconstrained paths cannot be judged.");
+			if (!Object.keys(ct.counts).length) unv("check_timing.rpt has no categories, so unconstrained paths cannot be judged.");
 			const untimed = new Set(spec.ioUntimed ?? []);
 			for (const [cat, n] of Object.entries(ct.counts)) {
 				if (n === 0) continue;
@@ -385,7 +388,7 @@ export function evaluateGate(gate, ctx) {
 		if (reports["timing_summary.rpt"] !== undefined) {
 			const t = parseTimingSummary(reports["timing_summary.rpt"]);
 			details.timing = { wns: t.wns, whs: t.whs, tns: t.tns, ths: t.ths, wpws: t.wpws, clocks: t.clocks };
-			if (t.wns === undefined || t.whs === undefined) problems.push("timing_summary.rpt has no WNS/WHS values (no timed paths), so slack cannot be judged.");
+			if (t.wns === undefined || t.whs === undefined) unv("timing_summary.rpt has no WNS/WHS values (no timed paths), so slack cannot be judged.");
 			else {
 				if (t.wns < 0) problems.push(`setup timing fails: WNS ${t.wns} ns (TNS ${t.tns} ns).`);
 				if (t.whs < 0) problems.push(`hold timing fails: WHS ${t.whs} ns (THS ${t.ths} ns).`);
@@ -418,7 +421,7 @@ export function evaluateGate(gate, ctx) {
 			if (ctx.bit.header !== undefined && !ctx.bit.header.includes(spec.top)) problems.push(`the bitstream header does not name the top module ${spec.top}.`);
 		}
 	}
-	return { ok: problems.length === 0, problems, notes, details };
+	return { ok: problems.length === 0, problems, unverified, notes, details };
 }
 
 // ---------------------------------------------------------------- driver: node checks/impl_gate.mjs <gate>

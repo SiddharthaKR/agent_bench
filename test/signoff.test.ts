@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { evaluateGate } from "../src/autonomous/impl-gates.ts";
 import { signoff, signoffFromGates, signoffFromReports } from "../src/fpga/signoff.ts";
 import { analyzeBenchmark } from "../src/autonomous/analyze.ts";
 import { buildSpecFrom, generateXdc } from "../src/autonomous/constraints.ts";
@@ -33,6 +34,13 @@ describe("REL2-V signoff", () => {
 		expect(signoff({ ...full, bitstreamFresh: false }).status).toBe("unverified");
 		expect(signoff({ ...full, wns: undefined }).status).toBe("unverified");
 		expect(signoff({ ...full, implCompleted: false }).status).toBe("unverified");
+	});
+	it("gate verdicts carry a structured unverified list; a failing problem is not in it", () => {
+		const trunc = good["drc.rpt"]!.slice(0, good["drc.rpt"]!.indexOf("| Rule"));
+		const v = evaluateGate("impl", ctx({ reports: { ...good, "drc.rpt": trunc } }));
+		expect(v.unverified).toEqual([v.problems[0]]);
+		expect(evaluateGate("impl", ctx({ reports: { ...good, "route_status.rpt": good["route_status.rpt"]!.replace(/fully routed nets\.+ :\s+56/, "fully routed nets............. :          53") } })).unverified).toEqual([]);
+		expect(evaluateGate("impl", ctx({ reports: { ...good, "drc.rpt": undefined } })).unverified!.join()).toMatch(/missing report drc\.rpt/);
 	});
 	it("chat and factory agree on the same reports", () => {
 		const r = signoffFromReports({ implCompleted: true, timing: good["timing_summary.rpt"], route: good["route_status.rpt"], drc: good["drc.rpt"], utilization: good["utilization.rpt"], bitstreamFresh: true });

@@ -13,7 +13,7 @@ export interface BuildSpec {
 	maxThreads: number; timeoutSec: number;
 }
 export interface ConstraintVerdict { ok: boolean; problems: string[]; notes: string[] }
-export interface GateVerdict { ok: boolean; problems: string[]; notes: string[]; details: Record<string, unknown> }
+export interface GateVerdict { ok: boolean; problems: string[]; /** Subset of problems where evidence is missing or unreadable rather than a check failing. */ unverified?: string[]; notes: string[]; details: Record<string, unknown> }
 export interface XdcStatement { line: number; text: string; words: string[] }
 export function parseXdc(text: string): XdcStatement[];
 export function checkConstraints(xdc: string, spec: BuildSpec): ConstraintVerdict;

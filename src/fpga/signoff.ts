@@ -72,7 +72,7 @@ export function signoffFromGates(spec: BuildSpec, ctx: GateContext): SignoffResu
 		drc: ctx.reports["drc.rpt"], utilization: ctx.reports["utilization.rpt"], bitstreamFresh: gates.find((x) => x.g === "bitstream")!.v.ok,
 		requiredResources: ["lut", "ff", ...declared],
 	});
-	for (const x of bad) for (const p of x.v.problems) (/missing report|unverified|cannot be (?:verified|judged)/.test(p) ? s.unverified : s.failed).push(`${x.g} gate: ${p}`);
+	for (const x of bad) for (const p of x.v.problems) ((x.v.unverified ?? []).includes(p) ? s.unverified : s.failed).push(`${x.g} gate: ${p}`);
 	if (s.failed.length) s.status = "failed";
 	else if (s.unverified.length && s.status === "signed-off") s.status = "unverified";
 	return s;
