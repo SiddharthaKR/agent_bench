@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { renameWithRetry } from "../rename.ts";
+export { renameWithRetry } from "../rename.ts";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -61,22 +63,6 @@ export function roleOf(path: string): PackageRole {
 	if (/^evidence\/logs\//.test(path)) return "log";
 	if (/^verdict\./.test(path)) return "verdict";
 	return "metadata";
-}
-
-const TRANSIENT_RENAME = new Set(["EPERM", "EACCES", "EBUSY"]);
-/**
- * Rename that tolerates a transient Windows lock (antivirus, indexer) on the folder or a file inside it. Only EPERM, EACCES and
- * EBUSY are retried, 5 tries with 50/100/200/400 ms waits (750 ms in total). Any other error, or the last failure, is thrown as is.
- */
-export async function renameWithRetry(from: string, to: string, io: { rename?: (a: string, b: string) => Promise<void>; sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
-	const move = io.rename ?? rename;
-	const sleep = io.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
-	for (let attempt = 0; ; attempt++) {
-		try { return await move(from, to); } catch (e) {
-			if (attempt >= 4 || !TRANSIENT_RENAME.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
-			await sleep(50 * 2 ** attempt);
-		}
-	}
 }
 
 async function readJson<T>(path: string): Promise<T> { return JSON.parse(await readFile(path, "utf8")) as T; }

@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { buildJobEvidence } from "../fpga/build-evidence.ts";
-import { renameWithRetry } from "../autonomous/package.ts";
+import { renameWithRetry } from "../rename.ts";
 
 export type JobState = JobRecord["state"];
 const LIVE_STATES: JobState[] = ["queued", "running"];
