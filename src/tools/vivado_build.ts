@@ -8,6 +8,7 @@ import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
 import { killTree } from "./exec.ts";
 import { resolveInWorkspace } from "./paths.ts";
+import { jobId, registerJob, setJob, type JobRecord, type JobState } from "./vivado_job.ts";
 import { digestXilinxLog } from "./xilinx_digest.ts";
 
 const DEFAULT_SECONDS = 900;
@@ -158,9 +159,10 @@ function isFile(abs: string): boolean {
 	try { return statSync(abs).isFile(); } catch { return false; }
 }
 
-interface Captured { code: number | null; output: string; timedOut: boolean; spawnError?: string }
+interface Captured { code: number | null; output: string; timedOut: boolean; aborted?: boolean; spawnError?: string }
+interface RunHooks { onSpawn?: (pid: number | undefined) => void; onOutput?: (output: string) => void }
 
-function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<Captured> {
+function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal, hooks?: RunHooks): Promise<Captured> {
 	return new Promise((resolve) => {
 		let output = "";
 		let timedOut = false;
@@ -171,7 +173,7 @@ function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: numbe
 			done = true;
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", stop);
-			resolve(result);
+			resolve({ ...result, aborted: signal?.aborted === true });
 		};
 		const stop = () => { void killTree(child).catch(() => undefined); };
 		const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
@@ -184,7 +186,8 @@ function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: numbe
 			finish({ code: null, output, timedOut: false, spawnError: String(err) });
 			return;
 		}
-		const append = (chunk: Buffer) => { output = (output + chunk.toString("utf8")).slice(-MAX_CHARS); };
+		hooks?.onSpawn?.(child.pid);
+		const append = (chunk: Buffer) => { output = (output + chunk.toString("utf8")).slice(-MAX_CHARS); hooks?.onOutput?.(output); };
 		child.stdout?.on("data", append);
 		child.stderr?.on("data", append);
 		child.on("error", (err) => finish({ code: null, output, timedOut, spawnError: err.message }));
@@ -192,6 +195,13 @@ function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: numbe
 		if (signal?.aborted) stop();
 		else signal?.addEventListener("abort", stop, { once: true });
 	});
+}
+
+/** Last "AB_STAGE <name> begin|ok|failed" line of a Vivado log or output, as "<name> <state>"; undefined before the first. */
+export function lastStageLine(output: string): string | undefined {
+	const lines = output.replace(/\r\n/g, "\n").split("\n");
+	const reached = [...lines].reverse().find((l) => /^AB_STAGE \S+ (ok|failed|begin)/.test(l));
+	return reached ? reached.replace("AB_STAGE ", "") : undefined;
 }
 
 function utilizationHeadline(file: string): string {
@@ -210,6 +220,28 @@ function utilizationHeadline(file: string): string {
 export interface BuildRecord {
 	attempt: number; stage: string; ok: boolean; lastStage: string; startedAt: string; finishedAt: string; part: string; top: string;
 	sources: string[]; xdc: string | null; reports: string[]; bitstream: { path: string; bytes: number } | null; failure?: string;
+	/** Folder of this attempt, runs/vivado_build/<top>/attempts/<n>; the folder above it holds the latest attempt's copy. */
+	dir?: string;
+}
+
+const MIRRORED = /\.rpt$/i;
+/** Next free attempt folder: attempt numbers never repeat, even for builds that overlap. */
+async function claimAttempt(outDir: string, floor: number): Promise<{ attempt: number; dir: string }> {
+	const root = path.join(outDir, "attempts");
+	await mkdir(root, { recursive: true });
+	let n = floor;
+	for (const e of readdirSync(root)) if (/^\d+$/.test(e)) n = Math.max(n, Number(e));
+	for (;;) {
+		n++;
+		const dir = path.join(root, String(n));
+		try { await mkdir(dir); return { attempt: n, dir }; } catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
+	}
+}
+/** Copies one attempt's files over the "latest" folder. */
+async function mirrorAttempt(from: string, to: string, top: string): Promise<void> {
+	for (const f of readdirSync(from)) {
+		if (MIRRORED.test(f) || f === "vivado.log" || f === "vivado.jou" || f === "build.tcl" || f === `${top}.bit`) await copyFile(path.join(from, f), path.join(to, f));
+	}
 }
 
 /** Reads <dir>/build.json; undefined when it is missing or unreadable. */
@@ -237,6 +269,7 @@ export const vivadoBuild: ToolSpec = {
 		{ name: "xdc", type: "string", required: false, help: "constraints file (.xdc), relative to the project folder; needed for stage bitstream" },
 		{ name: "stage", type: "string", required: false, help: "synth (default), impl, or bitstream (impl plus a timing gate, then write the bitstream)" },
 		{ name: "seconds", type: "number", required: false, help: `time limit, default ${DEFAULT_SECONDS}, at most ${MAX_SECONDS}` },
+		{ name: "background", type: "string", required: false, help: "true to start the build as a background job and return its id at once; follow it with vivado_job. Default: wait for the build" },
 	],
 	async run(args, ctx) {
 		const top = String(args.top ?? "").trim();
@@ -280,16 +313,14 @@ export const vivadoBuild: ToolSpec = {
 		const outRel = `runs/vivado_build/${top}`;
 		const outDir = path.join(path.resolve(ctx.workspace), "runs", "vivado_build", top);
 		await mkdir(outDir, { recursive: true });
-		const tclFile = path.join(outDir, "build.tcl");
-		const bitFile = path.join(outDir, `${top}.bit`);
 		const previous = readBuildRecord(outDir);
 		let warning = "";
 		let bitSize = 0;
-		try { bitSize = statSync(bitFile).size; } catch { /* none */ }
+		try { bitSize = statSync(path.join(outDir, `${top}.bit`)).size; } catch { /* none */ }
 		if (bitSize > 0 && (!previous || (previous.ok && previous.bitstream))) {
 			try {
 				await mkdir(path.join(outDir, "last-good"), { recursive: true });
-				await copyFile(bitFile, path.join(outDir, "last-good", `${top}.bit`));
+				await copyFile(path.join(outDir, `${top}.bit`), path.join(outDir, "last-good", `${top}.bit`));
 				if (previous) await copyFile(path.join(outDir, "build.json"), path.join(outDir, "last-good", "build.json"));
 				else await rm(path.join(outDir, "last-good", "build.json"), { force: true });
 			} catch (err) { warning = `Warning: could not keep the previous bitstream in last-good/: ${String(err)}`; }
@@ -297,57 +328,92 @@ export const vivadoBuild: ToolSpec = {
 		for (const f of readdirSync(outDir)) {
 			if (/\.rpt$/i.test(f) || f === "vivado.log" || f === "vivado.jou") await rm(path.join(outDir, f), { force: true });
 		}
-		await rm(bitFile, { force: true });
-		const attempt = (previous?.attempt ?? 0) + 1;
+		await rm(path.join(outDir, `${top}.bit`), { force: true });
+		// Every attempt builds in its own folder; outDir keeps a copy of the newest attempt so reports and last-good keep their place.
+		const { attempt, dir: attemptDir } = await claimAttempt(outDir, previous?.attempt ?? 0);
+		const attemptRel = `${outRel}/attempts/${attempt}`;
 		const startedAt = new Date().toISOString();
-		await writeFile(tclFile, generateVivadoBuildTcl({ top, part, stage, xdc: xdcAbs !== "-" }));
+		await writeFile(path.join(attemptDir, "build.tcl"), generateVivadoBuildTcl({ top, part, stage, xdc: xdcAbs !== "-" }));
 		const slash = (p: string) => p.split("\\").join("/");
-		const argv = ["-mode", "batch", "-log", slash(path.join(outDir, "vivado.log")), "-journal", slash(path.join(outDir, "vivado.jou")), "-notrace", "-source", slash(tclFile), "-tclargs", slash(outDir), slash(bitFile), slash(xdcAbs), ...sources.map(slash)];
-		const writeRecord = (r: Pick<BuildRecord, "ok" | "lastStage" | "reports" | "bitstream" | "failure">) => writeFile(path.join(outDir, "build.json"),
-			JSON.stringify({ attempt, stage, ok: r.ok, lastStage: r.lastStage, startedAt, finishedAt: new Date().toISOString(), part, top, sources: sourceRels, xdc: xdcRel, reports: r.reports, bitstream: r.bitstream, ...(r.failure ? { failure: r.failure } : {}) }, null, 2) + "\n");
-		await writeRecord({ ok: false, lastStage: "running", reports: [], bitstream: null });
-		const result = await runVivado(vivado, argv, outDir, seconds * 1000, ctx.signal);
-		if (result.spawnError) {
-			const text = /ENOENT/.test(result.spawnError) ? NOT_FOUND : `Could not start Vivado: ${result.spawnError}`;
-			await writeRecord({ ok: false, lastStage: "none", reports: [], bitstream: null, failure: text });
-			return { ok: false, text };
-		}
-
-		const out = result.output.replace(/\r\n/g, "\n");
-		const lines = out.replace(/\n$/, "").split("\n");
-		const abErrors = lines.filter((l) => l.startsWith("AB_ERROR")).slice(0, 5);
-		const flowOk = lines.some((l) => l.trim() === "AB_FLOW ok");
-		const reached = [...lines].reverse().find((l) => /^AB_STAGE \S+ (ok|failed|begin)/.test(l));
-		const stageLine = reached ? reached.replace("AB_STAGE ", "") : "none";
-		const results = lines.filter((l) => l.startsWith("AB_RESULT")).map((l) => l.slice("AB_RESULT ".length));
-		let bitProblem = "";
-		let bytes = 0;
-		if (stage === "bitstream" && flowOk && !result.timedOut && result.code === 0) {
-			try { bytes = statSync(bitFile).size; } catch { bitProblem = `write_bitstream reported success but ${outRel}/${top}.bit is missing`; }
-			if (!bitProblem && bytes === 0) bitProblem = `write_bitstream reported success but ${outRel}/${top}.bit is empty`;
-		}
-		const ok = flowOk && !result.timedOut && result.code === 0 && !bitProblem;
-		const head: string[] = [`Build attempt ${attempt}`];
-		if (warning) head.push(warning);
-		head.push(result.timedOut ? `Timed out after ${seconds} s.` : `${ok ? "OK" : "FAILED"}: vivado_build ${stage} for ${top} on ${part} (exit code ${result.code ?? "none"})`);
-		head.push(`Last stage: ${stageLine}`);
-		if (bitProblem) head.push(bitProblem);
-		for (const e of abErrors) head.push(e);
-		if (results.length) head.push(`Results: ${results.join("; ")}`);
-		if (stage !== "synth" && xdcAbs === "-") head.push("No clock constraints: no xdc was given, so timing is unchecked.");
-		const util = utilizationHeadline(path.join(outDir, stage === "synth" ? "post_synth_utilization.rpt" : "utilization.rpt"));
-		if (util) head.push(`Utilization: ${util}`);
-		const written = readdirSync(outDir).filter((f) => /\.rpt$/i.test(f)).sort();
-		const reports = ["post_synth_utilization.rpt", "post_synth_timing_summary.rpt", "route_status.rpt", "timing_summary.rpt", "utilization.rpt", "drc.rpt", "clocks.rpt", "power.rpt", "vivado.log"].filter((f) => written.includes(f) || (f === "vivado.log" && existsSync(path.join(outDir, f))));
-		if (reports.length) head.push(`Reports in ${outRel}/: ${reports.join(", ")}`);
-		if (ok && stage === "bitstream") head.push(`Bitstream: ${outRel}/${top}.bit`);
-		else if (stage === "bitstream") head.push("No bitstream was written.");
-		if (!ok) { const lg = lastGoodLine(outDir, outRel, top); if (lg) head.push(lg); }
-		const failure = ok ? undefined : bitProblem || (result.timedOut ? `timed out after ${seconds} s` : abErrors[0] ?? `exit code ${result.code ?? "none"}, last stage ${stageLine}`);
-		await writeRecord({ ok, lastStage: stageLine, reports: written, bitstream: ok && stage === "bitstream" ? { path: `${outRel}/${top}.bit`, bytes } : null, failure });
-		const digest = await digestXilinxLog({ command: "vivado", output: result.output, exitCode: result.code, timedOut: result.timedOut, timeoutSeconds: seconds, workspace: ctx.workspace, maxLines: 60, enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest });
-		const tail = digest ? digest.text : (lines.length > 60 ? `(last 60 of ${lines.length} lines)\n` : "") + lines.slice(-60).join("\n");
+		const argv = ["-mode", "batch", "-log", slash(path.join(attemptDir, "vivado.log")), "-journal", slash(path.join(attemptDir, "vivado.jou")), "-notrace", "-source", slash(path.join(attemptDir, "build.tcl")), "-tclargs", slash(attemptDir), slash(path.join(attemptDir, `${top}.bit`)), slash(xdcAbs), ...sources.map(slash)];
+		const isLatest = () => readBuildRecord(outDir)?.attempt === attempt;
+		const writeRecord = async (r: Pick<BuildRecord, "ok" | "lastStage" | "reports" | "bitstream" | "failure">, shown: string) => {
+			const text = JSON.stringify({ attempt, stage, ok: r.ok, lastStage: r.lastStage, startedAt, finishedAt: new Date().toISOString(), part, top, sources: sourceRels, xdc: xdcRel, reports: r.reports, bitstream: r.bitstream, ...(r.failure ? { failure: r.failure } : {}), dir: attemptRel }, null, 2) + "\n";
+			await writeFile(path.join(attemptDir, "build.json"), text);
+			if (shown === outRel) await writeFile(path.join(outDir, "build.json"), text);
+		};
+		await writeRecord({ ok: false, lastStage: "running", reports: [], bitstream: null }, outRel);
+		await copyFile(path.join(attemptDir, "build.tcl"), path.join(outDir, "build.tcl"));
 		ctx.recordInputs?.([...sourceRels, ...(xdcRel ? [xdcRel] : [])]);
-		return { ok, text: `${head.join("\n")}\n\n${tail}`.trimEnd() };
+
+		const execute = async (signal: AbortSignal | undefined, hooks?: RunHooks): Promise<{ ok: boolean; text: string }> => {
+			const result = await runVivado(vivado, argv, attemptDir, seconds * 1000, signal, hooks);
+			if (result.spawnError) {
+				const text = /ENOENT/.test(result.spawnError) ? NOT_FOUND : `Could not start Vivado: ${result.spawnError}`;
+				await writeRecord({ ok: false, lastStage: "none", reports: [], bitstream: null, failure: text }, isLatest() ? outRel : attemptRel);
+				return { ok: false, text };
+			}
+			const latest = isLatest();
+			const shown = latest ? outRel : attemptRel;
+			const bitFile = path.join(attemptDir, `${top}.bit`);
+			const out = result.output.replace(/\r\n/g, "\n");
+			const lines = out.replace(/\n$/, "").split("\n");
+			const abErrors = lines.filter((l) => l.startsWith("AB_ERROR")).slice(0, 5);
+			const flowOk = lines.some((l) => l.trim() === "AB_FLOW ok");
+			const stageLine = lastStageLine(out) ?? "none";
+			const results = lines.filter((l) => l.startsWith("AB_RESULT")).map((l) => l.slice("AB_RESULT ".length));
+			let bitProblem = "";
+			let bytes = 0;
+			if (stage === "bitstream" && flowOk && !result.timedOut && result.code === 0) {
+				try { bytes = statSync(bitFile).size; } catch { bitProblem = `write_bitstream reported success but ${shown}/${top}.bit is missing`; }
+				if (!bitProblem && bytes === 0) bitProblem = `write_bitstream reported success but ${shown}/${top}.bit is empty`;
+			}
+			const ok = flowOk && !result.timedOut && !result.aborted && result.code === 0 && !bitProblem;
+			const head: string[] = [`Build attempt ${attempt}`];
+			if (warning) head.push(warning);
+			head.push(result.aborted ? "Cancelled." : result.timedOut ? `Timed out after ${seconds} s.` : `${ok ? "OK" : "FAILED"}: vivado_build ${stage} for ${top} on ${part} (exit code ${result.code ?? "none"})`);
+			head.push(`Last stage: ${stageLine}`);
+			if (bitProblem) head.push(bitProblem);
+			for (const e of abErrors) head.push(e);
+			if (results.length) head.push(`Results: ${results.join("; ")}`);
+			if (stage !== "synth" && xdcAbs === "-") head.push("No clock constraints: no xdc was given, so timing is unchecked.");
+			const util = utilizationHeadline(path.join(attemptDir, stage === "synth" ? "post_synth_utilization.rpt" : "utilization.rpt"));
+			if (util) head.push(`Utilization: ${util}`);
+			const written = readdirSync(attemptDir).filter((f) => /\.rpt$/i.test(f)).sort();
+			const reports = ["post_synth_utilization.rpt", "post_synth_timing_summary.rpt", "route_status.rpt", "timing_summary.rpt", "utilization.rpt", "drc.rpt", "clocks.rpt", "power.rpt", "vivado.log"].filter((f) => written.includes(f) || (f === "vivado.log" && existsSync(path.join(attemptDir, f))));
+			if (reports.length) head.push(`Reports in ${shown}/: ${reports.join(", ")}`);
+			if (!latest) head.push(`A newer attempt has started, so ${outRel}/ shows that one; this attempt's files stay in ${attemptRel}/.`);
+			if (ok && stage === "bitstream") head.push(`Bitstream: ${shown}/${top}.bit`);
+			else if (stage === "bitstream") head.push("No bitstream was written.");
+			if (!ok) { const lg = lastGoodLine(outDir, outRel, top); if (lg) head.push(lg); }
+			const failure = ok ? undefined : bitProblem || (result.aborted ? "cancelled" : result.timedOut ? `timed out after ${seconds} s` : abErrors[0] ?? `exit code ${result.code ?? "none"}, last stage ${stageLine}`);
+			await writeRecord({ ok, lastStage: stageLine, reports: written, bitstream: ok && stage === "bitstream" ? { path: `${shown}/${top}.bit`, bytes } : null, failure }, shown);
+			if (latest && isLatest()) await mirrorAttempt(attemptDir, outDir, top);
+			const digest = await digestXilinxLog({ command: "vivado", output: result.output, exitCode: result.code, timedOut: result.timedOut, timeoutSeconds: seconds, workspace: ctx.workspace, maxLines: 60, enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest });
+			const tail = digest ? digest.text : (lines.length > 60 ? `(last 60 of ${lines.length} lines)\n` : "") + lines.slice(-60).join("\n");
+			return { ok, text: `${head.join("\n")}\n\n${tail}`.trimEnd() };
+		};
+
+		if (!/^(true|yes|1)$/i.test(String(args.background ?? "").trim())) return execute(ctx.signal);
+
+		// Background job: the tool returns now, the build goes on and its state lives in job.json.
+		const id = jobId(top, attempt);
+		let job: JobRecord = { id, top, attempt, target: stage, stage: "", state: "queued", pid: null, startedAt, endedAt: null, dir: attemptRel };
+		const handle = registerJob(attemptDir);
+		const update = (patch: Partial<JobRecord>) => { job = { ...job, ...patch }; return setJob(attemptDir, job); };
+		await update({});
+		const hooks: RunHooks = {
+			onSpawn: (pid) => { void update({ state: "running", pid: pid ?? null }); },
+			onOutput: (output) => { const name = lastStageLine(output)?.split(" ")[0]; if (name && name !== job.stage) void update({ stage: name }); },
+		};
+		void execute(handle.controller.signal, hooks)
+			.then(async (r) => {
+				const record = readBuildRecord(attemptDir);
+				const state: JobState = handle.cancelled ? "cancelled" : r.ok ? "succeeded" : "failed";
+				await update({ state, pid: null, endedAt: new Date().toISOString(), stage: record?.lastStage && record.lastStage !== "none" ? record.lastStage.split(" ")[0]! : job.stage, summary: r.text.split("\n").slice(0, 4).join("\n") });
+			})
+			.catch(async (err) => { await update({ state: "failed", pid: null, endedAt: new Date().toISOString(), summary: String(err) }); })
+			.finally(() => handle.finish());
+		return { ok: true, text: `Started background job ${id} (attempt ${attempt}, stage ${stage}, up to ${seconds} s). Follow it with vivado_job status job: ${id}, stop it with vivado_job cancel job: ${id}. Files: ${attemptRel}/` };
 	},
 };

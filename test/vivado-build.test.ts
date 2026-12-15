@@ -24,12 +24,25 @@ const a = process.argv.slice(2);
 const tclargs = a.slice(a.indexOf("-tclargs") + 1);
 const tcl = readFileSync(a[a.indexOf("-source") + 1], "utf8");
 const [outdir, bit] = tclargs;
-const scenario = process.env.FAKE_SCENARIO || "pass";
+let scenario = process.env.FAKE_SCENARIO || "pass";
+const firstSource = tclargs[3] ? readFileSync(tclargs[3], "utf8") : "";
+const marked = /FAKE:(\\S+)/.exec(firstSource);
+if (marked) scenario = marked[1];
+const slow = scenario.startsWith("slow-");
+if (slow) scenario = scenario.slice(5);
 console.log("FAKEARGS " + JSON.stringify(tclargs));
 if (scenario === "crash") process.exit(3);
-if (scenario === "snapshot") copyFileSync(path.join(outdir, "build.json"), path.join(outdir, "..", "snapshot.json"));
+if (scenario === "snapshot") {
+  let root = outdir;
+  while (path.basename(root) !== "vivado_build") root = path.dirname(root);
+  copyFileSync(path.join(outdir, "build.json"), path.join(root, "snapshot.json"));
+}
 console.log("AB_STAGE read begin");
 console.log("AB_STAGE read ok");
+if (slow) {
+  console.log("AB_STAGE synth begin");
+  await new Promise((r) => setTimeout(r, Number(process.env.FAKE_SLEEP_MS || 800)));
+}
 if (scenario === "synth-error") {
   console.log("AB_STAGE synth failed");
   console.log("AB_ERROR synth: [Synth 8-439] module 'nope' not found");
@@ -314,6 +327,33 @@ describe("vivado_build binds reports and artifacts to the attempt that wrote the
 		expect(r.text).toContain("is missing");
 		expect(existsSync(path.join(dirOf(ws), "top.bit"))).toBe(false);
 		expect((await stat(path.join(dirOf(ws), "last-good", "top.bit"))).size).toBe(3);
+	});
+});
+
+describe("vivado_build gives every attempt its own directory", () => {
+	it("two overlapping builds of one top never share outputs", async () => {
+		process.env.AGENT_BENCH_VIVADO = await setupFake();
+		const ws = await project();
+		await writeFile(path.join(ws, "rtl", "slow.sv"), "// FAKE:slow-pass\nmodule top; endmodule\n");
+		await writeFile(path.join(ws, "rtl", "fast.sv"), "// FAKE:synth-error\nmodule top; endmodule\n");
+		const root = path.join(ws, "runs/vivado_build/top");
+		const first = vivadoBuild.run({ ...base, sources: "rtl/slow.sv", stage: "impl" }, ctx(ws));
+		for (let i = 0; i < 100 && !existsSync(path.join(root, "attempts", "1", "build.json")); i++) await new Promise((r) => setTimeout(r, 50));
+		const second = await vivadoBuild.run({ ...base, sources: "rtl/fast.sv" }, ctx(ws));
+		const firstResult = await first;
+		expect(second.text).toContain("Build attempt 2");
+		expect(firstResult.text).toContain("Build attempt 1");
+		const a1 = JSON.parse(await readFile(path.join(root, "attempts", "1", "build.json"), "utf8")) as Record<string, any>;
+		const a2 = JSON.parse(await readFile(path.join(root, "attempts", "2", "build.json"), "utf8")) as Record<string, any>;
+		expect(a1).toMatchObject({ attempt: 1, ok: true, stage: "impl" });
+		expect(a2).toMatchObject({ attempt: 2, ok: false });
+		expect(existsSync(path.join(root, "attempts", "1", "utilization.rpt"))).toBe(true);
+		expect(existsSync(path.join(root, "attempts", "2", "utilization.rpt"))).toBe(false);
+		const latest = JSON.parse(await readFile(path.join(root, "build.json"), "utf8")) as Record<string, any>;
+		expect(latest).toMatchObject({ attempt: 2, ok: false });
+		expect(existsSync(path.join(root, "utilization.rpt"))).toBe(false);
+		const s = (await vivadoReport.run({ kind: "summary", top: "top" }, ctx(ws))).text;
+		expect(s.split("\n")[0]).toMatch(/^Reading reports from build attempt 2/);
 	});
 });
 
