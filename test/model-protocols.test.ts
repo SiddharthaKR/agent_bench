@@ -1,0 +1,50 @@
+import { describe, expect, it, vi } from "vitest";
+import { createStreamFn, makeModel, nativeToolList, readReply } from "../src/model.ts";
+import { parseReply } from "../src/protocol.ts";
+import type { ToolHelp, TraceWriter } from "../src/types.ts";
+
+function sse(chunks: string[]): Response {
+	const encoder = new TextEncoder();
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+			controller.close();
+		},
+	});
+	return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+}
+const delta = (d: object, extra: object = {}) => `data: ${JSON.stringify({ choices: [{ delta: d, ...extra }] })}\n\n`;
+const DONE = "data: [DONE]\n\n";
+
+const tools = [
+	{ name: "read_file", summary: "Read a file.", args: [{ name: "path", type: "string", required: true, help: "file path" }] },
+	{ name: "write_file", summary: "Write a file.", args: [{ name: "path", type: "string", required: true, help: "file path" }], body: { help: "the full file text" } },
+] as unknown as ToolHelp[];
+const trace = { write: () => {} } as unknown as TraceWriter;
+const ctx = { messages: [{ role: "user" as const, content: "hi", timestamp: 0 }] } as unknown as Parameters<ReturnType<typeof createStreamFn>>[1];
+
+type Block = { type: string; name?: string; text?: string; arguments?: Record<string, unknown> };
+async function runTurn(server: { baseUrl: string; model: string; nativeTools?: boolean }, response: Response, traceOut?: unknown[]) {
+	const bodies: Record<string, unknown>[] = [];
+	const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+		bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+		return response;
+	}) as unknown as typeof fetch;
+	const t = traceOut ? ({ write: (e: unknown) => traceOut.push(e) } as unknown as TraceWriter) : trace;
+	const events: { type: string; message?: { content: Block[]; stopReason: string }; error?: { errorMessage?: string } }[] = [];
+	for await (const event of await createStreamFn({ server, serverId: "s", speculativeDecoding: false, tools, trace: t, fetchFn })(makeModel(server), ctx)) events.push(event as never);
+	const end = events.at(-1)!;
+	return { bodies, end, content: end.message?.content ?? [] };
+}
+
+describe("REL2-P protocol fixtures", () => {
+	it("1. sends native tools for an explicit nativeTools server option, with the gpt-oss model id as fallback", async () => {
+		const placeholder = { baseUrl: "http://h:1234/v1", model: "SET-THE-LM-STUDIO-MODEL-ID" };
+		expect(nativeToolList(placeholder, tools)).toBeUndefined();
+		expect(nativeToolList({ ...placeholder, nativeTools: true }, tools)).toHaveLength(2);
+		expect(nativeToolList({ ...placeholder, model: "openai/gpt-oss-20b" }, tools)).toHaveLength(2);
+		expect(nativeToolList({ ...placeholder, model: "openai/gpt-oss-20b", nativeTools: false }, tools)).toBeUndefined();
+		const { bodies } = await runTurn({ ...placeholder, nativeTools: true }, sse([delta({ content: "done" }, { finish_reason: "stop" }), DONE]));
+		expect(bodies[0]!.tools).toHaveLength(2);
+	});
+});

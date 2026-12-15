@@ -32,6 +32,8 @@ export interface ServerConfig {
 	timeScale?: number;
 	/** Explicitly disable Ollama-style reasoning when supported. */
 	think?: boolean;
+	/** Send the tool list natively. When omitted, only a gpt-oss model id does; false turns it off. */
+	nativeTools?: boolean;
 }
 
 export interface ChatMessage {
@@ -320,7 +322,7 @@ export function nativeCallText(name: string, argsJson: string): string {
  * back in tool_calls and readReply turns it into an @tool block. Other models keep the plain @tool prompt.
  */
 export function nativeToolList(server: ServerConfig, tools: ToolHelp[]): unknown[] | undefined {
-	if (!/gpt-oss/i.test(server.model) || tools.length === 0) return undefined;
+	if (!(server.nativeTools ?? /gpt-oss/i.test(server.model)) || tools.length === 0) return undefined;
 	return tools.map((tool) => ({
 		type: "function",
 		function: {
