@@ -17,6 +17,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | Order | Task | Depends on | State |
 |---|---|---|---|
 | REL1 | [Decide whether to release a desktop preview](#rel1-desktop-preview) | REL1.3 on a server host | HOLD: Linux `de684ad` AppImage (`1ec4b7b4…28ac`) and `.deb` (`14e90011…d764`) pass build, tests, hygiene and launch; installed-app check with a real model pending on a server host. |
+| REL2 | [Project-aware FPGA engineering](#rel2-project-aware-fpga-engineering) on branch `rel2` | REL1 candidate | ACTIVE. Queue REL2-P → V → F → C → D → X → B, A secondary. |
 | R7 | Bind Vivado reports and artifacts to the build that produced them | — | DONE as a tested code fix in `5a1b097`. Per-attempt `build.json`, stale reports, logs, journals and bitstreams removed, last good bitstream retained. Fake-Vivado checks passed. Real Vivado has not been rerun. |
 | R8 | One authoritative verification verdict for reminder, walkthrough and comparison view | — | DONE as a tested code fix in `18ae048`. `turnVerdict` drives walkthrough, reminder, Feed and Try-both labels. Integrated live effect in measurement. |
 | C1 | [Measure the daily FPGA chat baseline](#daily-fpga-development-in-work-chat) | Existing Work chat | DONE. 15/15 trials recorded, 4/12 first-patch and final code passes, 0/3 read-only passes. Report in `runs/c1-baseline-20261214/measure/summary.md`. |
@@ -113,6 +114,63 @@ npm run desktop:dist -- --publish never
 ```
 
 Keep a single decision line in the REL1 queue row. Append details to the evidence log using `revision | OS/model | checks 1–4 | installer/hash | blocker or rollback | decision | owner/date`. Never reuse a previous build's evidence for a changed installer.
+
+## REL2 Project-aware FPGA engineering
+
+**Goal.** Make Work chat useful on real FPGA projects. It should understand an existing Vivado project or RTL folder, debug failing RTL without rewrite loops, run long Vivado builds without blocking the chat, and report only verified timing, constraint and artifact results. It should also work with the team's Qwen and GPT-OSS servers. REL2 builds on the REL1 candidate and never changes it.
+
+**Rules.** Work on branch `rel2` in its own worktree. `master` keeps the REL1 candidate (`de684ad` packages), `scripts/linux/*` and the shipped `config.json` unchanged. Commit-based development: one failing test, then the smallest shared fix, then one local commit per verified change, never pushed. Update this queue and the evidence log after each milestone. Reuse the existing code named in each task. No architectural rewrite, no new UI unless a task needs it, no repeated experiments. Use one GPU batch per measured change under `runs/.local-model.lock`. Server-model performance is qualified on the servers, not here, and GPT-OSS is never installed locally.
+
+| Order | Task | Reuse | Acceptance | State |
+|---|---|---|---|---|
+| REL2-P | [M3.0 Qwen and GPT-OSS protocol fixtures](#rel2-p-protocol-fixtures) | `src/model.ts`, `src/native-calls.ts`, `src/harmony.ts` | All six fixture cases pass offline; no change to measured `local12` behavior (C-series code checks unchanged on the existing suites) | READY |
+| REL2-V | [R11.0–R11.1 trustworthy Vivado evidence](#rel2-v-signoff-evidence) | `scripts/factory/impl-gates.mjs`, `src/tools/vivado_report.ts`, `vivado-loop` | Empty or truncated DRC, missing BRAM/DSP rows and an empty clock-interaction table never read as clean; one shared signoff function used by chat and factory | READY |
+| REL2-F | [Shared reliability fixes](#rel2-f-shared-fixes) | existing tests | plan-act, saved-runs, topic-skills and scoring-docs failures fixed or explained; full suite has no unexplained failure | READY |
+| REL2-C | [C6.1 cold XDC search](#c6-project-answers) | `src/repo-map.ts` | First search of a fresh project finds `PACKAGE_PIN` lines in `.xdc`; regression test | READY |
+| REL2-D | [D4 debugging without rewrite loops](#rel2-d-debugging) | `src/guard.ts`, `src/wave/*`, `waveformFailureContext`, `src/checkpoints.ts` | Fixtures for a faulty DUT and a faulty bench are classified correctly; a third identical failure fingerprint stops with a diagnosis; a regression after a passing verdict offers the last passing checkpoint; live C-series repair and diagnose: wasted active time after the third identical failure falls from the C5a baseline (about 697 of 3,470 s) with no loss in independent passes | TODO after REL2-P |
+| REL2-X | [V3 project understanding](#rel2-x-project-understanding) | `src/starters/detect.ts`, `src/fpga/bd-*.ts`, XDC parsing, `trace_drivers` | Offline `.xpr` XML import and RTL-only folder discovery return sources, top, hierarchy, IP, clocks, resets and constraints on three fixtures; optional read-only Vivado Tcl adds compile order and IP state when Vivado exists; never writes project files | TODO after REL2-C |
+| REL2-B | [R12 background Vivado builds](#rel2-b-background-builds) | `vivado_build`, `build.json` (R7), `src/factory/jobs.ts`, `src/run-store.ts` | Build runs as a job with id, stage progress, cancel and status after an app restart; per-attempt directories; the chat turn no longer waits on the 600 s session deadline; one real installed-app build to bitstream | TODO after REL2-V |
+| REL2-A | [A4.2 factory plan-stage blockers](#a42-recover-the-plan-stage) | staged plan author | A4.2a double parser 500 and A4.2b reversed top-port directions reproduced offline and fixed; A6.1 smoke pair reaches the scoring stage | TODO, secondary |
+
+### REL2-P protocol fixtures
+
+Add `test/model-protocols.test.ts`, feeding recorded SSE and JSON replies through `readReply` and `createStreamFn` (`fetchFn` option). Cover, test first:
+1. Native tools for GPT-OSS keyed by an explicit server option (for example `nativeTools: true`), keeping the `/gpt-oss/i` model-id rule as fallback, so a renamed LM Studio model still receives `tools`.
+2. A tool-call name repeated in every stream chunk stays `read_file`, not doubled.
+3. Several tool calls in one reply: run the first, and tell the model the others were not run. Never drop one silently.
+4. Qwen3 output with `</think>` but no opening tag: the reasoning stays out of the visible text.
+5. An `error` object inside the stream is shown as the error, not as an empty reply.
+6. Arguments cut off by `finish_reason: "length"` become a bounded invalid-call retry, never a crash.
+Also keep the existing cases (Hermes `<tool_call>`, Qwen3-Coder XML, Harmony leftovers, `reasoning` and `reasoning_content`). Sources are in the research notes cited in the evidence log. LM Studio does not document its reasoning field name or `reasoning_effort` acceptance, so both stay server-side checks in M3.
+
+### REL2-V signoff evidence
+
+Reproduce each gap first: `parseDrc("")` and a truncated DRC report return zero errors; a missing BRAM or DSP utilization row is skipped (`impl-gates.mjs:349`); `vivado_report` prints "all crossings timed" when the clock-interaction table has no rows. Each becomes "unverified" with the reason. Then route chat `vivado_report`, the workflow and the factory through one signoff function with the statuses executed, unverified, failed and signed-off. A completed implementation alone is never signed off.
+
+### REL2-F shared fixes
+
+Reproduce each failing test on `rel2`: plan-act "switching to act mode restores write tools and allows writing" (ENOENT on the written file, a product bug), saved-runs restart (Windows EPERM on `.tmp` rename, reuse `renameWithRetry`), topic-skill size (`fpga/vivado-batch.md` 3,231 bytes over 2,600: shorten the skill, never raise the cap) and scoring-docs. Fix each separately. The two temp-copy typecheck failures are diagnosed and either fixed or recorded as environment.
+
+### REL2-D debugging
+
+Reuse `LoopGuard` and add a failure fingerprint: check or assertion, first failing time, expected and observed values, and the edited files. On the third identical fingerprint, stop rewriting and give the model the waveform context around the first failure (`waveformFailureContext`, now wired into chat `run_sim` failures). Classify each failure as RTL defect, bench defect or unknown from evidence: a bench that fails a known-good reference, an assertion that contradicts the spec or the user's stated behavior, or a compile error inside the bench. Never edit a protected bench. When a later edit breaks a previously passing check in the same session, report a regression and offer the last passing checkpoint. Build two fixtures first (faulty DUT, faulty bench). Measure on the C-series repair and diagnose cases (3 reps each, `local12`) against C5a.
+
+### REL2-X project understanding
+
+Offline first: parse `.xpr` XML for filesets, sources, top, part, IP (`.xci`), block designs and XDC; parse XDC for `create_clock`, generated clocks, pins and I/O standards; find resets by name and by driver; build hierarchy from module instantiations (also for RTL-only folders and projects without Tcl scripts). Optional second stage when Vivado exists: generate a read-only Tcl (`open_project -read_only`, `report_compile_order`, `get_ips` status, no saves) into a scratch folder and run it in batch, with a timeout. Cache the result keyed on file hashes. Expose it to chat through the existing project context, not a new tool, unless measurement shows the model needs one. Fixtures: a small `.xpr` with IP and XDC, an RTL-only folder, and a project whose generated Tcl fails (Vivado missing).
+
+### REL2-B background builds
+
+Turn `vivado_build` into a job: return a job id at once, write `job.json` (state, stage, attempt, pid, start time) beside the per-attempt `build.json`, follow stage progress from `vivado.log`, support cancel (kill tree) and report status after an app restart (a lost process becomes "interrupted", never "running" forever). Reuse `src/factory/jobs.ts` and the R7 attempt records. Use a separate directory per attempt so two builds of one top never share outputs. Keep the old blocking behavior available for scripts.
+
+### REL2 release checkpoints
+
+| Check | Evidence needed |
+|---|---|
+| REL2.1 Freeze and build | Clean `rel2` revision, unique version `0.2.0-preview.N`, Linux AppImage and `.deb` built by `scripts/linux/build-desktop.sh` in WSL with hashes; full suite has no unexplained failure; both typechecks |
+| REL2.2 Offline acceptance | Every READY and TODO task above meets its acceptance row with its tests named in the evidence log |
+| REL2.3 Measured value | REL2-D live comparison against C5a (independent passes not lower, wasted time lower); one installed-app background build to bitstream with progress, cancel and restart recovery; REL2-X on the three fixtures and one real project |
+| REL2.4 Decide | PASS, FAIL or UNAVAILABLE per check, known limitations, hashes. Server-side M3 qualification of Qwen and GPT-OSS stays with the team. HOLD on any failed required check; otherwise READY FOR USER RELEASE DECISION. Do not publish or merge into `master` automatically. |
 
 ## Software development
 
@@ -698,6 +756,8 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-15 · REL2 planned.** Branch `rel2` from `19b4175` in its own worktree. Read-only surveys of existing code and of current official Qwen, gpt-oss and LM Studio protocol documentation found: six likely protocol mishandlings in `src/model.ts` (model-id gating of native tools, repeated names in deltas, parallel calls dropped, `</think>` without an opening tag, in-stream error objects, truncated arguments); confirmed R11 gaps (empty or truncated DRC reads clean, missing BRAM/DSP rows skipped, empty clock-interaction table reads as all timed); the cold XDC search miss (C6.1, reproduced); blocking chat builds that share one directory per top; no `.xpr` import beyond four regexes; and no cross-revision failure fingerprint. Plan only, no fixes. Next action: REL2-P, REL2-V and REL2-F in parallel on disjoint files.
 
 **2026-12-15 · Linux candidate `de684ad`: AppImage and `.deb` build.** WSL Ubuntu 22.04.5, node 22.24.0 | REL1.1 PASS: desktop package and startup tests 15/15, typecheck passed, `build-desktop.sh` built both packages with no overrides. `Agent Bench-0.1.0-preview.2.AppImage` 140,670,152 bytes, SHA-256 `1ec4b7b4433fac3d6d937d3fb402b0c2cddeefbf6418c8cc3647eea580cd28ac`; `agent-bench_0.1.0-preview.2_amd64.deb` 109,097,008 bytes, SHA-256 `14e900114d7d033500ec1dc3874c49afb0eabc3e5215ecbb0445a777a2f4d764` (copies in `runs/rel1-20261215/rc-linux/`). `.deb` control: generic default maintainer `Agent Bench <agent-bench@localhost>` and homepage `http://localhost`, no personal or repository details; the server owner overrides them with `AGENT_BENCH_DEB_MAINTAINER` and `AGENT_BENCH_HOMEPAGE` (override build checked, then deleted). Hygiene PASS, `resources/config.json` equals the repository `config.json`. Extracted `.deb` launched under xvfb with `--no-sandbox` and served `/api/config` 200. Not observed: `chrome-sandbox` mode after a real install (postinst sets 4755 only without user namespaces), and an AppImage relaunch at this commit (last at `cc3c21b`). REL1.3 UNAVAILABLE: server hosts offline from the development PC. Decision: HOLD. Next action: deploy with the existing scripts and run REL1.3 on a server host with its configured model.
 
