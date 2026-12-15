@@ -19,6 +19,7 @@ This is the single progress record. Follow the user's requested scope. For open-
 | C3 | Improve code accuracy and measure the daily chat experience | C1 failure traces | DONE for the isolated live comparison. `dcf7d28` passed 7/12 first-patch and final checks versus C1’s 4/12. Three write trials passed after retry. Integration remains open. |
 | C3 integration | Measure the R7, R8 and C3 commits together | R7, R8, C3 | DONE. `684c139` 7/12 first and final vs C1 4/12, gains write-r1..r3, no losses, 0 false Verified. Kept. Repair unmeasured (silent first response aborted at 240 s). See `runs/c3-integration-20261215/measure/summary.md`. |
 | C4 | Stop runaway native tool calls on local Ollama | C3 integration, silent-response diagnosis | DONE (measured, uncommitted). 4096-token default reply cap for loopback Ollama on `684c139`: 12/12 first and final code passes vs 7/12, gains repair-r1..r3 and diagnose-r1..r2, no losses, 0 stalls. Applied to the main checkout. Question remains 0/3. |
+| C5 | Ground answers and stop self-testbench loops | C4 | DONE. C5a (read named files before answering) adopted 38dba9f: question 2/3 vs 0/3, code 12/12 unchanged. C5b (testbench re-check) rejected: final 11/12, higher cost. |
 | R9 | [Bind checks to edited inputs](#r9-input-coverage) | R8 | ACTIVE. R9.1–R9.3 implemented and reviewed for built-in compile, simulation and Vivado constraints, uncommitted. Next: R9.4 (includes, synthesis/lint coverage of RTL, shell/delegated edits, cocotb, edits during a run, content hashes). |
 | T1 | [Keep copied test suites out of counts](#t1-test-discovery) | — | READY. Independent offline work if the evidence files are busy. |
 | R10 | [Distinguish simulation outcomes](#r10-simulation-outcomes) | R9 | TODO. Coordinate cocotb changes with A3.1. |
@@ -62,9 +63,9 @@ This is the single progress record. Follow the user's requested scope. For open-
 | A5 | Generate constraints and close implementation and timing | A4 | DONE for harness XDC, Tcl, gates and a real scripted-control build (`a15327f`) |
 | A6 | Publish, rebuild and prove unattended completion | A5 | DONE for scripted control with real clean rebuild (`e32aa6a`); unattended model run open |
 | A7 | Measure fresh designs and expand complexity | A6 | TODO |
-| A4.1 | [Repair the local model's architecture planning](#local-model-implementation-sequence) | A2 validator, six recorded A4 attempts | ACTIVE. Five live plan runs on 2026-12-15 (staged x4, single x1), all rejected. Staged passes contracts first try every run; connections still fail. Next: let a connections repair reopen contracts to add a needed module (the model reached for a reset synchronizer and clock buffer it had not declared), and check whether the 4096-token local reply cap truncates plan JSON. |
-| A3.1 | Pilot model-authored cocotb and SV public checks | A3 checker controls | ACTIVE. Committed 16e1a43. Grader controls pass under cocotb 1.9.2. Two smoke pairs: no usable bench yet (missing cocotb dut signature and SV DUT redeclaration fixed; then model errors). Scoring rule predeclared. Next: non-raising cocotb check() and an equal 6144-token author cap, then smoke again. Matrix not started. |
-| A6.1 | Compare a direct agent and factory from the same clean start | A4.1 live plan pass for the factory, existing A5/A6 controls | ACTIVE (offline). `evals/a61/` driver, protocol and mock dry run pass. Live smoke pair waits for an A4.1 live plan pass and a GPU slot. |
+| A4.1 | [Repair the local model's architecture planning](#local-model-implementation-sequence) | A2 validator, six recorded A4 attempts | DONE for a live plan pass (n=1, recovered on connections repair, 531 s, run 5 on 43f10bb). 4096 cap did not truncate plan JSON. Next: first-pass reliability across repeats; downstream stages via A6.1 |
+| A3.1 | Pilot model-authored cocotb and SV public checks | A3 checker controls | PAUSED by the user after 5/24 matrix trials (evals/a31/work/matrix-20261215, resumable). Resume only when the GPU is otherwise idle |
+| A6.1 | Compare a direct agent and factory from the same clean start | A4.1 live plan pass for the factory, existing A5/A6 controls | READY. A4.1 live plan passed; run the smoke pair next |
 | — | S1 Share the Verilog CLI and team presentation | User-scoped delivery | DONE (replay verified; live .127/.187 comparison pending) |
 
 States are TODO, READY, ACTIVE, BLOCKED and DONE. Mark a task ACTIVE when starting. Split large tasks into numbered substeps and record the next incomplete one. DONE requires the task's checks and a log entry. Move the next eligible item to READY. If blocked, name the missing dependency and continue independent work. Never label a skipped check as passed. Distinguish deterministic tests from live performance measurements.
@@ -602,6 +603,31 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-15 · C5a adopted, C5b rejected, first A4.1 live plan pass.** Both C5 candidates ran 15 trials each, at the same settings as C4 (reps 3, turn timeout 900 s). Each was compared with the C4 run (`runs/c4-reply-cap-20261215/measure`). Master has gained R9 and other changes since C4, so a difference cannot be attributed to the candidate alone.
+
+**C5a `38dba9f` (one reminder to read the named project files before answering).**
+- Question case: 2/3, against 0/3. Each trial now made one `read_file`; r3 read the file and still missed a fact.
+- Code: 12/12 first and final in both. No paired losses, no stalls, 0 false Verified.
+- Cost per verified solve: 14.4 requests, 11.5 calls and 289 s, against 12.3, 9.6 and 277 s.
+- Decision: adopted. Master fast-forwarded to `38dba9f`.
+
+**C5b `0602f81` (testbench re-check reminder).**
+- Final passes fell to 11/12, against 12/12. write-r1 passed its first patch and failed at the end.
+- Question: 0/3, the same as C4.
+- Cost per verified solve: 15.3 requests, 12.3 calls and 372 s. That is worse.
+- Decision: rejected. The branch `claude/c5b-tb-recheck` is kept for reference.
+
+**A4.1 live run 5 (staged, master `43f10bb`).** The plan passed validation in 531 s with 23 requests, two of which were native_tool_parse retries that recovered.
+- Contracts: accepted on attempt 1.
+- Connections: rejected on attempt 1, for missing top ports, undriven core clock, reset and enable, and unplanned files. Accepted on repair.
+- Mappings: accepted on attempt 1.
+- The model did not use `addModules` or `addCrossings`.
+- All 21 answered replies ended with "stop". The largest was 2,116 tokens, so the 4,096-token cap did not truncate plan JSON.
+
+This is the first live plan pass, recovered rather than first-pass, at n=1. The run stopped at the planned author_checks boundary. Downstream stages are untested live, and A6.1 is unblocked for its smoke pair.
+
+The A3.1 matrix was paused at the user's request after 5 of 24 trials. It resumes only when the GPU is otherwise idle.
 
 **2026-12-15 · A4.1 live plan runs (uncommitted).** These used the gemma4-12b-ctx16k model with no Vivado. Details are in `runs/a41-live-20261215/summary.md`.
 
