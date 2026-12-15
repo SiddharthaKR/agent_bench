@@ -276,6 +276,77 @@ describe("staged plan authoring", () => {
 		expect(calls.filter(c => c.step === "contracts")).toHaveLength(1); // the accepted step is not re-run
 	});
 
+	describe("connections may add modules the contracts did not declare", () => {
+		// A new single-domain module the contracts did not declare, clocked from the board clock.
+		const EXTRA = "status_stage";
+		const withoutSync = (): Section => good().contracts;
+		const sync = (): Record<string, unknown> => ({
+			name: EXTRA, file: "rtl/status_stage.sv", owner: "worker-top", role: "core",
+			ports: [{ name: "clk", direction: "input", width: 1, kind: "clock", domain: "board_clk" }],
+			contract: { obligations: [{ id: "O1", text: "Observe the board clock.", requirements: ["TOP.RESET-SYNCHRONIZER"] }] },
+		});
+		const adding = (...modules: unknown[]): Section => {
+			const s = good().connections;
+			(s.instances as unknown[]).push({ parent: control.top, name: "u_stat", module: EXTRA });
+			(s.connections as unknown[]).push({ parent: control.top, from: { instance: "u_ibufds", port: "O" }, to: { instance: "u_stat", port: "clk" } });
+			const src = s.sources as { synthesis: string[]; simulation: string[] };
+			src.synthesis.push("rtl/status_stage.sv"); src.simulation.push("rtl/status_stage.sv");
+			return { addModules: modules, ...s };
+		};
+		const contractsOf = (c: Call) => sectionFiles(c.files).find(([, , json]) => "modules" in json)!;
+
+		it("accepts addModules from the connections step and keeps the module in the final plan", async () => {
+			scriptModel({ contracts: [withoutSync()], connections: [adding(sync())] });
+			const run = await author("staged");
+			await run.promise;
+			expect(calls.map(c => c.step)).toEqual(["contracts", "connections", "mappings"]);
+			const plan = await run.read() as unknown as Record<string, unknown>;
+			expect((plan.modules as Array<{ name: string }>).map(m => m.name).sort()).toEqual([...control.modules.map(m => m.name), EXTRA].sort());
+			expect(plan.connections).toHaveLength(control.connections.length + 1);
+			expect(plan).not.toHaveProperty("addModules");
+			expect(contractsOf(calls.find(c => c.step === "mappings")!)[2].modules).toContainEqual(sync());
+			expect(calls.find(c => c.step === "connections")!.task).toContain("addModules");
+		});
+
+		it("rejects an addModules entry that redefines an accepted module", async () => {
+			const changed = structuredClone(control.modules.find(m => m.name === "reset_sync")) as unknown as { ports: unknown[] };
+			changed.ports.pop();
+			scriptModel({ contracts: [withoutSync()], connections: [adding(sync(), changed), adding(sync())] });
+			const run = await author("staged");
+			await run.promise;
+			const retry = calls.filter(c => c.step === "connections")[1]!;
+			expect(retry.task).toContain("addModules[1]");
+			expect(retry.task).toContain("reset_sync is already accepted");
+			expect(calls.map(c => c.step)).toEqual(["contracts", "connections", "connections", "mappings"]);
+		});
+
+		it("gives a contracts-style diagnostic for an invalid added module", async () => {
+			const bad = sync() as unknown as { ports: Array<{ domain: string }> };
+			bad.ports[0]!.domain = "no_such_domain";
+			scriptModel({ contracts: [withoutSync()], connections: [adding(bad), adding(sync())] });
+			const run = await author("staged");
+			await run.promise;
+			const retry = calls.filter(c => c.step === "connections")[1]!;
+			expect(retry.task).toContain("status_stage.clk");
+			expect(retry.task).toContain("no_such_domain");
+			expect(retry.task).not.toContain("is not traced");
+		});
+
+		it("leaves accepted contracts byte-identical when a bad addition is repaired", async () => {
+			const changed = structuredClone(control.modules.find(m => m.name === "reset_sync")) as unknown as { file: string };
+			changed.file = "rtl/other.sv";
+			scriptModel({ contracts: [withoutSync()], connections: [adding(changed), adding(sync())] });
+			const run = await author("staged");
+			await run.promise;
+			const [first, retry] = calls.filter(c => c.step === "connections");
+			expect(contractsOf(retry!)[1]).toBe(contractsOf(first!)[1]);
+			const before = JSON.parse(contractsOf(first!)[1]).modules as unknown[];
+			const after = contractsOf(calls.find(c => c.step === "mappings")!)[2].modules as unknown[];
+			expect(after.slice(0, before.length)).toEqual(before);
+			expect(after).toHaveLength(before.length + 1);
+		});
+	});
+
 	it("fails explicitly when repairs exhaust the call budget, and promotes nothing", async () => {
 		scriptModel({ connections: [badPort()] });
 		const run = await author("staged");

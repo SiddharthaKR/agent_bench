@@ -2,7 +2,7 @@ import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { takeInventory } from "./clean-start.ts";
 import { analyzeRun, writeRequirements } from "./analyze.ts";
-import { SECTION_KEYS, SECTION_ORDER, assemble, checkSection, stampTraceability, type Section, type SectionName } from "./plan-sections.ts";
+import { SECTION_KEYS, SECTION_ORDER, assemble, checkSection, mergeAddedModules, stampTraceability, type Section, type SectionName } from "./plan-sections.ts";
 import { requirementsContext, validatePlan, validatePlanShape, type DesignPlan, type PlanContextInput, type PlanIssue } from "./plan.ts";
 import { resolveInWorkspace } from "../tools/paths.ts";
 import type { AgentHooks, HookContext } from "./deliver.ts";
@@ -79,6 +79,7 @@ const STAGED_TASKS: Record<SectionName, string> = {
 		"Read contracts.json (the accepted modules, vendor entries and domains; do not change it) and requirements.json. Write a JSON object to connections.json with only these fields: instances, connections, sources. Include each array even when empty.",
 		USE_ONLY, INSTANCE_LINE, TOP_LINE, CONNECTION_LINE, ENDPOINT_LINE, DIRECTION_LINE, SOURCES_LINE,
 		"Sources lists the file of each module in contracts.json: synthesis for the design, simulation for the design plus simulation models.",
+		"If the design needs a module that contracts.json does not declare, do not instantiate an undeclared module. Add it in an optional addModules array of full module objects (same fields as the contracts.json modules: name, file, owner, role, ports, contract) and instantiate it. addModules may only add new modules; accepted modules cannot be changed or removed.",
 	].join("\n"),
 	mappings: [
 		"Read contracts.json and connections.json (both accepted; do not change them) and requirements.json. Write a JSON object to mappings.json with only the field traceability: an array with one row for every mandatory requirement.",
@@ -206,12 +207,22 @@ async function authorStaged(options: ModelHookOptions, ctx: HookContext, workspa
 				issues = [{ code: "schema", severity: "error", path: out, message: error instanceof Error ? error.message : String(error) }];
 			}
 			let section: Section = {};
+			let contracts = accepted.contracts;
 			if (!issues.length) {
 				section = isObject(draft) ? draft : {};
 				if (name === "mappings") section = stampTraceability(section, hashes);
-				issues = checkSection(name, assemble(plan, accepted, name, section), input);
+				if (name === "connections" && accepted.contracts) {
+					const merge = mergeAddedModules(plan, accepted.contracts, section.addModules, input);
+					contracts = merge.contracts;
+					issues = merge.issues;
+				}
+				if (!issues.length) issues = checkSection(name, assemble(plan, { ...accepted, ...(contracts ? { contracts } : {}) }, name, section), input);
 			}
 			if (!issues.length) {
+				if (contracts && contracts !== accepted.contracts) {
+					accepted.contracts = contracts;
+					kept[kept.findIndex(([file]) => file === "contracts.json")] = ["contracts.json", JSON.stringify(contracts, null, "\t") + "\n"];
+				}
 				section = Object.fromEntries(SECTION_KEYS[name].map(key => [key, section[key]]));
 				accepted[name] = section;
 				const text = JSON.stringify(section, null, "\t") + "\n";
