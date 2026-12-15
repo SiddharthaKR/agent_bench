@@ -5,6 +5,7 @@
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
 import { createDeadline } from "./deadline.ts";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
@@ -135,6 +136,15 @@ export function verificationReminder(verdict: import("./shared/api.ts").TurnVerd
 
 const PROJECT_FILE_RE = /[\w./\\-]+\.(?:v|sv|vh|svh|vhd|vhdl|xdc|tcl|py|ts|json|md)\b/i;
 /** A question or answer that names a project file, with no tool call yet in the turn: the answer would come from memory. */
+/** True when the text names a file that exists in the folder; a plan that proposes a new file names none. */
+function namesExistingFile(text: string, folder: string): boolean {
+	for (const match of text.matchAll(new RegExp(PROJECT_FILE_RE.source, "gi"))) {
+		const resolved = path.resolve(folder, match[0]);
+		if (resolved.startsWith(folder) && existsSync(resolved)) return true;
+	}
+	return false;
+}
+
 export const READ_BEFORE_ANSWER_REMINDER = "You answered without reading the project files this question refers to. Use read_file on each file it names, then answer from what you read. Do not change any files unless asked.";
 
 export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
@@ -736,7 +746,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						agent.followUp({ role: "user", content: SAVE_REMINDER, timestamp: Date.now() });
 						return;
 					}
-					if (!readReminded && specs.some((spec) => spec.name === "read_file") && PROJECT_FILE_RE.test(`${turnPrompt}\n${text.join("\n")}`) && !events.slice(currentTurnStart).some((e) => e.type === "step")) {
+					if (!readReminded && specs.some((spec) => spec.name === "read_file") && (PROJECT_FILE_RE.test(turnPrompt) || namesExistingFile(text.join("\n"), folderPath)) && !events.slice(currentTurnStart).some((e) => e.type === "step")) {
 						readReminded = true;
 						trace.write({ type: "guard", reason: READ_BEFORE_ANSWER_REMINDER, stop: false });
 						note(READ_BEFORE_ANSWER_REMINDER);
