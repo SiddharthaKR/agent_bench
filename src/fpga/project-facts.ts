@@ -345,8 +345,9 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 				if (/\.xci$/i.test(relPath) && exists) {
 					const xci = await readText(resolved.abs);
 					if (xci) hashInputs.push([relPath, xci]);
+					const json = xci && /"component_reference"\s*:\s*"([^"]+)"/.exec(xci)?.[1];
 					const v = xci && /spirit:vendor="([^"]+)"\s+spirit:library="([^"]+)"\s+spirit:name="([^"]+)"\s+spirit:version="([^"]+)"/.exec(xci);
-					facts.ips.push({ name: path.basename(relPath, path.extname(relPath)), file: relPath, vlnv: v ? `${v[1]}:${v[2]}:${v[3]}:${v[4]}` : undefined });
+					facts.ips.push({ name: path.basename(relPath, path.extname(relPath)), file: relPath, vlnv: json || (v ? `${v[1]}:${v[2]}:${v[3]}:${v[4]}` : undefined) });
 				} else if (/\.bd$/i.test(relPath)) {
 					facts.blockDesigns.push(path.basename(relPath, ".bd"));
 					const bd = exists ? await readText(resolved.abs) : undefined;

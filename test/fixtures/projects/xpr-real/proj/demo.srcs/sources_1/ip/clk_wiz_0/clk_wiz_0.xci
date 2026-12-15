@@ -1,0 +1,9 @@
+{
+  "schema": "xilinx.com:schema:json_instance:1.0",
+  "ip_inst": {
+    "xci_name": "clk_wiz_0",
+    "component_reference": "xilinx.com:ip:clk_wiz:6.0",
+    "ip_revision": "17",
+    "gen_directory": "../../../../demo.gen/sources_1/ip/clk_wiz_0"
+  }
+}

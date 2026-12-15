@@ -51,8 +51,13 @@ describe("Vivado output parsing", () => {
 		const v = parseInspectOutput(CAPTURED);
 		expect(v.ran).toBe(true);
 		expect(v.compileOrder).toEqual(["sources_1:C:/p/rtl/blinker.v", "sources_1:C:/p/rtl/top.v", "sim_1:C:/p/sim/tb_top.v"]);
-		expect(v.ipStatus).toEqual({ clk_wiz_0: "up to date", fifo_0: "locked; upgrade to 13.2 available" });
+		expect(v.ipStatus).toEqual({ clk_wiz_0: "up to date", fifo_0: "upgrade to 13.2 available" });
 		expect(v.files).toEqual(["C:/p/constraints/top.xdc"]);
+	});
+
+	it("does not call an IP locked just because a read-only open locks it", () => {
+		const v = parseInspectOutput("AB_IP clk_wiz_0 locked=1 upgrade=\nAB_DONE\n");
+		expect(v.ipStatus).toEqual({ clk_wiz_0: "up to date" });
 	});
 
 	it("treats output without the done marker as a failed stage", () => {

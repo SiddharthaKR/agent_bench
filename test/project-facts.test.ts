@@ -118,6 +118,18 @@ describe("project facts: RTL-only folder", () => {
 	});
 });
 
+describe("project facts: real Vivado 2025.2 project (sanitized)", () => {
+	it("reads the real .xpr layout: sources outside the project dir, JSON .xci, utils set", async () => {
+		const facts = await collectProjectFacts(path.join(fixtures, "xpr-real"));
+		expect(facts.part).toBe("xcku5p-ffvb676-2-e");
+		expect(facts.top).toEqual({ name: "top", source: "xpr" });
+		expect(facts.filesets[0]!.files.map((f) => f.path)).toEqual(["demo.srcs/sources_1/ip/clk_wiz_0/clk_wiz_0.xci", "../rtl/blinker.v", "../rtl/top.v"]);
+		expect(facts.filesets.every((f) => f.files.every((x) => x.exists))).toBe(true);
+		expect(facts.ips).toEqual([{ name: "clk_wiz_0", file: "demo.srcs/sources_1/ip/clk_wiz_0/clk_wiz_0.xci", vlnv: "xilinx.com:ip:clk_wiz:6.0" }]);
+		expect(facts.clocks[0]).toMatchObject({ name: "sys_clk", periodNs: 10, ports: ["clk_in"] });
+		expect(facts.modules.find((m) => m.name === "top")!.instances.map((i) => i.module)).toEqual(["clk_wiz_0", "blinker"]);
+	});
+});
 describe("project facts: hashing and isolation", () => {
 	async function copyDemo(): Promise<string> {
 		const dir = await tmp();

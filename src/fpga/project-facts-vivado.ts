@@ -26,7 +26,7 @@ export function generateInspectTcl(xprPath: string): string {
 		"}",
 		"catch {report_compile_order -fileset [current_fileset]}",
 		"foreach ip [get_ips] {",
-		'  puts "AB_IP $ip locked=[get_property IS_LOCKED $ip] upgrade=[get_property UPGRADE_VERSIONS $ip]"',
+		'  puts "AB_IP $ip upgrade=[get_property UPGRADE_VERSIONS $ip]"',
 		"}",
 		"foreach f [get_files] {",
 		'  puts "AB_FILE $f"',
@@ -49,11 +49,11 @@ export function parseInspectOutput(text: string): VivadoFacts {
 	for (const line of text.split(/\r?\n/)) {
 		const order = /^AB_ORDER (\S+) (.+?)\s*$/.exec(line);
 		if (order) { compileOrder.push(`${order[1]}:${order[2]}`); continue; }
-		const ip = /^AB_IP (\S+) locked=(\S*) upgrade=(.*?)\s*$/.exec(line);
+		const ip = /^AB_IP (\S+)(?: locked=\S*)? upgrade=(.*?)\s*$/.exec(line);
 		if (ip) {
-			const locked = ip[2] === "1" || /true/i.test(ip[2]!);
-			const upgrade = ip[3]!.trim();
-			ipStatus[ip[1]!] = locked ? `locked${upgrade ? `; upgrade to ${upgrade} available` : ""}` : upgrade ? `upgrade to ${upgrade} available` : "up to date";
+			// A read-only open reports every IP as locked, so lock state is not evidence; only upgrades are.
+			const upgrade = ip[2]!.trim();
+			ipStatus[ip[1]!] = upgrade ? `upgrade to ${upgrade} available` : "up to date";
 			continue;
 		}
 		const file = /^AB_FILE (.+?)\s*$/.exec(line);
