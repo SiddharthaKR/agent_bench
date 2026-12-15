@@ -79,6 +79,7 @@ it("recovers a malformed native call through Work chat and applies the approved 
 it.each([
 	{ label: "repeated parser rejection", model: server.model, status: 500, message: parseMessage, count: 2 },
 	{ label: "alternate parser wording", model: server.model, status: 500, message: "unexpected EOF in tool call", count: 2 },
+	{ label: "invalid tool-call arguments", model: server.model, status: 500, message: "invalid arguments in call to tool read_file", count: 2 },
 	{ label: "unrelated HTTP 500", model: server.model, status: 500, message: "model unavailable", count: 1 },
 	{ label: "another HTTP status", model: server.model, status: 400, message: parseMessage, count: 1 },
 	{ label: "native tool schema enabled", model: "gpt-oss-120b", status: 500, message: parseMessage, count: 1 },

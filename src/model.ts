@@ -60,9 +60,17 @@ export type DeltaListener = (kind: "thinking" | "text", delta: string) => void;
 
 const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 
-/** The reply cap sent as max_tokens: only when the server sets one, since a cap cost accuracy on Gemma. */
+/**
+ * The reply cap sent as max_tokens. Only an explicit setting is sent, since a small cap cost accuracy on Gemma.
+ * The exception is local Ollama (loopback, port 11434): its gemma4 parser buffers everything after a started
+ * native tool call, so a runaway call never ends and nothing streams. A generous cap makes Ollama answer with a
+ * parse error, which the bounded native_tool_parse retry handles.
+ */
+export const LOCAL_OLLAMA_REPLY_CAP = 4096;
 export function replyTokenLimit(server: ServerConfig): unknown {
-	return server.maxTokens ?? server.extra?.max_tokens;
+	const set = server.maxTokens ?? server.extra?.max_tokens;
+	if (set !== undefined) return set;
+	return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):11434(\/|$)/i.test(server.baseUrl.trim()) ? LOCAL_OLLAMA_REPLY_CAP : undefined;
 }
 
 /** The model object pi wants. Only id and baseUrl matter to us. */
@@ -421,7 +429,8 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				let response = await send(body);
 				if (response.status === 500 && body.tools === undefined && options.tools.length > 0) {
 					const detail = (await response.text()).slice(0, 500);
-					if (!detail.includes("in tool call")) {
+					// Ollama's native parser words this "... in tool call" or "invalid arguments in call to tool <name>".
+					if (!/in tool call|in call to tool/.test(detail)) {
 						return fail("error", `Model server answered ${response.status}: ${detail}`);
 					}
 					if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");

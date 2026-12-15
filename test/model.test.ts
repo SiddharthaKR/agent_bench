@@ -236,6 +236,24 @@ describe("createStreamFn speculative decoding", () => {
 		expect(bodies[0]).not.toHaveProperty("draft_model");
 	});
 
+	it("caps the reply at 4096 tokens on local Ollama unless configured, never on other servers", async () => {
+		const sent = async (server: { baseUrl: string; model: string; maxTokens?: number; extra?: Record<string, unknown> }) => {
+			const bodies: Record<string, unknown>[] = [];
+			const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+				bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+				return sse([delta({ content: "ok" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]);
+			}) as unknown as typeof fetch;
+			await drain(createStreamFn({ server, serverId: "s", speculativeDecoding: false, tools: [], trace, fetchFn })(makeModel(server), ctx));
+			return bodies[0];
+		};
+		expect((await sent({ baseUrl: "http://localhost:11434/v1", model: "gemma" }))?.max_tokens).toBe(4096);
+		expect((await sent({ baseUrl: "http://127.0.0.1:11434/v1", model: "gemma" }))?.max_tokens).toBe(4096);
+		expect((await sent({ baseUrl: "http://localhost:11434/v1", model: "gemma", maxTokens: 2000 }))?.max_tokens).toBe(2000);
+		expect((await sent({ baseUrl: "http://localhost:11434/v1", model: "gemma", extra: { max_tokens: 1500 } }))?.max_tokens).toBe(1500);
+		expect(await sent({ baseUrl: "http://localhost:1234/v1", model: "gemma" })).not.toHaveProperty("max_tokens");
+		expect(await sent({ baseUrl: "https://api.example.com/v1", model: "big" })).not.toHaveProperty("max_tokens");
+	});
+
 	it("sends think false only when the model profile opts out", async () => {
 		const bodies: Record<string, unknown>[] = [];
 		const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
