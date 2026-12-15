@@ -7,6 +7,7 @@ import { sha256, takeInventory, workspaceRevision, findEvaluatorLeaks, type Clea
 import { verifyFreeze } from "./checks.ts";
 import { digestOf, gateEvidence, gateInputs, isBuildGate, latestBuildId, type FileHash, type GateRecord } from "./gates.ts";
 import { collectContext, evaluateGate, type BuildSpec } from "./impl-gates.ts";
+import { signoffFromGates } from "../fpga/signoff.ts";
 import type { DesignPlan } from "./plan.ts";
 
 /**
@@ -149,6 +150,10 @@ export async function verifyRunEvidence(runDir: string, options: { evaluatorDir?
 			}
 			const verdict = evaluateGate(gate as "synth", collectContext(spec, ws));
 			for (const p of verdict.problems) problems.push({ code: "rejudge_failed", gate, detail: `Judging the ${gate} reports again fails: ${p}` });
+			if (gate === "bitstream") {
+				const so = signoffFromGates(spec, collectContext(spec, ws));
+				if (so.status !== "signed-off") problems.push({ code: "signoff_not_established", gate, detail: `Signoff is ${so.status}: ${[...so.failed, ...so.unverified].join("; ")}` });
+			}
 		}
 	}
 	return { problems, records, revision };

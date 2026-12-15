@@ -180,6 +180,14 @@ describe.skipIf(!icarus)("end-to-end delivery: scripted control with fabricated 
 			expect(r.status === "rejected" && r.problems.find(p => p.code === "swapped_artifact")!.detail).toMatch(/replaced after the build/);
 			expect(existsSync(join(run, "package"))).toBe(false);
 		});
+		it("REL2-V: a truncated drc.rpt blocks the package as unverified signoff", async () => {
+			const run = await copyRun();
+			const f = join(await buildFolder(run), "drc.rpt");
+			writeFileSync(f, readFileSync(f, "utf8").split("| Rule")[0]!);
+			const r = await buildPackage({ runDir: run, outDir: join(run, "package"), evaluatorDir });
+			expect(codes(r)).toContain("signoff_not_established:bitstream");
+			expect(r.status === "rejected" && r.problems.find(p => p.code === "signoff_not_established")!.detail).toMatch(/unverified.*DRC report is unverified/);
+		});
 		it("rejects a bitstream for the wrong part even when its hash is re-recorded by judging the reports again", async () => {
 			const run = await copyRun();
 			writeFileSync(join(await buildFolder(run), "kcu116_led_pattern.bit"), fakeBit("kcu116_led_pattern", "xc7a35t-cpg236-1", "AAAA", "2026/12/10", "09:00:00"));
