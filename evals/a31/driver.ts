@@ -228,6 +228,6 @@ if (process.argv[1] && basename(process.argv[1]) === "driver.ts") {
 		const plan: Trial[] = [];
 		for (let rep = 0; rep < protocol.repetitions; rep++) for (const c of protocol.cases as string[]) for (const arm of (rep % 2 === 0 ? ["sv", "cocotb"] : ["cocotb", "sv"]) as Arm[]) plan.push({ case: c, arm, rep, dir: join(out, `${c}-${arm}-r${rep}`), grader: values.grader });
 		if (values.dry) { for (const t of plan) console.log(`${t.case} ${t.arm} rep${t.rep}`); process.exit(0); }
-		await withModelLock("a31-matrix", async () => { for (const t of plan) console.log(JSON.stringify(await runTrial(t))); });
+		await withModelLock("a31-matrix", async () => { for (const t of plan) { if (existsSync(join(t.dir, "trial.json"))) { console.log(`skip ${t.case} ${t.arm} rep${t.rep} (done)`); continue; } rmSync(t.dir, { recursive: true, force: true }); console.log(JSON.stringify(await runTrial(t))); } });
 	} else { console.error("Usage: driver.ts trial|matrix --out <dir> [--case --arm --rep] [--grader <entry>] [--dry]"); process.exit(2); }
 }
