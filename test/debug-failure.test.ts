@@ -102,6 +102,14 @@ describe("classification from evidence only", () => {
 		expect(classifyFailure({ ...base, reference: "fails" as const }).kind).toBe("bench-defect");
 		expect(classifyFailure({ ...base, reference: "passes" as const }).kind).toBe("rtl-defect");
 	});
+	it("a compile error in an unprotected bench says to fix it without changing expected values; protected keeps do-not-edit", () => {
+		const c = { ...base, status: "compile-error" as const, output: "tb_x.v:7: syntax error" };
+		const open = classifyFailure(c).advice;
+		expect(open).toMatch(/fix the (?:bench|testbench)/i);
+		expect(open).toMatch(/without changing (?:its )?expected values/i);
+		expect(open).not.toMatch(/do not edit the bench/i);
+		expect(classifyFailure({ ...c, protectedFiles: ["tb_x.v"] }).advice).toMatch(/do not edit/i);
+	});
 	it("a protected bench is named as protected", () => {
 		expect(classifyFailure({ ...base, reference: "fails" as const, protectedFiles: ["tb_x.v"] }).advice).toMatch(/protected/i);
 	});

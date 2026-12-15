@@ -51,8 +51,9 @@ const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCa
 export function classifyFailure(input: ClassifyInput): FailureVerdict {
 	const benches = new Set(input.benchFiles.map(norm));
 	const isProtected = input.benchFiles.some((f) => (input.protectedFiles ?? []).map(norm).includes(norm(f)));
+	const protectedAdvice = "The bench is protected: do not edit it. Report the conflict to the user and keep the design unchanged.";
 	const benchAdvice = isProtected
-		? "The bench is protected: do not edit it. Report the conflict to the user and keep the design unchanged."
+		? protectedAdvice
 		: "Do not edit the bench to match the design, and do not change expected values or delete checks. Report the conflict; a bench of your own may be repaired only against a known-good reference.";
 	const rtlAdvice = "Make one bounded repair of the design, then rerun this check and the ones that passed before.";
 	const bench = (evidence: string): FailureVerdict => ({ kind: "bench-defect", evidence, advice: benchAdvice });
@@ -61,7 +62,7 @@ export function classifyFailure(input: ClassifyInput): FailureVerdict {
 	if (input.status === "compile-error") {
 		const located = [...input.output.matchAll(/^(.+?):\d+(?::\d+)?:\s*(?:error|syntax error)/gim)].map((m) => norm(m[1]!.trim().split("/").at(-1)!));
 		const names = (set: Set<string>) => located.filter((f) => [...set].some((b) => b === f || b.endsWith(`/${f}`)));
-		if (names(benches).length) return bench("a compile error is located in the bench file");
+		if (names(benches).length) return { kind: "bench-defect", evidence: "a compile error is located in the bench file", advice: isProtected ? protectedAdvice : "Fix only the testbench's compile error, without changing its expected values or deleting checks." };
 		if (located.length) return rtl("a compile error is located in a design file");
 		return { kind: "unknown", evidence: "the compile error names no file", advice: "Read the compiler message and the file it names." };
 	}
