@@ -62,6 +62,22 @@ export function roleOf(path: string): PackageRole {
 	return "metadata";
 }
 
+const TRANSIENT_RENAME = new Set(["EPERM", "EACCES", "EBUSY"]);
+/**
+ * Rename that tolerates a transient Windows lock (antivirus, indexer) on the folder or a file inside it. Only EPERM, EACCES and
+ * EBUSY are retried, 5 tries with 50/100/200/400 ms waits (750 ms in total). Any other error, or the last failure, is thrown as is.
+ */
+export async function renameWithRetry(from: string, to: string, io: { rename?: (a: string, b: string) => Promise<void>; sleep?: (ms: number) => Promise<void> } = {}): Promise<void> {
+	const move = io.rename ?? rename;
+	const sleep = io.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));
+	for (let attempt = 0; ; attempt++) {
+		try { return await move(from, to); } catch (e) {
+			if (attempt >= 4 || !TRANSIENT_RENAME.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+			await sleep(50 * 2 ** attempt);
+		}
+	}
+}
+
 async function readJson<T>(path: string): Promise<T> { return JSON.parse(await readFile(path, "utf8")) as T; }
 const idOf = (g: GateRecord) => g.gate;
 
@@ -250,7 +266,7 @@ export async function buildPackage(options: BuildPackageOptions): Promise<BuildP
 		};
 		await options.beforeCommit?.(temp);
 		await put(PACKAGE_MANIFEST, JSON.stringify(pm, null, "\t") + "\n");
-		await rename(temp, options.outDir);
+		await renameWithRetry(temp, options.outDir);
 		return { status: "packaged", outDir: options.outDir, manifest: pm };
 	} catch (e) {
 		await rm(temp, { recursive: true, force: true });
