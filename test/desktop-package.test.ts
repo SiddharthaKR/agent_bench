@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -43,6 +43,35 @@ describe("desktop package resources", () => {
 			expect(config.extraResources).toContainEqual({ from: "config.json", to: "config.json" });
 		}
 		expect(existsSync(path.join(root, "desktop", "preview-config.json"))).toBe(false);
+	});
+});
+
+describe("Linux .deb metadata", () => {
+	type DebConfig = BuildConfig & { linux: { maintainer: string; category?: string }; extraMetadata: { homepage: string } };
+	const saved = { m: process.env.AGENT_BENCH_DEB_MAINTAINER, h: process.env.AGENT_BENCH_HOMEPAGE };
+	afterEach(() => {
+		for (const [key, value] of [["AGENT_BENCH_DEB_MAINTAINER", saved.m], ["AGENT_BENCH_HOMEPAGE", saved.h]] as const) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	});
+
+	it("has a generic default maintainer and homepage, with no personal or repository details", () => {
+		delete process.env.AGENT_BENCH_DEB_MAINTAINER;
+		delete process.env.AGENT_BENCH_HOMEPAGE;
+		const config = createConfig("linux") as DebConfig;
+		expect(config.linux.maintainer).toBe("Agent Bench <agent-bench@localhost>");
+		expect(config.extraMetadata.homepage).toBe("http://localhost");
+		expect(config.linux.category).toBe("Development");
+		expect(JSON.stringify(config)).not.toMatch(/github|gmail/i);
+	});
+
+	it("lets the server owner set the maintainer and homepage at build time", () => {
+		process.env.AGENT_BENCH_DEB_MAINTAINER = "Lab Server <admin@lab.example>";
+		process.env.AGENT_BENCH_HOMEPAGE = "https://lab.example/agent-bench";
+		const config = createConfig("linux") as DebConfig;
+		expect(config.linux.maintainer).toBe("Lab Server <admin@lab.example>");
+		expect(config.extraMetadata.homepage).toBe("https://lab.example/agent-bench");
 	});
 });
 

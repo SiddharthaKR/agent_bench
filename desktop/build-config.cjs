@@ -4,6 +4,9 @@
 // node-pty ships win32-x64 prebuilds, so Windows skips the native rebuild that needs Visual Studio.
 // Linux still rebuilds. (A beforeBuild hook returning false would also drop node_modules from the
 // package, so the rebuild is switched off through npmRebuild instead.)
+// The Linux .deb needs a maintainer and a homepage. The defaults are generic placeholders; the server
+// owner sets their own at build time with AGENT_BENCH_DEB_MAINTAINER ("Name <email>") and
+// AGENT_BENCH_HOMEPAGE.
 const pkg = require("../package.json");
 
 function createConfig(platform = process.platform) {
@@ -11,6 +14,11 @@ function createConfig(platform = process.platform) {
 		...pkg.build,
 		npmRebuild: platform !== "win32",
 		files: [...pkg.build.files, "!desktop/build-config.cjs"],
+		extraMetadata: { homepage: process.env.AGENT_BENCH_HOMEPAGE || "http://localhost" },
+		linux: {
+			...pkg.build.linux,
+			maintainer: process.env.AGENT_BENCH_DEB_MAINTAINER || "Agent Bench <agent-bench@localhost>",
+		},
 	};
 }
 
