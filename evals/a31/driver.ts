@@ -91,6 +91,16 @@ export function exceptionLines(diag: string, maxLines = 6, maxChars = 700): stri
 	return [...new Set(keep.map((l) => l.trim()))].slice(0, maxLines).join("\n").slice(0, maxChars);
 }
 
+/** SV compile feedback: the first two error lines (paths trimmed to the file name) and the quoted source line of the first one. */
+export function compileFeedback(output: string, benchText: string): string {
+	const strip = (l: string) => l.replace(/^.*[\\/]([^\\/:]+\.sv):/, "$1:").trim();
+	const errs = output.split(/\r?\n/).filter((l) => /error/i.test(l)).slice(0, 2).map(strip);
+	if (!errs.length) return output.slice(0, 200);
+	const line = Number(/\.sv:(\d+):/.exec(errs[0]!)?.[1]);
+	const src = Number.isFinite(line) ? benchText.split(/\r?\n/)[line - 1] : undefined;
+	return [...errs, ...(src !== undefined ? [`source line ${line}: ${src.trim()}`] : [])].join("\n");
+}
+
 interface Trial { case: string; arm: Arm; rep: number; dir: string; grader?: string }
 const json = (f: string, v: unknown) => writeFileSync(f, JSON.stringify(v, null, "\t"));
 const publicFiles = (rtl: string) => [rtl];
@@ -110,7 +120,7 @@ async function judgeBench(arm: Arm, benchText: string, rtl: string, workDir: str
 	const guard = staticGuards(benchText, rules);
 	const r = runBench({ bench: benchFile, top: protocol.benchRules.top, sources: publicFiles(rtl), cwd: workDir, timeoutSec: protocol.benchRules.timeoutSec, tools: resolveIcarus() });
 	const v = r.compiled ? evaluateOutput(r.output, rules, r) : undefined;
-	const problems = [...guard, ...(v ? v.problems : [`The bench does not compile: ${r.output.split(/\r?\n/).find((l: string) => /error/i.test(l)) ?? r.output.slice(0, 200)}`])];
+	const problems = [...guard, ...(v ? v.problems : [`The bench does not compile:\n${compileFeedback(r.output, benchText)}`])];
 	const lines = r.output.split(/\r?\n/).filter((l: string) => /^(CHECK .* FAIL|DETAIL|TB_DONE)|error/i.test(l)).slice(0, 10);
 	return { ok: problems.length === 0, problems, diagnostics: lines.join("\n"), vacuous: !!v && v.checks === 0, ran: r.compiled };
 }
@@ -140,7 +150,7 @@ export async function runTrial(t: Trial) {
 		const structural = status.problems.filter((p) => !/FAILED|reports \d+ failed|failures|CHECK .* FAIL/.test(p));
 		if (structural.length === 0) break;
 		const exc = exceptionLines(status.diagnostics);
-		feedback = `\n\nYour previous bench was rejected:\n${structural.slice(0, 6).map((p) => `- ${p.slice(0, 300)}`).join("\n")}${exc ? `\nError lines from running it:\n${exc}` : ""}\nFix these and reply with the complete bench.`;
+		feedback = `\n\nYour previous bench was rejected:\n${structural.slice(0, 6).map((p) => `- ${p.slice(0, 600)}`).join("\n")}${exc ? `\nError lines from running it:\n${exc}` : ""}\nFix these and reply with the complete bench.`;
 	}
 	// Freeze the bench before any repair.
 	const frozen = join(t.dir, "bench");

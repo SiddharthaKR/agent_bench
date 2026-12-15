@@ -27,3 +27,17 @@ describe("A3.1 driver", () => {
 		expect(s.cocotb).toMatchObject({ usable: 0, repairPassUsableBench: "0/0" });
 	});
 });
+
+import { compileFeedback } from "../evals/a31/driver.ts";
+describe("A3.1 SV compile feedback", () => {
+	it("gives the first two error lines and the quoted source line, without paths", () => {
+		const src = ["module led_pattern_tb;", "  task t;", "    checks++;", "    logic [3:0] expected;", "  endtask", "endmodule"].join("\n");
+		const out = "C:\\work\\a\\bench.sv:4: syntax error\nC:\\work\\a\\bench.sv:4: error: malformed statement\nC:\\work\\a\\bench.sv:5: error: third\nElaboration failed";
+		const fb = compileFeedback(out, src);
+		expect(fb).toContain("bench.sv:4: syntax error");
+		expect(fb).toContain("malformed statement");
+		expect(fb).not.toContain("third");
+		expect(fb).toContain("logic [3:0] expected;");
+		expect(fb).not.toContain("C:\\work");
+	});
+});
