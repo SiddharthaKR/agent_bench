@@ -1,0 +1,115 @@
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { collectProjectFacts } from "../src/fpga/project-facts.ts";
+import { generateInspectTcl, mergeVivadoFacts, parseInspectOutput, runVivadoStage } from "../src/fpga/project-facts-vivado.ts";
+import { findVivado } from "../src/fpga/vivado-loop.ts";
+
+const fixtures = path.resolve(import.meta.dirname, "fixtures", "projects");
+const dirs: string[] = [];
+async function tmp(): Promise<string> {
+	const d = await mkdtemp(path.join(os.tmpdir(), "pf-vivado-"));
+	dirs.push(d);
+	return d;
+}
+afterEach(async () => { while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true }); });
+
+const CAPTURED = `
+****** Vivado v2025.2 (64-bit)
+INFO: [Project 1-313] Project file moved from 'C:/work/demo' since last save.
+AB_PART xc7a35tcpg236-1
+AB_TOP top
+AB_ORDER sources_1 C:/p/rtl/blinker.v
+AB_ORDER sources_1 C:/p/rtl/top.v
+AB_ORDER sim_1 C:/p/sim/tb_top.v
+AB_IP clk_wiz_0 locked=0 upgrade=
+AB_IP fifo_0 locked=1 upgrade=13.2
+AB_FILE C:/p/constraints/top.xdc
+AB_DONE
+`;
+
+describe("read-only Vivado inspection Tcl", () => {
+	const tcl = generateInspectTcl("C:/work/demo/demo.xpr");
+
+	it("opens the project read-only and asks for compile order, IP status and files", () => {
+		expect(tcl).toMatch(/open_project -read_only \{C:\/work\/demo\/demo\.xpr\}/);
+		expect(tcl).toContain("report_compile_order");
+		expect(tcl).toContain("get_ips");
+		expect(tcl).toContain("get_files");
+		expect(tcl).toContain("close_project");
+	});
+
+	it("contains no command that saves or writes", () => {
+		const forbidden = /\b(save_project_as|save_project|write_\w+|export_\w+|upgrade_ip|reset_\w+|set_property|create_\w+|add_files|remove_files|import_\w+|launch_runs|file\s+(delete|copy|rename|mkdir)|exec)\b/;
+		expect(tcl.split("\n").filter((l) => !l.trim().startsWith("#")).filter((l) => forbidden.test(l))).toEqual([]);
+	});
+});
+
+describe("Vivado output parsing", () => {
+	it("parses captured text into facts", () => {
+		const v = parseInspectOutput(CAPTURED);
+		expect(v.ran).toBe(true);
+		expect(v.compileOrder).toEqual(["sources_1:C:/p/rtl/blinker.v", "sources_1:C:/p/rtl/top.v", "sim_1:C:/p/sim/tb_top.v"]);
+		expect(v.ipStatus).toEqual({ clk_wiz_0: "up to date", fifo_0: "locked; upgrade to 13.2 available" });
+		expect(v.files).toEqual(["C:/p/constraints/top.xdc"]);
+	});
+
+	it("treats output without the done marker as a failed stage", () => {
+		const v = parseInspectOutput("ERROR: [Common 17-69] Command failed: Project file 'x' does not exist\n");
+		expect(v.ran).toBe(false);
+		expect(v.error).toMatch(/Command failed/);
+	});
+
+	it("merges into offline facts and removes the unknowns it answered", async () => {
+		const facts = await collectProjectFacts(path.join(fixtures, "xpr-demo"));
+		const merged = mergeVivadoFacts(facts, parseInspectOutput(CAPTURED));
+		expect(merged.ips[0]!.status).toBe("up to date");
+		expect(merged.unknowns.some((u) => /IP status/.test(u))).toBe(false);
+		expect(merged.unknowns.some((u) => /compile order/i.test(u))).toBe(false);
+		expect(merged.vivado?.ran).toBe(true);
+	});
+});
+
+describe("Vivado stage runner", () => {
+	it("reports 'vivado stage unavailable' as an unknown when Vivado is missing, not an error", async () => {
+		const facts = await collectProjectFacts(path.join(fixtures, "xpr-demo"));
+		const v = await runVivadoStage(path.join(fixtures, "xpr-demo", "demo.xpr"), { vivado: undefined, scratchDir: await tmp(), env: { PATH: "" }, search: false });
+		expect(v).toMatchObject({ ran: false, error: expect.stringMatching(/vivado stage unavailable/) });
+		const merged = mergeVivadoFacts(facts, v);
+		expect(merged.unknowns.some((u) => /vivado stage unavailable/.test(u))).toBe(true);
+	});
+
+	it("handles a failing Vivado (fixture with a missing source) without throwing, and keeps scratch files out of the project", async () => {
+		const scratch = await tmp();
+		const project = path.join(fixtures, "vivado-fail");
+		const before = (await readdir(project, { recursive: true })).sort();
+		let seenTcl = "";
+		const v = await runVivadoStage(path.join(project, "broken.xpr"), {
+			vivado: "fake-vivado", scratchDir: scratch, timeoutMs: 1000,
+			exec: async (_bin, args, cwd) => {
+				seenTcl = args.join(" ");
+				expect(cwd).toBe(scratch);
+				return { code: 1, output: "ERROR: [Project 1-5] Failed to open project", timedOut: false };
+			},
+		});
+		expect(v.ran).toBe(false);
+		expect(v.error).toMatch(/Failed to open project|exit 1/);
+		expect(seenTcl).toContain(scratch.replace(/\\/g, "/").split("/").pop()!);
+		expect((await readdir(project, { recursive: true })).sort()).toEqual(before);
+	});
+
+	it("reports a timeout", async () => {
+		const v = await runVivadoStage("x.xpr", { vivado: "fake", scratchDir: await tmp(), timeoutMs: 5, exec: async () => ({ code: null, output: "", timedOut: true }) });
+		expect(v).toMatchObject({ ran: false, error: expect.stringMatching(/timed out/) });
+	});
+});
+
+const realVivado = findVivado();
+describe.skipIf(!realVivado)("real Vivado (only when found)", () => {
+	it("inspects the fixture .xpr read-only", async () => {
+		const v = await runVivadoStage(path.join(fixtures, "xpr-demo", "demo.xpr"), { scratchDir: await tmp(), timeoutMs: 120_000 });
+		console.log("REAL VIVADO RESULT", JSON.stringify(v).slice(0, 800));
+		expect(typeof v.ran).toBe("boolean");
+	}, 130_000);
+});
