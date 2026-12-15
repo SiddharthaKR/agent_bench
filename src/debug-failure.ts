@@ -9,8 +9,8 @@ import { waveformFailureContext } from "./wave/failure.ts";
 
 
 const TIME = /\b(?:time|t)\s*[:=]?\s*(\d+(?:\.\d+)?(?:\s*(?:fs|ps|ns|us|ms|s))?)\b|\bat\s+(?:time\s+)?(\d+)\b|@\s*(\d+)/i;
-const EXPECTED = /\bexpected\s*[:=]?\s*(\S+?)[,;)]?(?:\s|$)/i;
-const OBSERVED = /\b(?:got|observed|actual|saw)\s*[:=]?\s*(\S+?)[,;)]?(?:\s|$)/i;
+const EXPECTED = /\b(?:expected|wanted|want|exp)\b\s*[:=]?\s*(\S+?)[,;)]?(?:\s|$)/i;
+const OBSERVED = /\b(?:got|observed|actual|act|saw)\b\s*[:=]?\s*(\S+?)[,;)]?(?:\s|$)/i;
 
 /** The first failing line of a run_sim result, reduced to check, first failing time, expected and observed values. */
 export function fingerprintSimFailure(text: string, files: string[]): FailureFingerprint | undefined {
@@ -21,7 +21,7 @@ export function fingerprintSimFailure(text: string, files: string[]): FailureFin
 	const observed = OBSERVED.exec(line)?.[1];
 	const named = /^\W*(?:FAIL(?:ED)?|ERROR|ASSERT(?:ION)?(?: FAILED)?)\W+([A-Za-z_]\w*)\b/i.exec(line)?.[1];
 	// Without a name, the line with paths, numbers and parenthesised locations removed stands in for the check.
-	const check = named && !/^(?:time|at|expected|got)$/i.test(named)
+	const check = named && !/^(?:time|at|expected|got|wanted|want|exp|act)$/i.test(named)
 		? named
 		: line.replace(/\([^)]*\)/g, "").replace(/[A-Za-z]:[\\/]\S+|\S+\.s?v:\d+\S*/g, "").replace(/\d+/g, "#").replace(/\s+/g, " ").trim();
 	return { check, ...((time?.[1] ?? time?.[2] ?? time?.[3]) ? { time: (time![1] ?? time![2] ?? time![3])!.replace(/\s+/g, "") } : {}), ...(expected ? { expected } : {}), ...(observed ? { observed } : {}), files };

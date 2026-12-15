@@ -118,6 +118,21 @@ describe("classification from evidence only", () => {
 	});
 });
 
+describe("fingerprint of chat bench forms", () => {
+	it.each([
+		["FAIL Count_Up_3 got 4 wanted 3", "Count_Up_3", "3", "4"],
+		["FAIL count_x got=4 want=3", "count_x", "3", "4"],
+		["FAIL count_y exp 3 act 4", "count_y", "3", "4"],
+		["FAIL count_z expected 3 got 4", "count_z", "3", "4"],
+	])("%s", (line, check, expected, observed) => {
+		expect(fingerprintSimFailure(line, [])).toMatchObject({ check, expected, observed });
+	});
+	it("PASS lines and prose with the words give no values", () => {
+		expect(fingerprintSimFailure("PASS got 4 wanted 3\nFAIL boom", [])).not.toHaveProperty("expected");
+		expect(fingerprintSimFailure("FAIL x the actress expects more", [])).not.toHaveProperty("observed");
+	});
+});
+
 describe("preserve working designs", () => {
 	it("reports a regression naming the last passing checkpoint", () => {
 		const history = new PassHistory();
