@@ -1,8 +1,64 @@
 # Handoff: where the work stands and what comes next
 
+## 2026-12-15 — Integrated Work chat benchmark done; R9, A3.1, A6.1 offline progress
+
+- C3 integration `684c139` (R7 + R8 + retry) scored 7/12 independent code passes against C1's 4/12. It gained write-r1..r3 with no losses and no false Verified, so it is kept. Report: `runs/c3-integration-20261215/measure/summary.md`.
+- Repair is still unmeasured: the first model response is silent for 240 s and the watchdog aborts it. Diagnose that next.
+- R9.1–R9.3 input coverage is implemented and reviewed, uncommitted: 367/367 focused tests pass and typecheck is clean.
+- A3.1 grader controls were rerun under cocotb 1.9.2 and are ready for smoke trials.
+- The A6.1 offline driver and its mock dry run pass. The live run waits for an A4.1 live plan pass.
+- The GPU is free now. Planned GPU order: the A4.1 live plan run, then the A3.1 smoke trials, then diagnosing the silent repair response.
+
+## 2026-12-15 — Work chat baseline and matched candidates
+
+- C1, C2 and C3 each completed all 15 trials. Independent code passes were 4/12, 5/12 and 7/12. Read-only passed 0/3 in each arm. The [execution queue and evidence log](docs/HARNESS-IMPROVEMENT-PLAN.md#evidence-log) link the local reports.
+- C2 missed the retention rule. The full FPGA agent stays default. C3 recovered all three write trials with one counted retry each. The measured candidate is isolated at `dcf7d28` on `codex/c3-parser-retry`.
+- The model lock and the temporary system wake request have been released. Review R7 and R8 before any integration, then run a fresh matched comparison. Keep reply caps and project-grounded Q&A as separate experiments.
+
+## 2026-12-11 — A4 live attempts 005–006
+
+- Both failed at plan validation (gemma4 e4b, no Vivado). Prompt fix `ca28621` removed the pin mismatches; the model still gets domains, I/O standards, module split and traceability wrong. Next: decompose planning or try a stronger model. Details in `docs/HARNESS-IMPROVEMENT-PLAN.md`.
+
+## 2026-12-11 — R6.3 fresh acceptance done
+
+- 12 held-out `rtl-accept` cases (commit `63923a9`), 108 trials at HEAD `63923a9`, no stalls. Default workflow 20/36, raw 8/36, cheap-first 17/36; verified-but-judge-failed 0, 2 false claims (default, `acc-arith-smul`). Default over raw supported (3 gained, 0 lost, p 0.25); over cheap-first inconclusive (p 0.50). Dev-to-acceptance drop flagged (default 78% to 56%). RFSoC, PyRPL, board and hardware acceptance unavailable. V2 is READY. Details: evidence log in `docs/HARNESS-IMPROVEMENT-PLAN.md`, data in `runs/r63-20261211`.
+
+## 2026-12-11 — E5 board retest and regression triage
+
+- 8 board trials (KCU116 dev and SCU35, baseline `ecaa1f1` vs candidate `7fb6240`, 2 repeats) all failed at the first simulation step; none reached board stages, Vivado or the judge. Empty `judge=` means the judge was never invoked (it runs only after a promoted `done` workflow), not a driver bug.
+- Broad Windows run on master: 2,431 of 2,442 passed. Stale `scripts/verilog_eval.sh` doc paths fixed; `test/eval-isolation.test.ts` times out on Windows (environment). No code regressions. Details in the evidence log of `docs/HARNESS-IMPROVEMENT-PLAN.md`.
+
+## 2026-12-10 (evening) — E1 measured, E3 and the autonomous scaffolding landed
+
+- **E2 staged:** `codex/e4-report` at `7fb6240` includes the guard and the per-arm project runner. All 162 focused checks and typecheck passed. The 30-trial E2.3 comparison is predeclared and its dry run passed. Master integration and live inference follow E4.
+
+- **E1 is done and inconclusive; rewrite stays default.** In 180 paired trials minimal-edit-first used `replace_lines` for 99.5% of edits and cut unrelated changed lines from 670 to 220, but solved 71/90 against 74/90 with 36% more requests. Its one majority loss came from `replace_lines` applied with stale line numbers (E2.2 fix in progress). d2-fsm-lock and d2-reset-load fail in both arms because the model misreads the requirement and the frozen public reproducer passes the result. See the evidence log in [the plan](docs/HARNESS-IMPROVEMENT-PLAN.md#evidence-log).
+- **Landed with deterministic evidence:** E3 hint accounting and invalid-call classification (`b6c0bf3`), a parser fix for bodies without `---` (`5863b32`, unmeasured), the E4.1 retry-evidence fix that shows mismatch rows instead of a mislabelled compile error (`4200b4f`), E2.1 stronger public development checks (`91afc8c`) and the E4 common-failure recovery set (`86acbf5`).
+- **E4 recovery comparison reviewed.** The evidence fix recovered 20/48 versus 22/48 for old evidence and missed the keep rule. The report is in `runs/e4-recovery-20261210/report.md`. The escalation experiment remains open. Master includes the verified E2 changes at `7fb6240`.
+- **E2.3 reviewed.** The first run received zero model responses. After an Ollama reload, both smoke arms passed and the full retry returned 30 valid trials. The stronger checks reduced false public passes from six to zero with 7/15 independent solves per arm, one majority loss and higher cost. The keep rule leaves the checks in development. See `runs/e23-retry-20261210/report.md`.
+- **E2 guarded minimal reviewed.** Rewrite solved 75/90 and guarded minimal 72/90. The `d2-reset-pipe` majority loss persisted despite guard intervention, so rewrite stays the default. Report `runs/e2-guarded-minimal-20261210/report.md`. The E3 parser comparison is underway in `runs/e3-parser-20261210`.
+- **E3 measured.** The parser fix cut malformed calls from 2/26 to 0/31, with 9/12 independent solves versus 8/12. Both delivered hint lines matched the sent requests. See `runs/e3-parser-20261210/report.md`.
+- **A4 exercised.** Four model attempts stopped at planning. The isolated branch `codex/a4-plan-author` at `2923463` handles file and reply output plus a bounded repair. The fourth attempt passed schema validation and failed approved-clock, pin, I/O, and synthesis checks. No bitstream was produced.
+- **E5 board comparison running** in `runs/e5-board-20261211`. Broad Windows regression had 44 failures requiring triage. Fresh acceptance remains open.
+- **Autonomous track A0–A6** is implemented for deterministic exits (`31b063b` … `e32aa6a`). A scripted control on the KCU116 LED pattern passed every gate with real Vivado (WNS 1.895 ns, WHS 0.066 ns) and a verified clean rebuild. It is labelled scripted control, not an autonomous solve. The model-driven path (plan, checker and RTL authoring) is wired but has not run live; that is A4.
+
+## 2026-12-10 — Autonomous design from specification to bitstream
+
+For a specification-to-bitstream assignment, start with [A0–A7](docs/HARNESS-IMPROVEMENT-PLAN.md#autonomous-design-from-specification-to-bitstream). The first milestone is an isolated clean-start benchmark that distinguishes prepared starters from complete autonomous designs. The earlier unattended KCU116 result used a starter. A clean-start success, independent rebuild and fresh acceptance are still open. Stop at the bitstream unless hardware work is separately authorized.
+
+R1–R5 and the R6.2 pilot are complete. For ongoing [repair work](docs/HARNESS-IMPROVEMENT-PLAN.md#repair-experiments-after-r62), the E1 policy and runner are committed. Check current results and concurrent E3 work before editing. Use the [execution queue](docs/HARNESS-IMPROVEMENT-PLAN.md#execution-queue) for status across both tracks.
+
+## 2026-12-09 — Active development direction
+
+Start with [AGENTS.md](AGENTS.md) and the [execution queue](docs/HARNESS-IMPROVEMENT-PLAN.md#execution-queue). Keep task state and evidence in that queue. Earlier entries below record previous decisions and experiments. The new order is shared agent reliability, reproducible measurement, safe factory repairs, FPGA diagnosis, then independent project trials. Model training and further orchestration depend on measured need.
+
+## 2026-12-05 — Harness adapters plan (model tuning)
+
+[docs/HARNESS-ADAPTERS-PLAN.md](docs/HARNESS-ADAPTERS-PLAN.md) covers what to take from Hugging Face's harness-adapter experiment and how to tune on the A40 (.126; it is an A40 48 GB, not an A100 as older docs say). First steps: paired results, cost per solved problem and the "sometimes-passes" dev subset (S1–S6), then try the published Qwen3.8-27B adapters in our harness (C1). The plan includes no training until those steps are measured.
+
 ## 2026-12-05 — Agent Bench application and FPGA factory design review
 
-Reviewed `master` at `ed40688`, including sections 32–38 of the [factory plan](docs/HYBRID-FPGA-FACTORY-PLAN.md#32-building-the-full-plan-claude-2026-12-05). Keep the existing Workflows screen and runner. The highest-value work is making a run's verdict, model selection, human decisions and candidate files agree across the app, CLI and Evals. The full-build branch and single office measurement session in §34.4 can accommodate these changes.
+Reviewed `master` at `ed40688`, including sections 32–38 of the [factory plan](docs/HYBRID-FPGA-FACTORY-PLAN.md#32-building-the-full-plan-2026-12-05). Keep the existing Workflows screen and runner. The highest-value work is making a run's verdict, model selection, human decisions and candidate files agree across the app, CLI and Evals. The full-build branch and single office measurement session in §34.4 can accommodate these changes.
 
 ### Application findings
 
@@ -30,7 +86,7 @@ Reviewed `master` at `ed40688`, including sections 32–38 of the [factory plan]
 - **What landed:** work across all six FPGA milestones, see [`docs/rounds/2026-12-03-fpga-milestones.md`](docs/rounds/2026-12-03-fpga-milestones.md). In short: 20 held-out + 8 dev RTL debug defects, 4 PyRPL consistency tasks, the shared evidence card with a verified-complete gate, the Vivado timing loop with 5 held-out timing tasks, timing goals and noise flagging, a block-design checker/diff/freshness, a Vitis HLS flow with 3 held-out tasks, the supported-tool matrix, and neutral wording for the private board in user-visible text.
 - **Milestone 1 is not met:** on Gemma 4 E4B the debug workflow scores 4/20 held-out against raw ~12/20 and OpenCode 13/20. `69c0dfc` (one-shot repair first, port gate, claim recording) is unit-tested but unmeasured; measure it on the `dev-*` tasks before any held-out re-run. Gemma numbers are development baselines only; acceptance is on Qwen 3.7-class server models.
 - **Owner actions:** restart the local Ollama service (it stopped answering under evaluation load on 2026-12-03); renew the private RFSoC device licence; build and run the Linux desktop app on the target machines (the Linux app, not the web build, is the reference product); decide whether gpt-oss Harmony-style tool calls should be recognised (see the round report discussion in the session; not implemented).
-- **Way of working:** agy (Antigravity CLI) and Sonnet subagents build; the main session briefs and verifies. agy runs headless with `--mode accept-edits --settings .agy-briefs/settings.json` (a narrow command allowlist; `.agy-briefs/` is excluded locally).
+- **Way of working:** agy (Antigravity CLI) and coding subagents build; the main session briefs and verifies. agy runs headless with `--mode accept-edits --settings .agy-briefs/settings.json` (a narrow command allowlist; `.agy-briefs/` is excluded locally).
 
 ## FPGA-first direction, 2026-12-02: read this before the older plan
 
@@ -69,13 +125,13 @@ Reviewed `master` at `ed40688`, including sections 32–38 of the [factory plan]
   - Private target RFSoC timing at 250 MHz (needs the matching synthesis licence).
   - The enterprise RAG API contract, SearXNG and n8n addresses, the real Copilot CLI check of the cloud helper (not installed on the laptop; only a fake runner was used), a live `bench` model turn, network tools on real servers, CVDP with Docker.
 - **Office cloud models:** GitHub Copilot (Copilot CLI) and the Gemini API; no Claude or Codex.
-- **Way of working:** unchanged from the sections below (stage named files only while a builder edits the same checkout; Sonnet or Codex/agy builders work test-first in worktrees; the main session briefs and verifies).
+- **Way of working:** unchanged from the sections below (stage named files only while a builder edits the same checkout; agy or other coding-agent builders work test-first in worktrees; the main session briefs and verifies).
 
 ## Branch `big-models`, 2026-11-29 (evening)
 
 - **State:** items 6, 9, 10a, 11 and 13 are built and merged on `big-models` (local, not pushed). Plan items 6–13 are now done except **10b and 12, on hold by the owner**. At e177b53, root and web tsc are clean, `web:build` passes, and the full suite passes (1,338 tests, 192 files) when run serially with Icarus on PATH.
 - **Also merged:** approvals moved out of the editor (82b6a64). Commands (run_shell, ask_agent, host and remote net tools) wait in the chat on their step with Run/Skip. A new file opens in its own "New" tab, and an edit to an existing file shows only on that file's tab. Also a new app icon and web favicon (641ea8b).
-- **Way of working now:** Sonnet subagents build, and the main session briefs and verifies. Agent worktrees under `.claude/worktrees/` were cut from `master`, so the agents reset them to `big-models` first. Check the base when starting new ones. Vitest picks up `.claude/worktrees/**` unless excluded; run `npx vitest run --exclude ".claude/**" --no-file-parallelism` with `C:\iverilog\bin` on PATH. Several tests time out when agents load the laptop and pass when rerun alone.
+- **Way of working now:** Coding subagents build, and the main session briefs and verifies. Agent worktrees under `.claude/worktrees/` were cut from `master`, so the agents reset them to `big-models` first. Check the base when starting new ones. Vitest picks up `.claude/worktrees/**` unless excluded; run `npx vitest run --exclude ".claude/**" --no-file-parallelism` with `C:\iverilog\bin` on PATH. Several tests time out when agents load the laptop and pass when rerun alone.
 - **Not yet tried live:** `bench` with a real model turn, and the cloud helper with the real Copilot CLI (not installed). Item 13's 28 sourced seeds are candidates, so they show only after a fresh run confirms them.
 - **Traces for normal chats (fixed and checked in the app at 17:20):**
   - A chat's trace shows its task and "running" while a turn runs, and it records the session id, context tokens and speed.
@@ -127,21 +183,21 @@ Reviewed `master` at `ed40688`, including sections 32–38 of the [factory plan]
 ## Autoresearch series nov22 with Gemma 4 12B (2026-11-22 to 11-23)
 
 - Report: `docs/rounds/2026-11-23-autoresearch.md` (results, lessons, plan). Ideas and status: `docs/rounds/ideas.md`. Method: `briefs/autoresearch.md`.
-- Owner's goal for this series: one harness that scores fully on VerilogEval, with industry-standard RTL (accuracy and the lint/synthesis gate first), without taking long. RTL is the deliverable; tests only from a helper (cold testbench by Codex, never scored).
+- Owner's goal for this series: one harness that scores fully on VerilogEval, with industry-standard RTL (accuracy and the lint/synthesis gate first), without taking long. RTL is the deliverable; tests only from a helper (cold testbench by a coding agent, never scored).
 - Best so far is still the unchanged harness: dev 28 and 29 of 39 with Gemma 4 12B (raw 12B: 21). Six ideas tried, none kept (V, W, X, Y, cold testbench, X + cold testbench).
 - Noise: 5 of 39 problems flip between identical runs; keep bar is mean baseline + 3 (31).
 - Built, checked, not scored: Z waveform table (`exp/Z2`), F fast start (`exp/F2`). The next session starts with these two runs; commands are in the report.
-- Start Claude Code with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`; score with `examples/eval/scripts/ar_run.sh` (unloads the model after every problem to keep memory low).
+- Start the development assistant with `CLAUDE_CODE_DISABLE_BG_SHELL_PRESSURE_REAP=1`; score with `examples/eval/scripts/ar_run.sh` (unloads the model after every problem to keep memory low).
 - Branch `autoresearch/nov22` is local, not pushed.
 
-## Task Z result (2026-11-16, run by Codex, checked by Claude)
+## Task Z result (2026-11-16, run by a coding agent, checked by the reviewer)
 
 - Noise on dev: the same harness code scored 22, 24, 25 of 39 (mean 23.7); raw 17 to 20 (mean 18.5). A change smaller than 3 problems is not evidence; yesterday's 27 was a lucky run.
 - Kept: a third final-compile round showing only the exact error line; the "two drivers" hint once per file. No measured gain (24, 25 of 39); harmless and tested.
 - Reverted: clearer skill descriptions. Unfitting skills were loaded more often (49% against 43%), probably because the always-on prompt still names counters under reset-and-state.
 - Truth-table self-check (task Z3, 2026-11-17): built, then discarded. It accepts 1 of all 156 VerilogEval specs and 0 of 39 dev specs, so it never fired. Report: `docs/rounds/2026-11-16-2.md`.
 - Next: wrong logic that compiles is still the largest failure group, mostly state machines and other clocked logic. A useful behaviour check must handle clocked designs, for example two drafts simulated against each other on random inputs.
-- Tuning script fails at start on this PC (tsx: os.userInfo ENOMEM); Codex used a workaround. Needs a look.
+- Tuning script fails at start on this PC (tsx: os.userInfo ENOMEM); the run used a workaround. Needs a look.
 - Report: `docs/rounds/2026-11-16-1.md`. 550 tests pass.
 
 Written 2026-11-16. Read this first, then `PLAN.md` for the full history and tables. "Agent Bench" is a working name.
@@ -194,8 +250,8 @@ Old harness easy task with the hidden judge: **0 of 30** with E4B. The data path
 
 ## How the work is done
 
-- Codex runs whole improvement rounds from `briefs/round.md` and writes `docs/rounds/<date>-<n>.md`. Start it with `< /dev/null` or it waits on input. It has its own usage limit.
-- Owner's rule: "Always guide and verify codex work." Nothing from Codex is committed before the type check, the tests and `examples/eval/scripts/check_evals.sh` are rerun, the change is tried on a real case, and its numbers are re-measured.
+- A coding agent runs whole improvement rounds from `briefs/round.md` and writes `docs/rounds/<date>-<n>.md`. Start it with `< /dev/null` or it waits on input. It has its own usage limit.
+- Owner's rule: "Always guide and verify agent work." Nothing from the agent is committed before the type check, the tests and `examples/eval/scripts/check_evals.sh` are rerun, the change is tried on a real case, and its numbers are re-measured.
 - Scoring runs use a frozen copy of a commit (a git worktree), so edits cannot disturb a run. The local model is shared: one scoring run at a time.
 - Tune only on: VerilogEval dev, our three tuning tasks, the old harness's easy task. Held-out sets are measured, never read for tuning.
 - Tests need Icarus on PATH (`C:\iverilog\bin`); 546 pass.
@@ -204,7 +260,7 @@ Old harness easy task with the hidden judge: **0 of 30** with E4B. The data path
 
 1. **Owner: run on the server with the 26B model.** `docs/server.md` and `docs/verilog-eval.md` have the commands. First the raw and harness VerilogEval runs on dev, then the old harness's easy and medium tasks. This answers the main open question: how much of today's limit is the small model.
 2. **Harness time-outs on held-out (10 of 117).** Seven problems passed raw and failed with the harness. Find out on the dev set what the agent does after a correct first write; do not read the held-out traces.
-3. **Codex round 2** from `briefs/round.md`. Baseline: dev 27 of 39, median 19 s (commit c7778f9). Largest remaining groups on dev: state machines and reset timing, Karnaugh maps and vector order.
+3. **Agent round 2** from `briefs/round.md`. Baseline: dev 27 of 39, median 19 s (commit c7778f9). Largest remaining groups on dev: state machines and reset timing, Karnaugh maps and vector order.
 4. **Decide the default for spec-only tasks:** single agent with thinking off is the measured best (thinking on gave no gain and was 60% slower).
 5. **Comparisons not yet run:** comment policies (`style-no-comments`, `style-header-comment`), `plan-first`, the descriptive topic skills. All can be preloaded with `-k`.
 6. **Give the FPGA agent `ask_user`** and one prompt line; check on the Work screen that the question card works. Not yet looked at in the browser.
