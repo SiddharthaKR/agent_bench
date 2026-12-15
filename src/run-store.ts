@@ -74,13 +74,23 @@ export function createThrottledSaver(options: {
 				return;
 			}
 			if (timer === undefined) {
-				timer = setTimeout(() => {
+				const attemptWrite = (retries: number) => {
+					timer = undefined;
 					try {
 						runWrite();
 					} catch (error) {
+						// The synchronous rename retry cannot help when the holder is a read in this same process: it needs the
+						// event loop to close its handle. Try again from a fresh timer so the loop can run in between.
+						const code = (error as NodeJS.ErrnoException).code;
+						if (retries > 0 && (code === "EPERM" || code === "EBUSY" || code === "EACCES")) {
+							timer = setTimeout(() => attemptWrite(retries - 1), 100);
+							timer.unref?.();
+							return;
+						}
 						console.error("Failed to save run state:", error);
 					}
-				}, Math.max(0, intervalMs - elapsed));
+				};
+				timer = setTimeout(() => attemptWrite(20), Math.max(0, intervalMs - elapsed));
 				timer.unref?.();
 			}
 		},
