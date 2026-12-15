@@ -1,0 +1,96 @@
+{
+	"schema": 1,
+	"id": "a61-direct-vs-factory",
+	"note": "Frozen before trial one. Values marked FILLED_AT_RUN_TIME are written into out/protocol.frozen.json by the driver from git, config and the model server. Any change to this file or to the revision restarts the scored matrix.",
+	"benchmark": "examples/autonomous/led-pattern",
+	"publicInputs": [
+		"spec/SPEC.md",
+		"spec/board-facts.json"
+	],
+	"revision": "FILLED_AT_RUN_TIME (git rev-parse HEAD plus dirty src/agents/config.json list)",
+	"model": {
+		"server": "local12",
+		"digest": "FILLED_AT_RUN_TIME (ollama /api/tags)",
+		"settings": "FILLED_AT_RUN_TIME (config.json + config.local.json servers[server])"
+	},
+	"toolVersions": "FILLED_AT_RUN_TIME (discoverTools: node, iverilog, vivado)",
+	"checkerBackend": "sv",
+	"arms": {
+		"direct": {
+			"agent": "fpga",
+			"tools": [
+				"read_file",
+				"write_file"
+			],
+			"startsFrom": "inventoried clean directory: spec/SPEC.md, spec/board-facts.json, requirements.json only",
+			"deliverables": [
+				"plan.json (copied to design/plan.json)",
+				"checks/sim_core_tb.sv",
+				"rtl/*.sv",
+				"sim/*.sv (simulation models)"
+			],
+			"givenInPrompt": [
+				"spec",
+				"board facts",
+				"delivery criteria (this list)",
+				"plan JSON field list"
+			],
+			"toolsSource": {
+				"rule": "union of the tools each factory stage is permitted (step-level tools override the agent definition)",
+				"stages": {
+					"plan_author": [
+						"read_file",
+						"write_file"
+					],
+					"checker_author": [
+						"read_file",
+						"write_file"
+					],
+					"rtl_generation": [
+						"read_file",
+						"write_file"
+					]
+				},
+				"files": [
+					"src/autonomous/agent-hooks.ts (plan author steps, tools: [read_file, write_file])",
+					"src/autonomous/bootstrap.ts (gen_* steps and author_* steps, tools: [read_file, write_file])",
+					"agents/factory-rtl/agent.json and agents/factory-testbench/agent.json list more tools but are narrowed by the step override"
+				],
+				"note": "bootstrap.ts also sets project.json agentTools [compile]; whether that reaches workflow worker steps is unverified, and a scratch session has no project.json, so compile is not given. Report if a live trace shows factory workers calling compile."
+			}
+		},
+		"factory": {
+			"runner": "examples/autonomous/scripts/run.ts deliver() with createModelHooks",
+			"planAuthoring": "single",
+			"startsFrom": "the same inventoried clean directory"
+		}
+	},
+	"forbidden": [
+		"starter project",
+		"scripted plan/checker/RTL",
+		"human design hint",
+		"evaluator files in the solver directory",
+		"privileged checker"
+	],
+	"budgets": {
+		"source": "benchmark.json budgets, identical for both arms",
+		"wallSecondsPerTrial": 3600,
+		"maxRequestsPerTrial": 400,
+		"maxAttempts": 8,
+		"watchdogGraceSeconds": 300
+	},
+	"stoppingRule": "A trial ends at the first of: delivered and rebuilt, first failing stage, wall budget, request budget (recorded; watchdog aborts the model), watchdog. No retry of a valid model failure. A trial is rerun once only for a listed infrastructure failure (health check, Ollama stall, tool unavailable) and the event is listed in the manifest.",
+	"design": {
+		"smokePairs": 1,
+		"scoredPairs": 3,
+		"order": [
+			"smoke: direct,factory",
+			"pair1: factory,direct",
+			"pair2: direct,factory",
+			"pair3: factory,direct"
+		],
+		"sequential": true
+	},
+	"scoring": "Per trial: independently verified, timing-clean bitstream and verified clean rebuild (grade.ts). Valid model failures and timeouts stay in the denominator. Report stage reached, first failure, independent functional pass, requests, output tokens, elapsed seconds, cost per verified delivery.",
+	"denominator": "Exclusions only for infrastructure failure after one rerun; every exclusion and intervention is listed."
+}
