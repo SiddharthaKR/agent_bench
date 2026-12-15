@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,45 +36,20 @@ describe("desktop package resources", () => {
 		expect(createConfig("win32").asarUnpack).toContain("node_modules/node-pty/**");
 	});
 
-	it("ships the preview config in place of config.json", () => {
-		const resources = createConfig("win32").extraResources;
-		expect(resources).toContainEqual({ from: "desktop/preview-config.json", to: "config.json" });
-		expect(resources.filter((r) => r.to === "config.json")).toHaveLength(1);
-		expect(resources.some((r) => r.from === "config.json")).toBe(false);
-		expect(createConfig("win32").files).toContain("!desktop/preview-config.json");
-	});
-
-	it("keeps the Linux build's config.json and resources as package.json defines them", () => {
-		const linux = createConfig("linux");
-		expect(linux.extraResources).toEqual(pkg.build.extraResources);
-		expect(linux.extraResources.some((r) => r.from === "desktop/preview-config.json")).toBe(false);
+	it("ships the same config.json, with the team's model servers, on every platform", () => {
+		for (const platform of ["win32", "linux", "darwin"]) {
+			const config = createConfig(platform);
+			expect(config.extraResources).toEqual(pkg.build.extraResources);
+			expect(config.extraResources).toContainEqual({ from: "config.json", to: "config.json" });
+		}
+		expect(existsSync(path.join(root, "desktop", "preview-config.json"))).toBe(false);
 	});
 });
 
-describe("preview config", () => {
-	const text = readFileSync(path.join(root, "desktop", "preview-config.json"), "utf8");
-	const config = JSON.parse(text) as { servers: Record<string, Record<string, unknown>> };
-	const dev = JSON.parse(readFileSync(path.join(root, "config.json"), "utf8")) as { servers: Record<string, unknown> };
+describe("shipped config.json", () => {
+	const text = readFileSync(path.join(root, "config.json"), "utf8");
 
-	it("has only the measured loopback Ollama server", () => {
-		expect(Object.keys(config.servers)).toEqual(["local12"]);
-		expect(config.servers.local12).toEqual({
-			baseUrl: "http://127.0.0.1:11434/v1",
-			model: "gemma4-12b-ctx16k",
-			temperature: 0.2,
-			extra: { reasoning_effort: "none" },
-		});
-	});
-
-	it("contains no private addresses, keys or the internal shim port", () => {
-		expect(text).not.toMatch(/\b10\.\d+\.\d+\.\d+/);
-		expect(text).not.toMatch(/\b172\.(1[6-9]|2\d|3[01])\.\d+\.\d+/);
-		expect(text).not.toMatch(/\b192\.168\.\d+\.\d+/);
-		expect(text).not.toContain(":8088");
-		expect(text).not.toMatch(/apiKey|api_key|token|secret/i);
-	});
-
-	it("leaves the development config untouched", () => {
-		expect(Object.keys(dev.servers)).toContain("office");
+	it("carries no keys or secrets", () => {
+		expect(text).not.toMatch(/"(apiKey|api_key|token|accessToken|secret|password)"\s*:/i);
 	});
 });
