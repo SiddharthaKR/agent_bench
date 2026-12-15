@@ -75,24 +75,33 @@ export function stampTraceability(section: Section, hashes: Map<string, string>)
 }
 
 /**
- * Connections may add modules the contracts step did not declare. Additions only: an accepted module is never
- * changed or removed. The added modules go through the contracts validator on the merged set.
+ * Connections may add modules (addModules) and crossings (addCrossings) the contracts step did not declare.
+ * Additions only: an accepted module or crossing is never changed or removed. The merged set goes through the contracts validator.
  */
-export function mergeAddedModules(base: Record<string, unknown>, contracts: Section, added: unknown, input: PlanContextInput): { contracts: Section; issues: PlanIssue[] } {
-	if (added === undefined) return { contracts, issues: [] };
+export function mergeAddedModules(base: Record<string, unknown>, contracts: Section, section: Section, input: PlanContextInput): { contracts: Section; issues: PlanIssue[] } {
 	const issue = (path: string, message: string): PlanIssue => ({ code: "schema", severity: "error", path, message });
-	if (!Array.isArray(added)) return { contracts, issues: [issue("addModules", "addModules must be an array of module objects.")] };
-	const modules = Array.isArray(contracts.modules) ? contracts.modules as unknown[] : [];
-	const taken = new Set([...modules, ...(Array.isArray(contracts.vendor) ? contracts.vendor : [])].map(m => (m as Section | null)?.name));
 	const issues: PlanIssue[] = [];
-	added.forEach((m, i) => {
-		const name = m && typeof m === "object" ? (m as Section).name : undefined;
-		if (taken.has(name)) issues.push(issue("addModules[" + i + "]", "Module " + String(name) + " is already accepted in contracts.json. addModules may only add new modules; accepted modules cannot be changed or removed."));
-		else taken.add(name);
-	});
-	if (issues.length) return { contracts, issues };
-	const merged: Section = { ...contracts, modules: [...modules, ...added] };
+	const additions = (key: "addModules" | "addCrossings", accepted: unknown[], reserved: unknown[]): unknown[] => {
+		const added = section[key];
+		if (added === undefined) return [];
+		if (!Array.isArray(added)) { issues.push(issue(key, key + " must be an array of objects.")); return []; }
+		const taken = new Set([...accepted, ...reserved].map(m => (m as Section | null)?.name));
+		const noun = key === "addModules" ? "Module" : "Crossing";
+		added.forEach((m, i) => {
+			const name = m && typeof m === "object" ? (m as Section).name : undefined;
+			if (taken.has(name)) issues.push(issue(key + "[" + i + "]", noun + " " + String(name) + " is already accepted in contracts.json. " + key + " may only add new entries; accepted ones cannot be changed or removed."));
+			else taken.add(name);
+		});
+		return added;
+	};
+	const list = (key: string) => Array.isArray(contracts[key]) ? contracts[key] as unknown[] : [];
+	const modules = list("modules");
+	const addedModules = additions("addModules", modules, list("vendor"));
+	const addedCrossings = additions("addCrossings", list("crossings"), []);
+	if (issues.length || (!addedModules.length && !addedCrossings.length)) return { contracts, issues };
+	const merged: Section = { ...contracts, modules: [...modules, ...addedModules], crossings: [...list("crossings"), ...addedCrossings] };
 	const found = checkSection("contracts", assemble(base, {}, "contracts", merged), input);
-	const remap = (path: string) => path.replace(/^modules\[(\d+)\]/, (_, n) => "addModules[" + (Number(n) - modules.length) + "]");
+	const remap = (path: string) => path.replace(/^modules\[(\d+)\]/, (_, n) => "addModules[" + (Number(n) - modules.length) + "]")
+		.replace(/^crossings\[(\d+)\]/, (_, n) => "addCrossings[" + (Number(n) - list("crossings").length) + "]");
 	return { contracts: merged, issues: found.map(i => ({ ...i, path: remap(i.path) })) };
 }

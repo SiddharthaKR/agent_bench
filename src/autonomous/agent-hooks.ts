@@ -79,7 +79,7 @@ const STAGED_TASKS: Record<SectionName, string> = {
 		"Read contracts.json (the accepted modules, vendor entries and domains; do not change it) and requirements.json. Write a JSON object to connections.json with only these fields: instances, connections, sources. Include each array even when empty.",
 		USE_ONLY, INSTANCE_LINE, TOP_LINE, CONNECTION_LINE, ENDPOINT_LINE, DIRECTION_LINE, SOURCES_LINE,
 		"Sources lists the file of each module in contracts.json: synthesis for the design, simulation for the design plus simulation models.",
-		"If the design needs a module that contracts.json does not declare, do not instantiate an undeclared module. Add it in an optional addModules array of full module objects (same fields as the contracts.json modules: name, file, owner, role, ports, contract) and instantiate it. addModules may only add new modules; accepted modules cannot be changed or removed.",
+		"If the design needs a module that contracts.json does not declare, do not instantiate an undeclared module. Add it in an optional addModules array of full module objects (same fields as the contracts.json modules: name, file, owner, role, ports, contract) and instantiate it. addModules may only add new modules; accepted modules cannot be changed or removed. A module whose ports span two domains needs a declared crossing: add it in an optional addCrossings array (same fields as the contracts.json crossings: name, from, to, kind, module). addCrossings may only add new crossings.",
 	].join("\n"),
 	mappings: [
 		"Read contracts.json and connections.json (both accepted; do not change them) and requirements.json. Write a JSON object to mappings.json with only the field traceability: an array with one row for every mandatory requirement.",
@@ -168,6 +168,9 @@ function repairHint(name: SectionName, draft: unknown, issues: PlanIssue[], cont
 		const { modules, models } = sourceFiles(contracts);
 		hints.push("Allowed synthesis sources: " + modules.map(([, f]) => f).join(", ") + ".\nAllowed simulation sources: " + [...modules.map(([, f]) => f), ...models].join(", ") + ". Use only these paths.");
 	}
+	if (issues.some(issue => issue.code === "unplanned_crossing" && /^modules\./.test(issue.path))) {
+		hints.push("A module you added spans two domains. Declare how they are synchronized in addCrossings (name, from, to, kind, module), alongside addModules.");
+	}
 	if (issues.some(issue => /cannot drive a net|cannot be driven/.test(issue.message))) {
 		hints.push("A port with the wrong direction is on the wrong side: swap from and to, or drive it from an input port of the parent module or an output port of an instance.");
 	}
@@ -212,7 +215,7 @@ async function authorStaged(options: ModelHookOptions, ctx: HookContext, workspa
 				section = isObject(draft) ? draft : {};
 				if (name === "mappings") section = stampTraceability(section, hashes);
 				if (name === "connections" && accepted.contracts) {
-					const merge = mergeAddedModules(plan, accepted.contracts, section.addModules, input);
+					const merge = mergeAddedModules(plan, accepted.contracts, section, input);
 					contracts = merge.contracts;
 					issues = merge.issues;
 				}

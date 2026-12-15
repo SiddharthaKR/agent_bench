@@ -332,6 +332,53 @@ describe("staged plan authoring", () => {
 			expect(retry.task).not.toContain("is not traced");
 		});
 
+		describe("crossings", () => {
+			const SYNC = "reset_sync";
+			const noSync = (): Section => {
+				const s = good().contracts;
+				s.modules = (s.modules as Array<{ name: string }>).filter(m => m.name !== SYNC);
+				s.crossings = [];
+				return s;
+			};
+			const syncModule = () => structuredClone(control.modules.find(m => m.name === SYNC)) as unknown as Record<string, unknown>;
+			const reply = (extra: Section): Section => ({ ...extra, ...good().connections });
+
+			it("accepts a two-domain module added with its crossing, and keeps both in the final plan", async () => {
+				scriptModel({ contracts: [noSync()], connections: [reply({ addModules: [syncModule()], addCrossings: structuredClone(control.crossings) })] });
+				const run = await author("staged");
+				await run.promise;
+				expect(calls.map(c => c.step)).toEqual(["contracts", "connections", "mappings"]);
+				const plan = await run.read();
+				expect(plan.crossings).toEqual(control.crossings);
+				expect(plan.modules.map(m => m.name).sort()).toEqual(control.modules.map(m => m.name).sort());
+				expect(calls.find(c => c.step === "connections")!.task).toContain("addCrossings");
+			});
+
+			it("names addCrossings when a two-domain module is added without its crossing", async () => {
+				scriptModel({ contracts: [noSync()], connections: [
+					reply({ addModules: [syncModule()] }),
+					reply({ addModules: [syncModule()], addCrossings: structuredClone(control.crossings) }),
+				] });
+				const run = await author("staged");
+				await run.promise;
+				const retry = calls.filter(c => c.step === "connections")[1]!;
+				expect(retry.task).toContain("no declared crossing");
+				expect(retry.task).toContain("addCrossings");
+				expect((await run.read()).crossings).toEqual(control.crossings);
+			});
+
+			it("rejects an addCrossings entry that redefines an accepted crossing", async () => {
+				const changed = { ...structuredClone(control.crossings[0]!), kind: "other" };
+				scriptModel({ connections: [reply({ addCrossings: [changed] }), good().connections] });
+				const run = await author("staged");
+				await run.promise;
+				const retry = calls.filter(c => c.step === "connections")[1]!;
+				expect(retry.task).toContain("addCrossings[0]");
+				expect(retry.task).toContain("reset_to_board_clk is already accepted");
+				expect((await run.read()).crossings).toEqual(control.crossings);
+			});
+		});
+
 		it("leaves accepted contracts byte-identical when a bad addition is repaired", async () => {
 			const changed = structuredClone(control.modules.find(m => m.name === "reset_sync")) as unknown as { file: string };
 			changed.file = "rtl/other.sv";
