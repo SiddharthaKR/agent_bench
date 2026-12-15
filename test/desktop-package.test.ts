@@ -12,6 +12,7 @@ type Manifest = { version: string; scripts: Record<string, string>; build?: { ex
 type BuildConfig = { npmRebuild: boolean; extraResources: Resource[]; asarUnpack?: string[]; files: string[] };
 const manifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as Manifest;
 const { createConfig } = require("../desktop/build-config.cjs") as { createConfig: (platform: string) => BuildConfig };
+const pkg = require("../package.json") as { build: { extraResources: Resource[] } };
 
 describe("desktop package resources", () => {
 	it("ships the error library beside the bundled server", () => {
@@ -41,6 +42,12 @@ describe("desktop package resources", () => {
 		expect(resources.filter((r) => r.to === "config.json")).toHaveLength(1);
 		expect(resources.some((r) => r.from === "config.json")).toBe(false);
 		expect(createConfig("win32").files).toContain("!desktop/preview-config.json");
+	});
+
+	it("keeps the Linux build's config.json and resources as package.json defines them", () => {
+		const linux = createConfig("linux");
+		expect(linux.extraResources).toEqual(pkg.build.extraResources);
+		expect(linux.extraResources.some((r) => r.from === "desktop/preview-config.json")).toBe(false);
 	});
 });
 
