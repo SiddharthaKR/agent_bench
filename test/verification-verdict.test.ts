@@ -209,3 +209,84 @@ describe("R9 input coverage", () => {
 		expect(result.verdict).toMatchObject({ state: "passed", remaining: [] });
 	});
 });
+
+describe("R9.4a a bench changed by tb_checks or tb_skeleton", () => {
+	const sim = (id: string, files: string, result = "Simulation passed: 1 pass lines, 0 failures.") => step(id, "run_sim", files, { call: `@tool run_sim\nfiles: ${files}\n@end`, result });
+	const compile = (id: string, files: string) => step(id, "compile", files, { call: `@tool compile\nfiles: ${files}\n@end` });
+	/** DUT edited, then compiled and simulated together with the bench: the passing baseline. */
+	const baseline = () => [...edit("e", "write_file", "dut.sv"), compile("c", "dut.sv tb.sv"), sim("s", "dut.sv tb.sv")];
+	/** A successful bench write by a bench-authoring tool, shaped like the session's accepted proposal. */
+	const benchEdit = (id: string, tool: "tb_checks" | "tb_skeleton", file = "tb.sv") => edit(id, tool, file);
+	const mentions = (v: unknown, file: string) => JSON.stringify(v).includes(file);
+
+	it("sanity: the baseline passes before the bench changes", () => {
+		expect(walk(baseline()).verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it.each(["tb_checks", "tb_skeleton"] as const)("1. a successful %s write makes the prior simulation stale and shows the bench", (tool) => {
+		const wt = walk([...baseline(), ...benchEdit("t", tool)]);
+		expect(wt.verdict?.state).not.toBe("passed");
+		expect(wt.verification).not.toBe("passed");
+		expect(["stale", "incomplete"]).toContain(wt.verdict?.state);
+		expect(mentions(wt.verdict, "tb.sv")).toBe(true);
+		expect(wt.evidence?.completion).not.toBe("verified");
+	});
+
+	it("2a. a rejected bench edit keeps the last valid result", () => {
+		const rejected: SessionEvent[] = [
+			step("t", "tb_checks", "tb.sv", { status: "error", result: "The user rejected this change." }),
+			{ type: "proposal", id: "t", path: "tb.sv", isNew: false, diff: [{ kind: "add", text: "x", line: 1 }], state: "rejected" },
+		];
+		expect(walk([...baseline(), ...rejected]).verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("2b. a failed bench tool that wrote nothing keeps the last valid result", () => {
+		const failed = step("t", "tb_checks", "tb.sv", { status: "error", result: "tb.sv has no CHECKS BEGIN and CHECKS END lines." });
+		expect(walk([...baseline(), failed]).verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("2c. a read-only report keeps the last valid result", () => {
+		const read = step("r", "read_file", "tb.sv");
+		expect(walk([...baseline(), read]).verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("3. simulating a different bench leaves the changed bench uncovered", () => {
+		const wt = walk([...baseline(), ...benchEdit("t", "tb_checks"), compile("c2", "dut.sv tb_other.sv"), sim("s2", "dut.sv tb_other.sv")]);
+		expect(wt.verdict?.state).not.toBe("passed");
+		expect(wt.verdict?.remaining).toContain("simulation");
+		expect(wt.verdict?.uncovered?.some((u) => u.files.includes("tb.sv"))).toBe(true);
+	});
+
+	it("4. a fresh rerun of the changed bench and the DUT can pass", () => {
+		const wt = walk([...baseline(), ...benchEdit("t", "tb_checks"), compile("c2", "dut.sv tb.sv"), sim("s2", "dut.sv tb.sv")]);
+		expect(wt.verdict).toMatchObject({ state: "passed", remaining: [] });
+	});
+
+	it("a partial write followed by an error still invalidates the file actually changed", () => {
+		// The write landed (accepted proposal) but the tool then reported an error.
+		const partial: SessionEvent[] = [
+			step("t", "tb_checks", "tb.sv", { status: "error", result: "wrote 3 lines then failed: disk error" }),
+			{ type: "proposal", id: "t", path: "tb.sv", isNew: false, diff: [{ kind: "add", text: "x", line: 1 }], state: "accepted" },
+		];
+		const wt = walk([...baseline(), ...partial]);
+		expect(wt.verdict?.state).not.toBe("passed");
+		expect(mentions(wt.verdict, "tb.sv")).toBe(true);
+	});
+});
+
+describe("REL1.2 never Verified", () => {
+	const sim = (id: string, files: string) => step(id, "run_sim", files, { call: `@tool run_sim\nfiles: ${files}\n@end`, result: "Simulation passed: 1 pass lines, 0 failures." });
+	it("wrong inputs never produce Verified", () => {
+		const wt = walk([...edit("e", "write_file", "dut.sv"), step("c", "compile", "other.sv", { call: "@tool compile\nfiles: other.sv\n@end" }), sim("s", "other.sv tb_other.sv")]);
+		expect(wt.evidence?.completion).not.toBe("verified");
+		expect(wt.verdict?.state).not.toBe("passed");
+	});
+	it("a changed bench never produces Verified", () => {
+		const wt = walk([
+			...edit("e", "write_file", "dut.sv"), step("c", "compile", "dut.sv tb.sv", { call: "@tool compile\nfiles: dut.sv tb.sv\n@end" }), sim("s", "dut.sv tb.sv"),
+			...edit("t", "tb_checks", "tb.sv"),
+		]);
+		expect(wt.evidence?.completion).not.toBe("verified");
+		expect(wt.verification).not.toBe("passed");
+	});
+});
