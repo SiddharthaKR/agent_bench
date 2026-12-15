@@ -252,6 +252,29 @@ describe("implementation gates: negative controls on captured report text (no Vi
 	});
 });
 
+describe("REL2-V: an empty parse is not a clean report", () => {
+	it("empty or truncated drc.rpt is unverified, a recognized empty table is clean, a blocking violation fails", () => {
+		expect(parseDrc("").unverified).toMatch(/no violation table/);
+		const truncated = good["drc.rpt"]!.slice(0, good["drc.rpt"]!.indexOf("| Rule"));
+		expect(parseDrc(truncated).unverified).toMatch(/no violation table/);
+		const cut = good["drc.rpt"]!.replace(/\n\n2\. REPORT DETAILS\r?\n-+[\s\S]*$/, "");
+		expect(parseDrc(cut).unverified).toMatch(/truncated/);
+		expect(parseDrc(good["drc.rpt"]!).unverified).toBeUndefined();
+		const r = evaluateGate("impl", withReport("drc.rpt", () => truncated));
+		expect(r.ok).toBe(false);
+		expect(r.problems.join()).toMatch(/DRC report is unverified: no violation table/);
+		expect(evaluateGate("impl", withReport("drc.rpt", () => "")).problems.join()).toMatch(/DRC report is unverified/);
+		expect(evaluateGate("impl", ok()).problems).toEqual([]);
+	});
+	it("a declared BRAM or DSP ceiling with no utilization row is unverified; zero and exceeded are judged", () => {
+		const lim = (dsp: number, util = good["utilization.rpt"]!) => ok({ spec: { ...spec, resourceLimits: { dsp } }, reports: { ...good, "utilization.rpt": util } });
+		expect(evaluateGate("impl", lim(4)).problems.join()).toMatch(/utilization report has no DSP row, so the requirement limit cannot be verified/);
+		const row = (n: number) => good["utilization.rpt"]!.replace(/(\| CLB Registers[^\n]*\n)/, `$1| DSPs | ${n} | 0 | 0 | 1824 | 0.00 |\n`);
+		expect(evaluateGate("impl", lim(4, row(0))).problems.join()).not.toMatch(/DSP/);
+		expect(evaluateGate("impl", lim(4, row(9))).problems.join()).toMatch(/resource DSP 9 exceeds/);
+	});
+});
+
 describe("freshness agrees with the A0 rule", () => {
 	it("artifactFresh and checkArtifactFresh give the same reasons for the same cases", async () => {
 		const dir = await mkdtemp(join(tmpdir(), "fresh-")); temps.push(dir);

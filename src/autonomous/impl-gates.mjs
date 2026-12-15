@@ -193,6 +193,15 @@ export function parseRouteStatus(text) {
 }
 
 /** Rows of the DRC summary table: `| RULE | Severity | description | count |`. */
+/** Why a DRC report cannot be read as clean, or undefined when it holds a recognized violation table. An empty parse alone proves nothing. */
+export function drcUnverified(text) {
+	const lines = text.split(/\r?\n/);
+	const head = lines.findIndex(l => { const c = l.split("|").map(s => s.trim()); return c.length >= 5 && /^severity$/i.test(c[2] ?? ""); });
+	if (head < 0) return "no violation table (Rule/Severity header) found";
+	if (/^Report DRC\s*$/m.test(text) && !/REPORT DETAILS\r?\n-{3,}/.test(text)) return "the report is truncated before its details section";
+	if (lines.slice(head).some(l => /^\+-/.test(l)) && !lines.slice(head + 1).some(l => /^\+-/.test(l))) return "the violation table is truncated (no closing border)";
+	return undefined;
+}
 export function parseDrc(text) {
 	const errors = [], criticalWarnings = [];
 	let warnings = 0;
@@ -204,7 +213,8 @@ export function parseDrc(text) {
 		else if (/^critical warning$/i.test(c[2])) criticalWarnings.push({ id: c[1], message: `${c[3]} (${count})` });
 		else if (/^warning$/i.test(c[2])) warnings += count;
 	}
-	return { errors, criticalWarnings, warnings };
+	const unverified = drcUnverified(text);
+	return { errors, criticalWarnings, warnings, ...(unverified ? { unverified } : {}) };
 }
 
 /** check_timing categories: { no_clock: 0, no_input_delay: 1, ... } plus the port names listed under each. */
@@ -340,6 +350,7 @@ export function evaluateGate(gate, ctx) {
 		if (reports["drc.rpt"] !== undefined) {
 			const d = parseDrc(reports["drc.rpt"]);
 			details.drc = d;
+			if (d.unverified) problems.push(`DRC report is unverified: ${d.unverified}, so DRC cleanliness cannot be established.`);
 			for (const e of d.errors) problems.push(`DRC error ${e.id}: ${e.message}`);
 			for (const w of d.criticalWarnings) problems.push(`DRC critical warning ${w.id}: ${w.message}`);
 		}
@@ -347,7 +358,7 @@ export function evaluateGate(gate, ctx) {
 			const used = parseUtilization(reports["utilization.rpt"]);
 			details.utilization = used;
 			for (const [what, limits] of [["requirement limit", spec.resourceLimits ?? {}], ["plan budget", spec.budget ?? {}]]) for (const [k, limit] of Object.entries(limits)) {
-				if (used[k] === undefined) { if (k === "lut" || k === "ff") problems.push(`utilization report has no ${k.toUpperCase()} row, so the ${what} cannot be checked.`); continue; }
+				if (used[k] === undefined) { problems.push(`utilization report has no ${k.toUpperCase()} row, so the ${what} cannot be verified.`); continue; }
 				if (used[k] > limit) problems.push(`resource ${k.toUpperCase()} ${used[k]} exceeds the ${what} ${limit}.`);
 			}
 			if (!problems.some(p => p.startsWith("resource "))) notes.push(`resources within limits: ${Object.entries(used).map(([k, v]) => `${k.toUpperCase()} ${v}`).join(", ")}.`);

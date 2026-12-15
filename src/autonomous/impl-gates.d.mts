@@ -40,7 +40,8 @@ export interface GateContext {
 }
 export function parseAbLog(log: string): { stages: Record<string, "begin" | "ok" | "failed">; errors: string[]; part?: string; result: Record<string, number>; flow?: "ok" | "failed" };
 export function parseRouteStatus(text: string): { unrouted: number | undefined; routingErrors: number | undefined; fullyRouted: boolean };
-export function parseDrc(text: string): { errors: { id: string; message: string }[]; criticalWarnings: { id: string; message: string }[]; warnings: number };
+export function parseDrc(text: string): { errors: { id: string; message: string }[]; criticalWarnings: { id: string; message: string }[]; warnings: number; unverified?: string };
+export function drcUnverified(text: string): string | undefined;
 export function parseCheckTiming(text: string): { counts: Record<string, number>; ports: Record<string, string[]> };
 export function parseTimingSummary(text: string): { wns?: number; tns?: number; whs?: number; ths?: number; wpws?: number; allMet?: boolean; clocks: { name: string; periodNs: number }[] };
 export function parseUtilization(text: string): Partial<Record<Resource, number>>;
