@@ -239,7 +239,8 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	const collect = (calls: unknown) => {
 		const first = Array.isArray(calls) ? calls.find((c: any) => (c?.index ?? 0) === 0) as any : undefined;
 		if (!first?.function) return;
-		if (typeof first.function.name === "string") native.name += first.function.name;
+		// Some servers repeat the whole name in every delta; a name sent once may still arrive in pieces.
+		if (typeof first.function.name === "string" && first.function.name !== native.name) native.name += first.function.name;
 		if (typeof first.function.arguments === "string") native.args += first.function.arguments;
 		else if (first.function.arguments && typeof first.function.arguments === "object") native.args = JSON.stringify(first.function.arguments);
 	};

@@ -47,4 +47,14 @@ describe("REL2-P protocol fixtures", () => {
 		const { bodies } = await runTurn({ ...placeholder, nativeTools: true }, sse([delta({ content: "done" }, { finish_reason: "stop" }), DONE]));
 		expect(bodies[0]!.tools).toHaveLength(2);
 	});
+
+	it("2. a tool name repeated in every delta stays read_file", async () => {
+		const reply = await readReply(sse([
+			delta({ tool_calls: [{ index: 0, id: "c1", function: { name: "read_file", arguments: "{\"pa" } }] }),
+			delta({ tool_calls: [{ index: 0, function: { name: "read_file", arguments: "th\":\"a.v\"}" } }] }, { finish_reason: "tool_calls" }),
+			DONE,
+		]));
+		const parsed = parseReply(reply.text);
+		expect(parsed.kind === "call" && parsed.call).toMatchObject({ name: "read_file", args: { path: "a.v" } });
+	});
 });
