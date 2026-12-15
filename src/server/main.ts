@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { hostname, networkInterfaces } from "node:os";
 import { createEngine, type CoreEngine } from "../engine.ts";
 import { createAppServer, type RouteHandler } from "./http.ts";
+import { recoverJobs } from "../tools/vivado_job.ts";
 
 export interface StartServerOptions {
 	root: string;
@@ -63,6 +64,8 @@ export async function startServer(options: StartServerOptions): Promise<ServerHa
 
 	const engine = createEngine({ root: options.root, dataDir, agentsDirs, extraWorkflowDirs, defaultFolder: options.folder });
 	engineRef = engine;
+	// A Vivado job left running by an earlier app instance is shown as interrupted from the start.
+	await recoverJobs(options.folder).catch(() => undefined);
 	const server = createAppServer(engine, {
 		root: options.root,
 		allowedHosts,

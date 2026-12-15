@@ -192,3 +192,22 @@ describe("vivado_job permissions", () => {
 		}
 	});
 });
+
+describe("server startup", () => {
+	it("marks a job left running by a previous app instance as interrupted at once", async () => {
+		const { startServer } = await import("../src/server/main.ts");
+		const root = await tmp("viv-job-root-");
+		await mkdir(path.join(root, "agents"));
+		const ws = await project();
+		const dir = path.join(ws, "runs/vivado_build/top/attempts/1");
+		await mkdir(dir, { recursive: true });
+		const rec: JobRecord = { id: "top-1", top: "top", attempt: 1, target: "bitstream", stage: "route", state: "running", pid: 2_000_000_000, startedAt: "2026-12-15T00:00:00.000Z", endedAt: null, dir: "runs/vivado_build/top/attempts/1" };
+		await writeFile(path.join(dir, "job.json"), JSON.stringify(rec));
+		const server = await startServer({ root, port: 0, host: "127.0.0.1", folder: ws });
+		try {
+			expect((await readJobFile(ws)).state).toBe("interrupted");
+		} finally {
+			await server.close();
+		}
+	});
+});
