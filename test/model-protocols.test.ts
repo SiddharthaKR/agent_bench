@@ -57,4 +57,19 @@ describe("REL2-P protocol fixtures", () => {
 		const parsed = parseReply(reply.text);
 		expect(parsed.kind === "call" && parsed.call).toMatchObject({ name: "read_file", args: { path: "a.v" } });
 	});
+
+	it("3. runs the first of several tool calls and tells the model the others were not run", async () => {
+		const { content } = await runTurn({ baseUrl: "http://h:1234/v1", model: "m" }, sse([
+			delta({ tool_calls: [{ index: 0, id: "a", function: { name: "read_file", arguments: "{\"path\":\"a.v\"}" } }] }),
+			delta({ tool_calls: [{ index: 1, id: "b", function: { name: "read_file", arguments: "{\"path\":\"b.v\"}" } }, { index: 2, id: "c", function: { name: "write_file", arguments: "{}" } }] }, { finish_reason: "tool_calls" }),
+			DONE,
+		]));
+		const calls = content.filter((b) => b.type === "toolCall");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({ name: "read_file", arguments: { path: "a.v" } });
+		const note = content.find((b) => b.type === "text")?.text ?? "";
+		expect(note).toMatch(/not run/i);
+		expect(note).toContain("read_file");
+		expect(note).toContain("write_file");
+	});
 });

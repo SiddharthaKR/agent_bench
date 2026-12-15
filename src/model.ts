@@ -191,6 +191,8 @@ interface Reply {
 	reasoning: string;
 	usage: unknown;
 	finish: string | null;
+	/** Names of tool calls after the first in one reply. They are not run. */
+	skippedCalls?: string[];
 }
 
 /**
@@ -236,7 +238,18 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	// Some models (Gemma on Ollama / LM Studio) send a call through the server's own tool_calls field
 	// instead of writing an @tool block. Collect it, and if the text has no @tool block, add one.
 	const native = { name: "", args: "" };
+	const others = new Map<number, string>();
 	const collect = (calls: unknown) => {
+		// Only the first call runs (one call per step); remember the others so the model is told.
+		if (Array.isArray(calls)) {
+			for (const c of calls as any[]) {
+				const index = c?.index ?? 0;
+				if (index <= 0) continue;
+				const name = typeof c?.function?.name === "string" ? c.function.name : "";
+				if (!others.has(index) || (name && !others.get(index))) others.set(index, name);
+			}
+			if (others.size) reply.skippedCalls = [...others.values()].map((name) => name || "(unnamed)");
+		}
 		const first = Array.isArray(calls) ? calls.find((c: any) => (c?.index ?? 0) === 0) as any : undefined;
 		if (!first?.function) return;
 		// Some servers repeat the whole name in every delta; a name sent once may still arrive in pieces.
@@ -524,6 +537,15 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 						content.push({ type: "toolCall", id, name: INVALID_CALL, arguments: { problem: checked.problem, raw: text } });
 					}
 				}
+			}
+
+			const firstCall = content.findIndex((block) => block.type === "toolCall");
+			if (reply.skippedCalls?.length && firstCall >= 0) {
+				// One call runs per step. The note is replayed to the model with this message.
+				content.splice(firstCall, 0, {
+					type: "text",
+					text: `Not run: ${reply.skippedCalls.join(", ")} (more than one tool call in one reply). Only the first call ran. Send one tool call per reply and repeat any call you still need.`,
+				});
 			}
 
 			const message: AssistantMessage = {
