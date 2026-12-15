@@ -17,6 +17,7 @@ import { lineDiff } from "./diff.ts";
 import { LoopGuard } from "./guard.ts";
 import { compactContext, createSummarizer, DEFAULT_CONTEXT_TOKENS, estimateMessagesTokens, fitContext, trimContext, type Summarizer } from "./context.ts";
 import type { ProtectedContext } from "./tools/edit_policy.ts";
+import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
@@ -372,6 +373,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let yolo = options.yolo === true;
 		let busy = false;
 		let guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
+		const failureDebug = new FailureDebugger();
 		let counter = 0;
 		let turn = 0;
 		const cpDir = checkpointsDir(options.runsDir, options.id);
@@ -586,8 +588,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						changed = true;
 					}
 				}
+				// D4: fingerprint, waveform window, bench or design verdict and regression for a chat simulation.
+				const editedPath = (args as { path?: unknown } | undefined)?.path;
+				if (!isError && typeof editedPath === "string" && CODE_EDIT_TOOLS.has(toolCall.name)) failureDebug.noteEdit(editedPath);
+				let diagnosed = false;
+				if (toolCall.name === "run_sim") {
+					const sim = (result.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
+					const files = String((args as { files?: unknown } | undefined)?.files ?? "").split(/\s+/).filter(Boolean);
+					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), text, turn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
+					if (debug?.text) { text = `${text}\n${debug.text}`; changed = true; }
+					diagnosed = debug?.diagnosed === true;
+				}
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
-				if (hint) {
+				if (hint && !diagnosed) {
 					text = `${text}\n${hint}`;
 					changed = true;
 				}
