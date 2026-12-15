@@ -105,7 +105,7 @@ describe("classification from evidence only", () => {
 	it("a compile error in an unprotected bench says to fix it without changing expected values; protected keeps do-not-edit", () => {
 		const c = { ...base, status: "compile-error" as const, output: "tb_x.v:7: syntax error" };
 		const open = classifyFailure(c).advice;
-		expect(open).toMatch(/fix the (?:bench|testbench)/i);
+		expect(open).toMatch(/fix only the testbench/i);
 		expect(open).toMatch(/without changing (?:its )?expected values/i);
 		expect(open).not.toMatch(/do not edit the bench/i);
 		expect(classifyFailure({ ...c, protectedFiles: ["tb_x.v"] }).advice).toMatch(/do not edit/i);
