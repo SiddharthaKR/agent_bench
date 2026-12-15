@@ -16,6 +16,7 @@ const project = (goals: unknown) => JSON.stringify({ commands: {}, timingGoals: 
 
 const ev = (wns: number, over: Partial<FlowEvidence> = {}): FlowEvidence => ({
 	state: "complete", stage: "impl", logIssues: [], timing: { wns, tns: Math.min(0, wns), whs: 0.05, ths: 0 }, clocks: { clk: 2.5 },
+	signoff: { status: "signed-off", failed: [], unverified: [] },
 	checkTiming: { no_clock: 0, unconstrained_internal_endpoints: 0 }, resources: { lut: 100, ff: 50, dsp: 1 }, ...over,
 });
 const dead = (): FlowEvidence => ({ ...ev(0), state: "timeout", timing: undefined });
@@ -99,6 +100,14 @@ describe("fpga-vivado-loop-check step", () => {
 	const fakeDeps = (wns: number[], regression = true): LoopDeps => ({
 		regression: async () => ({ ok: regression, latency: 2, text: "" }),
 		flow: async () => ev(wns.shift()!),
+	});
+	it("does not certify a completed implementation without shared signoff evidence", async () => {
+		const ws = await workspace();
+		const deps: LoopDeps = { ...fakeDeps([0.2]), flow: async () => ev(0.2, { signoff: undefined }) };
+		const r = await checkVivadoLoop(ws, { deps });
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("Signoff: unverified");
+		expect(r.text).toMatch(/^BASELINE captured: NOT PASS/);
 	});
 
 	it("captures the baseline first, then passes only a regression-gated improvement and shows deltas", async () => {

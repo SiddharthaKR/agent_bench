@@ -63,11 +63,15 @@ export async function checkVivadoLoop(workspace: string, injected?: { deps?: Loo
 		await writeFile(stateFile, JSON.stringify({ captured, hashes }, null, "\t") + "\n");
 		const cls = classifyFailure(captured.measurement.flow, policy.targetClockNs);
 		const verdict = decide(undefined, captured.measurement, policy);
-		return { ok: verdict.verdict === "PASS", text: [`BASELINE captured: ${verdict.verdict}`, `failure class: ${cls.failure} - ${cls.reason}`, ...verdict.reasons.map((r) => `- ${r}`)].join("\n") };
+		const sg = captured.measurement.flow.signoff;
+		const passed = verdict.verdict === "PASS" && sg?.status === "signed-off";
+		return { ok: passed, text: [`BASELINE captured: ${passed ? "PASS" : "NOT PASS"}`, `Signoff: ${sg?.status ?? "unverified"}${sg ? ` (${[...sg.failed, ...sg.unverified].join("; ")})` : " (no shared signoff evidence)"}`, `failure class: ${cls.failure} - ${cls.reason}`, ...verdict.reasons.map((r) => `- ${r}`)].join("\n") };
 	}
 	const changedFiles = goals.files.filter((f) => saved.hashes[f] !== hashes[f]);
 	if (!changedFiles.length) return { ok: false, text: "NOT PASS: no source change since the baseline; make one bounded change first." };
 	const { candidate, decision } = await evaluateCandidate(deps, policy, saved.captured, changedFiles);
 	const classification = classifyFailure(saved.captured.measurement.flow, policy.targetClockNs);
-	return { ok: decision.verdict === "PASS", text: formatLoopReport({ baseline: saved.captured.measurement, classification, candidate, decision, changedFiles }) };
+	const sg = candidate.flow.signoff;
+	const checkedDecision = sg?.status === "signed-off" ? decision : { ...decision, accepted: false, verdict: "NOT PASS" as const };
+	return { ok: checkedDecision.verdict === "PASS", text: `${formatLoopReport({ baseline: saved.captured.measurement, classification, candidate, decision: checkedDecision, changedFiles })}\nSignoff: ${sg?.status ?? "unverified"}${sg ? ` (${[...sg.failed, ...sg.unverified].join("; ")})` : " (no shared signoff evidence)"}` };
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { VerificationResource } from "../shared/api.ts";
 import { parseUtilization } from "./tool-output.ts";
 import { drcUnverified } from "../autonomous/impl-gates.mjs";
+import { signoffFromReports, type SignoffResult } from "./signoff.ts";
 import type { TimingGoals } from "./timing-goals.ts";
 
 /*
@@ -101,6 +102,7 @@ export type FlowState = "complete" | "failed" | "timeout" | "interrupted";
 export type Resources = Partial<Record<VerificationResource, number>>;
 
 export interface FlowEvidence {
+	signoff?: SignoffResult;
 	state: FlowState;
 	stage: "synth" | "impl";
 	timing?: DesignTiming;
@@ -412,6 +414,7 @@ export function flowTcl(o: FlowOptions): string {
 		"report_timing_summary -file impl_timing.rpt",
 		"report_utilization -file impl_util.rpt",
 		"report_drc -file drc.rpt",
+		"report_route_status -file route_status.rpt",
 		"report_clocks -file clocks.rpt",
 		"report_timing -sort_by slack -max_paths 1 -nworst 1 -file paths.rpt",
 		"check_timing -file check_timing.rpt",
@@ -430,8 +433,10 @@ export async function collectEvidence(dir: string, stage: "synth" | "impl", stat
 	const drcPresent = existsSync(path.join(dir, "drc.rpt"));
 	const logIssues = log.split(/\r?\n/).filter((l) => /^(?:ERROR|CRITICAL WARNING):/.test(l)).slice(0, 5);
 	const checkTiming = check ? parseCheckTiming(check) : parseCheckTiming(timingText);
+	const route = await readFile(path.join(dir, "route_status.rpt"), "utf8").catch(() => undefined);
 	return {
 		state, stage, logIssues, logPath,
+		...(stage === "impl" ? { signoff: signoffFromReports({ implCompleted: state === "complete", timing: timingText || undefined, route, drc: drcPresent ? drc : undefined, utilization: util || undefined, requireBitstream: false }) } : {}),
 		...(parseDesignTiming(timingText) ? { timing: parseDesignTiming(timingText)! } : {}),
 		...(parseWorstPath(paths || timingText) ? { path: parseWorstPath(paths || timingText)! } : {}),
 		...(parseUtilization(util) ? { resources: parseUtilization(util)! } : {}),
