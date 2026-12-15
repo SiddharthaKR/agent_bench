@@ -1,0 +1,36 @@
+{
+	"schema": 1,
+	"id": "a31-cocotb-vs-sv-v1",
+	"status": "frozen-unscored",
+	"question": "Does the local model write better public testbenches in cocotb than in SystemVerilog, and do those benches help it fix RTL in fewer attempts?",
+	"model": {
+		"server": "local12",
+		"baseUrl": "http://localhost:11434/v1",
+		"model": "gemma4-12b-ctx16k",
+		"digest": "sha256:61d4626bfb6cb772f62a94d562088ea34a427d32f86b20f15c13441823f19b54",
+		"temperature": 0.2,
+		"extra": { "reasoning_effort": "none" },
+		"seedPerRepetition": [101, 202, 303]
+	},
+	"spec": { "file": "examples/autonomous/led-pattern/SPEC.md", "section": "Module led_pattern through Required checks (everything before '## Board top')", "shown": "core only" },
+	"tools": { "python": "3.12.14", "cocotb": "1.9.2", "icarus": "Icarus Verilog version 12.0 (devel) (s20150603-1539-g2693dd32b)", "requirements": "evals/a31/requirements.txt", "pinNote": "One cocotb pin for authoring and grading: 1.9.2 in evals/a31/.venv; the grader is called with --python of this venv. The grader validated its own controls under cocotb 2.1.0 / Python 3.14.7, so its controls must be re-checked under 1.9.2 before scoring." },
+	"arms": ["sv", "cocotb"],
+	"order": "paired by (case, repetition); arm order alternates by repetition parity (even: sv first)",
+	"cases": ["c1-enable-ignored", "c2-wrap-early", "c3-divider-off-by-one", "c4-reset-needs-en"],
+	"casesDir": "evals/a31/cases",
+	"repetitions": 3,
+	"dividerHandling": "Both arms test the default DIVIDER of 4 only, matching the grader convention.",
+	"requirements": ["CORE.RESET-PRIORITY", "CORE.ENABLE-HOLD", "CORE.DIVIDER-STEP", "CORE.WRAP", "CORE.WALKING-OUTPUT", "CORE.OUTPUT-LATENCY", "CORE.POWER-UP-STATE"],
+	"benchRules": { "top": "led_pattern_tb", "minChecks": 40, "minCycles": 60, "minPerRequirement": 3, "timeoutSec": 60 },
+	"budgets": { "authorAttempts": 3, "repairAttempts": 4, "requestsPerTrial": 7, "maxReplyTokens": 3500 },
+	"rules": {
+		"benchIsAuthoredOncePerCaseAndRepetition": "Each (case, repetition, arm) trial authors its own bench from the spec and public interface only, then freezes it (sha256) before repair.",
+		"authorFeedback": "Static guards and compile/run against the trial's own faulty RTL only. No reference RTL, evaluator controls or judge output.",
+		"repairFeedback": "Verdict problems, failed CHECK lines and details from the frozen bench on the current RTL. Nothing from the grader.",
+		"finalJudge": "External grader command, run after the repair loop ends. Its output is never fed back."
+	},
+	"grader": { "command": "node evals/a31-private/grade.mjs --bench <dir> --lang cocotb|sv --python <venv python>  |  node evals/a31-private/grade.mjs --rtl <file>", "entry": "evals/a31-private/grade.mjs", "note": "Entry path is supplied by the lead at run time via --grader; it is not stored here." },
+	"knownDifferences": ["Scaffolding: the cocotb arm gets bench_contract helpers (start_clock, check(); the first failed check ends that test, so repair feedback shows one failing requirement at a time). The SV arm writes its own clock and counters and sees all CHECK FAIL lines. This is part of each arm's built-in helper and is left as is.", "Grader raceSuspect is reported per arm as its own metric and is never a pass/fail gate. Any bench that samples leds in the same time step as the clock edge (including RisingEdge + ReadOnly) is flagged by the 1 ns skew probe.", "Fault-catch rate is reported as 11-fault primary and a 9-fault secondary that excludes div_plus1 and rp_en_beats_reset, which duplicate public cases c3 and c4."],
+	"scoringRule": {"usableBench": "The frozen bench runs and accepts the known-good public design (grader runnable and acceptsGood).", "benchMetrics": "Faults caught and raceSuspect count only for usable benches. An unusable bench counts 0 faults caught and stays in the denominator.", "repair": "The repair phase runs regardless, at the same budget. Report independent repair passes overall and split by bench usability.", "headline": "Independent repair passes from usable benches, with no increase in false passes.", "predeclaredAt": "2026-12-15, before any scored trial"},
+	"scoring": "Not scored yet. Metrics to report: runnable benches, good-design acceptance, faults caught/eligible (grader), independent repairs/attempts (grader), elapsed time, requests. Ties and small pilots keep SV."
+}
