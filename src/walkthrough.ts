@@ -1,4 +1,5 @@
 import type { SessionEvent, TurnVerdict, VerificationKind, VerificationSummary } from "./shared/api.ts";
+import { simOutcomeFromText } from "./fpga/tool-output.ts";
 import { FILE_EDIT_TOOLS } from "./tools/file_changes.ts";
 import { buildToolVerification, defaultRequiredChecks, turnVerdict, type ToolCheckInput } from "./fpga/evidence.ts";
 
@@ -135,7 +136,9 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		const isCheck = step.tool !== "vivado_report" && (CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)
 			|| (step.tool === "run_shell" && CHECK_SHELL_CALL_RE.test(step.call)));
 		if (!isCheck || step.status === "running" || step.status === "waiting") continue;
-		const passed = step.status === "ok";
+		// run_sim says what it established; only a checked pass is a pass. Older records fall back to the runner's wording.
+		const simOutcome = step.tool === "run_sim" ? step.simOutcome ?? simOutcomeFromText(step.result, step.status === "ok") : undefined;
+		const passed = simOutcome ? simOutcome.status === "passed" && step.status === "ok" : step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
 		const stale = lastEditIndex > i;
 		const call = step.call.trim();
@@ -148,7 +151,7 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 			build = stage === "synth" ? { kind: "synthesis" } : stage === "impl" ? { kind: "implementation" } : { kind: "implementation", satisfies: ["timing"] };
 		}
 		const inputs = checkInputs(step);
-		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(inputs ? { inputs } : {}), ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
+		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(simOutcome ? { simOutcome } : {}), ...(inputs ? { inputs } : {}), ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
 		checks.push({
 			tool: step.tool,
 			target: step.target,

@@ -107,6 +107,8 @@ export type SessionEvent =
 			netResult?: NetResult;
 			/** Files the check really used, recorded at execution; absent for old sessions and tools that do not record them. */
 			inputs?: string[];
+			/** What a simulation really established, from the runner. Absent for other tools and old sessions. */
+			simOutcome?: SimOutcome;
 			plotData?: CsvPlotData;
 			workflowDraft?: DraftWorkflowSuccess;
 	  }
@@ -169,6 +171,13 @@ export interface OnFail {
 	maxRounds: number;
 	/** On a command failure, prefer the earlier agent that owns the reported file. */
 	routeByOutput?: boolean;
+}
+
+/** Structured result of one simulation run. Only "passed" with checks above zero proves functional success. */
+export interface SimOutcome {
+	status: "passed" | "failed" | "compile-error" | "timeout" | "unavailable" | "incomplete";
+	/** Real PASS or assertion lines counted; a summary line is not one. */
+	checks?: number;
 }
 
 export type ArtifactKind = "hdl_source" | "hdl_testbench" | "sim_log" | "report" | "csv" | "binary" | "file";

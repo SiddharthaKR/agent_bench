@@ -576,18 +576,20 @@ describe("run_sim", () => {
 		expect(await runSim.run({ files: "a.v t.v" }, ctx)).toEqual({
 			ok: false,
 			text: "Simulation timed out after 120 s.",
+			simOutcome: { status: "timeout" },
 		});
 	});
 	it("reports a missing simulator", async () => {
 		const { ctx } = fakeCtx([res(), res({ code: null, notFound: true })]);
 		const r = await runSim.run({ files: "a.v t.v" }, ctx);
-		expect(r).toEqual({ ok: false, text: 'The simulator "vvp" is not installed on this machine.' });
+		expect(r).toEqual({ ok: false, text: 'The simulator "vvp" is not installed on this machine.', simOutcome: { status: "unavailable" } });
 	});
 	it("handles no PASS or FAIL lines", async () => {
 		const out = Array.from({ length: 8 }, (_, i) => `msg ${i + 1}`).join("\n");
 		const { ctx } = fakeCtx([res(), res({ stdout: out })]);
 		const r = await runSim.run({ files: "a.v t.v" }, ctx);
-		expect(r.ok).toBe(true);
+		// R10.1: no effective checks is incomplete, never a pass.
+		expect(r.ok).toBe(false);
 		const lines = r.text.split("\n");
 		expect(lines[0]).toBe("Simulation finished with no PASS or FAIL lines.");
 		expect(lines.slice(1, 6)).toEqual(["msg 4", "msg 5", "msg 6", "msg 7", "msg 8"]);

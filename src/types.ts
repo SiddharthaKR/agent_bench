@@ -3,7 +3,7 @@
  * nothing else, so modules can be built and tested on their own.
  */
 
-import type { CsvPlotData } from "./shared/api.ts";
+import type { CsvPlotData, SimOutcome } from "./shared/api.ts";
 import type { NetResult } from "./shared/net.ts";
 import type { LibraryContext } from "./error-library/match.ts";
 
@@ -28,6 +28,8 @@ export interface ToolOutput {
 	netResult?: NetResult;
 	/** Structured CSV plot payload for session and workflow plot cards. */
 	plotData?: CsvPlotData;
+	/** Structured simulation result from run_sim; the verdict reads it before any text. */
+	simOutcome?: SimOutcome;
 }
 
 export interface ExecResult {

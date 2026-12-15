@@ -1,4 +1,4 @@
-import type { VerificationCheck, VerificationKind, VerificationResource, VerificationSummary } from "../shared/api.ts";
+import type { SimOutcome, VerificationCheck, VerificationKind, VerificationResource, VerificationSummary } from "../shared/api.ts";
 
 const ICARUS_ERROR_RE = /^\S+:\d+: (?:syntax error|error:)/;
 const SIM_FAIL_RE = /\bFAIL(?:ED)?\b|\bAssertion\b|\$error|\$fatal|\b[1-9]\d* mismatch/i;
@@ -11,6 +11,23 @@ export function parseFirstError(text: string): string | undefined {
 		if (/^(?:ERROR|CRITICAL WARNING):\s*\[/.test(line) || /^%Error\b/.test(line) || ICARUS_ERROR_RE.test(line)) return line;
 	}
 	return undefined;
+}
+
+/**
+ * Outcome of a run_sim result recorded before simOutcome existed (saved sessions and traces), read only from the
+ * runner's own wording. Undefined when the text says nothing decisive; the caller then falls back to parseSimResult.
+ */
+export function simOutcomeFromText(text: string, ok: boolean): SimOutcome | undefined {
+	if (/no effective checks|no PASS or FAIL lines/i.test(text)) return { status: "incomplete" };
+	if (ok) return undefined;
+	if (/\bis not installed\b/i.test(text)) return { status: "unavailable" };
+	if (/\btimed out\b/i.test(text)) return { status: "timeout" };
+	return undefined;
+}
+
+/** A run that neither passed nor failed the design: nothing about the DUT can be concluded from it. */
+export function isInconclusiveSim(outcome: SimOutcome | undefined): boolean {
+	return outcome !== undefined && (outcome.status === "timeout" || outcome.status === "unavailable" || outcome.status === "incomplete");
 }
 
 /** Simulation verdict from testbench output; undefined when the output says neither. */
@@ -58,6 +75,8 @@ export interface CheckOutputInput {
 	name: string;
 	command: string;
 	output: string;
+	/** What the runner established; read before any text. */
+	simOutcome?: SimOutcome;
 	/** null: the command did not run to completion. */
 	exitCode: number | null;
 	toolVersion?: string;
@@ -70,10 +89,13 @@ export function checkFromOutput(input: CheckOutputInput): VerificationCheck {
 	const { kind, output } = input;
 	const timing = parseTimingSummary(output);
 	const resources = parseUtilization(output);
-	const sim = kind === "simulation" ? parseSimResult(output) : undefined;
+	const outcome = kind === "simulation" ? input.simOutcome ?? simOutcomeFromText(output, input.exitCode === 0) : undefined;
+	const sim = kind === "simulation" && !outcome ? parseSimResult(output) : undefined;
 	let status: VerificationCheck["status"];
 	let firstFailure: string | undefined;
 	if (input.exitCode === null && !output.trim()) status = "not_run";
+	else if (isInconclusiveSim(outcome)) status = "not_run";
+	else if (outcome?.status === "failed" || outcome?.status === "compile-error") { status = "fail"; firstFailure = parseSimResult(output)?.firstFailure ?? parseFirstError(output) ?? output.split(/\r?\n/).find((l) => l.trim())?.trim(); }
 	else if (sim?.status === "fail") { status = "fail"; firstFailure = sim.firstFailure; }
 	else if (kind === "timing" && timing && timing.worstSlackNs < 0) { status = "fail"; firstFailure = `WNS ${timing.worstSlackNs} ns`; }
 	else if (input.exitCode !== 0 && input.exitCode !== null) { status = "fail"; firstFailure = parseFirstError(output) ?? output.split(/\r?\n/).find((l) => l.trim())?.trim(); }

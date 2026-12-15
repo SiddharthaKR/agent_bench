@@ -1,11 +1,14 @@
+import type { SimOutcome } from "../shared/api.ts";
 import type { ToolSpec } from "../types.ts";
 import { compileFiles, expandCommand, interfaceHints, lintFiles, OUT_PATH, outputLines } from "./compile.ts";
 import { simHints } from "./sim_hints.ts";
 import { libraryHints, observeCheck } from "../error-library/index.ts";
 
 const TIMEOUT_MS = 120_000;
-const FAIL_RE = /\b(FAIL|FAILED|ERROR|MISMATCH)\b/i;
+const FAIL_RE = /\b(FAIL|FAILED|ERROR|MISMATCH)\b|\bAssertion\b|\$fatal/i;
 const PASS_RE = /\b(PASS|PASSED)\b/i;
+/** A closing tally such as "ALL TESTS PASSED" or "Summary: 3 tests passed" reports checks already counted; it is not another one. */
+const SUMMARY_RE = /\b(?:summary|all tests?|tests? passed|total)\b|\b\d+\s+(?:tests?|checks?)\s+passed\b/i;
 
 function tail(lines: string[], n: number): string[] {
 	const out = lines.slice(-n);
@@ -22,20 +25,24 @@ export const runSim: ToolSpec = {
 	async run(args, ctx) {
 		const key = `sim ${String(args.files ?? "")}`;
 		const built = await compileFiles(args.files, ctx);
-		if (!built.ok) return { ok: false, text: built.text };
+		if (!built.ok) {
+			// Only a compiler that ran and reported errors is a compile error; a missing tool, a timeout or a bad argument says nothing about the design.
+			const status: SimOutcome["status"] = built.unavailable ? "unavailable" : /timed out/i.test(built.text) ? "timeout" : built.errorLines ? "compile-error" : "incomplete";
+			return { ok: false, text: built.text, simOutcome: { status } };
+		}
 		ctx.recordInputs?.(built.files);
-		const failed = async (text: string) => ({ ok: false, text: [text, ...await interfaceHints(built.files, ctx)].join("\n") });
+		const failed = async (text: string, status: SimOutcome["status"]) => ({ ok: false, text: [text, ...await interfaceHints(built.files, ctx)].join("\n"), simOutcome: { status } });
 
 		const template = ctx.commands.simulate;
-		if (template.length === 0) return failed("No simulate command is configured.");
+		if (template.length === 0) return failed("No simulate command is configured.", "incomplete");
 		const { program, args: simArgs } = expandCommand(template, [], OUT_PATH);
 		const r = await ctx.exec(program, simArgs, { cwd: ctx.workspace, timeoutMs: TIMEOUT_MS, signal: ctx.signal });
-		if (r.notFound) return failed(`The simulator "${program}" is not installed on this machine.`);
-		if (r.timedOut) return failed("Simulation timed out after 120 s.");
+		if (r.notFound) return failed(`The simulator "${program}" is not installed on this machine.`, "unavailable");
+		if (r.timedOut) return failed("Simulation timed out after 120 s.", "timeout");
 
 		const lines = outputLines(r.stdout, r.stderr);
 		const failures = lines.filter((l) => FAIL_RE.test(l));
-		const passes = lines.filter((l) => !FAIL_RE.test(l) && PASS_RE.test(l));
+		const passes = lines.filter((l) => !FAIL_RE.test(l) && PASS_RE.test(l) && !SUMMARY_RE.test(l));
 		const exitOk = r.code === 0;
 
 		if (failures.length > 0 || !exitOk) {
@@ -50,14 +57,15 @@ export const runSim: ToolSpec = {
 			const hints = [...await interfaceHints(built.files, ctx), ...await lintFiles(built.files, ctx.workspace), ...simHints(failures)].slice(0, 3);
 			const errorLines = failures.length > 0 ? failures : lines;
 			observeCheck(ctx.errorLibrary, { check: "sim", key, ok: false, lines: errorLines });
-			return { ok: false, text: [head, ...body, ...hints, ...libraryHints({ check: "sim", text: errorLines }, ctx.errorLibrary)].join("\n") };
+			return { ok: false, text: [head, ...body, ...hints, ...libraryHints({ check: "sim", text: errorLines }, ctx.errorLibrary)].join("\n"), simOutcome: { status: "failed", checks: passes.length } };
 		}
 		if (passes.length === 0) {
-			return { ok: true, text: ["Simulation finished with no PASS or FAIL lines.", ...tail(lines, 5)].join("\n") };
+			return { ok: false, text: ["Simulation finished with no PASS or FAIL lines.", ...tail(lines, 5), "No effective checks ran, so nothing was verified. Add check(...) calls to the testbench or print PASS and FAIL lines."].join("\n"), simOutcome: { status: "incomplete", checks: 0 } };
 		}
 		observeCheck(ctx.errorLibrary, { check: "sim", key, ok: true, lines: [] });
 		return {
 			ok: true,
+			simOutcome: { status: "passed", checks: passes.length },
 			text: [`Simulation passed: ${passes.length} pass lines, 0 failures.`, ...tail(lines, 5)].join("\n"),
 		};
 	},

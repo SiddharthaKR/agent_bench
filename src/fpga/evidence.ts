@@ -1,6 +1,6 @@
-import type { CommandStep, StepRun, TurnVerdict, VerificationCheck, VerificationKind, VerificationSummary, Workflow } from "../shared/api.ts";
+import type { SimOutcome, CommandStep, StepRun, TurnVerdict, VerificationCheck, VerificationKind, VerificationSummary, Workflow } from "../shared/api.ts";
 
-import { checkFromOutput, evaluateCompletion } from "./tool-output.ts";
+import { checkFromOutput, evaluateCompletion, isInconclusiveSim, simOutcomeFromText } from "./tool-output.ts";
 
 function fill(text: string, vars: Record<string, string>): string {
 	return text.replace(/\{([^{}]+)\}/g, (match, name: string) => Object.hasOwn(vars, name) ? vars[name]! : match);
@@ -86,6 +86,8 @@ export interface ToolCheckInput {
 	satisfies?: VerificationKind[];
 	/** Files the check used. Undefined = not recorded (coverage not enforced); [] = recorded but none known (covers nothing). */
 	inputs?: readonly string[];
+	/** What a simulation really established; read before the output text. */
+	simOutcome?: SimOutcome;
 }
 
 export interface ToolEvidenceExtra {
@@ -144,20 +146,22 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 		const kind = item.kind ?? TOOL_KINDS[item.tool] ?? classifyCheckText(`${item.tool} ${item.target}`);
 		// run_sim compiles before it simulates.
 		const satisfies = item.passed ? [...new Set([...(item.satisfies ?? []), ...(kind === "simulation" ? ["compile" as const] : [])])] : [];
-		const parsed = item.output ? checkFromOutput({ kind, name, command: item.command ?? name, output: item.output, exitCode: item.passed ? 0 : 1 }) : undefined;
+		const simOutcome = kind === "simulation" ? item.simOutcome ?? simOutcomeFromText(item.output ?? "", item.passed) : undefined;
+		const parsed = item.output || simOutcome ? checkFromOutput({ kind, name, command: item.command ?? name, output: item.output ?? "", exitCode: item.passed ? 0 : 1, ...(simOutcome ? { simOutcome } : {}) }) : undefined;
+		const inconclusive = isInconclusiveSim(simOutcome);
 		out.unshift({
 			...parsed,
 			stepId: `${item.tool}-${out.length + 1}`,
 			name,
 			kind,
-			status: !item.passed ? "fail" : parsed?.status ?? "pass",
+			status: inconclusive ? "not_run" : !item.passed ? "fail" : parsed?.status ?? "pass",
 			command: item.command ?? name,
 			expectation: "success",
 			ms: 0,
 			...(satisfies.length ? { satisfies } : {}),
 			...(item.ranBeforeLastEdit ? { stale: true } : {}),
 			...(item.inputs ? { inputs: [...new Set(item.inputs.map(normalizeInput))] } : {}),
-			...(item.passed ? {} : (parsed?.firstFailure ?? firstLine) ? { firstFailure: parsed?.firstFailure ?? firstLine! } : {}),
+			...(item.passed || inconclusive ? {} : (parsed?.firstFailure ?? firstLine) ? { firstFailure: parsed?.firstFailure ?? firstLine! } : {}),
 		});
 	}
 	const hasFresh = checks.some((item) => !item.ranBeforeLastEdit);
