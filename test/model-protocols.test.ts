@@ -72,4 +72,22 @@ describe("REL2-P protocol fixtures", () => {
 		expect(note).toContain("read_file");
 		expect(note).toContain("write_file");
 	});
+
+	it("4. </think> with no opening tag keeps the reasoning out of the visible text", async () => {
+		const reply = await readReply(sse([
+			delta({ content: "plan A, then " }),
+			delta({ content: "plan B</thi" }),
+			delta({ content: "nk>\n@tool read_file\npath: x\n@end" }, { finish_reason: "stop" }),
+			DONE,
+		]));
+		expect(reply.reasoning).toBe("plan A, then plan B");
+		expect(parseReply(reply.text)).toMatchObject({ kind: "call", call: { name: "read_file", args: { path: "x" } } });
+		const json = await readReply(Response.json({ choices: [{ message: { content: "why</think>answer" } }] }));
+		expect(json.reasoning).toBe("why");
+		expect(json.text).toBe("answer");
+		// A literal tag inside a tool body is not reasoning.
+		const body = await readReply(sse([delta({ content: "@tool write_file\npath: a\n---\n</think>\n@end" }), DONE]));
+		expect(body.reasoning).toBe("");
+		expect(body.text).toContain("</think>");
+	});
 });

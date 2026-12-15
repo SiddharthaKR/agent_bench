@@ -269,6 +269,7 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 		content(typeof choice?.message?.content === "string" ? choice.message.content : "", true);
 		collect(choice?.message?.tool_calls);
 		addNativeCall();
+		splitLoneThinkClose(reply);
 		reply.usage = data?.usage;
 		reply.finish = choice?.finish_reason ?? null;
 		return reply;
@@ -306,7 +307,21 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 	takeLine(buffer.trim());
 	content("", true);
 	addNativeCall();
+	splitLoneThinkClose(reply);
 	return reply;
+}
+
+/**
+ * Qwen3 chat templates may pre-fill the opening <think>, so the reply holds "reasoning</think>answer".
+ * Without an opening tag, text before the first </think> is reasoning, unless the reply starts a tool block
+ * (a literal tag inside a tool body is kept).
+ */
+function splitLoneThinkClose(reply: Reply): void {
+	const end = reply.text.indexOf("</think>");
+	if (end < 0 || /^\s*@tool\b/.test(reply.text)) return;
+	const thought = reply.text.slice(0, end).trim();
+	reply.reasoning += (reply.reasoning && thought ? "\n" : "") + thought;
+	reply.text = reply.text.slice(end + "</think>".length).replace(/^\s*\n/, "");
 }
 
 /** Writes a native tool call (name + JSON arguments) as an @tool block. Multi-line text becomes the --- body. */
