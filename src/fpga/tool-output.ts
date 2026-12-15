@@ -1,7 +1,6 @@
 import type { SimOutcome, VerificationCheck, VerificationKind, VerificationResource, VerificationSummary } from "../shared/api.ts";
 
 const ICARUS_ERROR_RE = /^\S+:\d+: (?:syntax error|error:)/;
-const SIM_FAIL_RE = /\bFAIL(?:ED)?\b|\bAssertion\b|\$error|\$fatal|\b[1-9]\d* mismatch/i;
 const SIM_PASS_RE = /\bPASS(?:ED)?\b/i;
 
 /** First compile/lint error line from Icarus, Verilator or Vivado (xvlog/synth) output. */
@@ -31,9 +30,19 @@ export function isInconclusiveSim(outcome: SimOutcome | undefined): boolean {
 	return outcome !== undefined && (outcome.status === "timeout" || outcome.status === "unavailable" || outcome.status === "incomplete");
 }
 
+const FAIL_WORD_RE = /\b(?:fail(?:ed|ure|ures)?|errors?|mismatch(?:es)?|fatal\w*)\b|\$(?:error|fatal)|\bassertion\b(?!\s+(?:holds?|passed|ok|succeeded)\b)/i;
+/** A count of zero ("0 failed", "FAIL: 0", "0 TESTS FAILED", "0 errors") reports no failure. */
+const ZERO_COUNT_RE = /\b0\s+(?:\w+\s+)?(?:fail(?:ed|ures?)?|errors?|mismatch(?:es)?)\b|\b(?:fail(?:ed|ures?)?|errors?|mismatch(?:es)?)\s*[:=]\s*0\b/gi;
+
+/** True for a testbench output line that reports a failure. Zero counts and PASS lines that merely mention a word like "error" do not. */
+export function isFailureLine(line: string): boolean {
+	if (/^\s*\[?PASS(?:ED)?\b/i.test(line)) return false;
+	return FAIL_WORD_RE.test(line.replace(ZERO_COUNT_RE, ""));
+}
+
 /** Simulation verdict from testbench output; undefined when the output says neither. */
 export function parseSimResult(text: string): { status: "pass" | "fail"; firstFailure?: string } | undefined {
-	const fail = text.split(/\r?\n/).map((l) => l.trim()).find((l) => SIM_FAIL_RE.test(l));
+	const fail = text.split(/\r?\n/).map((l) => l.trim()).find(isFailureLine);
 	if (fail) return { status: "fail", firstFailure: fail };
 	return SIM_PASS_RE.test(text) ? { status: "pass" } : undefined;
 }

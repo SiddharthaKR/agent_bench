@@ -1,11 +1,11 @@
 import type { SimOutcome } from "../shared/api.ts";
 import type { ToolSpec } from "../types.ts";
 import { compileFiles, expandCommand, interfaceHints, lintFiles, OUT_PATH, outputLines } from "./compile.ts";
+import { isFailureLine } from "../fpga/tool-output.ts";
 import { simHints } from "./sim_hints.ts";
 import { libraryHints, observeCheck } from "../error-library/index.ts";
 
 const TIMEOUT_MS = 120_000;
-const FAIL_RE = /\b(FAIL|FAILED|ERROR|MISMATCH)\b|\bAssertion\b|\$fatal/i;
 const PASS_RE = /\b(PASS|PASSED)\b/i;
 /** A closing tally such as "ALL TESTS PASSED" or "Summary: 3 tests passed" reports checks already counted; it is not another one. */
 const SUMMARY_RE = /\b(?:summary|all tests?|tests? passed|total)\b|\b\d+\s+(?:tests?|checks?)\s+passed\b/i;
@@ -41,8 +41,8 @@ export const runSim: ToolSpec = {
 		if (r.timedOut) return failed("Simulation timed out after 120 s.", "timeout");
 
 		const lines = outputLines(r.stdout, r.stderr);
-		const failures = lines.filter((l) => FAIL_RE.test(l));
-		const passes = lines.filter((l) => !FAIL_RE.test(l) && PASS_RE.test(l) && !SUMMARY_RE.test(l));
+		const failures = lines.filter(isFailureLine);
+		const passes = lines.filter((l) => !isFailureLine(l) && PASS_RE.test(l) && !SUMMARY_RE.test(l));
 		const exitOk = r.code === 0;
 
 		if (failures.length > 0 || !exitOk) {
