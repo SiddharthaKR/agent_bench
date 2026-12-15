@@ -7,10 +7,13 @@ import { spawnSync } from "node:child_process";
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { Agent, setGlobalDispatcher } from "undici";
 import { evaluateOutput, resolveIcarus, runBench, staticGuards } from "../../src/autonomous/checker-contract.mjs";
 import { sha256 } from "../../src/autonomous/clean-start.ts";
 import { cocotbStaticGuards, judgeCocotbRun, resolveCocotb, runCocotbBench } from "../../src/autonomous/cocotb-backend.ts";
 
+// Node's default 300 s headers timeout kills a non-streamed local reply that takes longer (found in smoke 3). A reply may take up to 20 minutes.
+setGlobalDispatcher(new Agent({ headersTimeout: 1_200_000, bodyTimeout: 1_200_000 }));
 const ROOT = resolve(import.meta.dirname, "../..");
 const protocol = JSON.parse(readFileSync(join(import.meta.dirname, "protocol.json"), "utf8"));
 const LOCK = join(ROOT, "runs", ".local-model.lock");
