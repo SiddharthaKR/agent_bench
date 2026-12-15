@@ -33,6 +33,7 @@
 	"chatTools": [
 		"run_shell",
 		"vivado_build",
+		"vivado_job",
 		"vivado_report"
 	],
 	"chatSubagents": [

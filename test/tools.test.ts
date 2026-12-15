@@ -607,6 +607,7 @@ describe("pickTools", () => {
 			"run_shell",
 			"run_python",
 			"vivado_build",
+			"vivado_job",
 			"vivado_report",
 			"compile",
 			"run_sim",
