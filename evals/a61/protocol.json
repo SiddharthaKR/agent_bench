@@ -61,7 +61,8 @@
 		},
 		"factory": {
 			"runner": "examples/autonomous/scripts/run.ts deliver() with createModelHooks",
-			"planAuthoring": "single",
+			"planAuthoring": "staged",
+			"planAuthoringNote": "Chosen 2026-12-15 before trial one: the staged author passed the A4.1 live plan (run 5, staged5, 56f5393); createModelHooks defaults to single, so the driver now passes this value.",
 			"startsFrom": "the same inventoried clean directory"
 		}
 	},

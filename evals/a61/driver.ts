@@ -25,7 +25,7 @@ const LOCK = join(root, "runs", ".local-model.lock");
 
 interface Protocol {
 	benchmark: string; checkerBackend: string; model: { server: string };
-	arms: { direct: { agent: string; tools: string[]; deliverables: string[] } };
+	arms: { direct: { agent: string; tools: string[]; deliverables: string[] }; factory: { planAuthoring: "staged" | "single" } };
 	budgets: { wallSecondsPerTrial: number; maxRequestsPerTrial: number; maxAttempts: number; watchdogGraceSeconds: number };
 	design: { smokePairs: number; scoredPairs: number; order: string[] };
 }
@@ -145,7 +145,7 @@ async function directHooks(tc: TrialContext): Promise<AgentHooks & { agentSecond
 async function factoryHooks(tc: TrialContext): Promise<AgentHooks> {
 	if (tc.mock) return mockFactoryHooks();
 	const { createModelHooks } = await import("../../src/autonomous/agent-hooks.ts");
-	return createModelHooks({ root, server: tc.server, configLocalPath: tc.configLocal, signal: tc.signal });
+	return createModelHooks({ root, server: tc.server, configLocalPath: tc.configLocal, signal: tc.signal, planAuthoring: protocol.arms.factory.planAuthoring });
 }
 
 function traceDirs(dir: string): string[] {
