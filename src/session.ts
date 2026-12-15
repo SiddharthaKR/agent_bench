@@ -11,7 +11,7 @@ import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { makeLibraryContext } from "./error-library/index.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { hasUnsavedCode, invalidTool, loadAgent, SAVE_REMINDER, toAgentTool } from "./agent.ts";
-import { autofixVerilog } from "./tools/autofix.ts";
+import { FILE_EDIT_TOOLS, planFileChanges, changedSince, snapshotFiles } from "./tools/file_changes.ts";
 import { lineDiff } from "./diff.ts";
 import { LoopGuard } from "./guard.ts";
 import { compactContext, createSummarizer, DEFAULT_CONTEXT_TOKENS, estimateMessagesTokens, fitContext, trimContext, type Summarizer } from "./context.ts";
@@ -98,7 +98,7 @@ export interface SessionOptions {
 }
 
 /** Tools that change a file. Their calls can wait for the user. */
-const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
+const EDIT_TOOLS = FILE_EDIT_TOOLS;
 const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
 const READ_ONLY_TOOLS = new Set([
 	"read_file",
@@ -149,39 +149,6 @@ async function readMemoryFile(filePath: string, cap = MEMORY_CAP): Promise<strin
 	} catch {
 		return null;
 	}
-}
-
-interface Preview {
-	path: string;
-	before: string;
-	after: string;
-	isNew: boolean;
-}
-
-/** Works out what an edit would do, without doing it. Null when the tool itself will report an error. */
-async function previewEdit(tool: string, args: Record<string, unknown>, workspace: string, notesLimit = MAX_NOTES_CHARS): Promise<Preview | null> {
-	if (tool === "update_notes" && (typeof args.content !== "string" || args.content.replace(/\r\n?/g, "\n").length > notesLimit)) return null;
-	const resolved = resolveInWorkspace(workspace, tool === "update_notes" ? NOTES_PATH : String(args.path ?? ""));
-	if (!resolved.ok) return null;
-	let before = "";
-	let isNew = false;
-	try {
-		before = (await readFile(resolved.abs, "utf8")).replace(/\r\n/g, "\n");
-	} catch {
-		isNew = true;
-	}
-	const text = typeof args.content === "string" ? args.content.replace(/\r\n/g, "\n") : "";
-	const repair = (value: string) => /\.(v|sv|vh|svh)$/i.test(resolved.rel) ? autofixVerilog(value).text : value;
-	if (tool === "write_file" || tool === "update_notes") return { path: resolved.rel, before, after: repair(text), isNew };
-	if (isNew) return null;
-	const lines = before.split("\n");
-	if (lines[lines.length - 1] === "") lines.pop();
-	const from = Number(args.from);
-	const to = Number(args.to);
-	if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to > lines.length) return null;
-	const fresh = text === "" ? [] : text.replace(/\n$/, "").split("\n");
-	lines.splice(from - 1, to - from + 1, ...fresh);
-	return { path: resolved.rel, before, after: repair(lines.join("\n")), isNew: false };
 }
 
 /** Events with the same key are versions of one thing. Null: every event stands alone. */
@@ -427,6 +394,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const refused = new Map<string, StepStatus>();
 		const steps = new Map<string, Extract<SessionEvent, { type: "step" }>>();
 		const proposals = new Map<string, Extract<SessionEvent, { type: "proposal" }>>();
+		/** Contents of each file a call may write, taken just before it runs. */
+		const plannedBefore = new Map<string, Map<string, string | null>>();
+		/** Paths whose contents really changed, per edit call. */
+		const actualChanges = new Map<string, string[]>();
 
 		/** True while restore() feeds saved events back: they already happened and are not traced again. */
 		let replaying = false;
@@ -587,6 +558,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					return result.messages;
 				},
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
+				const before = plannedBefore.get(toolCall.id);
+				plannedBefore.delete(toolCall.id);
+				if (before) actualChanges.set(toolCall.id, await changedSince(ctx, before));
 				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				let changed = false;
 				const notRestorable = notRestorableCalls.delete(toolCall.id);
@@ -690,11 +664,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const delegation = toolCall.name === "ask_agent" || shell;
 				const isEdit = EDIT_TOOLS.has(toolCall.name);
 				if (!delegation && !isEdit) return undefined;
+				let plannedFiles: Awaited<ReturnType<typeof planFileChanges>> = null;
 				const preview = shell
 					? { path: `run_shell: ${String(typed.command ?? "").trim()}`, before: "", after: String(typed.command ?? "").trim(), isNew: true }
 					: delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
-					: await previewEdit(toolCall.name, typed, ctx.workspace, notesLimit);
+					: (plannedFiles = await planFileChanges(toolCall.name, typed, ctx, notesLimit))?.[0];
 				if (preview && (!delegation || askFirst || yolo)) {
 					const accepted = await requestApproval({
 						type: "proposal",
@@ -714,13 +689,17 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 				}
 				if (isEdit) {
+					// Every file the call will write, resolved the same way as for the approval card.
 					const relPath = toolCall.name === "update_notes" ? NOTES_PATH : String(typed.path ?? "");
 					const resolved = resolveInWorkspace(ctx.workspace, relPath);
-					if (resolved.ok) {
-						await pendingCheckpointInit;
-						const cp = await recordFileBeforeWrite(cpDir, turn, ctx.workspace, resolved.rel);
+					// A tb_* call the planner rejects writes nothing, so it gets no checkpoint entry.
+					const targets = plannedFiles ? plannedFiles.map((file) => file.path) : resolved.ok && toolCall.name !== "tb_checks" && toolCall.name !== "tb_skeleton" ? [resolved.rel] : [];
+					await pendingCheckpointInit;
+					for (const rel of targets) {
+						const cp = await recordFileBeforeWrite(cpDir, turn, ctx.workspace, rel);
 						if (cp.notRestorable) notRestorableCalls.add(toolCall.id);
 					}
+					plannedBefore.set(toolCall.id, await snapshotFiles(ctx, targets));
 				}
 				return undefined;
 			},
@@ -822,7 +801,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
 				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
-				if (status === "ok" && proposal && EDIT_TOOLS.has(event.toolName)) emit({ type: "file", path: proposal.path });
+				const changedPaths = actualChanges.get(event.toolCallId);
+				actualChanges.delete(event.toolCallId);
+				if (changedPaths) {
+					// What the call really did: a refused-after-approval or no-op write invalidates nothing; a partial write followed by an error still does.
+					if (proposal) emit({ ...proposal, state: "accepted", changed: changedPaths.includes(proposal.path) });
+					for (const rel of changedPaths) emit({ type: "file", path: rel });
+				}
 			}
 		});
 

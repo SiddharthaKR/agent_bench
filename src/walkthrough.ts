@@ -1,4 +1,5 @@
 import type { SessionEvent, TurnVerdict, VerificationKind, VerificationSummary } from "./shared/api.ts";
+import { FILE_EDIT_TOOLS } from "./tools/file_changes.ts";
 import { buildToolVerification, defaultRequiredChecks, turnVerdict, type ToolCheckInput } from "./fpga/evidence.ts";
 
 /** Code a check (test, build, compile, simulation) can verify; a page or note such as index.html is not. */
@@ -50,7 +51,7 @@ export interface BuildWalkthroughInput {
 }
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "vivado_build", "terminal-free"]);
-const EDIT_TOOLS = new Set(["write_file", "replace_lines", "update_notes"]);
+const EDIT_TOOLS = FILE_EDIT_TOOLS;
 const CHECK_SHELL_CALL_RE = /(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
 
 /** Files a check used: the ones the tool recorded at execution, else the call's own file arguments. Never inferred from prose. */
@@ -102,9 +103,12 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	let lastEditPath = "";
 	for (let i = 0; i < steps.length; i++) {
 		const step = steps[i]!;
-		if (!EDIT_TOOLS.has(step.tool) || step.status !== "ok") continue;
+		if (!EDIT_TOOLS.has(step.tool)) continue;
 		const proposal = proposalsById.get(step.id);
 		if (proposal && proposal.state !== "accepted") continue;
+		// The session records whether the file really changed. A failed call with an accepted proposal may have written before it failed, so unless recorded otherwise it counts. An unchanged file never does.
+		if (proposal?.changed === false) continue;
+		if (step.status !== "ok" && !(step.status === "error" && proposal)) continue;
 		const editedPath = proposal?.path ?? step.target;
 		if (step.tool !== "update_notes" && editedPath) {
 			lastEditIndex = i;

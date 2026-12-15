@@ -113,6 +113,8 @@ export type SessionEvent =
 	/** An edit that waits for the user. Answer with POST .../resolve. */
 	| {
 		type: "proposal"; id: string; path: string; isNew: boolean; diff: DiffLine[]; state: "pending" | "accepted" | "rejected";
+		/** Set after the call ran: whether the file contents really changed. Missing in older sessions. */
+		changed?: boolean;
 		/** "command" is a tool run (shell, host, remote, agent) approved in the chat; a missing kind means "edit", a file change shown in its own editor tab. */
 		kind?: "edit" | "command";
 		/** For a command: a short label ("Run command", "Ask agent x", "Run on host") and the text being approved. */

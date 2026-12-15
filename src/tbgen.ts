@@ -35,10 +35,12 @@ export function benchHeaders(source: string) {
 	return designHeaders(expanded);
 }
 
+export const DUMP_SCRIPT_NAME = "dump_vcd.tcl";
+export const DUMP_SCRIPT_BODY = "open_vcd dump.vcd\nlog_vcd [get_objects -r /*]\nrun all\nclose_vcd\n";
 /** Write a default xsim VCD dump script next to `testbench` if one does not already exist. */
 export async function writeDumpScript(testbench: string): Promise<void> {
-	const scriptPath = path.join(path.dirname(testbench), "dump_vcd.tcl");
-	const scriptBody = "open_vcd dump.vcd\nlog_vcd [get_objects -r /*]\nrun all\nclose_vcd\n";
+	const scriptPath = path.join(path.dirname(testbench), DUMP_SCRIPT_NAME);
+	const scriptBody = DUMP_SCRIPT_BODY;
 	try {
 		await writeFile(scriptPath, scriptBody, { flag: "wx" });
 	} catch (error) {
