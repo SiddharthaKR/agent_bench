@@ -18,10 +18,11 @@ export function parseFirstError(text: string): string | undefined {
  * runner's own wording. Undefined when the text says nothing decisive; the caller then falls back to parseSimResult.
  */
 export function simOutcomeFromText(text: string, ok: boolean): SimOutcome | undefined {
-	if (/no effective checks|no PASS or FAIL lines/i.test(text)) return { status: "incomplete" };
+	// Anchored to whole lines: a testbench line such as "FAIL: ack timed out" is a design failure, not a timeout.
+	if (/^(?:No effective checks ran\b|Simulation finished with no PASS or FAIL lines\.)/m.test(text)) return { status: "incomplete" };
 	if (ok) return undefined;
-	if (/\bis not installed\b/i.test(text)) return { status: "unavailable" };
-	if (/\btimed out\b/i.test(text)) return { status: "timeout" };
+	if (/^The (?:simulator|compiler) "[^"\n]*" is not installed on this machine\.$/m.test(text)) return { status: "unavailable" };
+	if (/^(?:Simulation|Compile) timed out after \d+ s\./m.test(text)) return { status: "timeout" };
 	return undefined;
 }
 
