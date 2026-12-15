@@ -10,6 +10,7 @@ import { killTree } from "./exec.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { jobId, registerJob, setJob, type JobRecord, type JobState } from "./vivado_job.ts";
 import { digestXilinxLog } from "./xilinx_digest.ts";
+import { captureBuildInputs, buildJobEvidence } from "../fpga/build-evidence.ts";
 
 const DEFAULT_SECONDS = 900;
 const MAX_SECONDS = 7200;
@@ -69,6 +70,7 @@ export function generateVivadoBuildTcl(opts: { top: string; part: string; stage:
 			"\tab_stage reports {",
 			"\t\treport_route_status -file [file join $outdir route_status.rpt]",
 			"\t\treport_timing_summary -report_unconstrained -max_paths 10 -file [file join $outdir timing_summary.rpt]",
+			"\t\tcheck_timing -verbose -file [file join $outdir check_timing.rpt]",
 			"\t\treport_utilization -file [file join $outdir utilization.rpt]",
 			"\t\treport_drc -file [file join $outdir drc.rpt]",
 			"\t\treport_clocks -file [file join $outdir clocks.rpt]",
@@ -218,6 +220,8 @@ function utilizationHeadline(file: string): string {
 
 /** What one vivado_build attempt wrote, saved as build.json next to its reports. */
 export interface BuildRecord {
+	id?: string; inputHashes?: Record<string, string>;
+	artifactHashes?: Record<string, string>;
 	attempt: number; stage: string; ok: boolean; lastStage: string; startedAt: string; finishedAt: string; part: string; top: string;
 	sources: string[]; xdc: string | null; reports: string[]; bitstream: { path: string; bytes: number } | null; failure?: string;
 	/** Folder of this attempt, runs/vivado_build/<top>/attempts/<n>; the folder above it holds the latest attempt's copy. */
@@ -333,18 +337,29 @@ export const vivadoBuild: ToolSpec = {
 		const { attempt, dir: attemptDir } = await claimAttempt(outDir, previous?.attempt ?? 0);
 		const attemptRel = `${outRel}/attempts/${attempt}`;
 		const startedAt = new Date().toISOString();
+		const inputHashes = captureBuildInputs(ctx.workspace, [...sourceRels, ...(xdcRel ? [xdcRel] : [])]);
+		// Vivado reads an immutable copy of this revision, even if the user edits while it runs.
+		const inputDir = path.join(attemptDir, "inputs");
+		for (const rel of Object.keys(inputHashes)) {
+			if (inputHashes[rel] === "missing") return { ok: false, text: `Cannot snapshot build input ${rel}.` };
+			const target = path.join(inputDir, rel);
+			await mkdir(path.dirname(target), { recursive: true });
+			await copyFile(path.join(ctx.workspace, rel), target);
+		}
+		if (JSON.stringify(captureBuildInputs(inputDir, Object.keys(inputHashes))) !== JSON.stringify(inputHashes)) return { ok: false, text: "Build inputs changed while capturing the build revision; retry the build." };
 		await writeFile(path.join(attemptDir, "build.tcl"), generateVivadoBuildTcl({ top, part, stage, xdc: xdcAbs !== "-" }));
 		const slash = (p: string) => p.split("\\").join("/");
-		const argv = ["-mode", "batch", "-log", slash(path.join(attemptDir, "vivado.log")), "-journal", slash(path.join(attemptDir, "vivado.jou")), "-notrace", "-source", slash(path.join(attemptDir, "build.tcl")), "-tclargs", slash(attemptDir), slash(path.join(attemptDir, `${top}.bit`)), slash(xdcAbs), ...sources.map(slash)];
+		const argv = ["-mode", "batch", "-log", slash(path.join(attemptDir, "vivado.log")), "-journal", slash(path.join(attemptDir, "vivado.jou")), "-notrace", "-source", slash(path.join(attemptDir, "build.tcl")), "-tclargs", slash(attemptDir), slash(path.join(attemptDir, `${top}.bit`)), xdcRel ? slash(path.join(inputDir, xdcRel)) : "-", ...sourceRels.map(rel => slash(path.join(inputDir, rel)))];
 		const isLatest = () => readBuildRecord(outDir)?.attempt === attempt;
 		const writeRecord = async (r: Pick<BuildRecord, "ok" | "lastStage" | "reports" | "bitstream" | "failure">, shown: string) => {
-			const text = JSON.stringify({ attempt, stage, ok: r.ok, lastStage: r.lastStage, startedAt, finishedAt: new Date().toISOString(), part, top, sources: sourceRels, xdc: xdcRel, reports: r.reports, bitstream: r.bitstream, ...(r.failure ? { failure: r.failure } : {}), dir: attemptRel }, null, 2) + "\n";
+			const artifactHashes = captureBuildInputs(attemptDir, [...r.reports, ...(r.bitstream ? [`${top}.bit`] : [])]);
+			const text = JSON.stringify({ id: jobId(top, attempt), inputHashes, artifactHashes, attempt, stage, ok: r.ok, lastStage: r.lastStage, startedAt, finishedAt: new Date().toISOString(), part, top, sources: sourceRels, xdc: xdcRel, reports: r.reports, bitstream: r.bitstream, ...(r.failure ? { failure: r.failure } : {}), dir: attemptRel }, null, 2) + "\n";
 			await writeFile(path.join(attemptDir, "build.json"), text);
 			if (shown === outRel) await writeFile(path.join(outDir, "build.json"), text);
 		};
 		await writeRecord({ ok: false, lastStage: "running", reports: [], bitstream: null }, outRel);
 		await copyFile(path.join(attemptDir, "build.tcl"), path.join(outDir, "build.tcl"));
-		ctx.recordInputs?.([...sourceRels, ...(xdcRel ? [xdcRel] : [])]);
+		ctx.recordInputs?.(Object.keys(inputHashes));
 
 		const execute = async (signal: AbortSignal | undefined, hooks?: RunHooks): Promise<{ ok: boolean; text: string }> => {
 			const result = await runVivado(vivado, argv, attemptDir, seconds * 1000, signal, hooks);
@@ -398,9 +413,12 @@ export const vivadoBuild: ToolSpec = {
 
 		// Background job: the tool returns now, the build goes on and its state lives in job.json.
 		const id = jobId(top, attempt);
-		let job: JobRecord = { id, top, attempt, target: stage, stage: "", state: "queued", pid: null, startedAt, endedAt: null, dir: attemptRel };
+		let job: JobRecord = { id, top, part, inputHashes, attempt, target: stage, stage: "", state: "queued", pid: null, startedAt, endedAt: null, dir: attemptRel };
 		const handle = registerJob(attemptDir);
-		const update = (patch: Partial<JobRecord>) => { job = { ...job, ...patch }; return setJob(attemptDir, job); };
+		const update = (patch: Partial<JobRecord>) => {
+			const next = job = { ...job, ...patch };
+			return setJob(attemptDir, next).then(() => { try { ctx.onBuildProgress?.(next); } catch { /* A UI observer cannot fail a build. */ } });
+		};
 		await update({});
 		const hooks: RunHooks = {
 			onSpawn: (pid) => { void update({ state: "running", pid: pid ?? null }); },
@@ -414,6 +432,6 @@ export const vivadoBuild: ToolSpec = {
 			})
 			.catch(async (err) => { await update({ state: "failed", pid: null, endedAt: new Date().toISOString(), summary: String(err) }); })
 			.finally(() => handle.finish());
-		return { ok: true, text: `Started background job ${id} (attempt ${attempt}, stage ${stage}, up to ${seconds} s). Follow it with vivado_job status job: ${id}, stop it with vivado_job cancel job: ${id}. Files: ${attemptRel}/` };
+		return { ok: true, buildEvidence: buildJobEvidence(ctx.workspace, attemptDir, job), text: `Started background job ${id} (attempt ${attempt}, stage ${stage}, up to ${seconds} s). Follow it with vivado_job status job: ${id}, stop it with vivado_job cancel job: ${id}. Files: ${attemptRel}/` };
 	},
 };

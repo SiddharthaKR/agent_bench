@@ -6,6 +6,8 @@ import { evaluateGate, parseDrc, parseRouteStatus, parseTimingSummary, parseUtil
 export type SignoffStatus = "executed" | "unverified" | "failed" | "signed-off";
 
 export interface SignoffInput {
+	/** Implementation-only checks do not claim delivery of a bitstream. Defaults to true. */
+	requireBitstream?: boolean;
 	/** The requested implementation stage finished. */
 	implCompleted: boolean;
 	wns?: number;
@@ -45,20 +47,20 @@ export function signoff(i: SignoffInput): SignoffResult {
 	}
 	const util = i.utilization ?? {};
 	for (const k of i.requiredResources ?? ["lut", "ff"]) if (util[k] === undefined) unverified.push(`no ${k.toUpperCase()} utilization row`);
-	if (i.bitstreamFresh !== true) unverified.push("no fresh bitstream for this build");
+	if (i.requireBitstream !== false && i.bitstreamFresh !== true) unverified.push("no fresh bitstream for this build");
 	const judged = i.wns !== undefined || i.unrouted !== undefined || i.drcText !== undefined || i.utilization !== undefined || i.bitstreamFresh !== undefined;
 	const status: SignoffStatus = failed.length ? "failed" : !judged ? "executed" : unverified.length ? "unverified" : "signed-off";
 	return { status, failed, unverified };
 }
 
 /** Chat-side entry: the report texts vivado_report read (any may be absent). */
-export function signoffFromReports(r: { implCompleted: boolean; timing?: string; route?: string; drc?: string; utilization?: string; bitstreamFresh?: boolean; requiredResources?: string[] }): SignoffResult {
+export function signoffFromReports(r: { implCompleted: boolean; timing?: string; route?: string; drc?: string; utilization?: string; bitstreamFresh?: boolean; requiredResources?: string[]; requireBitstream?: boolean }): SignoffResult {
 	const t = r.timing === undefined ? undefined : parseTimingSummary(r.timing);
 	const route = r.route === undefined ? undefined : parseRouteStatus(r.route);
 	return signoff({
 		implCompleted: r.implCompleted, wns: t?.wns, whs: t?.whs, unrouted: route?.unrouted, routingErrors: route?.routingErrors,
 		drcText: r.drc, utilization: r.utilization === undefined ? undefined : parseUtilization(r.utilization),
-		requiredResources: r.requiredResources, bitstreamFresh: r.bitstreamFresh,
+		requiredResources: r.requiredResources, bitstreamFresh: r.bitstreamFresh, requireBitstream: r.requireBitstream,
 	});
 }
 

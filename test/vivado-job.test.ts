@@ -86,9 +86,10 @@ describe("vivado_build background jobs", () => {
 		process.env.FAKE_SLEEP_MS = "1500";
 		const ws = await project();
 		const t0 = Date.now();
-		const r = await vivadoBuild.run(args, ctx(ws));
+		const progress: string[] = [];
+		const r = await vivadoBuild.run(args, { ...ctx(ws), onBuildProgress: (job) => { progress.push(`${job.state}:${job.stage}`); } });
 		expect(Date.now() - t0).toBeLessThan(1000);
-		expect(r.ok).toBe(true);
+		expect(r.ok, r.text).toBe(true);
 		expect(r.text).toContain("top-1");
 		const started = await readJobFile(ws);
 		expect(started).toMatchObject({ id: "top-1", top: "top", attempt: 1, target: "impl" });
@@ -100,6 +101,8 @@ describe("vivado_build background jobs", () => {
 		const done = await until(async () => { const j = await readJobFile(ws); return j.state === "succeeded" ? j : undefined; });
 		expect(done.endedAt).not.toBeNull();
 		expect(done.stage).toBe("done");
+		expect(progress).toContain("running:place");
+		expect(progress.at(-1)).toBe("succeeded:done");
 		const rec = JSON.parse(await readFile(path.join(ws, "runs/vivado_build/top/attempts/1/build.json"), "utf8")) as { ok: boolean };
 		expect(rec.ok).toBe(true);
 		const list = await vivadoJob.run({ action: "list" }, ctx(ws));

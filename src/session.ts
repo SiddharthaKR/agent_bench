@@ -36,6 +36,8 @@ import type { CommandConfig, Exec, ToolSpec } from "./types.ts";
 import { checkpointsDir, finalizeTurnCheckpoint, initTurnCheckpoint, listCheckpoints, previewRestoreToTurn, readCheckpoint, recordFileBeforeWrite, removeCheckpointsFrom, restoreFilesToTurn, type CheckpointSummary, type RestorePreview } from "./checkpoints.ts";
 import { proposeSkillFromTurn, type LearnedSkillDraft } from "./skill-learn.ts";
 import { buildWalkthrough, checkLine } from "./walkthrough.ts";
+import { recoverJobs, type JobRecord } from "./tools/vivado_job.ts";
+import { buildJobEvidence } from "./fpga/build-evidence.ts";
 import { changedFiles, commitAll, createBranch, isRepo } from "./git.ts";
 import { loadProjectConfig } from "./project.ts";
 import { buildProjectCommandTools } from "./project-tools.ts";
@@ -325,10 +327,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (projectInstructions) systemPrompt += `\n\n## Project instructions\n${projectInstructions}`;
 		// The desktop UI opts in by default, while API/CLI callers that omit this
 		// newer field retain the smaller legacy prompt.
+		let projectProfile = "";
 		if (options.projectContext === true) {
 			const projectContext = await buildProjectContext(options.workspace);
-			systemPrompt += `\n\n${projectContext.text}\n\n${CODING_WORKFLOW_GUIDANCE}`;
+			projectProfile = projectContext.text;
+			systemPrompt += `\n\n${projectProfile}\n\n${CODING_WORKFLOW_GUIDANCE}`;
 		}
+		const initialProjectProfile = projectProfile;
+		let profileDirty = false;
 		const projectNotes = options.loadNotes === false
 			? null
 			: await readMemoryFile(path.join(options.workspace, NOTES_PATH), notesLimit);
@@ -345,7 +351,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			+ " The user approves the plan, and then you carry it out with all tools.";
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
-		const activePrompt = () => mode === "plan" ? planSystemPrompt : actSystemPrompt;
+		const activePrompt = () => {
+			const prompt = mode === "plan" ? planSystemPrompt : actSystemPrompt;
+			return initialProjectProfile ? prompt.replace(initialProjectProfile, () => projectProfile) : prompt;
+		};
 		const hostManager = new HostManager(path.resolve(options.workspace));
 		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number; hostCallApproved?: boolean; vivadoRoot?: string } = {
 			smallFileLines: agentFile.smallFileLines,
@@ -453,6 +462,27 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			return accepted;
 		};
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
+		let progressClosed = false;
+		let progressTimer: ReturnType<typeof setTimeout> | undefined;
+		const showBuildProgress = (job: JobRecord) => {
+			if (progressClosed) return;
+			const dir = resolveInWorkspace(ctx.workspace, job.dir);
+			if (!dir.ok) return;
+			const evidence = buildJobEvidence(ctx.workspace, dir.abs, job);
+			emit({ type: "note", id: `vivado-job:${job.id}`, tone: evidence.status === "failed" ? "bad" : "info", text: `Vivado ${job.id}: ${job.state} · ${job.stage || "queued"} · verification ${evidence.status}`, details: evidence.reasons.join("\n") });
+		};
+		const refreshBuildProgress = async () => {
+			if (progressClosed) return;
+			if (progressTimer) clearTimeout(progressTimer);
+			const jobs = await recoverJobs(ctx.workspace);
+			jobs.forEach(showBuildProgress);
+			if (!progressClosed && jobs.some(j => j.state === "running" || j.state === "queued")) {
+				progressTimer = setTimeout(() => { void refreshBuildProgress().catch(() => undefined); }, 2000);
+				progressTimer.unref();
+			}
+		};
+		ctx.onBuildProgress = showBuildProgress;
+		await refreshBuildProgress();
 		if (options.continueFrom) {
 			note(`Continuing from ${options.continueFrom.title}`, "info", options.continueFrom.summary);
 		}
@@ -546,9 +576,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return currentStreamFn(model, { ...context, messages }, streamOptions);
 			},
 			toolExecution: "sequential",
-			transformContext: agentFile.trimContext === false
-				? undefined
-				: async (messages) => {
+			transformContext: async (messages) => {
+					if (profileDirty && options.projectContext === true) {
+						projectProfile = (await buildProjectContext(options.workspace)).text;
+						profileDirty = false;
+					}
+					if (agentFile.trimContext === false) return messages;
 					const promptNow = activePrompt();
 					const base = applyCompaction(trimContext(messages));
 					const budget = currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
@@ -813,6 +846,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
 				const inputs = (event.result?.details as { inputs?: string[] } | undefined)?.inputs;
+				const buildEvidence = (event.result?.details as { buildEvidence?: import("./shared/api.ts").BuildEvidence } | undefined)?.buildEvidence;
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const simOutcome = (event.result?.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
 				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
@@ -824,10 +858,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					noteRecentFile(step.target);
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
-				if (step) emit({ ...step, status, result, ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(simOutcome ? { simOutcome } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
+				if (step) emit({ ...step, status, result, ...(buildEvidence ? { buildEvidence } : {}), ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(simOutcome ? { simOutcome } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
 				const changedPaths = actualChanges.get(event.toolCallId);
 				actualChanges.delete(event.toolCallId);
 				if (changedPaths) {
+					if (changedPaths.length) { profileDirty = true; void refreshBuildProgress().catch(() => undefined); }
 					// What the call really did: a refused-after-approval or no-op write invalidates nothing; a partial write followed by an error still does.
 					if (proposal) emit({ ...proposal, state: "accepted", changed: changedPaths.includes(proposal.path) });
 					for (const rel of changedPaths) emit({ type: "file", path: rel });
@@ -861,6 +896,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			deadline.resume();
 			try {
 				await pendingCheckpointInit;
+				profileDirty = true;
+				await refreshBuildProgress();
 				const useIpPins = turn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
 				const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
 				if (promptText !== text) {
@@ -956,7 +993,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				replaying = false;
 			},
-			close() { void mcp?.close(); void hostManager.stopAll(ctx); },
+			close() { progressClosed = true; if (progressTimer) clearTimeout(progressTimer); void mcp?.close(); void hostManager.stopAll(ctx); },
 			setMode(next) { applyMode(next); },
 			getMode() { return mode; },
 			async listCheckpoints() {

@@ -109,6 +109,7 @@ export type SessionEvent =
 			inputs?: string[];
 			/** What a simulation really established, from the runner. Absent for other tools and old sessions. */
 			simOutcome?: SimOutcome;
+			buildEvidence?: BuildEvidence;
 			plotData?: CsvPlotData;
 			workflowDraft?: DraftWorkflowSuccess;
 	  }
@@ -446,7 +447,28 @@ export interface WorkflowRepairEdit {
 
 export type VerificationKind = "compile" | "lint" | "simulation" | "synthesis" | "implementation" | "timing" | "command";
 export type VerificationStatus = "pass" | "fail" | "not_run" | "running";
+export interface BuildEvidence {
+	jobId: string;
+	attempt: number;
+	top: string;
+	part: string;
+	stage: string;
+	status: "pending" | "incomplete" | "failed" | "passed" | "stale";
+	inputs: string[];
+	inputHashes: Record<string, string>;
+	reasons: string[];
+}
+
+export interface VivadoJobRecord {
+	id: string; top: string; part?: string; attempt: number;
+	target: string; stage: string;
+	state: "queued" | "running" | "succeeded" | "failed" | "cancelled" | "interrupted";
+	pid: number | null; startedAt: string; endedAt: string | null;
+	dir: string; summary?: string; inputHashes?: Record<string, string>;
+}
+
 export interface VerificationCheck {
+	buildEvidence?: BuildEvidence;
 	stepId: string;
 	name: string;
 	kind: VerificationKind;

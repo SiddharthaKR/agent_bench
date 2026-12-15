@@ -71,6 +71,8 @@ export function buildWorkflowVerification(workflow: Workflow, runs: readonly Ste
 }
 
 export interface ToolCheckInput {
+	buildEvidence?: import("../shared/api.ts").BuildEvidence;
+	incomplete?: boolean;
 	tool: string;
 	target: string;
 	passed: boolean;
@@ -136,8 +138,13 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 	const seen = new Set<string>();
 	// Keep the latest outcome per (tool, target) without inventing unrun checks.
 	for (let i = checks.length - 1; i >= 0; i--) {
-		const item = checks[i]!;
-		const key = `${item.tool}\0${item.target}\0${item.kind ?? ""}`;
+		let item = checks[i]!;
+		if (item.buildEvidence) {
+			const job = item.buildEvidence;
+			item = { ...item, passed: job.status === "passed", incomplete: ["pending", "incomplete", "stale"].includes(job.status), ranBeforeLastEdit: item.ranBeforeLastEdit || job.status === "stale", inputs: job.inputs,
+				kind: job.stage === "synth" ? "synthesis" : "implementation", satisfies: job.stage === "bitstream" ? ["timing"] : [] };
+		}
+		const key = item.buildEvidence ? `vivado\0${item.buildEvidence.top}\0${item.buildEvidence.stage}` : `${item.tool}\0${item.target}\0${item.kind ?? ""}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
 		const name = item.target ? `${item.tool} ${item.target}` : item.tool;
@@ -154,12 +161,13 @@ export function buildToolVerification(hasSourceEdits: boolean, checks: readonly 
 			stepId: `${item.tool}-${out.length + 1}`,
 			name,
 			kind,
-			status: inconclusive ? "not_run" : !item.passed ? "fail" : parsed?.status ?? "pass",
+			status: item.incomplete ? (item.buildEvidence?.status === "pending" ? "running" : "not_run") : inconclusive ? "not_run" : !item.passed ? "fail" : parsed?.status ?? "pass",
 			command: item.command ?? name,
 			expectation: "success",
 			ms: 0,
 			...(satisfies.length ? { satisfies } : {}),
 			...(item.ranBeforeLastEdit ? { stale: true } : {}),
+			...(item.buildEvidence ? { buildEvidence: item.buildEvidence } : {}),
 			...(item.inputs ? { inputs: [...new Set(item.inputs.map(normalizeInput))] } : {}),
 			...(item.passed || inconclusive ? {} : (parsed?.firstFailure ?? firstLine) ? { firstFailure: parsed?.firstFailure ?? firstLine! } : {}),
 		});
@@ -197,5 +205,5 @@ export function turnVerdict(summary: VerificationSummary | undefined, opts: { ha
 	const cover = uncovered.length ? { uncovered } : {};
 	if (fresh.some((c) => c.status === "fail")) return { state: "failed", passed, remaining, ...cover };
 	if (fresh.length === 0) return { state: checks.length > 0 ? "stale" : "not-run", passed: [], remaining: [...required] };
-	return { state: remaining.length === 0 && summary?.completion !== "unverified" ? "passed" : "incomplete", passed, remaining, ...cover };
+	return { state: remaining.length === 0 && summary?.completion !== "unverified" && fresh.every(c => c.status === "pass") ? "passed" : "incomplete", passed, remaining, ...cover };
 }

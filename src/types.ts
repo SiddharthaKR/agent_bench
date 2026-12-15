@@ -21,6 +21,7 @@ export interface ArgSpec {
 }
 
 export interface ToolOutput {
+	buildEvidence?: import("./shared/api.ts").BuildEvidence;
 	ok: boolean;
 	/** Short text sent back to the model. Keep it small: it costs context. */
 	text: string;
@@ -59,6 +60,8 @@ export interface CommandConfig {
 }
 
 export interface ToolContext {
+	/** UI-only progress; never appended to model context or treated as engineering success. */
+	onBuildProgress?: (job: import("./shared/api.ts").VivadoJobRecord) => void;
 	/** A check tool reports the project-relative files it actually used, once resolved; the session records them on the step. */
 	recordInputs?: (files: string[]) => void;
 	/** Text of spec files read during this run, shared across tool calls. */

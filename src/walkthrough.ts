@@ -58,7 +58,7 @@ export interface BuildWalkthroughInput {
 	checkpoint?: string;
 }
 
-const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "vivado_build", "terminal-free"]);
+const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "vivado_build", "vivado_job", "terminal-free"]);
 const EDIT_TOOLS = FILE_EDIT_TOOLS;
 const CHECK_SHELL_CALL_RE = /(?:npm\s+(?:run\s+)?(?:test|build|lint|typecheck|check)|npx\s+(?:vitest|tsc|eslint)|pytest|python\s+-m\s+(?:pytest|unittest)|cargo\s+(?:test|check|build|clippy)|go\s+(?:test|build|vet)|make(?:\s|$)|cmake\s+--build|ctest|iverilog|verilator|vvp|vivado\b)/i;
 
@@ -145,25 +145,28 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		if (!isCheck || step.status === "running" || step.status === "waiting") continue;
 		// run_sim says what it established; only a checked pass is a pass. Older records fall back to the runner's wording.
 		const simOutcome = step.tool === "run_sim" ? step.simOutcome ?? simOutcomeFromText(step.result, step.status === "ok") : undefined;
-		const passed = simOutcome ? simOutcome.status === "passed" && step.status === "ok" : step.status === "ok";
+		const job = step.buildEvidence;
+		const legacyBackground = step.tool === "vivado_job" || (step.tool === "vivado_build" && (/Started background job/.test(step.result) || /^\s*background\s*[:=]\s*(true|yes|1)/im.test(step.call)));
+		const incomplete = job ? ["pending", "incomplete", "stale"].includes(job.status) : legacyBackground;
+		const passed = job ? job.status === "passed" : legacyBackground ? false : simOutcome ? simOutcome.status === "passed" && step.status === "ok" : step.status === "ok";
 		const error = passed ? undefined : firstErrorLine(step.result);
-		const stale = lastEditIndex > i;
+		const stale = lastEditIndex > i || job?.status === "stale";
 		const call = step.call.trim();
 		let build: Pick<ToolCheckInput, "kind" | "satisfies"> = {};
-		if (step.tool === "vivado_build") {
-			let stage = vivadoBuildStage(step.call, step.result);
+		if (step.tool === "vivado_build" || step.tool === "vivado_job") {
+			let stage = job?.stage ?? vivadoBuildStage(step.call, step.result);
 			// A build without an xdc: argument did not read the edited constraints, so it cannot cover them.
 			const constraintEdit = [...fileMap.keys()].some((f) => /\.(?:xdc|sdc)$/i.test(f));
-			if (constraintEdit && stage !== "synth" && !/^\s*xdc\s*[:=]\s*\S/im.test(step.call)) stage = "synth";
+			if (!job && constraintEdit && stage !== "synth" && !/^\s*xdc\s*[:=]\s*\S/im.test(step.call)) stage = "synth";
 			build = stage === "synth" ? { kind: "synthesis" } : stage === "impl" ? { kind: "implementation" } : { kind: "implementation", satisfies: ["timing"] };
 		}
-		const inputs = checkInputs(step);
-		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(simOutcome ? { simOutcome } : {}), ...(inputs ? { inputs } : {}), ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
+		const inputs = job?.inputs ?? checkInputs(step);
+		evidenceInputs.push({ tool: step.tool, target: step.target, passed, ...build, ...(job ? { buildEvidence: job } : {}), ...(incomplete ? { incomplete: true } : {}), ...(simOutcome ? { simOutcome } : {}), ...(inputs ? { inputs } : {}), ...(error ? { error } : {}), ...(stale ? { ranBeforeLastEdit: true } : {}), output: step.result, ...(call ? { command: call } : {}) });
 		checks.push({
 			tool: step.tool,
 			target: step.target,
 			passed,
-			...(isInconclusiveSim(simOutcome) ? { incomplete: true } : {}),
+			...(incomplete || isInconclusiveSim(simOutcome) ? { incomplete: true } : {}),
 			...(error ? { error } : {}),
 			...(stale ? { ranBeforeLastEdit: true, editedAfter: lastEditPath } : {}),
 		});

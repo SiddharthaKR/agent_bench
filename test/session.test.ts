@@ -91,6 +91,7 @@ describe("session", () => {
 	it("adds detected project context only when the setting is enabled", async () => {
 		await writeFile(path.join(workspace, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
 		await writeFile(path.join(workspace, "feature.ts"), "export const feature = true;\n");
+		await writeFile(path.join(workspace, "top.v"), "module alpha; endmodule\n");
 		const enabledModel = fakeModel(["Done."]);
 		const enabled = await createSession({
 			id: "context-on",
@@ -108,6 +109,13 @@ describe("session", () => {
 		enabled.send("Inspect the project.");
 		await enabledDone;
 		expect(enabledModel.requests[0]!.messages[0]!.content).toContain("## Project profile (detected automatically)");
+		await writeFile(path.join(workspace, "top.v"), "module beta; endmodule\n");
+		const refreshedDone = idleAfterWork(enabled);
+		enabled.send("Inspect the updated project.");
+		await refreshedDone;
+		expect(enabledModel.requests.at(-1)!.messages[0]!.content).toContain("top: beta");
+		expect(enabledModel.requests.at(-1)!.messages[0]!.content).not.toContain("top: alpha");
+		enabled.close();
 
 		const disabledModel = fakeModel(["Done."]);
 		const disabled = await createSession({
