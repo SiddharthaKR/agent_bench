@@ -219,6 +219,18 @@ describe("Vivado process", () => {
 		expect(evidence).toMatchObject({ state: "complete", timing: { wns: 0.02 }, resources: { lut: 114 }, clocks: { clk: 2 }, logIssues: ["CRITICAL WARNING: [Constraints 18-4427] something"] });
 	});
 
+	it("REL2-V: an unverified drc.rpt never reads as a clean DRC in the loop evidence", async () => {
+		for (const drc of ["", "Report DRC\n(truncated)\n"]) {
+			const dir = await mkdtemp(path.join(os.tmpdir(), "vivado-evidence-"));
+			await writeFile(path.join(dir, "impl_timing.rpt"), await fixture("met-timing.rpt"));
+			await writeFile(path.join(dir, "drc.rpt"), drc);
+			const evidence = await collectEvidence(dir, "impl", "complete", path.join(dir, "vivado.log"));
+			expect(evidence.drcUnverified).toMatch(/no violation table/);
+			expect(classifyFailure(evidence, undefined).failure).not.toBe("none");
+			expect(classifyFailure(evidence, undefined).reason).toMatch(/DRC report unverified/);
+		}
+	});
+
 	// A stand-in Vivado that writes its log and then hangs, so the timeout path is exercised without a licence.
 	async function fakeVivado(): Promise<string> {
 		const dir = await mkdtemp(path.join(os.tmpdir(), "fake-vivado-"));

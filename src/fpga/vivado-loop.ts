@@ -107,6 +107,8 @@ export interface FlowEvidence {
 	path?: PathEvidence;
 	resources?: Resources;
 	drcErrors?: number;
+	/** Why drc.rpt cannot be read as clean (empty, truncated, no violation table). drcErrors is then not a measurement. */
+	drcUnverified?: string;
 	clocks?: Record<string, number>;
 	checkTiming?: Record<string, number>;
 	/** CRITICAL WARNING / ERROR lines from the log, first few only. */
@@ -132,6 +134,7 @@ export function classifyFailure(ev: FlowEvidence, targetClockNs?: number): Class
 	if (targetClockNs !== undefined && periods.some((p) => p > targetClockNs + 1e-6)) {
 		return { failure: "constraint", reason: `clock period ${Math.max(...periods)} ns exceeds the ${targetClockNs} ns target` };
 	}
+	if (ev.drcUnverified) return { failure: "tool-setup", reason: `DRC report unverified: ${ev.drcUnverified}` };
 	if (ev.drcErrors) return { failure: "tool-setup", reason: `${ev.drcErrors} DRC error(s)` };
 	if (ev.timing.wns >= 0 && ev.timing.whs >= 0) return { failure: "none", reason: `timing met (WNS ${ev.timing.wns} ns)` };
 	const p = ev.path;
@@ -249,6 +252,7 @@ export function decide(base: Measurement | undefined, cand: Measurement, policy:
 	}
 	if ((cand.flow.checkTiming?.no_clock ?? 0) > 0) reasons.push("registers without a clock");
 	if ((cand.flow.checkTiming?.unconstrained_internal_endpoints ?? 0) > 0) reasons.push("unconstrained endpoints");
+	if (cand.flow.drcUnverified) reasons.push(`DRC report unverified: ${cand.flow.drcUnverified}`);
 	if (cand.flow.drcErrors) reasons.push(`${cand.flow.drcErrors} DRC error(s)`);
 	if (cand.latency === undefined) reasons.push("latency was not measured");
 	else {
@@ -423,6 +427,7 @@ export async function collectEvidence(dir: string, stage: "synth" | "impl", stat
 	const [timingText, util, drc, clocks, paths, check, log] = await Promise.all(
 		[`${prefix}_timing.rpt`, `${prefix}_util.rpt`, "drc.rpt", "clocks.rpt", "paths.rpt", "check_timing.rpt"].map((f) => readOr(path.join(dir, f))).concat(readOr(logPath)),
 	) as [string, string, string, string, string, string, string];
+	const drcPresent = existsSync(path.join(dir, "drc.rpt"));
 	const logIssues = log.split(/\r?\n/).filter((l) => /^(?:ERROR|CRITICAL WARNING):/.test(l)).slice(0, 5);
 	const checkTiming = check ? parseCheckTiming(check) : parseCheckTiming(timingText);
 	return {
@@ -430,7 +435,7 @@ export async function collectEvidence(dir: string, stage: "synth" | "impl", stat
 		...(parseDesignTiming(timingText) ? { timing: parseDesignTiming(timingText)! } : {}),
 		...(parseWorstPath(paths || timingText) ? { path: parseWorstPath(paths || timingText)! } : {}),
 		...(parseUtilization(util) ? { resources: parseUtilization(util)! } : {}),
-		...(drc ? { drcErrors: parseDrc(drc).errors } : {}),
+		...(drcPresent ? { drcErrors: parseDrc(drc).errors, ...(parseDrc(drc).unverified ? { drcUnverified: parseDrc(drc).unverified } : {}) } : {}),
 		...(clocks ? { clocks: parseClockPeriods(clocks) } : {}),
 		...(Object.keys(checkTiming).length ? { checkTiming } : {}),
 	};
