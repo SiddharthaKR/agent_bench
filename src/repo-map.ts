@@ -283,9 +283,9 @@ export async function buildRepoMap(folder: string, options: { recentFiles?: read
 		const ext = path.extname(item.rel).toLowerCase();
 		if (!cached || cached.mtimeMs !== item.mtimeMs) {
 			let summary = "";
-			if (SUMMARY_EXTS.has(ext)) {
+			if (SUMMARY_EXTS.has(ext) || needText) {
 				text = await readTextIfSmall(path.join(root, item.rel));
-				if (text !== undefined) summary = summarizeByExt(item.rel, text);
+				if (text !== undefined && SUMMARY_EXTS.has(ext)) summary = summarizeByExt(item.rel, text);
 			}
 			cached = { mtimeMs: item.mtimeMs, summary };
 			cache.set(item.rel, cached);

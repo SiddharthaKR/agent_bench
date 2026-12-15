@@ -159,4 +159,17 @@ describe("buildRepoMap", () => {
 		expect(res.ok).toBe(true);
 		expect(res.text.indexOf("z_target.v")).toBeLessThan(res.text.indexOf("a.v"));
 	});
+
+	it("finds query lines in non-summarized text files on a cold cache", async () => {
+		const dir = await makeTempDir("rm-xdc-");
+		await writeFile(path.join(dir, "top.v"), "module top(input clk);\nendmodule\n");
+		await writeFile(path.join(dir, "board.xdc"), "set_property PACKAGE_PIN W5 [get_ports clk]\n");
+		await writeFile(path.join(dir, "timing.sdc"), "create_clock -period 10 [get_ports clk]\n");
+
+		const pins = await buildRepoMap(dir, { query: "PACKAGE_PIN" });
+		expect(pins.text).toMatch(/board\.xdc\n\s+L1: set_property PACKAGE_PIN/);
+		clearRepoMapCache();
+		const clocks = await buildRepoMap(dir, { query: "create_clock" });
+		expect(clocks.text).toMatch(/timing\.sdc\n\s+L1: create_clock/);
+	});
 });
