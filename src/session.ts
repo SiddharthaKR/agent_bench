@@ -391,6 +391,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const failureDebug = new FailureDebugger();
 		let counter = 0;
 		let turn = 0;
+		let activeTurn = 0;
+		const requestOwners = new WeakMap<AgentMessage, { turn: number; text: string; userEventId: string; eventIndex: number; time: string }>();
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
 		const notRestorableCalls = new Set<string>();
@@ -431,13 +433,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let replaying = false;
 		let currentTurnStart = 0;
 		const emit = (event: SessionEvent) => {
+			// Acceptance order can advance while an earlier tool is awaiting approval.
+			// Persist execution ownership so restore does not discard that earlier work.
+			if (!replaying && activeTurn > 0 && event.turn === undefined && !["status", "usage", "stream", "speculative"].includes(event.type)) event = { ...event, turn: activeTurn };
 			// Approvals are kept in the trace too, small: no diff.
 			if (event.type === "proposal" && !replaying) trace.write({ type: "proposal", id: event.id, kind: event.kind ?? "edit", path: event.path, ...(event.label ? { label: event.label } : {}), ...(event.command ? { command: event.command.slice(0, 500) } : {}), state: event.state, isNew: event.isNew });
 			// Live text is not kept: a browser that connects later only needs the results.
 			if (event.type !== "stream") {
 				// An update replaces the earlier event with the same key and keeps its place,
 				// so the kept list is the current picture, not the whole history.
-				if (event.type === "user") currentTurnStart = events.length;
+				if (event.type === "user" && replaying) currentTurnStart = events.length;
 				keepEvent(events, event, currentTurnStart);
 			}
 			for (const listener of [...listeners]) {
@@ -636,7 +641,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (toolCall.name === "run_sim") {
 					const sim = (result.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
 					const files = String((args as { files?: unknown } | undefined)?.files ?? "").split(/\s+/).filter(Boolean);
-					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), text, turn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
+					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
 					if (debug?.text) { text = `${text}\n${debug.text}`; changed = true; }
 					diagnosed = debug?.diagnosed === true;
 				}
@@ -760,7 +765,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const targets = plannedFiles ? plannedFiles.map((file) => file.path) : resolved.ok && toolCall.name !== "tb_checks" && toolCall.name !== "tb_skeleton" ? [resolved.rel] : [];
 					await pendingCheckpointInit;
 					for (const rel of targets) {
-						const cp = await recordFileBeforeWrite(cpDir, turn, ctx.workspace, rel);
+						const cp = await recordFileBeforeWrite(cpDir, activeTurn, ctx.workspace, rel);
 						if (cp.notRestorable) notRestorableCalls.add(toolCall.id);
 					}
 					plannedBefore.set(toolCall.id, await snapshotFiles(ctx, targets));
@@ -771,14 +776,23 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		// A user message is visible before the agent drains its prompt or steering queue.
 		const queued: AgentMessage[] = [];
-		agent.subscribe((event) => {
-			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
+		agent.subscribe(async (event) => {
 			if (event.type === "message_end" && event.message.role === "user") {
-				const text = event.message.content;
-				const content = typeof text === "string" ? text : text.filter((b) => b.type === "text").map((b) => b.text).join("");
-				const index = queued.findIndex((message) => message.role === "user" && message.content === content);
-				if (index >= 0) queued.splice(index, 1);
+				const index = queued.indexOf(event.message);
+				const owner = requestOwners.get(event.message);
+				if (index >= 0 && owner) {
+					queued.splice(index, 1);
+					if (activeTurn > 0 && activeTurn !== owner.turn) await finalizeTurnCheckpoint(cpDir, activeTurn, ctx.workspace);
+					activeTurn = owner.turn;
+					turnPrompt = owner.text;
+					await pendingCheckpointInit;
+					// The agent has just appended this exact request. Capture its real
+					// history boundary, not the shorter history at acceptance time.
+					await initTurnCheckpoint(cpDir, { turn: owner.turn, time: owner.time, userEventId: owner.userEventId, eventIndex: owner.eventIndex, message: owner.text, messageIndex: agent.state.messages.length - 1 });
+					currentTurnStart = events.length;
+				}
 			}
+			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const message = event.message as AssistantMessage;
 				modelCalls++;
@@ -884,6 +898,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		const run = async (text: string, acceptedTurn = turn, eventStart = Math.max(0, events.length - 1)) => {
 			busy = true;
+			activeTurn = acceptedTurn;
 			finalizing = false;
 			let finishedTurn = acceptedTurn;
 			let turnEventEnd: number | undefined;
@@ -913,18 +928,17 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				await pendingCheckpointInit;
 				profileDirty = true;
 				await refreshBuildProgress();
-				const useIpPins = turn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
+				const useIpPins = acceptedTurn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
 				const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
-				if (promptText !== text) {
-					const entry = queued.find((m) => m.role === "user" && m.content === text);
-					if (entry) entry.content = promptText;
-				}
-				await agent.prompt(promptText);
+				const entry = queued.find(m => requestOwners.get(m)?.turn === acceptedTurn);
+				if (entry) entry.content = promptText;
+				if (entry) await agent.prompt(entry);
+				else await agent.prompt(promptText);
 			} catch (error) {
 				note((error as Error).message, "bad");
 			} finally {
 				finalizing = true;
-				finishedTurn = Math.min(turn, (afterFinalization[0]?.turn ?? turn + 1) - 1);
+				finishedTurn = activeTurn;
 				turnEventEnd = events.length;
 				deadline?.close();
 				if (finishedTurn > 0) await finalizeTurnCheckpoint(cpDir, finishedTurn, ctx.workspace).catch(() => {});
@@ -997,6 +1011,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				counter = snapshot.counter;
 				if (snapshot.mode) applyMode(snapshot.mode);
 				if (snapshot.turn !== undefined) turn = snapshot.turn;
+				activeTurn = turn;
 				events.length = 0;
 				replaying = true;
 				for (const event of snapshot.events) {
@@ -1043,10 +1058,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				if (target === "chat" || target === "both") {
 					const idx = events.findIndex((e) => e.type === "user" && e.id === manifest.userEventId);
-					if (idx >= 0) events.splice(idx);
+					const kept = events.filter((e, i) => {
+						const owner = e.turn;
+						return owner === undefined ? idx < 0 || i < idx : owner < targetTurn;
+					});
+					events.splice(0, events.length, ...kept);
 					agent.state.messages = agent.state.messages.slice(0, manifest.messageIndex);
 					queued.length = 0;
 					turn = targetTurn - 1;
+					activeTurn = turn;
+					currentTurnStart = events.length;
 					await removeCheckpointsFrom(cpDir, targetTurn);
 				}
 				if (target === "files" || target === "both") {
@@ -1102,10 +1123,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						eventIndex,
 						messageIndex,
 					}));
-					queued.push({ role: "user", content: trimmed, timestamp: Date.now() });
+					const message: AgentMessage = { role: "user", content: trimmed, timestamp: Date.now() };
+					requestOwners.set(message, { turn: currentTurn, text: trimmed, userEventId, eventIndex, time: new Date().toISOString() });
+					queued.push(message);
 					emit({ type: "user", id: userEventId, text: trimmed, turn: currentTurn } as unknown as SessionEvent);
 					if (busy && (finalizing || afterFinalization.length > 0)) afterFinalization.push({ text: trimmed, turn: currentTurn, start: eventIndex });
-					else if (busy) agent.steer({ role: "user", content: trimmed, timestamp: Date.now() });
+					else if (busy) agent.steer(message);
 					else void run(trimmed, currentTurn, eventIndex);
 					return;
 				}

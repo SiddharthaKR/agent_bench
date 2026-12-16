@@ -82,7 +82,7 @@ export interface UserQuestion {
 	answer: string | null;
 }
 
-export type SessionEvent =
+type SessionEventBody =
 	| ({ type: "question" } & UserQuestion)
 	/** The agent started or stopped working, or waits for the user to accept a change. */
 	| { type: "status"; state: "idle" | "working" | "waiting" }
@@ -134,6 +134,9 @@ export type SessionEvent =
 	/** One turn's summary: files, checks and the verdict. */
 	| import("../walkthrough.ts").WalkthroughEvent
 	| { type: "usage"; modelCalls: number; contextTokens: number; outputTokens: number; server?: string; model?: string; /** The context budget the session trims to. */ contextLimit?: number; /** Sampling temperature sent; absent means the server's default. */ temperature?: number };
+
+/** Execution owner for history/evidence; absent on global status/usage/streams and in legacy snapshots. */
+export type SessionEvent = SessionEventBody & { turn?: number };
 
 export interface CreateSessionRequest {
 	protect?: string[];
