@@ -115,13 +115,18 @@ describe("vivado_build background jobs", () => {
 		const ws = await project();
 		await vivadoBuild.run(args, ctx(ws));
 		const running = await until(async () => { const j = await readJobFile(ws); return j.state === "running" && j.pid ? j : undefined; });
+		// The job PID is published before the fixture child initializes. Wait for
+		// that child so this test actually checks descendant termination too.
+		const fakePid = await until(async () => {
+			const pid = Number(await readFile(path.join(ws, "runs/vivado_build/top/attempts/1/fake.pid"), "utf8"));
+			return pid > 0 ? pid : undefined;
+		});
 		const r = await vivadoJob.run({ action: "cancel", job: "top-1" }, ctx(ws));
 		expect(r.ok).toBe(true);
 		const after = await readJobFile(ws);
 		expect(after.state).toBe("cancelled");
 		expect(after.endedAt).not.toBeNull();
 		await until(async () => (isDead(running.pid!) ? true : undefined), 5000);
-		const fakePid = Number(await readFile(path.join(ws, "runs/vivado_build/top/attempts/1/fake.pid"), "utf8"));
 		await until(async () => (isDead(fakePid) ? true : undefined), 5000);
 		const rec = JSON.parse(await readFile(path.join(ws, "runs/vivado_build/top/attempts/1/build.json"), "utf8")) as { ok: boolean; failure?: string };
 		expect(rec).toMatchObject({ ok: false, failure: "cancelled" });

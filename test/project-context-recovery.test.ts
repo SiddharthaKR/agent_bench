@@ -5,7 +5,7 @@ import path from "node:path";
 import { buildProjectContext } from "../src/project-context.ts";
 import type { ExecFn } from "../src/fpga/project-facts-vivado.ts";
 
-it.each(["timeout", "exit", "exception"])("retries %s inspection without input changes and deduplicates successful recovery", async failure => {
+it.each(["timeout", "exit", "exception", "exit-after-done", "null-after-done", "fatal-after-done"])("retries %s inspection without input changes and deduplicates successful recovery", async failure => {
 	const root = await mkdtemp(path.join(os.tmpdir(), "inspection-retry-"));
 	try {
 		await cp(path.resolve("test/fixtures/projects/xpr-real"), root, { recursive: true });
@@ -15,7 +15,7 @@ it.each(["timeout", "exit", "exception"])("retries %s inspection without input c
 			calls++;
 			if (calls === 1) {
 				if (failure === "exception") throw new Error("temporary launch failure");
-				return { code: failure === "exit" ? 1 : null, timedOut: failure === "timeout", output: "ERROR: temporary unavailable\n" };
+				return { code: failure.startsWith("exit") ? 1 : failure === "fatal-after-done" ? 0 : null, timedOut: failure === "timeout", output: failure.endsWith("after-done") ? "AB_ORDER sources_1 top.v\nAB_DONE\nERROR: temporary unavailable\n" : "ERROR: temporary unavailable\n" };
 			}
 			return { code: 0, timedOut: false, output: "AB_ORDER sources_1 top.v\nAB_DONE\n" };
 		};

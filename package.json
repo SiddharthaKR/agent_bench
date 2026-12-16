@@ -1,6 +1,6 @@
 {
 	"name": "agent-bench",
-	"version": "0.2.0-preview.5",
+	"version": "0.2.0-preview.6",
 	"private": true,
 	"description": "Light agent harness for local models doing hardware coding (FPGA, DPU, GPU).",
 	"type": "module",

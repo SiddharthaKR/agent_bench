@@ -38,8 +38,13 @@ it("refreshes restored job progress instead of retaining a saved success for a f
 	await writeFile(path.join(jobDir, "job.json"), JSON.stringify({ id: "top-1", top: "top", attempt: 1, target: "impl", stage: "route", state: "failed", pid: null, startedAt: "a", endedAt: "b", dir: "runs/vivado_build/top/attempts/1" }));
 	const session = await createSession({ id: "progress", agentDir: dir, workspace: root, runsDir: path.join(root, "sessions"), server: { baseUrl: "http://fake", model: "fixture" }, commands: { compile: [], simulate: [] }, askFirst: false });
 	try {
-		session.restore({ events: [{ type: "note", id: "vivado-job:top-1", text: "Vivado top-1: succeeded · verification passed", tone: "info" }], messages: [], counter: 1 });
+		session.restore({ events: [
+			{ type: "step", id: "origin", turn: 1, tool: "vivado_build", target: "top", status: "ok", thinking: "", call: "background: true", result: "Started background job top-1", buildEvidence: { jobId: "top-1", attempt: 1, top: "top", part: "fixture", stage: "impl", status: "pending", inputs: ["top.v"], inputHashes: { "top.v": "original-revision" }, reasons: [] } },
+			{ type: "note", id: "vivado-job:top-1", turn: 1, text: "Vivado top-1: succeeded · verification passed", tone: "info" },
+		], messages: [], counter: 1, turn: 3 });
 		for (let i = 0; i < 30 && !session.events.some(e => e.type === "note" && e.text.includes("verification failed")); i++) await new Promise(r => setTimeout(r, 10));
 		expect(session.events.find(e => e.type === "note" && e.id === "vivado-job:top-1")).toMatchObject({ text: expect.stringContaining("verification failed") });
+		expect(session.events.find(e => e.type === "note" && e.id === "vivado-job:top-1")?.turn).toBe(1);
+		expect(session.events.find(e => e.type === "step" && e.id === "origin")).toMatchObject({ turn: 1, buildEvidence: { jobId: "top-1", attempt: 1, inputHashes: { "top.v": "original-revision" } } });
 	} finally { session.close(); await rm(root, { recursive: true, force: true }); }
 });

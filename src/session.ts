@@ -433,6 +433,21 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		/** True while restore() feeds saved events back: they already happened and are not traced again. */
 		let replaying = false;
 		let currentTurnStart = 0;
+		let executionModelStart = 0;
+		let executionOutputStart = 0;
+		let executionStartMs = Date.now();
+		const executionWalkthrough = (owner: number, end = events.length) => {
+			const tokens = outputTokens - executionOutputStart;
+			const speed = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && tokens > 0
+				? tokens / ((turnLastTokenMs - turnFirstTokenMs) / 1000) : undefined;
+			return buildWalkthrough({
+				id: nextId("w"), events: events.slice(currentTurnStart, end),
+				modelCalls: modelCalls - executionModelStart, seconds: (Date.now() - executionStartMs) / 1000,
+				tokensPerSec: speed, model: currentServer.model, checkTools: projectToolNames,
+				...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}),
+				...(owner > 0 ? { checkpoint: `turn ${owner}` } : {}),
+			});
+		};
 		const emit = (event: SessionEvent) => {
 			// Acceptance order can advance while an earlier tool is awaiting approval.
 			// Persist execution ownership so restore does not discard that earlier work.
@@ -477,12 +492,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
 		let progressClosed = false;
 		let progressTimer: ReturnType<typeof setTimeout> | undefined;
+		const buildOwners = new Map<string, number>();
 		const showBuildProgress = (job: JobRecord) => {
 			if (progressClosed) return;
 			const dir = resolveInWorkspace(ctx.workspace, job.dir);
 			if (!dir.ok) return;
 			const evidence = buildJobEvidence(ctx.workspace, dir.abs, job);
-			emit({ type: "note", id: `vivado-job:${job.id}`, tone: evidence.status === "failed" ? "bad" : "info", text: `Vivado ${job.id}: ${job.state} · ${job.stage || "queued"} · verification ${evidence.status}`, details: evidence.reasons.join("\n") });
+			const origin = events.find(e => e.type === "step" && e.tool === "vivado_build" && e.buildEvidence?.jobId === job.id && e.buildEvidence.attempt === job.attempt);
+			const previous = events.find(e => e.type === "note" && e.id === `vivado-job:${job.id}`);
+			// Polls and recovered jobs may outlive the chat request. Unknown legacy
+			// ownership stays unowned; a later question must not acquire the job.
+			const owner = origin?.turn ?? buildOwners.get(job.id) ?? previous?.turn ?? 0;
+			emit({ type: "note", id: `vivado-job:${job.id}`, turn: owner, tone: evidence.status === "failed" ? "bad" : "info", text: `Vivado ${job.id}: ${job.state} · ${job.stage || "queued"} · verification ${evidence.status}`, details: evidence.reasons.join("\n") });
 		};
 		const refreshBuildProgress = async () => {
 			if (progressClosed) return;
@@ -494,7 +515,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				progressTimer.unref();
 			}
 		};
-		ctx.onBuildProgress = showBuildProgress;
+		ctx.onBuildProgress = job => {
+			if (!buildOwners.has(job.id)) buildOwners.set(job.id, activeTurn);
+			showBuildProgress(job);
+		};
 		await refreshBuildProgress();
 		if (options.continueFrom) {
 			note(`Continuing from ${options.continueFrom.title}`, "info", options.continueFrom.summary);
@@ -788,7 +812,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const owner = requestOwners.get(event.message);
 				if (index >= 0 && owner) {
 					queued.splice(index, 1);
-					if (activeTurn > 0 && activeTurn !== owner.turn) await finalizeTurnCheckpoint(cpDir, activeTurn, ctx.workspace);
+					if (activeTurn > 0 && activeTurn !== owner.turn) {
+						await finalizeTurnCheckpoint(cpDir, activeTurn, ctx.workspace);
+						// Steering advances only after the previous tool and evidence settle.
+						const previous = executionWalkthrough(activeTurn);
+						if (previous) emit({ ...previous, turn: activeTurn });
+					}
 					activeTurn = owner.turn;
 					turnPrompt = owner.text;
 					await pendingCheckpointInit;
@@ -796,6 +825,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					// history boundary, not the shorter history at acceptance time.
 					await initTurnCheckpoint(cpDir, { turn: owner.turn, time: owner.time, userEventId: owner.userEventId, eventIndex: owner.eventIndex, message: owner.text, messageIndex: agent.state.messages.length - 1 });
 					currentTurnStart = events.length;
+					executionModelStart = modelCalls;
+					executionOutputStart = outputTokens;
+					executionStartMs = Date.now();
+					turnFirstTokenMs = null;
+					turnLastTokenMs = null;
+					saved = reminded = verificationReminded = readReminded = false;
 				}
 			}
 			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
@@ -918,7 +953,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 			const turnEventStart = eventStart;
 			currentTurnStart = turnEventStart;
-			const turnModelStart = modelCalls;
 			const turnOutputStart = outputTokens;
 			const turnStartMs = Date.now();
 			turnFirstTokenMs = null;
@@ -964,17 +998,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const tokensPerSec = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && turnTokens > 0
 				? turnTokens / ((turnLastTokenMs - turnFirstTokenMs) / 1000)
 				: undefined;
-			const wt = buildWalkthrough({
-				id: nextId("w"),
-				events: events.slice(turnEventStart, turnEventEnd),
-				modelCalls: modelCalls - turnModelStart,
-				seconds: (Date.now() - turnStartMs) / 1000,
-				tokensPerSec,
-				model: currentServer.model,
-				checkTools: projectToolNames,
-				...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}),
-				...(finishedTurn > 0 ? { checkpoint: `turn ${finishedTurn}` } : {}),
-			});
+			const wt = executionWalkthrough(finishedTurn, turnEventEnd);
 			if (wt?.evidence) {
 				const speed = tokensPerSec !== undefined && Number.isFinite(tokensPerSec) && tokensPerSec > 0 ? Math.round(tokensPerSec * 10) / 10 : undefined;
 				trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, contextTokens: lastContextTokens, ...(speed !== undefined ? { tokensPerSec: speed } : {}), verification: wt.evidence, ...totals });

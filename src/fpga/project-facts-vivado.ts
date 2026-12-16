@@ -24,20 +24,23 @@ export function generateInspectTcl(xprPath: string): string {
 		"    }",
 		"  }",
 		"}",
-		"catch {report_compile_order -fileset [current_fileset]}",
+		"report_compile_order -fileset [current_fileset]",
 		"foreach ip [get_ips] {",
 		'  puts "AB_IP $ip upgrade=[get_property UPGRADE_VERSIONS $ip]"',
 		"}",
 		"foreach f [get_files] {",
 		'  puts "AB_FILE $f"',
 		"}",
-		'puts "AB_DONE"',
 		"close_project",
+		'puts "AB_DONE"',
 		"",
 	].join("\n");
 }
 
 export function parseInspectOutput(text: string): VivadoFacts {
+	// Warnings (including critical warnings) are diagnostics, not Tcl failures.
+	const fatal = /^\s*ERROR:.*$/m.exec(text)?.[0].trim();
+	if (fatal) return { ran: false, error: fatal };
 	const done = /^AB_DONE\s*$/m.test(text);
 	if (!done) {
 		const err = /^(?:ERROR|CRITICAL WARNING):.*$/m.exec(text)?.[0];
@@ -103,11 +106,18 @@ export async function runVivadoStage(xprPath: string, options: StageOptions): Pr
 	const tclFile = path.join(dir, "inspect.tcl");
 	await writeFile(tclFile, generateInspectTcl(xprPath));
 	const args = ["-mode", "batch", "-source", fwd(tclFile), "-log", fwd(path.join(dir, "vivado.log")), "-journal", fwd(path.join(dir, "vivado.jou")), "-notrace"];
-	const result = await (options.exec ?? defaultExec)(resolved, args, options.scratchDir, timeoutMs);
-	if (result.timedOut) return { ran: false, error: `vivado stage timed out after ${timeoutMs} ms` };
+	let result: ExecResult;
+	try {
+		result = await (options.exec ?? defaultExec)(resolved, args, options.scratchDir, timeoutMs);
+	} catch (error) {
+		return { ran: false, error: `vivado stage launch failed: ${String(error)}` };
+	}
+	const diagnostic = /^\s*ERROR:.*$/m.exec(result.output)?.[0].trim();
+	if (result.timedOut || result.code !== 0) {
+		const reason = result.timedOut ? `vivado stage timed out after ${timeoutMs} ms` : `Vivado exited ${result.code ?? "without an exit code"}`;
+		return { ran: false, error: `${reason}${diagnostic ? `: ${diagnostic}` : ""}` };
+	}
 	const parsed = parseInspectOutput(result.output);
-	if (!parsed.ran && !parsed.error?.length) parsed.error = `Vivado exited ${result.code}`;
-	if (!parsed.ran && result.code) parsed.error = `${parsed.error} (exit ${result.code})`;
 	return parsed;
 }
 
@@ -118,6 +128,10 @@ export function mergeVivadoFacts(facts: ProjectFacts, v: VivadoFacts): ProjectFa
 		return { ...facts, vivado: v, unknowns: [...facts.unknowns, msg] };
 	}
 	const ips = facts.ips.map((ip) => ({ ...ip, status: v.ipStatus?.[ip.name] ?? ip.status }));
-	const unknowns = facts.unknowns.filter((u) => !/^IP status/.test(u) && !/^compile order/.test(u));
+	const unknowns = facts.unknowns.filter((u) => {
+		if (/^IP status/.test(u)) return facts.ips.some(ip => v.ipStatus?.[ip.name] === undefined);
+		if (/^compile order/.test(u)) return !v.compileOrder?.length;
+		return true;
+	});
 	return { ...facts, ips, vivado: v, unknowns };
 }
