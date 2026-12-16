@@ -102,7 +102,11 @@ export async function buildProjectContext(folder: string, options: { cacheDir?: 
 					cached = { revision, result: runVivadoStage(xpr, options.inspection).catch(error => ({ ran: false, error: `vivado stage failed: ${String(error)}` })) };
 					inspectionCache.set(xpr, cached);
 				}
-				facts = mergeVivadoFacts(facts, await cached.result);
+				const inspected = await cached.result;
+				// Share pending work and successful facts, but let the next request
+				// recover from a timeout, unavailable tool or transient launch failure.
+				if (!inspected.ran && inspectionCache.get(xpr) === cached) inspectionCache.delete(xpr);
+				facts = mergeVivadoFacts(facts, inspected);
 			}
 		} catch {
 			facts = undefined;
