@@ -68,9 +68,11 @@ describe("project command agent tools", () => {
 			"for (let i = 1; i <= 12; i++) console.error(`ERROR: [VRFC 10-2989] Unable to bind wire/reg/memory 's${i}' [ip/a.sv:${i}]`);",
 			"process.exit(1);",
 		].join(" ");
+		const scriptFile = path.join(dir, "diagnostics.cjs");
+		await writeFile(scriptFile, script);
 		await writeFile(path.join(dir, "project.json"), JSON.stringify({
 			commands: {
-				sim: { run: `node -e "${script}"`, label: "Sim", seconds: 30 },
+				sim: { run: `node "${scriptFile}"`, label: "Sim", seconds: 30 },
 			},
 			agentTools: ["sim"],
 		}));
@@ -93,9 +95,11 @@ describe("project command agent tools", () => {
 			"for (let i = 1; i <= 10; i++) console.log(`a.v:${i}: warning: w${i}`);",
 			"console.log('a.v:11: error: fatal');",
 		].join(" ");
+		const scriptFile = path.join(dir, "diagnostics.cjs");
+		await writeFile(scriptFile, script);
 		await writeFile(path.join(dir, "project.json"), JSON.stringify({
 			commands: {
-				sim: { run: `node -e "${script}"`, label: "Sim", seconds: 30 },
+				sim: { run: `node "${scriptFile}"`, label: "Sim", seconds: 30 },
 			},
 			agentTools: ["sim"],
 		}));
