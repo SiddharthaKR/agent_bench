@@ -25,7 +25,7 @@ it.each([false, true])("preserves late-message ordering and stop during checkpoi
 		await done;
 		expect(calls).toBe(stop ? 1 : 3);
 		expect(spy.mock.calls.map(args => args[1])).toEqual(stop ? [1] : [1, 2, 3]);
-		expect((await session.listCheckpoints!()).map(c => c.turn)).toEqual([1, 2, 3]);
+		expect((await session.listCheckpoints!()).map(c => c.turn)).toEqual(stop ? [1] : [1, 2, 3]);
 	} finally { release(); session.close(); spy.mockRestore(); await rm(root, { recursive: true, force: true }); }
 }, 5000);
 

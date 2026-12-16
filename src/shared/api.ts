@@ -86,7 +86,7 @@ type SessionEventBody =
 	| ({ type: "question" } & UserQuestion)
 	/** The agent started or stopped working, or waits for the user to accept a change. */
 	| { type: "status"; state: "idle" | "working" | "waiting" }
-	| { type: "user"; id: string; text: string }
+	| { type: "user"; id: string; text: string; /** Accepted but cancelled before dispatch; retained only as visible history. */ cancelled?: boolean }
 	/** Live text while the model is writing its reply. `kind` thinking = its reasoning. */
 	| { type: "stream"; kind: "thinking" | "text"; delta: string }
 	/** One tool call. */

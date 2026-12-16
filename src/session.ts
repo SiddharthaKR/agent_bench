@@ -393,6 +393,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let turn = 0;
 		let activeTurn = 0;
 		const requestOwners = new WeakMap<AgentMessage, { turn: number; text: string; userEventId: string; eventIndex: number; time: string }>();
+		const cancelledRequests = new WeakSet<AgentMessage>();
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
 		const notRestorableCalls = new Set<string>();
@@ -589,7 +590,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			toolExecution: "sequential",
 			transformContext: async (messages) => {
-					messages = messages.filter(message => !unreadAnswers.has(message));
+					messages = messages.filter(message => !unreadAnswers.has(message) && !cancelledRequests.has(message));
 					if (profileDirty && options.projectContext === true) {
 						projectProfile = (await buildProfile()).text;
 						profileDirty = false;
@@ -778,6 +779,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const queued: AgentMessage[] = [];
 		agent.subscribe(async (event) => {
 			if (event.type === "message_end" && event.message.role === "user") {
+				if (cancelledRequests.has(event.message)) {
+					agent.state.messages = agent.state.messages.filter(m => m !== event.message);
+					session.onHistoryChange?.();
+					return;
+				}
 				const index = queued.indexOf(event.message);
 				const owner = requestOwners.get(event.message);
 				if (index >= 0 && owner) {
@@ -897,6 +903,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		});
 
 		const run = async (text: string, acceptedTurn = turn, eventStart = Math.max(0, events.length - 1)) => {
+			const requestMessage = queued.find(m => requestOwners.get(m)?.turn === acceptedTurn);
 			busy = true;
 			activeTurn = acceptedTurn;
 			finalizing = false;
@@ -926,14 +933,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			deadline.resume();
 			try {
 				await pendingCheckpointInit;
-				profileDirty = true;
-				await refreshBuildProgress();
-				const useIpPins = acceptedTurn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
-				const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
-				const entry = queued.find(m => requestOwners.get(m)?.turn === acceptedTurn);
-				if (entry) entry.content = promptText;
-				if (entry) await agent.prompt(entry);
-				else await agent.prompt(promptText);
+				if (!requestMessage || !cancelledRequests.has(requestMessage)) {
+					profileDirty = true;
+					await refreshBuildProgress();
+					const useIpPins = acceptedTurn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
+					const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
+					if (!requestMessage || !cancelledRequests.has(requestMessage)) {
+						if (requestMessage) { requestMessage.content = promptText; await agent.prompt(requestMessage); }
+						else await agent.prompt(promptText);
+					}
+				}
 			} catch (error) {
 				note((error as Error).message, "bad");
 			} finally {
@@ -1005,7 +1014,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		const session: ResumableSession = {
 			id: options.id,
-			snapshot() { return { events, messages: [...agent.state.messages, ...queued], counter, mode, turn }; },
+			snapshot() { return { events, messages: [...agent.state.messages, ...queued].filter(m => !cancelledRequests.has(m)), counter, mode, turn }; },
 			restore(snapshot) {
 				agent.state.messages = snapshot.messages;
 				counter = snapshot.counter;
@@ -1140,6 +1149,20 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			stop() {
 				afterFinalization.length = 0;
+				agent.clearAllQueues();
+				const undispatched = queued.splice(0);
+				let firstCancelled = Infinity;
+				for (const message of undispatched) {
+					cancelledRequests.add(message);
+					const owner = requestOwners.get(message);
+					if (!owner) continue;
+					firstCancelled = Math.min(firstCancelled, owner.turn);
+					const visible = events.find(e => e.type === "user" && e.id === owner.userEventId);
+					if (visible?.type === "user") emit({ ...visible, cancelled: true });
+					emit({ type: "note", id: `cancelled:${owner.userEventId}`, turn: owner.turn, text: `Queued request ${owner.turn} cancelled before dispatch.`, details: owner.text, tone: "info" });
+				}
+				if (Number.isFinite(firstCancelled)) pendingCheckpointInit = pendingCheckpointInit.then(() => removeCheckpointsFrom(cpDir, firstCancelled));
+				session.onHistoryChange?.();
 				void hostManager.stopAll(ctx);
 				if (!busy) return;
 				if (pendingQuestion) finishAnswer(pendingQuestion.id, undefined);
