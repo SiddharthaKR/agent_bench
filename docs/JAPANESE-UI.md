@@ -1,0 +1,14 @@
+# Japanese desktop scope
+
+Decision agreed 2026-12-16.
+
+- Add an opt-in Japanese edition of the existing Agent Bench desktop app.
+- Japanese navigation exposes only Work (作業), Agents (エージェント) and Traces (トレース). The English edition retains its existing screens.
+- Translate interface labels, buttons, help text and interface messages with a local dictionary. Preserve project filenames, source code, commands, raw logs, tool output and model identifiers.
+- Request Japanese prose from the model in Japanese-mode sessions; do not translate or rewrite its code or tool output. This is a language preference, not a correctness guarantee.
+- Support a flag for launching Japanese mode and a flag for building shareable Linux AppImage and Debian installers. Japanese installers default to Japanese and have distinct names/output locations so earlier English installers remain available.
+- Keep the implementation small. No translation service, new model, model download, background translation, UI redesign or engineering-validation changes.
+- Preserve ongoing development and live sessions. Work in reviewable commits: record this decision, implement localization/launch behavior with regression checks, then qualify and record Linux artifacts.
+- Report actual checks and remaining gaps. Existing release evidence does not qualify the changed Japanese candidate. Installed Vivado and actual model-server acceptance remain separate gates.
+
+Implementation commands, installer paths, hashes and verification results will be added after they exist.
