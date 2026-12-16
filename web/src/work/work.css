@@ -563,6 +563,8 @@
 .work-approval-command { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
 .work-proposal-tab { font-style: italic; }
 .work-proposal.work-proposal-full { flex: 1; max-height: none; min-height: 0; }
+.work-proposal-full + .work-code-body { display: none; }
+.work-proposal-full .work-diff { flex: 1; min-height: 0; }
 
 /* Right-click file menu: the area fills the tree so empty space below the rows opens it too. */
 .work-tree { display: flex; flex-direction: column; }
