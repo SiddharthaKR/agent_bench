@@ -235,12 +235,18 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		const onOpenFolder = (event: Event) => {
 			const next = (event as CustomEvent<string>).detail;
 			if (typeof next === "string" && next) {
-				void file.flush().then(() => props.setFolder(next)).catch(report);
+				void file.flush().then(() => {
+					setShown("files", true);
+					if (folded.files) toggleFold("files");
+					if (treePanel.width === 0) treePanel.resize(null);
+					setFilesOpen(true);
+					props.setFolder(next);
+				}).catch(report);
 			}
 		};
 		window.addEventListener("agent-bench:open-folder", onOpenFolder);
 		return () => window.removeEventListener("agent-bench:open-folder", onOpenFolder);
-	}, [file.flush, props.setFolder, report]);
+	}, [file.flush, props.setFolder, report, setShown, folded.files, toggleFold, treePanel.width, treePanel.resize]);
 	const fileRef = useRef(file);
 	fileRef.current = file;
 	const reset = useCallback(() => {
