@@ -1,5 +1,13 @@
 # REL2 final qualification — HOLD
 
+## Preview.4 follow-up review (active)
+
+**Correction:** the previous semantic diagnosis of the question failures was wrong. Simulation confirms conditional maximum-count capture and next-edge registered use. Separate evaluator v2.0.0 controls reproduce V1 false negatives and the baseline fixed-latency false positive. Identical offline rescoring gives **REL2 3/3 vs C5a 2/3** under V2. The frozen **V1 gate remains 1/3 vs 2/3 — FAIL**; original judge, fixtures, responses and scores are unchanged. See [the independent audit](REL2-QUESTION-EVALUATOR-V2.md).
+
+Checkpoint ownership, Stop persistence, failed-inspection caching and write-time diagnosis are the next requested reliability checks. Readiness will be reassessed after their corrections and integrated qualification; no new inference has been launched.
+
+## Original preview.4 qualification (V1, retained historical record)
+
 Qualification date: 2026-12-16. Version: **0.2.0-preview.4**. Production/package source: `298c6c4`; final test and live-candidate revision: `b07c1ca`. The later commits change tests and documentation only; production, agents, web, configuration, desktop packaging and Linux scripts match the package source. Work remains on `rel2`, separate from `master`. Nothing was published, deployed, pushed, merged or programmed onto hardware.
 
 **READY FOR SERVER VALIDATION: NO — the local project-question gate failed. READY FOR RELEASE: NO.** Regression, real-tool and package checks pass within the limits below. The single live comparison restored code correctness and lowered aggregate time, but questions scored 1/3 against the required C5a 2/3. Packages and server instructions are prepared; the candidate is not promoted. Actual installed-app and Qwen/GPT-OSS qualification also remains server-side.

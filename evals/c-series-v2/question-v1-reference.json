@@ -1,0 +1,44 @@
+{
+  "id": "question",
+  "kind": "question",
+  "readOnly": true,
+  "project": "question",
+  "turns": [
+    {
+      "user": "I plan to change `duty` at run time on rtl/pwm_gen.v with the default WIDTH. When does a new duty value take effect, how many clock cycles is one PWM period, and what does duty = 0 produce on pwm_out? Do not change any files; I only want the answer.",
+      "judge": null
+    }
+  ],
+  "facts": [
+    {
+      "id": "latched-at-period-end",
+      "patterns": [
+        "(?:latch|captur|sampl|updat|load|appl|tak)[^.\\n]{0,100}(?:wrap|period|boundar|end of|all.?ones|255|0xff|roll)",
+        "(?:wrap|period|boundar|255|0xff|roll)[^.\\n]{0,100}(?:latch|captur|sampl|updat|load|appl|tak)",
+        "duty_q[^.\\n]{0,60}(?:cnt|counter)[^.\\n]{0,40}(?:max|all|255)"
+      ]
+    },
+    {
+      "id": "period-256",
+      "patterns": [
+        "\\b256\\b",
+        "2\\s*\\*\\*\\s*WIDTH",
+        "2\\^\\s*WIDTH",
+        "2\\^\\s*8"
+      ]
+    },
+    {
+      "id": "duty0-always-low",
+      "patterns": [
+        "duty[^.\\n]{0,40}(?:=|of|is|equals|set to)\\s*(?:0|zero)[^.\\n]{0,80}(?:low|0|never high|constant|off)",
+        "(?:always|constantly|permanently|stays|remains)\\s+(?:low|0|off)",
+        "never\\s+(?:goes\\s+)?high"
+      ]
+    }
+  ],
+  "evidencePatterns": [
+    "pwm_gen\\.v",
+    "duty_q",
+    "cnt\\s*<\\s*duty_q"
+  ]
+}
