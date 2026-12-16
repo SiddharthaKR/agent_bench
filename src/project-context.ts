@@ -3,6 +3,10 @@ import path from "node:path";
 import { loadProjectConfig } from "./project.ts";
 import { collectProjectFacts, summarizeProjectFacts, type ProjectFacts } from "./fpga/project-facts.ts";
 import { buildRepoMap, type RepoMapResult } from "./repo-map.ts";
+import { mergeVivadoFacts, runVivadoStage, type StageOptions } from "./fpga/project-facts-vivado.ts";
+import type { VivadoFacts } from "./fpga/project-facts.ts";
+
+const inspectionCache = new Map<string, { revision: string; result: Promise<VivadoFacts> }>();
 
 const MAX_CONTEXT_CHARS = 5000;
 const IMPORTANT_FILES = [
@@ -65,7 +69,7 @@ function packageChecks(manifest: PackageManifest | null): string[] {
 }
 
 /** Build a bounded, deterministic repository profile for a coding session. */
-export async function buildProjectContext(folder: string, options: { cacheDir?: string } = {}): Promise<ProjectContext> {
+export async function buildProjectContext(folder: string, options: { cacheDir?: string; inspection?: StageOptions } = {}): Promise<ProjectContext> {
 	const repoMap = await buildRepoMap(folder);
 	const paths = new Set(repoMap.entries.map((entry) => entry.path.replace(/\\/g, "/")));
 	const importantFiles = IMPORTANT_FILES.filter((name) => paths.has(name));
@@ -90,6 +94,16 @@ export async function buildProjectContext(folder: string, options: { cacheDir?: 
 		try {
 			const collected = await collectProjectFacts(folder, options);
 			if (collected.kind !== "empty") facts = collected;
+			if (facts?.xpr && options.inspection) {
+				const xpr = path.resolve(folder, facts.xpr);
+				const revision = `${facts.hash}\0${options.inspection.vivado ?? "auto"}`;
+				let cached = inspectionCache.get(xpr);
+				if (cached?.revision !== revision) {
+					cached = { revision, result: runVivadoStage(xpr, options.inspection).catch(error => ({ ran: false, error: `vivado stage failed: ${String(error)}` })) };
+					inspectionCache.set(xpr, cached);
+				}
+				facts = mergeVivadoFacts(facts, await cached.result);
+			}
 		} catch {
 			facts = undefined;
 		}

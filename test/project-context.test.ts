@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,6 +13,20 @@ afterEach(async () => {
 });
 
 describe("project context", () => {
+	it("automatically inspects an XPR once per input revision when inspection is enabled", async () => {
+		const root = await mkdtemp(path.join(os.tmpdir(), "context-inspect-")); dirs.push(root);
+		await cp(path.resolve("test/fixtures/projects/xpr-real"), root, { recursive: true });
+		let calls = 0;
+		const options = { inspection: { vivado: "fixture", scratchDir: path.join(root, "runs/inspection"), exec: async () => { calls++; return { code: 0, timedOut: false, output: "AB_ORDER sources_1 top.v\nAB_DONE\n" }; } } };
+		const a = await buildProjectContext(root, options);
+		expect(a.facts?.vivado?.ran).toBe(true);
+		expect(a.text).toContain("Vivado stage: ran");
+		await buildProjectContext(root, options);
+		expect(calls).toBe(1);
+		await writeFile(path.join(root, "rtl/top.v"), "module top; endmodule\n");
+		await buildProjectContext(root, options);
+		expect(calls).toBe(2);
+	});
 	it("detects languages, manifests, project commands and package checks", async () => {
 		const root = await mkdtemp(path.join(os.tmpdir(), "project-context-"));
 		dirs.push(root);

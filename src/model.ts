@@ -9,6 +9,7 @@ import type { Api, AssistantMessage, Message, Model, TextContent, ThinkingConten
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { recoverNativeCall } from "./native-calls.ts";
 import { longFetch } from "./long-fetch.ts";
+import { estimateTokens } from "./context.ts";
 import { INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
 import { probeSpeculativeDecoding } from "./speculative.ts";
 import type { ParsedCall, ToolHelp, TraceWriter } from "./types.ts";
@@ -187,6 +188,7 @@ function usageOf(raw: unknown): Usage {
 }
 
 interface Reply {
+	generationStopped?: "complete_tool";
 	text: string;
 	reasoning: string;
 	usage: unknown;
@@ -211,7 +213,7 @@ function errorText(raw: unknown): string | undefined {
  * many minutes for one reply, and a non-streamed request is cut off by Node's
  * 5-minute wait for the response headers. A plain JSON answer is accepted too.
  */
-export async function readReply(response: Response, onDelta?: DeltaListener): Promise<Reply> {
+export async function readReply(response: Response, onDelta?: DeltaListener, stopAfterTool?: (text: string) => boolean): Promise<Reply> {
 	const reply: Reply = { text: "", reasoning: "", usage: undefined, finish: null };
 	let phase: "prefix" | "thinking" | "text" = "prefix";
 	let pending = "";
@@ -321,6 +323,13 @@ export async function readReply(response: Response, onDelta?: DeltaListener): Pr
 			takeLine(buffer.slice(0, newline).trim());
 			buffer = buffer.slice(newline + 1);
 			newline = buffer.indexOf("\n");
+		}
+		// The plaintext protocol dispatches only its first complete call. Stop reading (and
+		// cancel the HTTP stream) before the model invents results or repeats calls after it.
+		if (!reply.finish && !native.name && (phase as string) === "text" && stopAfterTool?.(reply.text)) {
+			reply.generationStopped = "complete_tool";
+			reply.finish = "stop";
+			break;
 		}
 	}
 	takeLine(buffer.trim());
@@ -521,7 +530,13 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					const detail = (await response.text()).slice(0, 500);
 					return fail("error", `Model server answered ${response.status}: ${detail}`);
 				}
-				reply = await readReply(response, onDelta);
+				const stopAfterTool = body.tools === undefined && /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):11434(?:\/|$)/i.test(server.baseUrl)
+					? (text: string) => {
+						if (!/^[ \t]*@end[ \t]*\r?\n/m.test(text)) return false;
+						const call = parseReply(text);
+						return call.kind === "call" && checkCall(call.call, options.tools).ok;
+					} : undefined;
+				reply = await readReply(response, onDelta, stopAfterTool);
 				if (reply.error) return fail("error", `Model server reported an error: ${reply.error.slice(0, 500)}`);
 			} catch (error) {
 				if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
@@ -535,7 +550,8 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			if (recovered.source) reply.text = recovered.text;
 			const text = reply.text;
 			const reasoning = reply.reasoning;
-			const usage = usageOf(reply.usage);
+			const usageEstimated = !reply.usage && !!reply.generationStopped;
+			const usage = usageOf(reply.usage ?? (usageEstimated ? { prompt_tokens: estimateTokens(JSON.stringify(messages)), completion_tokens: estimateTokens(text + reasoning) } : undefined));
 			const parsed = parseReply(text);
 
 			// The reasoning is kept for display only; toChatMessages never sends it back to the model.
@@ -615,7 +631,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			};
 			const ttftMs = firstTokenAt !== undefined ? Math.max(0, firstTokenAt - started) : undefined;
 			const genSeconds = firstTokenAt !== undefined && ended > firstTokenAt ? (ended - firstTokenAt) / 1000 : undefined;
-			const genTokPerSec = genSeconds !== undefined && usage.output > 0 ? usage.output / genSeconds : undefined;
+			const genTokPerSec = !usageEstimated && genSeconds !== undefined && usage.output > 0 ? usage.output / genSeconds : undefined;
 			const stopReason = reply.finish ?? undefined;
 			const runaway = stopReason !== undefined && /^(?:length|max_tokens)$/i.test(stopReason);
 
@@ -628,6 +644,8 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 				...(reasoning ? { reasoning } : {}),
 				promptTokens: usage.input,
 				...(reply.usage ? {} : { usageReported: false }),
+				...(usageEstimated ? { usageEstimated: true } : {}),
+				...(reply.generationStopped ? { generationStopped: reply.generationStopped } : {}),
 				outputTokens: usage.output,
 				finish: reply.finish,
 				...(ttftMs !== undefined ? { ttftMs } : {}),

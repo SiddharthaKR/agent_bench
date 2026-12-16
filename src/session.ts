@@ -328,8 +328,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		// The desktop UI opts in by default, while API/CLI callers that omit this
 		// newer field retain the smaller legacy prompt.
 		let projectProfile = "";
+		const buildProfile = () => buildProjectContext(options.workspace, { inspection: {
+			scratchDir: path.join(options.runsDir, options.id, "vivado-inspection"), timeoutMs: 30_000,
+			...(options.vivadoRoot ? { vivado: path.join(options.vivadoRoot, "bin", process.platform === "win32" ? "vivado.bat" : "vivado") } : {}),
+		} });
 		if (options.projectContext === true) {
-			const projectContext = await buildProjectContext(options.workspace);
+			const projectContext = await buildProfile();
 			projectProfile = projectContext.text;
 			systemPrompt += `\n\n${projectProfile}\n\n${CODING_WORKFLOW_GUIDANCE}`;
 		}
@@ -381,6 +385,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let askFirst = options.askFirst;
 		let yolo = options.yolo === true;
 		let busy = false;
+		let finalizing = false;
+		const afterFinalization: { text: string; turn: number; start: number }[] = [];
 		let guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 		const failureDebug = new FailureDebugger();
 		let counter = 0;
@@ -398,6 +404,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let reminded = false;
 		let verificationReminded = false;
 		let readReminded = false;
+		const unreadAnswers = new WeakSet<AgentMessage>();
 		let turnPrompt = "";
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
 		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
@@ -577,8 +584,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			toolExecution: "sequential",
 			transformContext: async (messages) => {
+					messages = messages.filter(message => !unreadAnswers.has(message));
 					if (profileDirty && options.projectContext === true) {
-						projectProfile = (await buildProjectContext(options.workspace)).text;
+						projectProfile = (await buildProfile()).text;
 						profileDirty = false;
 					}
 					if (agentFile.trimContext === false) return messages;
@@ -794,6 +802,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 					if (!readReminded && specs.some((spec) => spec.name === "read_file") && (PROJECT_FILE_RE.test(turnPrompt) || namesExistingFile(text.join("\n"), folderPath)) && !events.slice(currentTurnStart).some((e) => e.type === "step")) {
 						readReminded = true;
+						// The guard rejected this answer as ungrounded. Keeping it in the next
+						// request anchors the model on a guess even after it reads the actual RTL.
+						unreadAnswers.add(message);
+						agent.state.messages = agent.state.messages.filter(item => item !== message);
 						trace.write({ type: "guard", reason: READ_BEFORE_ANSWER_REMINDER, stop: false });
 						note(READ_BEFORE_ANSWER_REMINDER);
 						agent.followUp({ role: "user", content: READ_BEFORE_ANSWER_REMINDER, timestamp: Date.now() });
@@ -870,8 +882,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			}
 		});
 
-		const run = async (text: string) => {
+		const run = async (text: string, acceptedTurn = turn, eventStart = Math.max(0, events.length - 1)) => {
 			busy = true;
+			finalizing = false;
+			let finishedTurn = acceptedTurn;
+			let turnEventEnd: number | undefined;
 			saved = false;
 			reminded = false;
 			verificationReminded = false;
@@ -879,7 +894,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			turnPrompt = text;
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
-			const turnEventStart = Math.max(0, events.length - 1);
+			const turnEventStart = eventStart;
 			currentTurnStart = turnEventStart;
 			const turnModelStart = modelCalls;
 			const turnOutputStart = outputTokens;
@@ -908,8 +923,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			} catch (error) {
 				note((error as Error).message, "bad");
 			} finally {
+				finalizing = true;
+				finishedTurn = Math.min(turn, (afterFinalization[0]?.turn ?? turn + 1) - 1);
+				turnEventEnd = events.length;
 				deadline?.close();
-				if (turn > 0) await finalizeTurnCheckpoint(cpDir, turn, ctx.workspace).catch(() => {});
+				if (finishedTurn > 0) await finalizeTurnCheckpoint(cpDir, finishedTurn, ctx.workspace).catch(() => {});
 				trace.write({ type: "run_end", ...questions.counts() });
 				totals.questions += questions.counts().questions;
 				totals.unanswered += questions.counts().unanswered;
@@ -918,7 +936,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					: undefined;
 				trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, contextTokens: lastContextTokens, ...(turnSpeed !== undefined ? { tokensPerSec: turnSpeed } : {}), ...totals });
 			}
-			busy = false;
 			if (guard.blocked > 0 && guard.allowed >= (agentFile.maxTurns ?? 40)) note(`Stopped after ${guard.allowed} tool calls. Tell the agent how to continue.`, "bad");
 			const turnTokens = outputTokens - turnOutputStart;
 			const tokensPerSec = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && turnTokens > 0
@@ -926,14 +943,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				: undefined;
 			const wt = buildWalkthrough({
 				id: nextId("w"),
-				events: events.slice(turnEventStart),
+				events: events.slice(turnEventStart, turnEventEnd),
 				modelCalls: modelCalls - turnModelStart,
 				seconds: (Date.now() - turnStartMs) / 1000,
 				tokensPerSec,
 				model: currentServer.model,
 				checkTools: projectToolNames,
 				...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}),
-				...(turn > 0 ? { checkpoint: `turn ${turn}` } : {}),
+				...(finishedTurn > 0 ? { checkpoint: `turn ${finishedTurn}` } : {}),
 			});
 			if (wt?.evidence) {
 				const speed = tokensPerSec !== undefined && Number.isFinite(tokensPerSec) && tokensPerSec > 0 ? Math.round(tokensPerSec * 10) / 10 : undefined;
@@ -958,7 +975,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 			}
 			if (wt) emit(wt as unknown as SessionEvent);
-			emit({ type: "status", state: "idle" });
+			const next = afterFinalization.shift();
+			if (next !== undefined && !progressClosed) void run(next.text, next.turn, next.start);
+			else { busy = false; finalizing = false; emit({ type: "status", state: "idle" }); }
 		};
 
 		emit({ type: "status", state: "idle" });
@@ -992,6 +1011,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 				}
 				replaying = false;
+				void refreshBuildProgress().catch(() => undefined);
 			},
 			close() { progressClosed = true; if (progressTimer) clearTimeout(progressTimer); void mcp?.close(); void hostManager.stopAll(ctx); },
 			setMode(next) { applyMode(next); },
@@ -1084,8 +1104,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}));
 					queued.push({ role: "user", content: trimmed, timestamp: Date.now() });
 					emit({ type: "user", id: userEventId, text: trimmed, turn: currentTurn } as unknown as SessionEvent);
-					if (busy) agent.steer({ role: "user", content: trimmed, timestamp: Date.now() });
-					else void run(trimmed);
+					if (busy && (finalizing || afterFinalization.length > 0)) afterFinalization.push({ text: trimmed, turn: currentTurn, start: eventIndex });
+					else if (busy) agent.steer({ role: "user", content: trimmed, timestamp: Date.now() });
+					else void run(trimmed, currentTurn, eventIndex);
 					return;
 				}
 				emit({ type: "user", id: nextId("u"), text: trimmed });
@@ -1095,6 +1116,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return !!text.trim() && finishAnswer(id, text.trim());
 			},
 			stop() {
+				afterFinalization.length = 0;
 				void hostManager.stopAll(ctx);
 				if (!busy) return;
 				if (pendingQuestion) finishAnswer(pendingQuestion.id, undefined);

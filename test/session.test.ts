@@ -213,6 +213,7 @@ describe("session", () => {
 		const reminder = model.requests[1]!.messages.at(-1)!;
 		expect(reminder.role).toBe("user");
 		expect(reminder.content).toMatch(/read_file/);
+		expect(model.requests[1]!.messages.some(m => m.role === "assistant" && m.content.includes("It takes effect at the next period start"))).toBe(false);
 		expect(session.events.filter((e) => e.type === "agent").map((e) => (e as { text: string }).text)).toEqual(["After reading a.v: next period."]);
 	});
 
