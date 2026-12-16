@@ -5,6 +5,7 @@ import { resolveInWorkspace } from "./paths.ts";
 import { planTbChecks } from "./tb_checks.ts";
 import { planTbSkeleton } from "./tb_skeleton.ts";
 import { MAX_NOTES_CHARS, NOTES_PATH } from "./update_notes.ts";
+import { omittedContentRefusal } from "../omitted-content.ts";
 
 /** Tools that write project files. One list for approval, checkpoint and evidence. */
 export const FILE_EDIT_TOOLS: ReadonlySet<string> = new Set(["write_file", "replace_lines", "update_notes", "tb_checks", "tb_skeleton"]);
@@ -33,6 +34,7 @@ export async function planFileChanges(tool: string, args: Record<string, unknown
 	if (tool === "update_notes" && (typeof args.content !== "string" || args.content.replace(/\r\n?/g, "\n").length > notesLimit)) return null;
 	const resolved = resolveInWorkspace(ctx.workspace, tool === "update_notes" ? NOTES_PATH : String(args.path ?? ""));
 	if (!resolved.ok) return null;
+	if (omittedContentRefusal(args.content, resolved.rel)) return null;
 	let before = "";
 	let isNew = false;
 	try {

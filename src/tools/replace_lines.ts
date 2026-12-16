@@ -6,6 +6,7 @@ import { isNotFound, joinLines, lineNumber, numbered, splitLines } from "./util.
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
 import { hdlContentRefusal } from "./hdl_check.ts";
+import { omittedContentRefusal } from "../omitted-content.ts";
 
 const CONTEXT = 2;
 const ECHO_CAP = 40;
@@ -24,6 +25,8 @@ export const replaceLines: ToolSpec = {
 		if (!p.ok) return { ok: false, text: p.text };
 		const refusal = protectedRefusal("replace_lines", args, ctx);
 		if (refusal) return { ok: false, text: refusal };
+		const omitted = omittedContentRefusal(args.content, p.rel, "replacement lines");
+		if (omitted) return { ok: false, text: omitted };
 		if (args.from === undefined) return { ok: false, text: "replace_lines needs from." };
 		if (args.to === undefined) return { ok: false, text: "replace_lines needs to." };
 		const f = lineNumber(args.from, "from");

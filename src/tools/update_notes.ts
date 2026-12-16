@@ -2,6 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
 import { resolveInWorkspace } from "./paths.ts";
+import { omittedContentRefusal } from "../omitted-content.ts";
 
 export const NOTES_PATH = ".agentbench/NOTES.md";
 export const MAX_NOTES_CHARS = 4000;
@@ -16,6 +17,8 @@ export function createUpdateNotesTool(toolLimit = MAX_NOTES_CHARS): ToolSpec {
 			if (typeof args.content !== "string") {
 				return { ok: false, text: "update_notes needs the notes text after a --- line." };
 			}
+			const omitted = omittedContentRefusal(args.content, NOTES_PATH, "notes text");
+			if (omitted) return { ok: false, text: omitted };
 			const limit = ctx.notesLimit && ctx.notesLimit > 0 ? ctx.notesLimit : toolLimit;
 			const text = args.content.replace(/\r\n?/g, "\n");
 			if (text.length > limit) {

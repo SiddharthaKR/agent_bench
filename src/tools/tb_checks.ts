@@ -3,6 +3,7 @@ import type { ToolContext, ToolSpec } from "../types.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
+import { omittedContentRefusal } from "../omitted-content.ts";
 
 const BEGIN = "CHECKS BEGIN";
 const END = "CHECKS END";
@@ -16,6 +17,8 @@ export async function planTbChecks(args: Record<string, unknown>, ctx: ToolConte
 	const refusal = protectedRefusal("write_file", args, ctx);
 	if (refusal) return { ok: false, text: refusal };
 	const body = String(args.content ?? "");
+	const omitted = omittedContentRefusal(body, target.rel, "replacement statements");
+	if (omitted) return { ok: false, text: omitted };
 	if (!body.trim()) return { ok: false, text: "Give the statements after the --- line." };
 	if (/^\s*(?:module|endmodule|task|endtask|initial|always)\b/m.test(body)) {
 		return { ok: false, text: "Give only statements for inside the initial block: assignments, tick; and check(...) calls. No module, task, initial or always lines." };

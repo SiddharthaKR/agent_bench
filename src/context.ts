@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { readReply, toChatMessages, type ServerConfig } from "./model.ts";
 import type { SessionEvent } from "./shared/api.ts";
+import { OMITTED_FILE_CONTENT } from "./omitted-content.ts";
 
 export const DEFAULT_CONTEXT_TOKENS = 32768;
 /** Characters per token. Code measured about 3.3 on Gemma 4 E4B, where 4 undercounted it and the summary overflowed; 3 errs on the safe side. */
@@ -62,7 +63,7 @@ export function trimContext(messages: AgentMessage[], options: TrimOptions = {})
 			const content = message.content.map((block) => {
 				if (block.type !== "toolCall" || typeof block.arguments.content !== "string" || block.arguments.content.length <= 400) return block;
 				changed = true;
-				return { ...block, arguments: { ...block.arguments, content: "(file text omitted; the current file is on disk)" } };
+				return { ...block, arguments: { ...block.arguments, content: OMITTED_FILE_CONTENT } };
 			});
 			return changed ? { ...message, content } : message;
 		}

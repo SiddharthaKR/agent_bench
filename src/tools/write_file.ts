@@ -5,6 +5,7 @@ import { joinLines, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
 import { hdlContentRefusal } from "./hdl_check.ts";
+import { omittedContentRefusal } from "../omitted-content.ts";
 
 export const writeFile: ToolSpec = {
 	name: "write_file",
@@ -19,10 +20,8 @@ export const writeFile: ToolSpec = {
 		if (typeof args.content !== "string") {
 			return { ok: false, text: "write_file needs the file contents after a --- line." };
 		}
-		// Older calls in the context show a placeholder instead of their text; a model sometimes copies it.
-		if (/^\s*\(file text omitted; the current file is on disk\)\s*$/.test(args.content)) {
-			return { ok: false, text: `That is a placeholder from an earlier call, not file text. Read ${p.rel} and send the complete file contents.` };
-		}
+		const omitted = omittedContentRefusal(args.content, p.rel);
+		if (omitted) return { ok: false, text: omitted };
 
 		const malformed = hdlContentRefusal(p.rel, args.content, ctx);
 		if (malformed) return { ok: false, text: malformed };
