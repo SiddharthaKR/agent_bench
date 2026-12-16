@@ -1,6 +1,6 @@
 # REL2 server validation
 
-The current preview.4 candidate remains HOLD after its failed local project-question gate. Record server-only results separately; they do not erase that failed gate or establish release readiness.
+The current candidate is **Preview.5**, source `f0b8a9c`, containing the reproduced session and inspection-cache corrections. Use the final package hashes and local readiness in the qualification report. Record server-only results separately; they do not establish release readiness by themselves. The original Preview.4 frozen V1 question gate remains **1/3 vs C5a 2/3 — FAIL**. The separately versioned, simulation-backed V2 correction gives **3/3 vs 2/3** on the same retained responses; it does not overwrite historical scores. See [evaluator audit](REL2-QUESTION-EVALUATOR-V2.md).
 
 Use the candidate revision, installer names and SHA-256 values in `docs/REL2-QUALIFICATION-20261216.md`. A local status of **READY FOR SERVER VALIDATION** permits these checks to begin; it does not mean **READY FOR RELEASE**. Do not publish, change deployment scripts or merge as part of validation.
 
@@ -32,6 +32,7 @@ On a source checkout of the exact candidate, run the offline protocol fixtures b
 
 ```sh
 npm test -- test/model-protocols.test.ts test/model.test.ts test/native-calls.test.ts test/harmony.test.ts test/c3-parser-retry.test.ts test/model-completion.test.ts
+npm test -- test/session-checkpoint-ownership.test.ts test/session-stop-persistence.test.ts test/project-context-recovery.test.ts test/question-semantics-v2.test.ts
 ```
 
 Keep real server performance qualification distinct from offline protocol correctness. On each actual server/model, compare the candidate with the approved baseline app on that same server, model and frozen settings, using unchanged tasks, independent checks and budgets. Record all trials and infrastructure failures; do not replace failed trials or relax criteria. A cross-model or cross-hardware timing difference is not evidence of an app performance gain. The workstation's local C5a comparison does not qualify Qwen/GPT-OSS performance.
@@ -43,14 +44,14 @@ With a fresh profile and a temporary copy of a supplied project, use the actual 
 1. Ask a project question naming an RTL file. Require a file read, correct behavior and a source reference; the first unread guess must not anchor the later answer.
 2. Repair a small RTL defect against the supplied immutable bench. Independently check the result and verify the supplied bench is unchanged.
 3. Request a follow-up edit. Confirm prior correct behavior is preserved, the relevant checks rerun and no unrelated files change.
-4. Send a second message just after the first answer, then reopen the session. Confirm every message receives a reply and checkpoint order is correct. Repeat with Stop: pending messages must not trigger more inference.
+4. Send three rapid edits of the same temporary file, including while the first edit awaits approval and while its answer is finalizing. Restore each checkpoint separately; verify file contents, conversation prefixes and verification evidence ownership. Then queue multiple pending messages (include duplicate text), press Stop, save immediately, restart and resume. Cancelled requests must remain visibly cancelled and must never enter later model history or trigger inference. Reuse turn numbers after restoration and verify new requests still execute.
 5. Record correctness, active time, repeated failures, server errors and false verification claims. A missed required check remains incomplete.
 
 ## Vivado inspection and background builds
 
 Use the host's existing Vivado installation and configuration mechanism. Use the previously qualified KCU116 project, approved part/top and matching constraints. Do not program hardware.
 
-1. Open an existing `.xpr` with project context enabled. Automatic inspection must generate the read-only Tcl internally, show compile-order/IP information when present, list unknowns honestly and preserve all project files byte-for-byte. Reopen without edits: reuse cached inspection. Change a relevant input: refresh it.
+1. Open an existing `.xpr` with project context enabled. Automatic inspection must generate the read-only Tcl internally, show compile-order/IP information when present, list unknowns honestly and preserve all project files byte-for-byte. Reopen without edits: reuse cached inspection. Change a relevant input: refresh it. In a validation-only configuration, cause an inspection timeout or temporary launch failure, restore tool availability without changing project inputs, and confirm the next inspection recovers. Concurrent requests should share one attempt; a successful result remains cached.
 2. Open an RTL-only folder. Confirm top inference, sources and constraints; ambiguity must remain explicit rather than guessed. No Vivado inspection should launch for ordinary RTL-only/software folders.
 3. Start `vivado_build` with `background: true`, `stage: bitstream`, approved top/part/sources/XDC. Submission is pending. Observe stage updates while chat is idle without extra model requests.
 4. Cancel an owned attempt. Confirm its process tree stops, the job is cancelled and verification is incomplete. Start a new attempt and confirm old attempts cannot overwrite its reports.
@@ -62,4 +63,6 @@ For a host without Vivado/device support, mark the affected checks **UNAVAILABLE
 
 ## Release decision
 
-Record PASS, FAIL or UNAVAILABLE for every row, package hashes, model/Vivado versions, evidence paths and rollback. Require baseline correctness/questions, lower wasted time, zero observed false verification claims, a clean relevant regression decision and installed-app engineering acceptance. Any failed or unavailable required gate means **HOLD**. Only all required gates passing supports **READY FOR RELEASE** and a user release decision. Publication/deployment/merge still requires the user's approval.
+Record PASS, FAIL or UNAVAILABLE for every row, package hashes, model/Vivado versions, evidence paths and rollback. Require baseline correctness/questions, lower wasted time, zero observed false verification claims, a clean relevant regression decision and installed-app engineering acceptance. Keep the original V1 gate visible alongside the documented V2 correction; apply the same versioned evaluator to both arms and independently review ambiguous wording. Do not tune model prompts to the evaluator. The retained write regression is still +37.18%; record same-host write and aggregate costs explicitly, including retries and generation, without claiming Preview.5 is faster from offline tests. Do not repeatedly reconnect to unavailable servers: mark them UNAVAILABLE and keep acceptance open.
+
+Any failed or unavailable required acceptance gate means **HOLD**. **READY FOR SERVER VALIDATION** means the locally checked candidate can be evaluated on those hosts; **READY FOR RELEASE** requires completed server/installed-app acceptance and a decision addressing the visible performance limitation. Publication/deployment/merge still requires the user's approval.

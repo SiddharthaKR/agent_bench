@@ -1,10 +1,45 @@
-# REL2 final qualification — HOLD
+# REL2 final qualification — Preview.5
 
-## Preview.4 follow-up review (active)
+## Current reliability candidate
+
+Version **0.2.0-preview.5**, production/test/package source **`f0b8a9c`**, on `rel2`. The Preview.4 follow-up was implemented, not merely planned. No changes to factory features, agent roles, token budgets, validation requirements, deployment scripts or configuration. Nothing published, deployed, pushed, merged or programmed.
+
+Red-first defects and results:
+
+- **QA1 evaluator:** independent Icarus simulation checks every default-width counter phase, conditional maximum-counter capture, subsequent registered use, zero-duty capture and ignored transient inputs. Four RTL mutations are rejected. Seventeen semantic/evaluator controls pass. Separate `c-series-question-v2.0.0` scores the same retained final answers for both arms: candidate **3/3**, C5a **2/3**. The baseline's previously passing fixed-latency answer fails V2; its equivalent maximum-count answer now passes. **Original frozen V1 gate remains candidate 1/3 vs C5a 2/3 — FAIL.** Original judge, fixtures, responses and scores remain intact. See [audit and versioning](REL2-QUESTION-EVALUATOR-V2.md).
+- **QA2 checkpoint ownership:** six controls fail on the original session implementation. Three rapid same-file requests now own edits at actual dispatch, including steering during approval and queuing during finalization. Every checkpoint restores the expected file, conversation prefix and earlier verification evidence, removing later evidence. Relevant regressions **75/75** and both typechecks pass.
+- **QA3 Stop persistence:** three red controls reproduced queued messages in snapshots and initial inference after immediate Stop. Cancelled message identities are excluded from agent queues, model context and snapshots; each cancellation stays visible. Multiple pending messages, duplicate text, immediate/settled snapshots, same-session resume, both fresh-process restarts and turn-number reuse pass. Relevant combined checks **21/21**, general session checks **47/47**, extended immediate-restart controls **3/3**; both typechecks pass.
+- **QA4 inspection recovery:** timeout, failed exit and launch exception no longer permanently cache failure. Five cache controls cover unchanged-input recovery, six concurrent callers, successful caching and an older failure resolving after a new revision. Relevant checks **33/33** and root typecheck pass.
+- **QA5 performance:** offline diagnosis of all six retained write trials is complete. **The +37.18% write regression remains measured; no write-speed improvement is claimed.** Completed-response time accounts for 428.368 s of the 481.0 s increase; tool execution adds 6.1 s. Native-parser recovery is included in response time, not counted twice. There is no demonstrated safe additional runtime correction; project context, tools and independent validation are preserved. See [cost breakdown and limits](REL2-WRITE-COST-20261216.md). The retained overall code comparison is 12/12 first/final passes and 11.64% lower aggregate active time.
+
+No further live inference was launched: the one completed integrated Preview.4 batch and unchanged C5a evidence were reused. Those trials measure the earlier candidate; they do not constitute a new Preview.5 timing result. Session/cache changes have deterministic regression evidence. Actual installed Vivado and actual Qwen/GPT-OSS acceptance remain server-side.
+
+**Audit correction:** earlier statements that the rejected answers missed conditional capture were wrong and are withdrawn. The prior claim that complete later request bodies had been audited is also withdrawn: retained traces contain message counts and incremental `newMessages`, not complete bodies. Targeted unread-context tests pass, but that trace format alone cannot substantiate the full-body claim. Historical V1 outcomes below remain unchanged.
+
+**Clean integrated Preview.5 result:** **2,834 passed, 47 skipped, zero failures**; 323 passed files, 3 skipped files, 326 total; **248.32 s**. Root and web typechecks pass on the exact `f0b8a9c` source. All four new test files pass within this run. Same Linux prerequisites/exclusions as the earlier clean run: Node 22.24.0, installed Vitis headers via process-local `CPATH`, 60-second test/hook defaults, generated/copied artifact directories excluded. No product test or frozen check was removed. The 47 unavailable/platform-specific skips are the same categories listed in the historical regression section; they remain skips, not passes.
+
+All **18** preserved original judge/fixture/response files match their pre-review SHA-256 manifest. Private red/green logs, hash verification, rescore and cost analysis: primary checkout `runs/rel2-preview4-review-20261216/`.
+
+### Preview.5 packages and local decision
+
+Built with unchanged `scripts/linux/build-desktop.sh` from `f0b8a9c`. Primary checkout `runs/rel2-preview4-review-20261216/packages/`:
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| Agent Bench-0.2.0-preview.5.AppImage | 140,690,638 | `63cb41f394c0e57244399049c409c7596c1fb2cf596c7054815ea832b17d77f4` |
+| agent-bench_0.2.0-preview.5_amd64.deb | 109,112,680 | `474755be55ddef1aacfa1f203c9ab903c83c5a8f9fee96fbd53a68d08e3d29b5` |
+
+Copied packages independently rehashed on Windows. Archive hygiene: **15,955 entries, zero forbidden entries**, shipped configuration identical. Both extracted Debian and AppImage launched with fresh profiles under Xvfb and returned configuration HTTP **200**. These smoke checks use `--no-sandbox`; installed sandbox behavior remains unqualified. The first smoke setup failed before launch because its evidence path was mistyped; the corrected validation script passed, and the failed log is retained. No product change or rebuild was required for that script correction. Older packages and deployment/configuration are preserved.
+
+**READY FOR SERVER VALIDATION: YES. READY FOR RELEASE: NO.** Local deterministic qualification and packaging are complete. This status uses the separately documented V2 adjudication and does not erase the failed original V1 gate. The measured write slowdown has not been fixed or remeasured; it remains an explicit performance acceptance limitation. Required installed-app Vivado/progress/cancel/restart and actual Qwen/GPT-OSS correctness/protocol/performance acceptance are **UNAVAILABLE on this workstation**, with no repeated connection attempts or local model installation. Follow [server validation instructions](REL2-SERVER-VALIDATION.md), retain every result and resolve required acceptance gaps before a release decision. No publication, deployment or merge is authorized by this status.
+
+Real Vivado build/report/bitstream and progress-UI evidence below is reused where code is unchanged; the new cache-failure path is covered by red/green offline controls. The executor/signoff, model adapter, agents, configuration, desktop and Linux scripts match the prior live candidate. This does not claim installed-app acceptance, IP-status coverage, physical hardware operation or clean-start autonomous design.
+
+## Preview.4 evaluator correction
 
 **Correction:** the previous semantic diagnosis of the question failures was wrong. Simulation confirms conditional maximum-count capture and next-edge registered use. Separate evaluator v2.0.0 controls reproduce V1 false negatives and the baseline fixed-latency false positive. Identical offline rescoring gives **REL2 3/3 vs C5a 2/3** under V2. The frozen **V1 gate remains 1/3 vs 2/3 — FAIL**; original judge, fixtures, responses and scores are unchanged. See [the independent audit](REL2-QUESTION-EVALUATOR-V2.md).
 
-Checkpoint ownership, Stop persistence, failed-inspection caching and write-time diagnosis are the next requested reliability checks. Readiness will be reassessed after their corrections and integrated qualification; no new inference has been launched.
+Checkpoint ownership, Stop persistence, failed-inspection caching and write-time diagnosis are complete as recorded above; no new inference was launched.
 
 ## Original preview.4 qualification (V1, retained historical record)
 
@@ -46,7 +81,7 @@ The replayed failure-time row sums elapsed time from the third failed `run_sim` 
 
 The current trace audit observed **23 validated complete-tool cancellations and zero length-limited replies**. Usage is estimated for those 23 response rows; aggregate token totals in the frozen comparison mix reported and estimated values and do not support a precise token-rate or token-saving claim. There were zero outer timeouts; write-r1 and write-r3 used their 600 s internal session limits. No preservation or unrelated code regression was observed.
 
-**Remaining local blocker.** Both failed question trials read `rtl/clk_div.v` and the named `rtl/pwm_gen.v`, but missed the conditional duty-latch timing fact. Actual post-guard request bodies omit the unread guess in all three trials, confirming the context fix operates in the live path. The semantic error remains after the files are read. Offline review found no further delivery defect to justify a shared code correction. Keep this gate failed; require a general, independently verified correction before another integrated milestone. Do not replace failed trials, add fixture-specific hints or change the frozen judge. Raw audit: `question-audit.json` and the retained request traces.
+**Historical diagnosis withdrawn.** The original question gate failed V1, but the answers' semantics and the claimed complete-body audit were misdiagnosed. See the current simulation/V2 audit and trace limitations above. The original gate, raw `question-audit.json` and retained traces remain preserved; no fixture-specific hints, replacement trials or frozen-judge edits were made.
 
 ## Regression decision
 
@@ -93,4 +128,4 @@ No rollout occurred. For a later approved rollout, back up user data/configurati
 
 Follow [REL2-SERVER-VALIDATION.md](REL2-SERVER-VALIDATION.md): installed sandbox/startup, real configured-model question/repair/follow-up, installed background bitstream/progress/cancel/restart, and actual Qwen/GPT-OSS protocol/reasoning/performance checks. Those servers were previously unreachable; no repeated connection attempts or local model installs were made. Mark unavailable checks explicitly and retain HOLD until required server gates pass. Server validation readiness never implies release readiness.
 
-Raw private evidence remains local in `runs/rel2-final-20261216/` and reused `runs/rel2-qualification-20261216/`. The copied installers' hashes and the retained real bitstream hash were rechecked after the live run. **Final decision: HOLD. READY FOR SERVER VALIDATION: NO. READY FOR RELEASE: NO.** The local question gate and required installed/server-model checks remain open. No unchanged-candidate resampling or further workstation model installation is justified by this qualification.
+Raw private evidence remains local in `runs/rel2-final-20261216/` and reused `runs/rel2-qualification-20261216/`. The copied installers' hashes and the retained real bitstream hash were rechecked after the live run. **Historical Preview.4 V1 decision: HOLD. READY FOR SERVER VALIDATION: NO. READY FOR RELEASE: NO.** The original V1 gate remains failed; the current corrected adjudication and Preview.5 decision appear at the top of this report. No unchanged-candidate resampling or further workstation model installation is justified.
