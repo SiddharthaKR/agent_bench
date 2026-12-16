@@ -1,5 +1,11 @@
 # Handoff: where the work stands and what comes next
 
+## 2026-12-16 — REL2 Preview.6 reliability candidate
+
+Continue on `rel2`; production/test/package source `0470f1b019ab47150052849a9608caaa41f780ef`, version `0.2.0-preview.6`. Reproduced inspection false success after `AB_DONE`, missing inspection unknowns, cross-request walkthrough evidence and asynchronous job-note reassignment are corrected with deterministic controls. Clean integrated Linux **2,855 passed / 47 skipped / zero failures**, root/web typechecks pass. Both versioned AppImage/deb builds, independent SHA-256 checks, hygiene/version/config and fresh-profile HTTP-200 launches pass. **READY FOR SERVER VALIDATION: YES; READY FOR RELEASE: NO.** See [the REL2 report](docs/REL2-QUALIFICATION-20261216.md) for exact installer hashes, scope and remaining limits. Private evidence/installers: primary checkout `runs/rel2-preview6-20261216/` (`packages/`). Preserve older packages and the dirty primary `master` checkout.
+
+Finish REL2 server acceptance before R3 or factory expansion. No new inference, synthesis/implementation, local Qwen/GPT-OSS installation, model-policy change or speed claim was needed. The retained write regression remains +37.18%; historical V1 failure and separately corrected V2 adjudication remain visible. Next after local qualification: [actual installed Vivado and Qwen/GPT-OSS checks](docs/REL2-SERVER-VALIDATION.md), including same-host performance acceptance and installed sandbox behavior. No publication/deployment/merge/push is authorized.
+
 ## 2026-12-15 — Integrated Work chat benchmark done; R9, A3.1, A6.1 offline progress
 
 - C3 integration `684c139` (R7 + R8 + retry) scored 7/12 independent code passes against C1's 4/12. It gained write-r1..r3 with no losses and no false Verified, so it is kept. Report: `runs/c3-integration-20261215/measure/summary.md`.

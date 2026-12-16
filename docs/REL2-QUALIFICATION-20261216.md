@@ -1,6 +1,61 @@
-# REL2 final qualification — Preview.5
+# REL2 final qualification — Preview.6
 
-## Current reliability candidate
+## Preview.6 inspection and execution evidence integrity
+
+Candidate **0.2.0-preview.6**, exact production/test/package source **`0470f1b019ab47150052849a9608caaa41f780ef`**, branch `rel2`. Work began from the clean existing REL2 worktree at `2764339`; the dirty primary `master` checkout and other worktrees were preserved. Nothing published, deployed, pushed, merged or programmed. Previous installers remain available for rollback.
+
+### Reproduced defects and minimal corrections
+
+- **REL2-QA6 inspection integrity:** injected exit 1/null results containing `AB_DONE` established `ran:true` and entered the success cache. Fatal `ERROR:` output after the marker also passed at exit 0. Eight assertions failed before production changes (including Tcl ordering and launch exceptions). The runner now requires exit 0, no timeout and completed output without fatal errors. Warnings and critical warnings alone remain valid. Launch exceptions become explicit unavailable inspection facts. The generated read-only Tcl places the completion marker after `close_project`, and no longer hides `report_compile_order` errors. Failed output exposes no computed facts; existing offline facts and unknowns remain. A separate red test reproduced removal of unknown compile-order/IP labels when a successful inspection emitted no matching rows; only answered unknowns are now removed. Existing cache eviction/deduplication code needed no further change. Retry without input changes, six concurrent callers, cached successes and an older failure settling after a newer revision all pass.
+- **REL2-QA7 walkthrough isolation:** deterministic A-edit/simulation → steered B-edit, B-question and B-check/edit controls failed before the fix: only the final owner's card existed and it used the original run's evidence range. The existing dispatch/checkpoint ownership boundary now closes each preceding execution's walkthrough and starts a fresh event/metrics range. A check belongs to its producing execution, B without simulation stays not-run, a question owns no prior files, and an additional edit makes a preceding check stale. This uses contiguous executed-work boundaries, preserving explicitly queried job evidence rather than blindly filtering all events by turn. Three rapid same-file requests at approval, execution and finalization each restore expected files, history and earlier evidence; a mixed four-request approval → execution → finalization sequence also passes. Queued Stop and Stop after a steered edit retain earlier valid results without cancelled queued history or a fabricated successful check. Restored snapshots retain legacy compatibility; no schema migration was introduced.
+- **REL2-QA7 asynchronous ownership:** a separate red control showed a restored job's note changing from origin turn 1 to unrelated active turn 3. Progress now uses its originating build step/job attempt, a captured callback owner or its persisted note owner. Unknown legacy ownership remains explicitly unowned (turn 0). The job ID, attempt and immutable input-hash evidence stay attached to the original step. Later `vivado_job` queries still contribute their independently validated current evidence to the querying work. No background jobs or linked evidence are discarded by an event-number filter.
+- **Test-harness race:** the broader Windows set passed 242 tests and failed one pre-existing fake-Vivado cancellation assertion: the parent PID was recorded before the fake child wrote `fake.pid`, so cancellation could prevent the asserted file from ever existing. The fixture now waits for child initialization before cancellation, retaining both parent/child death checks. This is not a product fix or relaxed deadline. The corrected four-file set passed **34/34**; extended mixed ownership **10/10** and extended walkthrough/Stop **5/5** pass. Root/web typechecks pass. Development failures and corrections are retained rather than erased.
+
+Private logs and local qualification scripts: primary checkout `runs/rel2-preview6-20261216/`. Red logs: `inspection-integrity-red.log`, `inspection-unknown-red.log`, `walkthrough-red.log`, `progress-ownership-red.log`; broad Windows diagnostic: `preview6-focused.log`; corrected controls: `preview6-corrected-focused.log`, `ownership-mixed-green.log`, `walkthrough-stop-green.log`. Final source diff was inspected with `git diff --check` before freezing. Installed server acceptance and physical hardware claims remain separate.
+
+### Integrated qualification and packages
+
+**Clean integrated Linux: 2,855 passed / 47 skipped / zero failures**, 324 passed files plus 3 skipped files, 327 total, **271.20 seconds**. Both root and web typechecks pass on exact source `0470f1b019ab47150052849a9608caaa41f780ef`. Established isolated WSL Ubuntu 22.04 checkout, Node 22.24.0, process-local installed Vitis include path, one worker, 60-second test/hook defaults and the same generated/copied-artifact exclusions as Preview.5. Exactly one integrated run was performed after the corrections were complete. No live inference, new synthesis/implementation, new models, tool reductions, permission changes or benchmark changes were requested or run. The existing optional Windows inspection fixture ran during focused tests; it is not installed Linux acceptance.
+
+The unchanged 47 Linux skips are: project references 16, dev checks 1, real Vivado inspection 1, bench RTLLM 1, testbench skeleton 4, cocotb chat 1, eval-run 4, Windows-specific Icarus path 1, cocotb backend 10, real HLS references 3, timing references 5. These require unavailable fixtures, SDK/backends or the other platform and are not passes. Existing separate real-tool evidence is reused only within its stated scope. The integrated suite includes background verification, failed/cancelled/incomplete/stale builds, timing/routing/DRC/constraints, artifact/input-hash checks, RTL-only and XPR discovery, read-only questions, session/checkpoint/approval/steering, restart/Stop and general software editing/verification regressions. Submission, compilation and a generated bitstream cannot substitute for engineering correctness, behavioral simulation or timing signoff; missing or changed evidence cannot establish a pass.
+
+Built using unchanged `scripts/linux/build-desktop.sh` on that exact source. Primary checkout installer directory: **`C:/Users/siddh/Documents/Personal/Harness/runs/rel2-preview6-20261216/packages/`**.
+
+| File | Bytes | SHA-256 |
+|---|---:|---|
+| Agent Bench-0.2.0-preview.6.AppImage | 140,690,666 | `e9cf51fa24de9072af16e30155d39f6ae9efd1781c790363c1ddda4b1e634e32` |
+| agent-bench_0.2.0-preview.6_amd64.deb | 109,113,184 | `095b9464f5c2ba1061569c1592744fe68c94f322bcb68f34ab98478d23edfb74` |
+
+Independent Windows SHA-256 results match the Linux build manifest. Archive hygiene: **15,955 entries, zero forbidden entries**, packaged version **0.2.0-preview.6**, shipped config byte-identical. Both extracted Debian and AppImage fresh-profile launches under Xvfb served their app page and `/api/config` with HTTP **200**. No model inference was launched by this check; actual configured-model service health is still a server gate. Both smoke launches use `--no-sandbox`; installed sandbox behavior, actual `.deb` installation and an interactive installed engineering workflow remain unqualified. Logs: `linux-{integrated,build,smoke}.log`, `package-sha256.txt`, `windows-sha256.json`, `package-hygiene.json`, `{deb,appimage}-preview6-launch.json`. Preview.5 and earlier installers/profiles/deployment configuration are preserved. Roll back with the retained installer and preserved user data; no rollout occurred.
+
+### Preserved evidence and remaining gates
+
+The retained earlier code comparison remains **12/12**, corrected V2 questions **3/3 vs 2/3**, original frozen V1 **1/3 vs 2/3 FAIL**. These are historical candidate measurements, not new Preview.6 measurements. The **+37.18% RTL write regression remains unresolved**; response time dominates the retained diagnosis. No new reproducible shared performance defect was established, and no expensive benchmark or speculative provider change was launched. The [retained write-cost report](REL2-WRITE-COST-20261216.md) remains unchanged.
+
+The [server instructions](REL2-SERVER-VALIDATION.md) now explicitly cover native/plaintext tools, normal streaming completion and cancellation, reasoning-token/context budgets, parsing recovery, repeated/fabricated output, actual versus rendered TTFT, generation speed, tool latency, total task cost and equivalent-budget correctness. Local Ollama generation cancellation is not presumed to work on every backend. Actual installed-app Vivado and actual Qwen/GPT-OSS protocol/correctness/performance acceptance remain **UNAVAILABLE** here. Reuse the existing real Vivado build/signoff evidence only within its stated limits. No new full real build or local inference was needed for these reliability fixes.
+
+### Preview.6 release checkpoint
+
+| Gate | Status | Scope / remaining limit |
+|---|---|---|
+| Vivado inspection integrity | PASS | Exit/timeout/fatal/cleanup, retry/cache/concurrency and unknown-fact controls |
+| Checkpoint and walkthrough isolation | PASS | Approval/execution/finalization, per-request changes/checks, stale checks, restore/restart |
+| Stop and restart reliability | PASS | Queued and steered cancellation; earlier valid results and snapshots preserved |
+| FPGA verification correctness | PASS | Independent automated signoff/report/input/artifact regressions; real prior evidence reused within limits |
+| General software development regressions | PASS | Integrated editing/checks, software tools, isolation, session and web fixtures |
+| Performance limitations | FAIL | Retained RTL write +37.18%; no Preview.6 speed measurement or unsupported correction |
+| Integrated automated tests | PASS | 2,855 pass / 47 skip / 0 fail; root/web typechecks pass |
+| Linux package validation | PASS | Both installers, independent hashes, hygiene/version/config and fresh-profile HTTP-200 launch |
+| Installed Vivado acceptance | UNAVAILABLE | Actual installed-app build/progress/cancel/restart and sandbox host checks pending |
+| Actual Qwen/GPT-OSS acceptance | UNAVAILABLE | Real protocol/reasoning/correctness/equivalent-budget performance checks pending |
+
+**READY FOR SERVER VALIDATION: YES**
+**READY FOR RELEASE: NO**
+**REMAINING RELEASE BLOCKERS:** actual installed-app Vivado acceptance, actual Qwen/GPT-OSS acceptance, installed sandbox behavior and a server acceptance decision addressing the retained write regression.
+**EXACT INSTALLER LOCATION:** `C:/Users/siddh/Documents/Personal/Harness/runs/rel2-preview6-20261216/packages/` (filenames and hashes above).
+**NEXT ACTION:** validate these exact verified installers on the intended servers using [REL2-SERVER-VALIDATION.md](REL2-SERVER-VALIDATION.md), retain every result and resolve the performance acceptance limitation. Continue REL2 before R3. No publication/deployment/merge/push authorization is implied.
+
+## Preview.5 retained local qualification
 
 Version **0.2.0-preview.5**, production/test/package source **`f0b8a9c`**, on `rel2`. The Preview.4 follow-up was implemented, not merely planned. No changes to factory features, agent roles, token budgets, validation requirements, deployment scripts or configuration. Nothing published, deployed, pushed, merged or programmed.
 
