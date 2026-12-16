@@ -12,3 +12,5 @@ Decision agreed 2026-12-16.
 - Report actual checks and remaining gaps. Existing release evidence does not qualify the changed Japanese candidate. Installed Vivado and actual model-server acceptance remain separate gates.
 
 Implementation commands, installer paths, hashes and verification results will be added after they exist.
+
+Ongoing rule: every future fix, change and improvement must account for both Japanese and English. Translate new interface text, check Japanese layout, share runtime behavior, and cover both locales in relevant regressions. Any exception or unavailable check must be explicit.
