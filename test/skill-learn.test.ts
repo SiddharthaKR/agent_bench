@@ -50,6 +50,10 @@ describe("proposeSkillFromTurn and saveLearnedSkill", () => {
 		{ type: "step", id: "s2", tool: "replace_lines", target: "cnt.v", status: "ok", thinking: "", call: "replace_lines cnt.v", result: "Updated cnt.v" },
 		{ type: "proposal", id: "s2", path: "cnt.v", isNew: false, diff: [{ kind: "del", text: "always_ff", line: 4 }, { kind: "add", text: "always @(posedge clk)", line: 4 }], state: "accepted" },
 		{ type: "step", id: "s3", tool: "compile", target: "cnt.v", status: "ok", thinking: "", call: "compile cnt.v", result: "0 errors" },
+		{ type: "step", id: "s4", tool: "run_sim", target: "cnt.v tb.v", status: "ok", thinking: "", call: "run_sim cnt.v tb.v", result: "PASS: 3 checks" },
+		{ type: "walkthrough", id: "w1", turn: 1, files: [{ path: "cnt.v", added: 1, removed: 1 }],
+			checks: [{ tool: "compile", target: "cnt.v", passed: false }, { tool: "compile", target: "cnt.v", passed: true }, { tool: "run_sim", target: "cnt.v tb.v", passed: true }],
+			verification: "passed", modelCalls: 1, toolCalls: 4, seconds: 1 },
 	];
 
 	it("builds a draft prompt containing the failing output, the fix, and the passing check", () => {

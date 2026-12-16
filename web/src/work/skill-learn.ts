@@ -4,15 +4,7 @@ export interface LearnedSkillDraft {
 	text: string;
 }
 
-export function hasRecoveredCheck(checks: readonly { passed: boolean; incomplete?: boolean }[]): boolean {
-	let sawFailure = false;
-	for (const check of checks) {
-		if (check.incomplete) continue;
-		if (!check.passed) sawFailure = true;
-		else if (sawFailure) return true;
-	}
-	return false;
-}
+export { canProposeSkill, hasRecoveredCheck } from "../../../src/shared/skill-learning.ts";
 
 async function callJson<T>(url: string, body: unknown): Promise<T> {
 	const response = await fetch(url, {

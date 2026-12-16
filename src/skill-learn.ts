@@ -4,6 +4,8 @@ import type { ServerConfig } from "./model.ts";
 import type { SessionEvent } from "./shared/api.ts";
 import { cleanSkillName, isValidSkillName } from "./skill-import.ts";
 import { loadSkills } from "./skills.ts";
+import { canProposeSkill } from "./shared/skill-learning.ts";
+export { hasRecoveredCheck } from "./shared/skill-learning.ts";
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
 const EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
@@ -18,15 +20,6 @@ export interface LearnedSkillDraft {
 	name: string;
 	description: string;
 	text: string;
-}
-
-export function hasRecoveredCheck(checks: readonly { passed: boolean; tool?: string; target?: string; error?: string }[]): boolean {
-	let sawFailure = false;
-	for (const check of checks) {
-		if (!check.passed) sawFailure = true;
-		else if (sawFailure) return true;
-	}
-	return false;
 }
 
 export function extractTurnLearningContext(
@@ -52,13 +45,16 @@ export function extractTurnLearningContext(
 		if (event.type === "proposal") proposals.set(event.id, event);
 	}
 
-	const firstFailIdx = steps.findIndex((s) => CHECK_TOOLS.has(s.tool) && s.status === "error");
-	if (firstFailIdx < 0) return null;
+	let firstFailIdx = -1;
 	let passIdx = -1;
-	for (let i = steps.length - 1; i > firstFailIdx; i--) {
+	for (let i = steps.length - 1; i > 0; i--) {
 		if (CHECK_TOOLS.has(steps[i]!.tool) && steps[i]!.status === "ok") {
-			passIdx = i;
-			break;
+			const pass = steps[i]!;
+			firstFailIdx = steps.findIndex((step, index) => index < i && step.status === "error" && step.tool === pass.tool && step.target === pass.target);
+			if (firstFailIdx >= 0) {
+				passIdx = i;
+				break;
+			}
 		}
 	}
 	if (passIdx < 0) return null;
@@ -126,7 +122,14 @@ export async function proposeSkillFromTurn(input: {
 	server: ServerConfig;
 	fetchFn?: typeof fetch;
 }): Promise<LearnedSkillDraft> {
-	const context = extractTurnLearningContext(input.events, input.walkthroughId);
+	const walkthrough = input.walkthroughId
+		? input.events.find(event => event.type === "walkthrough" && event.id === input.walkthroughId)
+		: [...input.events].reverse().find(event => event.type === "walkthrough");
+	if (!walkthrough || walkthrough.type !== "walkthrough" || !canProposeSkill(walkthrough)
+		|| (walkthrough.turn !== undefined && walkthrough.turn !== input.turn)) {
+		throw new Error("Only a successfully verified workflow with a current recovered check can propose a skill.");
+	}
+	const context = extractTurnLearningContext(input.events, walkthrough.id);
 	if (!context) throw new Error("No failing check that later passed in this turn.");
 	const fetchFn = input.fetchFn ?? fetch;
 	const response = await fetchFn(`${input.server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {

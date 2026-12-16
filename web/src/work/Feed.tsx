@@ -3,7 +3,7 @@ import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
 import type { FeedItem, ProposalEvent } from "./reduce.ts";
 import { filesAffectedFromTurn, summarizeRestorePreview, checkMark, verificationLabel, verificationTone, walkthroughVerification, type CheckpointInfo, type RestorePreview, type RestorePreviewSummary, type RestoreTarget } from "./safety.ts";
-import { hasRecoveredCheck, type LearnedSkillDraft } from "./skill-learn.ts";
+import { canProposeSkill, type LearnedSkillDraft } from "./skill-learn.ts";
 import { NetResultCard } from "./NetResultCard.tsx";
 import { PlotChart } from "./PlotChart.tsx";
 import { useShowVerificationCards, VerificationCard } from "../fpga/VerificationCard.tsx";
@@ -216,7 +216,7 @@ export function Feed({
 					{!c.passed && !c.incomplete && c.error && <div className="mono">{c.error}</div>}
 				</div>)}
 			</div>}
-			{onProposeSkill && hasRecoveredCheck(item.checks) && !skillDraft && !skillSaved && <div className="work-actions">
+			{onProposeSkill && canProposeSkill(item) && !skillDraft && !skillSaved && <div className="work-actions">
 				<button type="button" className="btn" disabled={skillBusy} onClick={() => {
 					setSkillBusy(true);
 					setSkillError("");
