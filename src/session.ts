@@ -397,8 +397,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
 		const notRestorableCalls = new Set<string>();
-		let turnFirstTokenMs: number | null = null;
-		let turnLastTokenMs: number | null = null;
+		let executionGenerationMs: number | null = 0;
+		let executionUsageEstimated = false;
 		let modelCalls = 0;
 		const totals = { questions: 0, unanswered: 0 };
 		let outputTokens = 0;
@@ -436,17 +436,32 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let executionModelStart = 0;
 		let executionOutputStart = 0;
 		let executionStartMs = Date.now();
-		const executionWalkthrough = (owner: number, end = events.length) => {
+		const executionMetrics = (owner: number) => {
 			const tokens = outputTokens - executionOutputStart;
-			const speed = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && tokens > 0
-				? tokens / ((turnLastTokenMs - turnFirstTokenMs) / 1000) : undefined;
+			const speed = executionGenerationMs !== null && executionGenerationMs > 0 && tokens > 0
+				? Math.round(tokens / (executionGenerationMs / 1000) * 10) / 10 : undefined;
+			return { turn: owner, checkpoint: `turn ${owner}`, task: turnPrompt,
+				server: currentServerName, model: currentServer.model,
+				modelCalls: modelCalls - executionModelStart, outputTokens: tokens, contextTokens: modelCalls > executionModelStart ? lastContextTokens : 0,
+				seconds: Math.round(Math.max(0, Date.now() - executionStartMs) / 100) / 10,
+				...(executionUsageEstimated ? { usageEstimated: true } : {}),
+				...(speed !== undefined ? { tokensPerSec: speed } : {}),
+			};
+		};
+		const executionWalkthrough = (owner: number, end = events.length) => {
 			return buildWalkthrough({
 				id: nextId("w"), events: events.slice(currentTurnStart, end),
-				modelCalls: modelCalls - executionModelStart, seconds: (Date.now() - executionStartMs) / 1000,
-				tokensPerSec: speed, model: currentServer.model, checkTools: projectToolNames,
+				...executionMetrics(owner), checkTools: projectToolNames,
 				...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}),
 				...(owner > 0 ? { checkpoint: `turn ${owner}` } : {}),
 			});
+		};
+		const publishExecution = (owner: number, wt: ReturnType<typeof buildWalkthrough>, running: boolean) => {
+			const execution = { ...executionMetrics(owner), ...(wt ? { seconds: wt.seconds } : {}) };
+			// Keep cumulative counters at their historical keys. The optional execution
+			// snapshot is the same owner/range as the walkthrough, including no evidence.
+			trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, ...execution,
+				modelCalls, outputTokens, ...totals, running, execution, verification: wt?.evidence ?? null });
 		};
 		const emit = (event: SessionEvent) => {
 			// Acceptance order can advance while an earlier tool is awaiting approval.
@@ -576,12 +591,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (status.statusLine) note(status.statusLine);
 			},
 			tools: activeSpecs,
-			trace,
+			trace: { ...trace, write(event) {
+				// Reuse the adapter's measured per-response generation intervals; wall
+				// time between tool calls and other requests is not generation time.
+				if (event.type === "response") {
+					if (event.usageEstimated === true) executionUsageEstimated = true;
+					if (event.usageReported === false || event.usageEstimated === true || typeof event.genTokPerSec !== "number" || !Number.isFinite(event.genTokPerSec) || event.genTokPerSec <= 0 || typeof event.outputTokens !== "number") executionGenerationMs = null;
+					else if (executionGenerationMs !== null) executionGenerationMs += event.outputTokens / event.genTokPerSec * 1000;
+				}
+				trace.write(event);
+			} },
 			fetchFn: options.fetchFn,
 			onDelta: (kind, delta) => {
-				const now = Date.now();
-				if (turnFirstTokenMs === null) turnFirstTokenMs = now;
-				turnLastTokenMs = now;
 				emit({ type: "stream", kind, delta });
 			},
 		});
@@ -816,6 +837,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						await finalizeTurnCheckpoint(cpDir, activeTurn, ctx.workspace);
 						// Steering advances only after the previous tool and evidence settle.
 						const previous = executionWalkthrough(activeTurn);
+						publishExecution(activeTurn, previous, true);
 						if (previous) emit({ ...previous, turn: activeTurn });
 					}
 					activeTurn = owner.turn;
@@ -828,8 +850,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					executionModelStart = modelCalls;
 					executionOutputStart = outputTokens;
 					executionStartMs = Date.now();
-					turnFirstTokenMs = null;
-					turnLastTokenMs = null;
+					executionGenerationMs = 0;
+					executionUsageEstimated = false;
+					publishExecution(activeTurn, null, true);
 					saved = reminded = verificationReminded = readReminded = false;
 				}
 			}
@@ -953,11 +976,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
 			const turnEventStart = eventStart;
 			currentTurnStart = turnEventStart;
-			const turnOutputStart = outputTokens;
-			const turnStartMs = Date.now();
-			turnFirstTokenMs = null;
-			turnLastTokenMs = null;
-			trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, running: true, ...totals });
+
 			emit({ type: "status", state: "working" });
 			deadline = createDeadline(agentFile.maxSeconds, () => {
 				for (const resolve of waiting.values()) resolve(false);
@@ -988,21 +1007,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				trace.write({ type: "run_end", ...questions.counts() });
 				totals.questions += questions.counts().questions;
 				totals.unanswered += questions.counts().unanswered;
-				const turnSpeed = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && outputTokens > turnOutputStart
-					? Math.round((outputTokens - turnOutputStart) / ((turnLastTokenMs - turnFirstTokenMs) / 1000) * 10) / 10
-					: undefined;
-				trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, contextTokens: lastContextTokens, ...(turnSpeed !== undefined ? { tokensPerSec: turnSpeed } : {}), ...totals });
 			}
 			if (guard.blocked > 0 && guard.allowed >= (agentFile.maxTurns ?? 40)) note(`Stopped after ${guard.allowed} tool calls. Tell the agent how to continue.`, "bad");
-			const turnTokens = outputTokens - turnOutputStart;
-			const tokensPerSec = turnFirstTokenMs !== null && turnLastTokenMs !== null && turnLastTokenMs > turnFirstTokenMs && turnTokens > 0
-				? turnTokens / ((turnLastTokenMs - turnFirstTokenMs) / 1000)
-				: undefined;
-			const wt = executionWalkthrough(finishedTurn, turnEventEnd);
-			if (wt?.evidence) {
-				const speed = tokensPerSec !== undefined && Number.isFinite(tokensPerSec) && tokensPerSec > 0 ? Math.round(tokensPerSec * 10) / 10 : undefined;
-				trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: text, modelCalls, outputTokens, contextTokens: lastContextTokens, ...(speed !== undefined ? { tokensPerSec: speed } : {}), verification: wt.evidence, ...totals });
-			}
+			// A request stopped before dispatch has no new execution to summarize.
+			const dispatched = !requestMessage || !cancelledRequests.has(requestMessage);
+			const wt = dispatched ? executionWalkthrough(finishedTurn, turnEventEnd) : null;
+			if (dispatched) publishExecution(finishedTurn, wt, false);
 			if (sessionBranch) {
 				if (wt) wt.branch = sessionBranch;
 				const dirty = await changedFiles(ctx.workspace);

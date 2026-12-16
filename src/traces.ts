@@ -166,8 +166,22 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 		}
 	} finally { reader.close(); input.destroy(); }
 	detail.elapsedMs = Math.max(0, (lastTime ?? 0) - (firstTime ?? 0));
-	if (!detail.verification && (hasSourceEdits || toolChecks.length > 0)) {
+	if (!("verification" in summary) && !summary.execution && (hasSourceEdits || toolChecks.length > 0)) {
 		detail.verification = buildToolVerification(hasSourceEdits, toolChecks, hasSourceEdits ? ["compile", "simulation"] : undefined);
+	}
+	// New session summaries carry a coherent execution snapshot. Legacy traces
+	// retain event-derived totals and verification when no explicit verdict exists.
+	const execution = object(summary.execution);
+	if (typeof execution.turn === "number") {
+		info.task = string(execution.task);
+		info.model = string(execution.model);
+		if (typeof execution.server === "string") info.server = execution.server;
+		info.modelCalls = number(execution.modelCalls);
+		detail.outputTokens = number(execution.outputTokens);
+		detail.contextTokens = number(execution.contextTokens);
+		detail.elapsedMs = Math.max(0, number(execution.seconds) * 1000);
+		delete info.tokensPerSec;
+		if (execution.usageEstimated !== true && typeof execution.tokensPerSec === "number" && Number.isFinite(execution.tokensPerSec) && execution.tokensPerSec > 0) info.tokensPerSec = execution.tokensPerSec;
 	}
 	return detail;
 }
