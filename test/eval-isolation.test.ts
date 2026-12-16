@@ -72,15 +72,22 @@ describe("core without examples/eval", () => {
 
 			const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
 			const env = { ...process.env, EVAL_ISOLATION_CHILD: "1", STARTERS_ISOLATION_CHILD: "1" };
+			const started = Date.now();
 
-			await execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env });
-			await execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "-p", path.join(copyDir, "web/tsconfig.json"), "--noEmit"], { cwd: copyDir, env });
-			await execFileAsync(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" });
+			// Root checking and the web pipeline are independent. Join both before
+			// cleanup, including on failure, so neither compiler holds the copy open.
+			const checks = await Promise.allSettled([
+				execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env }).then(() => console.log("isolation root check ms", Date.now() - started)),
+				// web:build already runs the web tsc before Vite; do not run it twice.
+				execFileAsync(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" }).then(() => console.log("isolation web build ms", Date.now() - started)),
+			]);
+			for (const check of checks) if (check.status === "rejected") throw check.reason;
 			await execFileAsync(
 				process.execPath,
 				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "--testTimeout=60000", "--hookTimeout=60000", "test/eval-isolation.test.ts", "test/workflow.test.ts", "test/server.test.ts"],
 				{ cwd: copyDir, env },
 			);
+			console.log("isolation nested tests ms", Date.now() - started);
 		}, 120_000);
 	}
 });
