@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { TraceDetail, TraceInfo, TraceRow } from "../../../src/shared/trace.ts";
@@ -35,7 +36,7 @@ function TimelineRow({ row }: { row: TraceRow }) {
 				<pre className="trace-text mono">{row.text}</pre>
 				<div className="trace-actions">
 					<button type="button" className="btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
-					<button type="button" className="btn" aria-pressed={raw} onClick={() => setRaw(!raw)}>Raw JSON</button>
+					<button type="button" className="btn" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("Raw JSON")}</button>
 				</div>
 				{error && <div className="small tone-bad" role="alert">{error}</div>}
 				{raw && <pre className="trace-text mono">{JSON.stringify(row.raw, null, 1)}</pre>}
@@ -116,53 +117,53 @@ export function TraceScreen({ sessionId, visible, requestedTraceId, onClearReque
 	return (
 		<section className="trace-screen">
 			<header className="trace-header">
-				<h1>Trace</h1>
+				<h1>{t("Trace")}</h1>
 				<span className="muted trace-agent">{info && [info.agent, info.server, info.model].filter(Boolean).join(" · ")}</span>
-				<label className="check"><input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />Errors only</label>
-				<label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />Follow latest match</label>
-				<button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>Reload</button>
+				<label className="check"><input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />{t("Errors only")}</label>
+				<label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />{t("Follow latest match")}</label>
+				<button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>{t("Reload")}</button>
 			</header>
-			<div className="trace-filters" role="group" aria-label="Trace filters">
-				<label>Search<input className="input" type="search" value={filters.query} onChange={(event) => setFilter("query", event.target.value)} placeholder="Task or session ID" /></label>
-				<label>Agent<select className="input" value={filters.agent} onChange={(event) => setFilter("agent", event.target.value)}>
-					<option value="">All agents</option>{optionsFor("agent").map((agent) => <option key={agent}>{agent}</option>)}
+			<div className="trace-filters" role="group" aria-label={t("Trace filters")}>
+				<label>{t("Search")}<input className="input" type="search" value={filters.query} onChange={(event) => setFilter("query", event.target.value)} placeholder={t("Task or session ID")} /></label>
+				<label>{t("Agent")}<select className="input" value={filters.agent} onChange={(event) => setFilter("agent", event.target.value)}>
+					<option value="">{t("All agents")}</option>{optionsFor("agent").map((agent) => <option key={agent}>{agent}</option>)}
 				</select></label>
-				<label>Model<select className="input" value={filters.model} onChange={(event) => setFilter("model", event.target.value)}>
-					<option value="">All models</option>{optionsFor("model").map((model) => <option key={model}>{model}</option>)}
+				<label>{t("Model")}<select className="input" value={filters.model} onChange={(event) => setFilter("model", event.target.value)}>
+					<option value="">{t("All models")}</option>{optionsFor("model").map((model) => <option key={model}>{model}</option>)}
 				</select></label>
-				<label>Status<select className="input" value={filters.status} onChange={(event) => setFilter("status", event.target.value as TraceFilters["status"])}>
-					<option value="">All statuses</option><option value="running">Running</option><option value="idle">Idle chats</option><option value="ended">Ended runs</option>
+				<label>{t("Status")}<select className="input" value={filters.status} onChange={(event) => setFilter("status", event.target.value as TraceFilters["status"])}>
+					<option value="">{t("All statuses")}</option><option value="running">{t("Running")}</option><option value="idle">{t("Idle chats")}</option><option value="ended">{t("Ended runs")}</option>
 				</select></label>
-				<label>Session<select className="input" value={filters.session} onChange={(event) => setFilter("session", event.target.value as TraceFilters["session"])}>
-					<option value="">All sessions</option><option value="current" disabled={!sessionId}>Current chat</option><option value="chat">Any chat</option><option value="standalone">Standalone runs</option>
+				<label>{t("Session")}<select className="input" value={filters.session} onChange={(event) => setFilter("session", event.target.value as TraceFilters["session"])}>
+					<option value="">{t("All sessions")}</option><option value="current" disabled={!sessionId}>{t("Current chat")}</option><option value="chat">{t("Any chat")}</option><option value="standalone">{t("Standalone runs")}</option>
 				</select></label>
-				{activeFilters && <button type="button" className="btn" onClick={() => setFilters(noFilters)}>Clear filters</button>}
+				{activeFilters && <button type="button" className="btn" onClick={() => setFilters(noFilters)}>{t("Clear filters")}</button>}
 			</div>
 			{(listError || detailError) && <div className="tone-bad" role="alert">{listError || detailError}</div>}
 			<div className="trace-columns">
-				<aside className="trace-runs card" aria-label="Runs">
-					<div className="label">Runs {loaded && `· ${filtered.length} of ${runs.length}`}</div>
-					{currentChatHidden && <p className="small muted">The current chat is hidden by the filters.</p>}
-					{sessionId && loaded && !currentChat && <p className="small muted">The current chat has no trace in the recent runs.</p>}
-					{!loaded && !listError && <p className="muted">Loading traces…</p>}
-					{loaded && runs.length === 0 && <p className="muted">No runs yet.</p>}
-					{runs.length > 0 && filtered.length === 0 && <p className="muted">No runs match the filters.</p>}
+				<aside className="trace-runs card" aria-label={t("Runs")}>
+					<div className="label">{t("Runs")} {loaded && `· ${filtered.length} of ${runs.length}`}</div>
+					{currentChatHidden && <p className="small muted">{t("The current chat is hidden by the filters.")}</p>}
+					{sessionId && loaded && !currentChat && <p className="small muted">{t("The current chat has no trace in the recent runs.")}</p>}
+					{!loaded && !listError && <p className="muted">{t("Loading traces…")}</p>}
+					{loaded && runs.length === 0 && <p className="muted">{t("No runs yet.")}</p>}
+					{runs.length > 0 && filtered.length === 0 && <p className="muted">{t("No runs match the filters.")}</p>}
 					{filtered.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => { onClearRequestedTrace?.(); setFollow(false); setSelection({ id: run.id, sessionId }); }}>
-						<span>{run.task.slice(0, 60) || (run.sessionId ? "Chat session" : "Agent run")}</span>
-						{run.sessionId === sessionId && sessionId && <span className="small">Current chat</span>}
+						<span>{run.task.slice(0, 60) || t(run.sessionId ? "Chat session" : "Agent run")}</span>
+						{run.sessionId === sessionId && sessionId && <span className="small">{t("Current chat")}</span>}
 						<span className="small muted">{[run.agent, run.model].filter(Boolean).join(" · ")}</span>
 						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {run.modelCalls} model calls · {traceStatus(run)}{run.reason ? ` (${run.reason})` : ""}{run.sessionId ? ` · session ${run.sessionId}` : ""}</span>
 					</button>)}
 				</aside>
 				{current ? <div className="trace-content">
 					<div className="trace-stats">
-						{[["Questions", current.info.questions ?? 0], ["Unanswered", current.info.unanswered ?? 0], ["LLM calls", current.info.modelCalls], ["Context (last)", formatTokens(current.contextTokens)], ["Tool errors", current.info.toolErrors], ["Elapsed", formatElapsed(current.elapsedMs)], ...(current.info.tokensPerSec !== undefined ? [["Speed", `${current.info.tokensPerSec} tok/s`]] : [])].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{label}</div><div>{value}</div></div>)}
+						{[["Questions", current.info.questions ?? 0], ["Unanswered", current.info.unanswered ?? 0], ["LLM calls", current.info.modelCalls], ["Context (last)", formatTokens(current.contextTokens)], ["Tool errors", current.info.toolErrors], ["Elapsed", formatElapsed(current.elapsedMs)], ...(current.info.tokensPerSec !== undefined ? [["Speed", `${current.info.tokensPerSec} tok/s`]] : [])].map(([label, value]) => <div className="card trace-stat" key={label}><div className="label">{t(String(label))}</div><div>{value}</div></div>)}
 					</div>
 					{current.verification && <VerificationCard verification={current.verification} />}
 					<div className="trace-timeline">
-						{rows.length === 0 ? <p className="muted">{errorsOnly ? "No errors or guards recorded." : "No events to show yet."}</p> : rows.map((row) => <TimelineRow key={`${selected}:${row.id}`} row={row} />)}
+						{rows.length === 0 ? <p className="muted">{t(errorsOnly ? "No errors or guards recorded." : "No events to show yet.")}</p> : rows.map((row) => <TimelineRow key={`${selected}:${row.id}`} row={row} />)}
 					</div>
-				</div> : selected && !detailError && <p className="muted">Loading timeline…</p>}
+				</div> : selected && !detailError && <p className="muted">{t("Loading timeline…")}</p>}
 			</div>
 		</section>
 	);

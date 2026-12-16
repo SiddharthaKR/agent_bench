@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
 # Agent Bench: build the Linux desktop app (AppImage and .deb) into dist-desktop/.
 # Usage: bash scripts/linux/build-desktop.sh
+# Japanese edition: bash scripts/linux/build-desktop.sh --japanese
 # Run bash scripts/linux/setup.sh first (it installs the npm packages and builds the web UI).
 # Use --check to only run the checks.
 # Use --with-evals for a test build that also has the Evals tab (eval add-on and VerilogEval problems);
 # its files are named Agent Bench-evals-<version>. The normal build, for sharing, leaves them out.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT" || exit 1
+
+if [ "${1:-}" = "--japanese" ]; then
+	export AGENT_BENCH_UI_LANGUAGE=ja
+	shift
+fi
+OUTPUT="dist-desktop"
+if [ "${AGENT_BENCH_UI_LANGUAGE:-}" = "ja" ]; then OUTPUT="dist-desktop-ja"; fi
 
 if [ "$(uname -s)" != "Linux" ]; then
 	echo "This builds the Linux app and must run on Linux (this is $(uname -s))."
@@ -41,9 +49,9 @@ npm run "$TARGET" -- --linux AppImage deb || { echo "Build failed."; exit 1; }
 
 echo
 echo "Built files:"
-ls -1t dist-desktop/*.AppImage dist-desktop/*.deb 2>/dev/null | sed 's/^/  /'
-APPIMAGE="$(ls -1t dist-desktop/*.AppImage 2>/dev/null | head -n1)"
-DEB="$(ls -1t dist-desktop/*.deb 2>/dev/null | head -n1)"
+ls -1t "$OUTPUT"/*.AppImage "$OUTPUT"/*.deb 2>/dev/null | sed 's/^/  /'
+APPIMAGE="$(ls -1t "$OUTPUT"/*.AppImage 2>/dev/null | head -n1)"
+DEB="$(ls -1t "$OUTPUT"/*.deb 2>/dev/null | head -n1)"
 if [ -n "$APPIMAGE" ]; then
 	chmod +x "$APPIMAGE"
 	echo

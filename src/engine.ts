@@ -184,6 +184,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				mode: reqExtra.mode,
 				branch: request.branch,
 				loadNotes: request.loadNotes,
+				responseLanguage: request.responseLanguage,
 				projectContext: request.projectContext,
 				verifyAfterEdit: request.verifyAfterEdit,
 				notesLimit: request.notesLimit,

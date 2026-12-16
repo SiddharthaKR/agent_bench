@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 // Right-click menu on the file tree, like an editor's explorer: new file or folder, rename, delete,
 // and Generate on register-map YAML files (/api/regmap).
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
@@ -141,22 +142,22 @@ export function FileMenu({
 		<div className="work-file-menu-area" onContextMenu={handleContextMenu}>
 			{children}
 			{menu && (
-				<div ref={box} className="settings-menu work-file-menu" role="menu" aria-label="File actions" style={{ left: menu.x, top: menu.y }}>
+				<div ref={box} className="settings-menu work-file-menu" role="menu" aria-label={t("File actions")} style={{ left: menu.x, top: menu.y }}>
 					{!menu.action && <>
 						{menu.target && <div className="settings-head" title={menu.target.path}>{nameOf(menu.target.path)}</div>}
-						<button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("newFile")}>New File…</button>
-						<button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("newFolder")}>New Folder…</button>
+						<button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("newFile")}>{t("New File…")}</button>
+						<button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("newFolder")}>{t("New Folder…")}</button>
 						{menu.target && <>
-							<button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("rename")}>Rename…</button>
-							<button type="button" className="settings-item btn btn-ghost tone-bad" role="menuitem" onClick={() => choose("delete")}>Delete</button>
+							<button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("rename")}>{t("Rename…")}</button>
+							<button type="button" className="settings-item btn btn-ghost tone-bad" role="menuitem" onClick={() => choose("delete")}>{t("Delete")}</button>
 						</>}
 						{menu.regmap && <button type="button" className="settings-item btn btn-ghost" role="menuitem" onClick={() => choose("generate")}>Generate register map…</button>}
 					</>}
 					{menu.action === "delete" && menu.target && <div className="work-file-menu-form">
-						<div className="small">Delete <strong>{menu.target.path}</strong>{menu.target.directory ? " and everything in it" : ""}? This cannot be undone.</div>
+						<div className="small">{t("Delete")} <strong>{menu.target.path}</strong>{menu.target.directory ? " and everything in it" : ""}{t("? This cannot be undone.")}</div>
 						<div className="work-actions">
-							<button type="button" className="btn btn-primary" disabled={menu.busy} autoFocus onClick={() => void run()}>Delete</button>
-							<button type="button" className="btn btn-ghost" onClick={() => setMenu(undefined)}>Cancel</button>
+							<button type="button" className="btn btn-primary" disabled={menu.busy} autoFocus onClick={() => void run()}>{t("Delete")}</button>
+							<button type="button" className="btn btn-ghost" onClick={() => setMenu(undefined)}>{t("Cancel")}</button>
 						</div>
 					</div>}
 					{menu.action && menu.action !== "delete" && <form className="work-file-menu-form" onSubmit={(e) => void run(e)}>
@@ -167,8 +168,8 @@ export function FileMenu({
 								onChange={(e) => setMenu({ ...menu, value: e.target.value })} />
 						</label>
 						<div className="work-actions">
-							<button type="submit" className="btn btn-primary" disabled={menu.busy || !menu.value.trim()}>{menu.action === "rename" ? "Rename" : menu.action === "generate" ? "Generate" : "Create"}</button>
-							<button type="button" className="btn btn-ghost" onClick={() => setMenu(undefined)}>Cancel</button>
+							<button type="submit" className="btn btn-primary" disabled={menu.busy || !menu.value.trim()}>{menu.action === "rename" ? t("Rename") : menu.action === "generate" ? "Generate" : t("Create")}</button>
+							<button type="button" className="btn btn-ghost" onClick={() => setMenu(undefined)}>{t("Cancel")}</button>
 						</div>
 					</form>}
 				</div>

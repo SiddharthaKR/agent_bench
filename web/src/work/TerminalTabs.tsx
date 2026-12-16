@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { createPty, killPty, listPtys, PtyUnavailableError } from "./pty.ts";
 import {
@@ -256,7 +257,7 @@ export function TerminalTabs(props: TerminalTabsProps) {
 
 	return <div className="work-pty-root" style={{ display: props.visible ? "flex" : "none" }}>
 		<div className="work-pty-bar">
-			<div className="work-pty-tabs" role="tablist" aria-label="Terminal tabs">
+			<div className="work-pty-tabs" role="tablist" aria-label={t("Terminal tabs")}>
 				{layout.tabs.map((tab) => {
 					const active = tab.id === layout.activeTabId;
 					return <div key={tab.id} className={`work-tab ${active ? "work-tab-active" : ""}`}>
@@ -282,8 +283,8 @@ export function TerminalTabs(props: TerminalTabsProps) {
 				<button
 					type="button"
 					className="btn btn-ghost work-pty-action"
-					aria-label="New terminal"
-					title="New terminal"
+					aria-label={t("New terminal")}
+					title={t("New terminal")}
 					disabled={busy}
 					onClick={() => void openNewShell({ kind: "tab" })}
 				>
@@ -298,7 +299,7 @@ export function TerminalTabs(props: TerminalTabsProps) {
 					title="Split right (Ctrl+Shift+5)"
 					onClick={() => void openNewShell({ kind: "split", tabId: activeTab.id, paneId: activeTab.activePaneId, direction: "right" })}
 				>
-					Split right
+					{t("Split right")}
 				</button>
 				<button
 					type="button"
@@ -307,15 +308,15 @@ export function TerminalTabs(props: TerminalTabsProps) {
 					title="Split down (Ctrl+Shift+&quot;)"
 					onClick={() => void openNewShell({ kind: "split", tabId: activeTab.id, paneId: activeTab.activePaneId, direction: "down" })}
 				>
-					Split down
+					{t("Split down")}
 				</button>
 				<button
 					type="button"
 					className="btn btn-ghost work-pty-action"
-					title="Copy last 60 lines into the chat box"
+					title={t("Copy last 60 lines into the chat box")}
 					onClick={handleSendToAgent}
 				>
-					Send to agent
+					{t("Send to agent")}
 				</button>
 				<button
 					type="button"
@@ -323,7 +324,7 @@ export function TerminalTabs(props: TerminalTabsProps) {
 					title="Close pane (Ctrl+Shift+W)"
 					onClick={() => handleClosePane(activeTab.id, activeTab.activePaneId)}
 				>
-					Close pane
+					{t("Close pane")}
 				</button>
 			</div>}
 		</div>

@@ -1,5 +1,6 @@
 import type { CreateSessionRequest, CreateSessionResponse } from "../../../src/shared/api.ts";
 import type { CheckpointInfo, RestorePreview, RestoreTarget, SessionMode } from "./safety.ts";
+import { japanese } from "../i18n.ts";
 
 export interface SessionInfo {
 	id: string;
@@ -52,7 +53,7 @@ export async function fetchSessionSummary(id: string): Promise<{ summary: string
 export async function createSessionWithMode(
 	request: CreateSessionRequest & { mode: SessionMode; branch?: boolean },
 ): Promise<CreateSessionResponse> {
-	return sessionPost<CreateSessionResponse>("", request);
+	return sessionPost<CreateSessionResponse>("", { ...request, ...(japanese ? { responseLanguage: "ja" } : {}) });
 }
 
 export async function setSessionMode(id: string, mode: SessionMode): Promise<{ ok: true }> {

@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 // Copilot-style context chips above the chat box: the open file, selected lines, and referred sessions.
 // On send, the file is named by path (the agent reads it if it needs to, which keeps a local model's
 // context small), the selection is sent as text, and referred sessions send their summary once.
@@ -87,14 +88,14 @@ export function ContextChips({
 	if (!file && !selection && sessions.length === 0 && !onAddSession) return null;
 	const remaining = availableSessions.filter((s) => !sessions.some((chip) => chip.id === s.id));
 
-	return <div className="context-chips" aria-label="Sent with your message">
+	return <div className="context-chips" aria-label={t("Sent with your message")}>
 		{file && <span className="context-chip" title={`The agent is told this file is open: ${file}`}>
 			<span aria-hidden="true">📄</span><span className="context-chip-text">{file}</span>
-			<button type="button" className="context-chip-x" aria-label="Do not send the current file" onClick={onRemoveFile}>×</button>
+			<button type="button" className="context-chip-x" aria-label={t("Do not send the current file")} onClick={onRemoveFile}>×</button>
 		</span>}
-		{selection && <span className="context-chip" title="The selected lines are sent as text">
+		{selection && <span className="context-chip" title={t("The selected lines are sent as text")}>
 			<span aria-hidden="true">✂</span><span className="context-chip-text">{selection.path}:{range(selection)}</span>
-			<button type="button" className="context-chip-x" aria-label="Do not send the selection" onClick={onRemoveSelection}>×</button>
+			<button type="button" className="context-chip-x" aria-label={t("Do not send the selection")} onClick={onRemoveSelection}>×</button>
 		</span>}
 		{sessions.map((s) => <span key={s.id} className="context-chip" title={`Earlier session "${s.title}" summary will be sent once`}>
 			<span aria-hidden="true">💬</span><span className="context-chip-text">{s.title}</span>
@@ -104,12 +105,12 @@ export function ContextChips({
 			<button type="button" className="btn btn-ghost small" aria-haspopup="listbox" aria-expanded={open} onClick={() => {
 				if (!open) onOpenSessions?.();
 				setOpen(!open);
-			}}>+ Session</button>
-			{open && <div className="session-picker-list context-session-list" role="listbox" aria-label="Refer to session">
+			}}>{t("+ Session")}</button>
+			{open && <div className="session-picker-list context-session-list" role="listbox" aria-label={t("Refer to session")}>
 				{remaining.map((row) => <div key={row.id} className="session-row" role="option" aria-selected={false}>
 					<button type="button" className="session-row-title" title={row.title} onClick={() => { setOpen(false); onAddSession(row); }}>{row.title}</button>
 				</div>)}
-				{remaining.length === 0 && <div className="session-empty small muted">No sessions available.</div>}
+				{remaining.length === 0 && <div className="session-empty small muted">{t("No sessions available.")}</div>}
 			</div>}
 		</div>}
 	</div>;

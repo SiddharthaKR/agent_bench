@@ -18,7 +18,7 @@ const buildStatus = ensureWebBuild(root);
 if (buildStatus !== 0) process.exit(buildStatus);
 
 const electronBin = resolveElectronBin();
-const run = spawnSync(electronBin, ["."], { cwd: root, stdio: "inherit", shell: false });
+const run = spawnSync(electronBin, [".", ...process.argv.slice(2)], { cwd: root, stdio: "inherit", shell: false });
 if (run.error) {
 	console.error(run.error);
 	process.exit(1);

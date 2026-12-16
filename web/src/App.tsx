@@ -1,3 +1,4 @@
+import { t, japanese, localizedView } from "./i18n.ts";
 import { AgentsScreen } from "./agents/AgentsScreen.tsx";
 import { useCallback, useEffect, useState } from "react";
 import type { AppConfig } from "../../src/shared/api.ts";
@@ -64,7 +65,7 @@ export function App() {
 	const [config, setConfig] = useState<AppConfig | null>(null);
 	const [error, setError] = useState("");
 	const [lab, setLab] = useState(() => stored("ab.lab", "true") !== "false");
-	const [view, setView] = useState<View>(() => initialView(stored("ab.view", "work"), lab, evalPlugin !== null));
+	const [view, setView] = useState<View>(() => localizedView(initialView(stored("ab.view", "work"), lab, evalPlugin !== null)) as View);
 	const { settings, change: changeSettings } = useSettings();
 	const dark = settings.theme === "dark";
 	const [agent, setAgent] = useState(() => stored("ab.agent", ""));
@@ -98,7 +99,7 @@ export function App() {
 	}, [dark]);
 
 	// Guides show only if the setup allows them (AGENT_BENCH_GUIDES) and the user has them on.
-	const guidesOn = config?.guides !== false && settings.guides;
+	const guidesOn = !japanese && config?.guides !== false && settings.guides;
 	const connected = config !== null && !error;
 	const available = config ?? { agents: [], servers: [], defaultFolder: "" };
 
@@ -147,7 +148,7 @@ export function App() {
 		setFolder,
 	};
 	const go = useCallback((next: View) => {
-		setView(next);
+		setView(localizedView(next) as View);
 		store("ab.view", next);
 	}, []);
 	useEffect(() => {
@@ -183,7 +184,7 @@ export function App() {
 				<span className="project-name" title={projectFolder}>{projectFolder.split(/[\\/]/).filter(Boolean).at(-1) ?? projectFolder}</span>
 				<div className="spacer" />
 				<label className="check">
-					Agent
+					{t("Agent")}
 					<select
 						className="input"
 						value={agentId}
@@ -200,7 +201,7 @@ export function App() {
 					</select>
 				</label>
 				<label className="check">
-					Model server
+					{t("Model server")}
 					<select
 						className="input"
 						value={serverId}
@@ -218,34 +219,34 @@ export function App() {
 				</label>
 				{/* Always shown (read-only unless LM Studio) so switching servers does not shift the top bar. */}
 				<label className="check" title={current?.isLmStudio ? undefined : "This server's model is set in config.json."}>
-					Model
-					<select className="input" aria-label="Model" value={current?.isLmStudio ? selectedModel : current?.model ?? ""} disabled={!current?.isLmStudio || modelsLoading || liveModels.length === 0} onChange={(event) => {
+					{t("Model")}
+					<select className="input" aria-label={t("Model")} value={current?.isLmStudio ? selectedModel : current?.model ?? ""} disabled={!current?.isLmStudio || modelsLoading || liveModels.length === 0} onChange={(event) => {
 						const next = event.target.value;
 						setModelByServer((old) => ({ ...old, [serverId]: next }));
 						store(`ab.model.${serverId}`, next);
 					}}>
 						{!current?.isLmStudio ? <option value={current?.model ?? ""}>{current?.model || "—"}</option> : <>
-						{liveModels.length === 0 && <option value="">No models loaded</option>}
+						{liveModels.length === 0 && <option value="">{t("No models loaded")}</option>}
 						{liveModels.map((model) => <option key={model} value={model}>{model}</option>)}
 						</>}
 					</select>
 				</label>
 				<ModelInfo server={current} model={current?.isLmStudio ? selectedModel : current?.model ?? ""} loadedContext={discoveredServer === serverId ? discoveredContexts[selectedModel] : undefined} />
-				<span role="status" className={connected && (!current?.isLmStudio || Boolean(selectedModel)) ? "connection connected" : "connection"}>{error || (connected ? current?.isLmStudio && !selectedModel ? "No model loaded" : "Connected" : "Connecting…")}</span>
-				{guidesOn && <button type="button" className="btn" onClick={() => go("help")}>Help</button>}
-				{evalPlugin && <label className="check">
+				<span role="status" className={connected && (!current?.isLmStudio || Boolean(selectedModel)) ? "connection connected" : "connection"}>{error || t(connected ? current?.isLmStudio && !selectedModel ? "No model loaded" : "Connected" : "Connecting…")}</span>
+				{guidesOn && <button type="button" className="btn" onClick={() => go("help")}>{t("Help")}</button>}
+				{!japanese && evalPlugin && <label className="check">
 					<input type="checkbox" checked={lab} onChange={(event) => {
 						const enabled = event.target.checked;
 						setLab(enabled);
 						store("ab.lab", String(enabled));
 						if (!enabled && view === "evals") go("work");
 					}} />
-					Lab tools
+					{t("Lab tools")}
 				</label>}
 			</header>
-			<nav aria-label="Views" className="activity-bar">
-				{views.filter(({ id }) => id !== "evals" || (evalPlugin !== null && lab)).map(({ id, label, icon }) =>
-					<button type="button" key={id} className="btn btn-ghost" title={label} aria-label={label} aria-pressed={view === id} onClick={() => go(id)}>
+			<nav aria-label={t("Views")} className="activity-bar">
+				{views.filter(({ id }) => localizedView(id) === id && (id !== "evals" || (evalPlugin !== null && lab))).map(({ id, label, icon }) =>
+					<button type="button" key={id} className="btn btn-ghost" title={t(label)} aria-label={t(label)} aria-pressed={view === id} onClick={() => go(id)}>
 						<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><path d={icon} /></svg>
 					</button>)}
 				<div className="activity-spacer" />
@@ -258,22 +259,22 @@ export function App() {
 				<div hidden={view !== "work"} style={{ height: "100%" }}>
 					<WorkScreen {...props} onChangeSettings={changeSettings} onTraceSession={(id) => { setTraceRunId(""); setTraceSessionId(id); }} />
 				</div>
-				<div hidden={view !== "workflows"} style={{ height: "100%" }}>
+				{!japanese && <div hidden={view !== "workflows"} style={{ height: "100%" }}>
 					<WorkflowsScreen {...props} />
-				</div>
+				</div>}
 				<div hidden={view !== "trace"} style={{ height: "100%" }}>
 					<TraceScreen {...props} sessionId={traceSessionId} requestedTraceId={traceRunId} onClearRequestedTrace={() => setTraceRunId("")} visible={view === "trace"} />
 				</div>
 				<div hidden={view !== "agents"} style={{ height: "100%" }}>
 					<AgentsScreen {...props} onChanged={reloadConfig} />
 				</div>
-				{evalPlugin && lab && <div hidden={view !== "evals"} style={{ height: "100%" }}><evalPlugin.EvalsScreen server={serverId} model={selectedModel} /></div>}
-				<div hidden={view !== "calc"} style={{ height: "100%" }}>
+				{!japanese && evalPlugin && lab && <div hidden={view !== "evals"} style={{ height: "100%" }}><evalPlugin.EvalsScreen server={serverId} model={selectedModel} /></div>}
+				{!japanese && <div hidden={view !== "calc"} style={{ height: "100%" }}>
 					<CalculatorsScreen folder={projectFolder} />
-				</div>
-				<div hidden={view !== "help"} style={{ height: "100%" }}>
+				</div>}
+				{!japanese && <div hidden={view !== "help"} style={{ height: "100%" }}>
 					<HelpScreen onView={go} />
-				</div>
+				</div>}
 				</>}
 			</main>
 			</ShowVerificationCards.Provider>

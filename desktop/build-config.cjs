@@ -10,11 +10,13 @@
 const pkg = require("../package.json");
 
 function createConfig(platform = process.platform) {
+	const japanese = process.env.AGENT_BENCH_UI_LANGUAGE === "ja";
 	return {
 		...pkg.build,
+		...(japanese ? { appId: "local.agentbench.japanese", productName: "Agent Bench Japanese", artifactName: "Agent-Bench-Japanese-${version}-${arch}.${ext}", directories: { ...pkg.build.directories, output: "dist-desktop-ja" } } : {}),
 		npmRebuild: platform !== "win32",
 		files: [...pkg.build.files, "!desktop/build-config.cjs"],
-		extraMetadata: { homepage: process.env.AGENT_BENCH_HOMEPAGE || "http://localhost" },
+		extraMetadata: { homepage: process.env.AGENT_BENCH_HOMEPAGE || "http://localhost", ...(japanese ? { name: "agent-bench-ja", version: process.env.AGENT_BENCH_BUILD_VERSION || `${pkg.version}-ja.1`, agentBenchUiLanguage: "ja" } : {}) },
 		linux: {
 			...pkg.build.linux,
 			maintainer: process.env.AGENT_BENCH_DEB_MAINTAINER || "Agent Bench <agent-bench@localhost>",

@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useRef, useState } from "react";
 import { appendNote, archiveNotes, draftNotes, fetchNotes, nextNotesLimit, saveNotes, todayDate } from "./notes.ts";
 
@@ -105,34 +106,34 @@ export function NotesDialog({
 		}
 	};
 
-	return <div className="notes-backdrop" role="dialog" aria-modal="true" aria-label="Add to project notes">
+	return <div className="notes-backdrop" role="dialog" aria-modal="true" aria-label={t("Add to project notes")}>
 		<div className="card notes-dialog">
 			<div className="section-header">
-				<span className="section-title">Add to project notes</span>
-				<button type="button" className="btn btn-ghost small" disabled={busy} onClick={onClose} aria-label="Close">×</button>
+				<span className="section-title">{t("Add to project notes")}</span>
+				<button type="button" className="btn btn-ghost small" disabled={busy} onClick={onClose} aria-label={t("Close")}>×</button>
 			</div>
-			{loading && <div className="small muted">Drafting notes…</div>}
+			{loading && <div className="small muted">{t("Drafting notes…")}</div>}
 			<label className="field">
-				<span className="label">New note draft</span>
+				<span className="label">{t("New note draft")}</span>
 				<textarea className="input mono" rows={5} value={draft} disabled={busy} onChange={(e) => setDraft(e.target.value)} />
 			</label>
 			<label className="field">
-				<span className="label">Current notes (.agentbench/NOTES.md)</span>
+				<span className="label">{t("Current notes (.agentbench/NOTES.md)")}</span>
 				<textarea ref={currentNotesRef} className="input mono" rows={6} value={currentNotes} disabled={busy} onChange={(e) => { setCurrentNotes(e.target.value); setTrimHint(false); }} />
 			</label>
 			<div className={`small ${overLimit ? "tone-bad" : "muted"}`}>
-				{totalChars} / {limit} characters{overLimit ? ` — over the ${limit} character limit.` : ""}
+				{totalChars} / {limit} {t("characters")}{overLimit ? ` — over the ${limit} character limit.` : ""}
 			</div>
-			{trimHint && overLimit && <div className="small muted">Edit the current notes box above until it fits, then click Add.</div>}
+			{trimHint && overLimit && <div className="small muted">{t("Edit the current notes box above until it fits, then click Add.")}</div>}
 			{overLimit && <div className="work-actions">
-				<button type="button" className="btn small" disabled={busy} onClick={() => { setTrimHint(true); currentNotesRef.current?.focus(); }}>Trim</button>
-				<button type="button" className="btn small" disabled={busy || !draft.trim()} onClick={() => void handleStartNew()}>Start new notes</button>
+				<button type="button" className="btn small" disabled={busy} onClick={() => { setTrimHint(true); currentNotesRef.current?.focus(); }}>{t("Trim")}</button>
+				<button type="button" className="btn small" disabled={busy || !draft.trim()} onClick={() => void handleStartNew()}>{t("Start new notes")}</button>
 				{nextLimit && onRaiseLimit && <button type="button" className="btn small" disabled={busy} onClick={() => onRaiseLimit(nextLimit)}>Raise the limit ({nextLimit})</button>}
 			</div>}
 			{error && <div className="small tone-bad" role="alert">{error}</div>}
 			<div className="work-actions">
-				<button type="button" className="btn btn-primary small" disabled={busy || loading || !draft.trim() || overLimit} onClick={() => void handleAdd()}>Add</button>
-				<button type="button" className="btn btn-ghost small" disabled={busy} onClick={onClose}>Cancel</button>
+				<button type="button" className="btn btn-primary small" disabled={busy || loading || !draft.trim() || overLimit} onClick={() => void handleAdd()}>{t("Add")}</button>
+				<button type="button" className="btn btn-ghost small" disabled={busy} onClick={onClose}>{t("Cancel")}</button>
 			</div>
 		</div>
 	</div>;

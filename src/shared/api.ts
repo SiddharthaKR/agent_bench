@@ -139,6 +139,8 @@ type SessionEventBody =
 export type SessionEvent = SessionEventBody & { turn?: number };
 
 export interface CreateSessionRequest {
+	/** Opt-in prose preference; code, identifiers and tool protocols remain unchanged. */
+	responseLanguage?: "ja";
 	protect?: string[];
 	agent: string;
 	folder: string;

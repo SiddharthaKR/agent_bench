@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useState } from "react";
 import { parseUnifiedDiff } from "./git.ts";
 import { discardTryBothRun, fetchTryBoth, keepTryBothChoice, type TryBothChange, type TryBothStateResponse } from "./try-both.ts";
@@ -40,8 +41,8 @@ function AttemptColumn({ label, server, events, changes }: {
 						<div className="work-walkthrough-checks">
 							{wt.checks.map((c, idx) => (
 								<div key={idx} className={`small ${c.passed && !c.ranBeforeLastEdit ? "tone-ok" : "tone-warn"}`}>
-									{checkMark(c).symbol} {c.tool}{c.target ? ` (${c.target})` : ""}{c.incomplete && <> <span className="pill warn">not verified</span></>}
-									{c.ranBeforeLastEdit && <> <span className="pill warn">ran before last edit{c.editedAfter ? `: ${c.editedAfter}` : ""}</span></>}
+									{checkMark(c).symbol} {c.tool}{c.target ? ` (${c.target})` : ""}{c.incomplete && <> <span className="pill warn">{t("not verified")}</span></>}
+									{c.ranBeforeLastEdit && <> <span className="pill warn">{t("ran before last edit")}{c.editedAfter ? `: ${c.editedAfter}` : ""}</span></>}
 								</div>
 							))}
 						</div>
@@ -128,7 +129,7 @@ export function TryBothView({ id, onDone, onError }: TryBothViewProps) {
 	return (
 		<div className="work-try-view">
 			<div className="work-edit-heading">
-				<strong>Try on both</strong>
+				<strong>{t("Try on both")}</strong>
 				<div className="work-actions" style={{ marginLeft: "auto" }}>
 					<button type="button" className="btn btn-primary" disabled={!state.done || busy} onClick={() => void keep("a")}>Keep A</button>
 					<button type="button" className="btn btn-primary" disabled={!state.done || busy} onClick={() => void keep("b")}>Keep B</button>

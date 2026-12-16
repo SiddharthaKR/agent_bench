@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { loadWindowState, saveWindowState } from "./window-state.mjs";
@@ -7,11 +8,14 @@ import { installCsp } from "./csp.mjs";
 import { withIcarusOnPath } from "./icarus-path.mjs";
 import { filterPreferences, isOwnedPreferenceKey, loadPreferences, savePreferences } from "./preferences.mjs";
 import { claimInstance, loadAppPage } from "./startup.mjs";
+import { desktopLanguage, localizedAppUrl } from "./ui-language.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoDir = path.resolve(__dirname, "..");
 
-app.setName("Agent Bench");
+const metadata = JSON.parse(readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"));
+const uiLanguage = desktopLanguage(process.argv, metadata);
+app.setName(uiLanguage === "ja" || metadata.agentBenchUiLanguage === "ja" ? "Agent Bench Japanese" : "Agent Bench");
 
 let serverHandle = null;
 let mainWindow = null;
@@ -46,10 +50,10 @@ async function chooseFolder(win) {
 function buildMenu(win) {
 	const template = [
 		{
-			label: "File",
+			label: uiLanguage === "ja" ? "ファイル" : "File",
 			submenu: [
 				{
-					label: "Open Folder…",
+					label: uiLanguage === "ja" ? "フォルダーを開く…" : "Open Folder…",
 					accelerator: "CmdOrCtrl+O",
 					click: async () => {
 						const folder = await chooseFolder(win);
@@ -60,24 +64,24 @@ function buildMenu(win) {
 						}
 					},
 				},
-				{ role: "reload" },
+				{ role: "reload", label: uiLanguage === "ja" ? "再読み込み" : "Reload" },
 				{ type: "separator" },
-				{ role: "quit" },
+				{ role: "quit", label: uiLanguage === "ja" ? "終了" : "Quit" },
 			],
 		},
 		{
-			label: "View",
+			label: uiLanguage === "ja" ? "表示" : "View",
 			submenu: [
-				{ role: "zoomIn" },
-				{ role: "zoomOut" },
-				{ role: "resetZoom" },
+				{ role: "zoomIn", label: uiLanguage === "ja" ? "拡大" : "Zoom In" },
+				{ role: "zoomOut", label: uiLanguage === "ja" ? "縮小" : "Zoom Out" },
+				{ role: "resetZoom", label: uiLanguage === "ja" ? "倍率をリセット" : "Actual Size" },
 				{ type: "separator" },
 				{ role: "togglefullscreen" },
 				{ role: "toggleDevTools" },
 			],
 		},
 		{
-			label: "Help",
+			label: uiLanguage === "ja" ? "ヘルプ" : "Help",
 			submenu: [
 				{
 					label: "About",
@@ -205,7 +209,7 @@ if (primaryInstance) app.whenReady().then(async () => {
 
 	ipcMain.handle("agent-bench:choose-folder", () => chooseFolder(mainWindow));
 	buildMenu(mainWindow);
-	await loadAppPage(mainWindow, serverHandle.url);
+	await loadAppPage(mainWindow, localizedAppUrl(serverHandle.url, uiLanguage));
 }).catch(async (error) => {
 	console.error(error);
 	try {

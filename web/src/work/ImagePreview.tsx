@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useState } from "react";
 
 interface ImagePreviewProps {
@@ -54,7 +55,7 @@ export function ImagePreview({ folder, path, revision, onReload }: ImagePreviewP
 			<span className="work-path">Previewing {path}</span>
 			{dims && <span className="pill">{dims.w} × {dims.h} px</span>}
 			{bytes !== null && <span className="pill">{formatBytes(bytes)}</span>}
-			<button type="button" className="btn btn-ghost small work-save-hint" onClick={onReload}>Reload</button>
+			<button type="button" className="btn btn-ghost small work-save-hint" onClick={onReload}>{t("Reload")}</button>
 		</div>
 		<div className="work-image-preview">
 			{error ? <p className="tone-bad work-padding">{error}</p>

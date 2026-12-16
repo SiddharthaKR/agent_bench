@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 // Interactive SVG waveform viewer for the Work screen's Wave tab; fetches paged VCD changes from /api/wave.
 import { useEffect, useMemo, useState, type MouseEvent, type WheelEvent } from "react";
 import { boxes, timeX, type Sample } from "./wave-layout.ts";
@@ -77,8 +78,8 @@ function SignalSidebar({
 		<aside data-contextual-target="rtl-wave-signals">
 			<input
 				className="input"
-				aria-label="Search signals"
-				placeholder="Search signals"
+				aria-label={t("Search signals")}
+				placeholder={t("Search signals")}
 				value={search}
 				onChange={event => onSearch(event.target.value)}
 			/>
@@ -128,7 +129,7 @@ function WaveToolbar({
 					{label}
 				</button>
 			))}
-			{cursor !== undefined && <output>Cursor {cursor}</output>}
+			{cursor !== undefined && <output>{t("Cursor")} {cursor}</output>}
 		</div>
 	);
 }
@@ -175,7 +176,7 @@ function WaveSvg({
 	}
 
 	return (
-		<svg role="img" aria-label="Signal waveforms" viewBox={`0 0 ${SVG_WIDTH} ${height}`} data-contextual-target="rtl-wave-cursor" onWheel={handleWheel} onClick={handleClick}>
+		<svg role="img" aria-label={t("Signal waveforms")} viewBox={`0 0 ${SVG_WIDTH} ${height}`} data-contextual-target="rtl-wave-cursor" onWheel={handleWheel} onClick={handleClick}>
 			{Array.from({ length: 6 }, (_, index) => (
 				<g key={index}>
 					<line x1={160 * index} x2={160 * index} y1={20} y2={height} className="wave-grid" />
@@ -256,9 +257,9 @@ function CursorValues({
 }) {
 	if (signals.length === 0) return null;
 	return (
-		<table className="wave-values" aria-label="Values at cursor" data-contextual-target="rtl-wave-values">
+		<table className="wave-values" aria-label={t("Values at cursor")} data-contextual-target="rtl-wave-values">
 			<thead>
-				<tr><th>Signal</th><th>{cursor === undefined ? "Value (click the waves to set the cursor)" : `Value at ${cursor}`}</th><th>Radix</th></tr>
+				<tr><th>{t("Signal")}</th><th>{cursor === undefined ? "Value (click the waves to set the cursor)" : `Value at ${cursor}`}</th><th>{t("Radix")}</th></tr>
 			</thead>
 			<tbody>
 				{signals.map(signal => {
@@ -377,13 +378,13 @@ export function WaveView({ folder, path, focus, gtkwaveButton = true }: { folder
 	}
 
 	return (
-		<section className="wave-view" aria-label="Wave" data-contextual-target="rtl-wave-view">
+		<section className="wave-view" aria-label={t("Wave")} data-contextual-target="rtl-wave-view">
 			<header className="work-edit-heading">
-				<strong>Wave</strong>
+				<strong>{t("Wave")}</strong>
 				<span className="work-path">{path}</span>
 				{meta && <span className="pill">{meta.timescale} / tick</span>}
 				{gtkwaveButton && gtkwaveAvailable && (
-					<button type="button" className="btn small" data-contextual-target="rtl-open-gtkwave" onClick={() => { void openInGtkWave(); }}>Open in GTKWave</button>
+					<button type="button" className="btn small" data-contextual-target="rtl-open-gtkwave" onClick={() => { void openInGtkWave(); }}>{t("Open in GTKWave")}</button>
 				)}
 			</header>
 			{error && <p role="alert" className="tone-bad">{error}</p>}

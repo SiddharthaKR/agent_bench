@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 // User settings, opened from the gear at the bottom of the left bar (a small menu, like VS Code's).
 // Saved per user in browser storage ("ab.settings"); the desktop app keeps it in its own profile.
 import { useEffect, useRef, useState } from "react";
@@ -103,28 +104,28 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 		return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
 	}, [open]);
 	const toggle = (key: "showThinking" | "renderMarkdown" | "contextChips" | "chatExtras" | "tryOnBoth" | "stickyFolders" | "ipPins" | "compileAfterEdit" | "vivadoLogDigest" | "errorLibraryHints" | "collectErrorCandidates" | "gtkwaveButton" | "wiresharkButton" | "askRemote" | "speculativeDecoding" | "escalate" | "guides" | "loadNotes" | "projectContext" | "verifyAfterEdit" | "verificationCard", label: string, help: string) =>
-		<label className="settings-item" title={help}>
+		<label className="settings-item" title={t(help)}>
 			<input type="checkbox" checked={settings[key]} onChange={(event) => change({ [key]: event.target.checked })} />
-			<span>{label}</span>
+			<span>{t(label)}</span>
 		</label>;
 	return <div className="settings" ref={root}>
-		<button type="button" className="btn btn-ghost" title="Settings" aria-label="Settings" aria-controls={open ? "settings-panel" : undefined} aria-expanded={open} onClick={(event) => {
+		<button type="button" className="btn btn-ghost" title={t("Settings")} aria-label={t("Settings")} aria-controls={open ? "settings-panel" : undefined} aria-expanded={open} onClick={(event) => {
 			const rect = event.currentTarget.getBoundingClientRect();
 			setPlace({ left: rect.right + 6, bottom: Math.max(8, window.innerHeight - rect.bottom) });
 			setOpen(!open);
 		}}>
 			<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" /></svg>
 		</button>
-		{open && <section id="settings-panel" className="settings-menu settings-panel" aria-label="Settings" style={{ ...place, maxWidth: `calc(100vw - ${place.left + 8}px)`, maxHeight: `calc(100dvh - ${place.bottom + 8}px)` }}>
-			<div className="settings-head">Settings</div>
+		{open && <section id="settings-panel" className="settings-menu settings-panel" aria-label={t("Settings")} style={{ ...place, maxWidth: `calc(100vw - ${place.left + 8}px)`, maxHeight: `calc(100dvh - ${place.bottom + 8}px)` }}>
+			<div className="settings-head">{t("Settings")}</div>
 			<details name="settings-category" className="settings-category">
-				<summary>Appearance</summary>
+				<summary>{t("Appearance")}</summary>
 				<div className="settings-category-items">
 					<label className="settings-item settings-theme">
-						<span>Theme</span>
+						<span>{t("Theme")}</span>
 						<select className="input" value={settings.theme} onChange={(event) => change({ theme: event.target.value as Settings["theme"] })}>
-							<option value="dark">Dark</option>
-							<option value="light">Light</option>
+							<option value="dark">{t("Dark")}</option>
+							<option value="light">{t("Light")}</option>
 						</select>
 					</label>
 					{toggle("stickyFolders", "Sticky folder rows", "Keep folder names pinned at the top of the file tree while you scroll inside them.")}
@@ -132,7 +133,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 				</div>
 			</details>
 			<details name="settings-category" className="settings-category">
-				<summary>Chat</summary>
+				<summary>{t("Chat")}</summary>
 				<div className="settings-category-items">
 					{toggle("showThinking", "Show model thinking", "Show what the model thinks, live while it works and folded above each answer.")}
 					{toggle("renderMarkdown", "Render Markdown", "Format agent answers using Markdown.")}
@@ -142,12 +143,12 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 				</div>
 			</details>
 			<details name="settings-category" className="settings-category">
-				<summary>Project context</summary>
+				<summary>{t("Project context")}</summary>
 				<div className="settings-category-items">
 					{toggle("projectContext", "Automatic project understanding", "Detect languages, build systems, important files, checks and a compact source map for each new coding session. Turn off to keep the prompt minimal.")}
 					{toggle("loadNotes", "Load project notes in new sessions", "Include .agentbench/NOTES.md in the prompt when starting a new session.")}
 					<label className="settings-item settings-theme">
-						<span>Notes limit</span>
+						<span>{t("Notes limit")}</span>
 						<select className="input" value={settings.notesLimit} onChange={(event) => change({ notesLimit: Number(event.target.value) as Settings["notesLimit"] })}>
 							<option value={4000}>4000</option>
 							<option value={8000}>8000</option>
@@ -157,7 +158,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 				</div>
 			</details>
 			<details name="settings-category" className="settings-category">
-				<summary>FPGA and verification</summary>
+				<summary>{t("FPGA and verification")}</summary>
 				<div className="settings-category-items">
 					{toggle("verifyAfterEdit", "Verify source edits", "After source code changes, remind the agent once to run a relevant test, build, lint, compile or simulation. Turn off to allow edit-only turns without a reminder.")}
 					{toggle("verificationCard", "Verification cards", "Show the Verification card (checks run, verdict, repro) under turns, traces, workflows and evals. Off by default.")}
@@ -170,7 +171,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 				</div>
 			</details>
 			<details name="settings-category" className="settings-category">
-				<summary>Models</summary>
+				<summary>{t("Models")}</summary>
 				<div className="settings-category-items">
 					{onScanModels && <button type="button" className="btn settings-item" disabled={modelsLoading} onClick={onScanModels}>{modelsLoading ? "Scanning LM Studio models…" : "Scan LM Studio models"}</button>}
 					{toggle("speculativeDecoding", "Speculative decoding when compatible", "Use a configured draft model on compatible LM Studio servers.")}

@@ -1,3 +1,7 @@
+html[lang="ja"] {
+	--sans: "Noto Sans CJK JP", "Yu Gothic", "Meiryo", system-ui, sans-serif;
+}
+
 :root {
 	--bg: #0F1115;
 	--card: #13161B;

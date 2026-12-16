@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 // The session picker in Agent chat: a button showing the current session that opens a list.
 // Each row has its own rename (✎) and delete (🗑) buttons, like a chat history list.
 import { useEffect, useRef, useState } from "react";
@@ -35,20 +36,20 @@ export function SessionPicker({ sessions, activeId, initiallyOpen = false, onOpe
 	const choose = (id: string) => { setOpen(false); onSelect(id); };
 
 	return <div className="session-picker" ref={root}>
-		<button type="button" className="input session-picker-button" aria-label="Session" aria-haspopup="listbox" aria-expanded={open}
+		<button type="button" className="input session-picker-button" aria-label={t("Session")} aria-haspopup="listbox" aria-expanded={open}
 			onClick={() => { if (!open) onOpen(); setOpen(!open); }}>
 			<span className="session-picker-title">{current?.title ?? "New session"}</span>
 			<span aria-hidden="true">▾</span>
 		</button>
-		{open && <div className="session-picker-list" role="listbox" aria-label="Sessions">
-			<button type="button" className="session-row session-new" onClick={() => choose("")}>+ New session</button>
+		{open && <div className="session-picker-list" role="listbox" aria-label={t("Sessions")}>
+			<button type="button" className="session-row session-new" onClick={() => choose("")}>{t("+ New session")}</button>
 			{sessions.map((row) => <div key={row.id} className="session-row" role="option" aria-selected={row.id === activeId}>
 				<button type="button" className="session-row-title" title={row.title} onClick={() => choose(row.id)}>{row.title}</button>
-				{onContinue && <button type="button" className="session-row-action" aria-label={`Continue from ${row.title}`} title="Continue from this session" onClick={() => { setOpen(false); onContinue(row); }}>↪</button>}
-				<button type="button" className="session-row-action" aria-label={`Rename ${row.title}`} title="Rename" onClick={() => { setOpen(false); onRename(row); }}>✎</button>
-				<button type="button" className="session-row-action session-row-delete" aria-label={`Delete ${row.title}`} title="Delete" onClick={() => { setOpen(false); onDelete(row); }}>🗑</button>
+				{onContinue && <button type="button" className="session-row-action" aria-label={`Continue from ${row.title}`} title={t("Continue from this session")} onClick={() => { setOpen(false); onContinue(row); }}>↪</button>}
+				<button type="button" className="session-row-action" aria-label={`Rename ${row.title}`} title={t("Rename")} onClick={() => { setOpen(false); onRename(row); }}>✎</button>
+				<button type="button" className="session-row-action session-row-delete" aria-label={`Delete ${row.title}`} title={t("Delete")} onClick={() => { setOpen(false); onDelete(row); }}>🗑</button>
 			</div>)}
-			{sessions.length === 0 && <div className="session-empty small muted">No saved sessions yet.</div>}
+			{sessions.length === 0 && <div className="session-empty small muted">{t("No saved sessions yet.")}</div>}
 		</div>}
 	</div>;
 }

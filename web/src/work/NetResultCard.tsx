@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useState } from "react";
 import type { NetCaptureFlow, NetResult } from "../../../src/shared/net.ts";
 import {
@@ -222,7 +223,7 @@ export function NetResultCard({
 							<div className="net-kpi"><span className="label">Jitter</span><strong className="mono">{(result.jitterMs ?? 0).toFixed(3)} ms</strong></div>
 							<div className="net-kpi"><span className="label">Loss</span><strong className={`mono ${(result.lostPercent ?? 0) > 0 ? "tone-bad" : ""}`}>{(result.lostPercent ?? 0).toFixed(2)}%</strong></div>
 						</>}
-					<div className="net-kpi"><span className="label">Path</span><span className="mono small">{result.client} → {result.server} ({result.durationSec}s)</span></div>
+					<div className="net-kpi"><span className="label">{t("Path")}</span><span className="mono small">{result.client} → {result.server} ({result.durationSec}s)</span></div>
 					{(result.cpuHostPercent !== undefined || result.cpuRemotePercent !== undefined) && (
 						<div className="net-kpi"><span className="label">CPU</span><span className="mono small">host {result.cpuHostPercent ?? "—"}% / remote {result.cpuRemotePercent ?? "—"}%</span></div>
 					)}
@@ -235,22 +236,22 @@ export function NetResultCard({
 				<div className="net-kpi"><span className="label">Avg RTT</span><strong className="mono">{result.avgMs.toFixed(2)} ms</strong></div>
 				{result.p99Ms !== undefined && <div className="net-kpi"><span className="label">p99 RTT</span><strong className="mono">{result.p99Ms.toFixed(2)} ms</strong></div>}
 				<div className="net-kpi"><span className="label">Loss</span><strong className={`mono ${result.lossPercent > 0 ? "tone-bad" : ""}`}>{result.lossPercent.toFixed(1)}%</strong></div>
-				<div className="net-kpi"><span className="label">Path</span><span className="mono small">{result.from} → {result.to} ({result.tool})</span></div>
+				<div className="net-kpi"><span className="label">{t("Path")}</span><span className="mono small">{result.from} → {result.to} ({result.tool})</span></div>
 			</div>}
 
 			{result.kind === "expect" && <div className="net-expect">
 				<div className="net-kpis">
-					<div className="net-kpi"><span className="label">Verdict</span><strong className={result.passed ? "tone-ok" : "tone-bad"}>{result.passed ? "PASS" : "FAIL"}</strong></div>
+					<div className="net-kpi"><span className="label">{t("Verdict")}</span><strong className={result.passed ? "tone-ok" : "tone-bad"}>{result.passed ? t("PASS") : t("FAIL")}</strong></div>
 					<div className="net-kpi"><span className="label">Target</span><span className="mono small">{result.targetId}</span></div>
 				</div>
 				<table className="net-table small">
-					<thead><tr><th>Rule</th><th>Expected</th><th>Observed</th><th>Status</th></tr></thead>
+					<thead><tr><th>{t("Rule")}</th><th>{t("Expected")}</th><th>{t("Observed")}</th><th>{t("Status")}</th></tr></thead>
 					<tbody>
 						{result.rules.map((r, i) => <tr key={i}>
 							<td className="mono">{r.rule}</td>
 							<td className="mono">{r.expected}</td>
 							<td className="mono">{r.observed}</td>
-							<td className={r.passed ? "tone-ok" : "tone-bad"}>{r.passed ? "PASS" : "FAIL"}</td>
+							<td className={r.passed ? "tone-ok" : "tone-bad"}>{r.passed ? t("PASS") : t("FAIL")}</td>
 						</tr>)}
 					</tbody>
 				</table>
@@ -258,10 +259,10 @@ export function NetResultCard({
 
 			{result.kind === "counters" && <>
 				<div className="net-kpis">
-					<div className="net-kpi"><span className="label">Changed</span><strong className="mono">{result.changes.length}</strong></div>
+					<div className="net-kpi"><span className="label">{t("Changed")}</span><strong className="mono">{result.changes.length}</strong></div>
 					<div className="net-kpi"><span className="label">Hosts</span><span className="mono small">{result.hosts.join(", ")}</span></div>
 					<div className="net-kpi"><span className="label">Ifaces</span><span className="mono small">{result.ifaces.join(", ")}</span></div>
-					{result.elapsedSec !== undefined && <div className="net-kpi"><span className="label">Elapsed</span><span className="mono small">{result.elapsedSec.toFixed(1)}s</span></div>}
+					{result.elapsedSec !== undefined && <div className="net-kpi"><span className="label">{t("Elapsed")}</span><span className="mono small">{result.elapsedSec.toFixed(1)}s</span></div>}
 				</div>
 				{result.changes.length > 0 ? <table className="net-table small">
 					<thead><tr><th>Host</th><th>Iface</th><th>Counter</th><th>Delta</th><th>Rate/s</th></tr></thead>
@@ -311,25 +312,25 @@ export function NetResultCard({
 
 			<div className="net-card-actions">
 				{folder && !hideSave && !saving && (
-					<button type="button" className="btn small" data-contextual-target="network-save-run" onClick={() => { setSaveName(defaultSavedRunName(result)); setSaving(true); }}>Save run</button>
+					<button type="button" className="btn small" data-contextual-target="network-save-run" onClick={() => { setSaveName(defaultSavedRunName(result)); setSaving(true); }}>{t("Save run")}</button>
 				)}
 				{saving && <form className="net-save-form" onSubmit={(e) => { e.preventDefault(); void handleSave(); }}>
 					<input
 						className="input mono small"
-						aria-label="Saved run name"
+						aria-label={t("Saved run name")}
 						value={saveName}
 						onChange={(e) => setSaveName(e.target.value)}
 						disabled={saveBusy}
 					/>
-					<button type="submit" className="btn btn-primary small" disabled={saveBusy || !saveName.trim()}>{saveBusy ? "Saving…" : "Save"}</button>
-					<button type="button" className="btn btn-ghost small" disabled={saveBusy} onClick={() => setSaving(false)}>Cancel</button>
+					<button type="submit" className="btn btn-primary small" disabled={saveBusy || !saveName.trim()}>{saveBusy ? "Saving…" : t("Save")}</button>
+					<button type="button" className="btn btn-ghost small" disabled={saveBusy} onClick={() => setSaving(false)}>{t("Cancel")}</button>
 				</form>}
 				{savedPath && (
 					onOpenFile
-						? <button type="button" className="btn btn-ghost small mono tone-ok" onClick={() => onOpenFile(savedPath)}>Saved {savedPath}</button>
-						: <span className="small mono tone-ok">Saved {savedPath}</span>
+						? <button type="button" className="btn btn-ghost small mono tone-ok" onClick={() => onOpenFile(savedPath)}>{t("Saved")} {savedPath}</button>
+						: <span className="small mono tone-ok">{t("Saved")} {savedPath}</span>
 				)}
-				{wiresharkReady && <button type="button" className="btn small" data-contextual-target="network-wireshark" onClick={() => void handleWireshark()}>Open in Wireshark</button>}
+				{wiresharkReady && <button type="button" className="btn small" data-contextual-target="network-wireshark" onClick={() => void handleWireshark()}>{t("Open in Wireshark")}</button>}
 				{saveError && <span className="small tone-bad" role="alert">{saveError}</span>}
 				{wiresharkError && <span className="small tone-bad" role="alert">{wiresharkError}</span>}
 			</div>

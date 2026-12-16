@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { TreeNode } from "../../../src/shared/api.ts";
 import { NetResultCard, ThroughputChart } from "./NetResultCard.tsx";
@@ -46,13 +47,13 @@ function ComparisonPanel({ cmp }: { cmp: RunComparison }) {
 	];
 	return <section className="net-compare card">
 		<div className="net-compare-head">
-			<strong>Compare: <span className="mono">{cmp.aLabel}</span> vs <span className="mono">{cmp.bLabel}</span></strong>
+			<strong>{t("Compare:")} <span className="mono">{cmp.aLabel}</span> vs <span className="mono">{cmp.bLabel}</span></strong>
 		</div>
 		<TotalsBarChart bars={cmp.totals} aLabel={cmp.aLabel} bLabel={cmp.bLabel} />
 		{overlaid.length > 0 && <ThroughputChart series={overlaid} colors={colors} />}
 		{cmp.metrics.length > 0 && <table className="net-table small">
 			<thead>
-				<tr><th>Metric</th><th>{cmp.aLabel}</th><th>{cmp.bLabel}</th><th>Diff</th><th>% change</th></tr>
+				<tr><th>Metric</th><th>{cmp.aLabel}</th><th>{cmp.bLabel}</th><th>{t("Diff")}</th><th>% change</th></tr>
 			</thead>
 			<tbody>
 				{cmp.metrics.map(m => {
@@ -70,7 +71,7 @@ function ComparisonPanel({ cmp }: { cmp: RunComparison }) {
 		</table>}
 		{cmp.counters.length > 0 && <table className="net-table small">
 			<thead>
-				<tr><th>Host</th><th>Iface</th><th>Counter</th><th>{cmp.aLabel}</th><th>{cmp.bLabel}</th><th>Diff</th></tr>
+				<tr><th>Host</th><th>Iface</th><th>Counter</th><th>{cmp.aLabel}</th><th>{cmp.bLabel}</th><th>{t("Diff")}</th></tr>
 			</thead>
 			<tbody>
 				{cmp.counters.map((c, idx) => <tr key={idx} className={c.priority ? "tone-bad" : ""}>
@@ -143,12 +144,12 @@ export function SavedRunView({ folder, path, text, wiresharkButton = true, initi
 			{saved.savedAt && <span className="small muted mono">{saved.savedAt}</span>}
 			{saved.hosts && saved.hosts.length > 0 && <span className="pill">{saved.hosts.join(", ")}</span>}
 			<label className="net-compare-picker small" data-contextual-target="network-compare">
-				<span>Compare with…</span>
+				<span>{t("Compare with…")}</span>
 				<select className="input small" value={comparePath} onChange={(e) => {
 					setComparePath(e.target.value);
 					if (!e.target.value) setCompareText("");
 				}}>
-					<option value="">None</option>
+					<option value="">{t("None")}</option>
 					{choices.map(choice => <option key={choice} value={choice}>{choice}</option>)}
 				</select>
 			</label>

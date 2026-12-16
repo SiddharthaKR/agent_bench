@@ -1,3 +1,4 @@
+import { t } from "./i18n.ts";
 // The ⓘ button in the top bar: the settings the chosen server and model run with, in one place.
 import { useEffect, useRef, useState } from "react";
 import type { ServerInfo } from "../../src/shared/api.ts";
@@ -35,8 +36,8 @@ export function ModelInfo({ server, model, loadedContext }: { server: ServerInfo
 	}, [open]);
 	if (!server) return null;
 	return <div className="model-info" ref={root}>
-		<button type="button" className="btn btn-ghost model-info-button" aria-label="Model settings" aria-expanded={open} title="Model settings in use" onClick={() => setOpen(!open)}>ⓘ</button>
-		{open && <dl className="model-info-list" aria-label="Model settings in use">
+		<button type="button" className="btn btn-ghost model-info-button" aria-label={t("Model settings")} aria-expanded={open} title={t("Model settings in use")} onClick={() => setOpen(!open)}>ⓘ</button>
+		{open && <dl className="model-info-list" aria-label={t("Model settings in use")}>
 			{modelInfoRows(server, model, loadedContext).map((row) => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
 			<p className="small muted">Change these in config.json, or in config.local.json for this machine.</p>
 		</dl>}

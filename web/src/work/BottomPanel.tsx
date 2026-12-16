@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PanelClose } from "./panel-visibility.tsx";
 import { listen } from "../api.ts";
@@ -110,12 +111,12 @@ export function BottomPanel(props: BottomPanelProps) {
 	const errors = problems.filter((p) => p.severity === "error").length;
 	const warnings = problems.filter((p) => p.severity === "warning").length;
 
-	return <section className="work-bottom" data-contextual-target="network-terminal" style={props.open ? { height: props.height + "px" } : undefined} aria-label="Bottom panel">
+	return <section className="work-bottom" data-contextual-target="network-terminal" style={props.open ? { height: props.height + "px" } : undefined} aria-label={t("Bottom panel")}>
 		<div className="work-bottom-tabs">
 			{(["Terminal", "Problems", "Output"] as const).map((name) => {
 				const active = props.open && props.tab === name;
 				return <button key={name} type="button" className="btn btn-ghost work-bottom-tab" aria-pressed={active} onClick={() => props.onSelectTab(name)}>
-					<span>{name}</span>
+					<span>{t(name)}</span>
 					{name === "Problems" && (errors > 0 || warnings > 0) && (
 						<span className={`pill ${errors > 0 ? "bad" : "warn"}`}>{errors}E · {warnings}W</span>
 					)}
@@ -137,7 +138,7 @@ export function BottomPanel(props: BottomPanelProps) {
 			) : props.tab === "Terminal" && <div className="work-terminal">
 				<div className="small muted work-pty-fallback-note">{unavailableReason}</div>
 				<div className="work-terminal-output mono" ref={outRef}>
-					{lines.length === 0 ? <div className="muted">Run a command in {props.folder}</div> : lines.map((line, i) => (
+					{lines.length === 0 ? <div className="muted">{t("Run a command in")} {props.folder}</div> : lines.map((line, i) => (
 						<div key={i} className={line.stream === "stderr" ? "tone-bad" : line.stream === "info" ? "muted" : ""}>{line.text || " "}</div>
 					))}
 				</div>
@@ -145,7 +146,7 @@ export function BottomPanel(props: BottomPanelProps) {
 					<input
 						className="input mono"
 						aria-label="Terminal command"
-						placeholder="Run a command"
+						placeholder={t("Run a command")}
 						value={command}
 						onChange={(event) => { setCommand(event.target.value); setHistIndex(-1); }}
 						onKeyDown={(event) => {
@@ -157,11 +158,11 @@ export function BottomPanel(props: BottomPanelProps) {
 							setCommand(next.value);
 						}}
 					/>
-					{runningId && <button type="button" className="btn btn-danger" onClick={() => void stopTerminal(runningId).catch(props.onError)}>Stop</button>}
+					{runningId && <button type="button" className="btn btn-danger" onClick={() => void stopTerminal(runningId).catch(props.onError)}>{t("Stop")}</button>}
 				</form>
 			</div>}
 			{props.open && props.tab === "Problems" && <div className="work-problems">
-				{problems.length === 0 ? <p className="muted work-padding">No recognized diagnostics in command output.</p> : problems.map((p, i) => (
+				{problems.length === 0 ? <p className="muted work-padding">{t("No recognized diagnostics in command output.")}</p> : problems.map((p, i) => (
 					<button key={i} type="button" className="btn btn-ghost work-problem-row" disabled={!p.file} onClick={() => { if (p.file) props.onOpenFile(p.file, p.line || 1); }}>
 						<span className={p.severity === "error" ? "tone-bad" : "tone-warn"}>{p.severity}</span>
 						<span className="mono">{p.file ? `${p.file}:${p.line}${p.column ? `:${p.column}` : ""}` : "—"}</span>
@@ -174,7 +175,7 @@ export function BottomPanel(props: BottomPanelProps) {
 				{props.output ? <>
 					<p className="small muted work-output-label">{[props.output.tool, props.output.target].filter(Boolean).join(" · ")}</p>
 					<pre className="work-block">{props.output.result}</pre>
-				</> : <p className="muted work-padding">No agent command output yet.</p>}
+				</> : <p className="muted work-padding">{t("No agent command output yet.")}</p>}
 			</div>}
 		</div>
 	</section>;

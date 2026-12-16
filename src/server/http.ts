@@ -956,6 +956,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.yolo !== undefined) booleanField(body.yolo, "YOLO");
 			if (body.branch !== undefined && typeof body.branch !== "boolean") throw new HttpError(400, "Branch must be true or false.");
 			if (body.loadNotes !== undefined && typeof body.loadNotes !== "boolean") throw new HttpError(400, "Load notes must be true or false.");
+			if (body.responseLanguage !== undefined && body.responseLanguage !== "ja") throw new HttpError(400, "Response language must be ja when provided.");
 			if (body.projectContext !== undefined && typeof body.projectContext !== "boolean") throw new HttpError(400, "Project understanding must be true or false.");
 			if (body.verifyAfterEdit !== undefined && typeof body.verifyAfterEdit !== "boolean") throw new HttpError(400, "Verify after edits must be true or false.");
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");

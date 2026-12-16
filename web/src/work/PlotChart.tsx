@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { useRef, useState, type MouseEvent, type RefObject } from "react";
 import type { CsvPlotData, CsvPlotPoint, CsvPlotSeries } from "../../../src/shared/api.ts";
 import {
@@ -260,7 +261,7 @@ export function SavePngButton({
 						onChange={(e) => setNameInput(e.target.value)}
 					/>
 					<button type="submit" className="btn btn-primary small" disabled={busy || !nameInput.trim()}>
-						{busy ? "Saving…" : "Save"}
+						{busy ? "Saving…" : t("Save")}
 					</button>
 					<button
 						type="button"
@@ -271,7 +272,7 @@ export function SavePngButton({
 							setError(null);
 						}}
 					>
-						Cancel
+						{t("Cancel")}
 					</button>
 				</form>
 			)}
@@ -285,7 +286,7 @@ export function SavePngButton({
 						disabled={busy}
 						onClick={() => void performSave(conflict.name, true)}
 					>
-						Overwrite
+						{t("Overwrite")}
 					</button>
 					<button
 						type="button"
@@ -297,7 +298,7 @@ export function SavePngButton({
 							setMode("naming");
 						}}
 					>
-						Rename
+						{t("Rename")}
 					</button>
 					<button
 						type="button"
@@ -308,7 +309,7 @@ export function SavePngButton({
 							setMode("idle");
 						}}
 					>
-						Cancel
+						{t("Cancel")}
 					</button>
 				</div>
 			)}

@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { createContext, useContext } from "react";
 import type { VerificationCheck, VerificationSummary } from "../../../src/shared/api.ts";
 
@@ -35,7 +36,7 @@ export function VerificationCard({ verification, compact = false, turnStatus }: 
 	const deltas = verification.deltas && Object.entries(verification.deltas).map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" · ");
 	const content = (
 		<>
-			<div className="wf-row"><strong>Verification</strong><span className={`pill ${status.tone}`}>{status.label}</span></div>
+			<div className="wf-row"><strong>{t("Verification")}</strong><span className={`pill ${status.tone}`}>{t(status.label)}</span></div>
 			<div className="small mono">{checks || "No command checks recorded."}</div>
 			{details.map((line) => <div className="small mono" key={line}>{line}</div>)}
 			{deltas && <div className="small mono">vs baseline: {deltas}</div>}
@@ -46,6 +47,6 @@ export function VerificationCard({ verification, compact = false, turnStatus }: 
 		</>
 	);
 	return compact
-		? <div className="work-verification" aria-label="Verification evidence">{content}</div>
-		: <section className="card" aria-label="Verification evidence">{content}</section>;
+		? <div className="work-verification" aria-label={t("Verification evidence")}>{content}</div>
+		: <section className="card" aria-label={t("Verification evidence")}>{content}</section>;
 }

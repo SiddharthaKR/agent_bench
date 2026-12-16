@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 // Which Work screen panels are open. A closed panel is not drawn; the "Show:" row brings it back.
 // The choice is remembered per browser in localStorage ("ab.open.<panel>").
 import { useState, type ReactNode } from "react";
@@ -75,9 +76,9 @@ export function SectionHeader({ panel, folded, onToggle, onClose, actions }: {
 }) {
 	const name = CLOSABLE_PANELS[panel];
 	return <div className="section-header">
-		<button type="button" className="section-toggle" aria-expanded={!folded} aria-label={`${folded ? "Expand" : "Collapse"} ${name}`} title={name} onClick={onToggle}>
+		<button type="button" className="section-toggle" aria-expanded={!folded} aria-label={`${t(folded ? "Expand" : "Collapse")} ${t(name)}`} title={t(name)} onClick={onToggle}>
 			<span aria-hidden="true" className="section-chevron">{folded ? "▸" : "▾"}</span>
-			<span className="section-title">{SHORT_TITLES[panel] ?? name}</span>
+			<span className="section-title">{t(SHORT_TITLES[panel] ?? name)}</span>
 		</button>
 		{!folded && actions}
 		<PanelClose panel={panel} onClose={onClose} />
@@ -86,7 +87,7 @@ export function SectionHeader({ panel, folded, onToggle, onClose, actions }: {
 
 export function PanelClose({ panel, onClose }: { panel: ClosablePanel; onClose: () => void }) {
 	const name = CLOSABLE_PANELS[panel];
-	return <button type="button" className="btn btn-ghost small panel-close" aria-label={`Close ${name}`} title={`Close ${name}`} onClick={onClose}>×</button>;
+	return <button type="button" className="btn btn-ghost small panel-close" aria-label={`${t("Close")} ${t(name)}`} title={`${t("Close")} ${t(name)}`} onClick={onClose}>×</button>;
 }
 
 /** A part without its own title bar: the × sits in its top-right corner. */
@@ -99,8 +100,8 @@ export function Closable({ panel, onClose, className, children }: { panel: Closa
 
 export function ReopenBar({ closed, onOpen }: { closed: ClosablePanel[]; onOpen: (panel: ClosablePanel) => void }) {
 	if (closed.length === 0) return null;
-	return <div className="work-reopen" aria-label="Closed panels">
-		<span className="small muted">Reopen:</span>
-		{closed.map((panel) => <button key={panel} type="button" className="btn btn-ghost small work-reopen-button" onClick={() => onOpen(panel)}>+ {CLOSABLE_PANELS[panel]}</button>)}
+	return <div className="work-reopen" aria-label={t("Closed panels")}>
+		<span className="small muted">{t("Reopen:")}</span>
+		{closed.map((panel) => <button key={panel} type="button" className="btn btn-ghost small work-reopen-button" onClick={() => onOpen(panel)}>+ {t(CLOSABLE_PANELS[panel])}</button>)}
 	</div>;
 }

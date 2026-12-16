@@ -13,4 +13,12 @@ Decision agreed 2026-12-16.
 
 Implementation commands, installer paths, hashes and verification results will be added after they exist.
 
+## Commands
+
+Launch the development app in Japanese: `npm run desktop -- --japanese`.
+
+Build Japanese Linux AppImage and Debian packages on Linux: `bash scripts/linux/build-desktop.sh --japanese`. Packages go to `dist-desktop-ja/`, default to Japanese and use a separate application identity/profile. The English build command and `dist-desktop/` remain unchanged. An installed Japanese app can be launched with `--english` for troubleshooting.
+
+Translation is synchronous local dictionary lookup at interface render time. It makes no requests, creates no observers and adds no model translation calls. New Japanese sessions receive one prose-language instruction in their system prompt, persisted with the session's creation request. Existing session prompts are not rewritten. Raw diagnostics, tool/skill names and author-written descriptions retain their original language; Japanese prose quality depends on the configured model.
+
 Ongoing rule: every future fix, change and improvement must account for both Japanese and English. Translate new interface text, check Japanese layout, share runtime behavior, and cover both locales in relevant regressions. Any exception or unavailable check must be explicit.
