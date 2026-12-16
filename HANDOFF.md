@@ -1,5 +1,15 @@
 # Handoff: where the work stands and what comes next
 
+## Current — REL2 Preview.7 and primary checkout alignment
+
+Production/test/package source `1a9f0e51033122b48bd825f49cabd419d71c8491`, version `0.2.0-preview.7`. Trace task, verification, checkpoint, execution metrics and final model now share the existing execution boundary; adapter timing evidence replaces mixed-request rates, and absent/estimated usage produces no measured speed. Persisted/reloaded trace controls pass. One clean integrated Linux run: **2,867 passed / 47 skipped / zero failures** (263.14 s), root/web typechecks and both Linux package build/hash/hygiene/version/config/fresh-profile HTTP-200 checks pass. READY FOR SERVER VALIDATION YES; READY FOR RELEASE NO. See the authoritative [Execution queue](docs/HARNESS-IMPROVEMENT-PLAN.md#execution-queue) and [qualification report](docs/REL2-QUALIFICATION-20261216.md) for package/integration completion, exact hashes and next action.
+
+The current task authorizes local master alignment only after qualification, preserving its existing work. Recovery reference: `backup/master-before-rel2-preview7-20261216`; verified original-file backup/evidence: primary checkout `runs/rel2-preview7-20261216/`. Keep `rel2` and its worktree. Actual installed Vivado/Qwen/GPT-OSS/sandbox acceptance and the retained +37.18% write limitation remain open. Finish REL2 before R3/factory expansion. Do not rerun historical benchmarks or resume old measurement commands from the dated handoffs below. No push, external deployment or publication is authorized.
+
+## Historical handoffs (superseded by the current queue)
+
+The following dated records retain earlier measurements and instructions for audit; their old next actions and active-run notes are not current work assignments.
+
 ## 2026-12-16 — REL2 Preview.6 reliability candidate
 
 Continue on `rel2`; production/test/package source `0470f1b019ab47150052849a9608caaa41f780ef`, version `0.2.0-preview.6`. Reproduced inspection false success after `AB_DONE`, missing inspection unknowns, cross-request walkthrough evidence and asynchronous job-note reassignment are corrected with deterministic controls. Clean integrated Linux **2,855 passed / 47 skipped / zero failures**, root/web typechecks pass. Both versioned AppImage/deb builds, independent SHA-256 checks, hygiene/version/config and fresh-profile HTTP-200 launches pass. **READY FOR SERVER VALIDATION: YES; READY FOR RELEASE: NO.** See [the REL2 report](docs/REL2-QUALIFICATION-20261216.md) for exact installer hashes, scope and remaining limits. Private evidence/installers: primary checkout `runs/rel2-preview6-20261216/` (`packages/`). Preserve older packages and the dirty primary `master` checkout.
