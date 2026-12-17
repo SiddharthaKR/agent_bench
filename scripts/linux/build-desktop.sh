@@ -2,7 +2,7 @@
 # Agent Bench: build the Linux desktop app (AppImage and .deb) into dist-desktop/.
 # Usage: bash scripts/linux/build-desktop.sh
 # Japanese edition: bash scripts/linux/build-desktop.sh --japanese
-# Run bash scripts/linux/setup.sh first (it installs the npm packages and builds the web UI).
+# Run bash scripts/linux/setup.sh once first; afterwards this reinstalls npm packages itself when package-lock.json changes.
 # Use --check to only run the checks.
 # Use --with-evals for a test build that also has the Evals tab (eval add-on and VerilogEval problems);
 # its files are named Agent Bench-evals-<version>. The normal build, for sharing, leaves them out.
@@ -29,10 +29,16 @@ if echo "$REPORT" | grep -q "Some required items are missing"; then
 	exit 1
 fi
 if [ "${1:-}" = "--check" ]; then exit 0; fi
-if [ ! -d node_modules ]; then
-	echo "node_modules is missing: run 'bash scripts/linux/setup.sh' first."
-	exit 1
-fi
+# Install packages when they are missing or older than the lockfile (for example after a pull that added one).
+# npm writes node_modules/.package-lock.json on every install, so a newer package-lock.json means a stale install.
+install_if_stale() {
+	local dir="$1"
+	if [ -f "$dir/node_modules/.package-lock.json" ] && [ ! "$dir/package-lock.json" -nt "$dir/node_modules/.package-lock.json" ]; then return 0; fi
+	echo "Installing npm packages in $dir (missing or older than package-lock.json)..."
+	npm --prefix "$dir" ci || { echo "npm ci failed in $dir."; exit 1; }
+}
+install_if_stale .
+install_if_stale web
 
 # The Japanese edition needs CJK fonts to show Japanese text; install them once if missing.
 if [ "${AGENT_BENCH_UI_LANGUAGE:-}" = "ja" ] && ! fc-list :lang=ja 2>/dev/null | grep -q .; then
