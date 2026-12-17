@@ -96,4 +96,13 @@ describe("research agents", () => {
 		expect(res.reason).toBe("done");
 		expect(res.finalText).toContain("not enabled");
 	});
+
+	it("tells the General agent it can search the web only when the web tools are on", async () => {
+		const web: ConnectorsConfig = { searxng: { enabled: true, url: "http://search.test" }, webFetch: { enabled: true } };
+		const on = await loadAgent(path.join(AGENTS_DIR, "general"), { connectors: web });
+		expect(on.systemPrompt).toContain("You can search the internet");
+		expect(on.promptFor(new Set(["web_search"]))).toContain("You can search the internet");
+		const off = await loadAgent(path.join(AGENTS_DIR, "general"));
+		expect(off.systemPrompt).not.toContain("You can search the internet");
+	});
 });

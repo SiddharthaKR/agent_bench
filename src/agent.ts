@@ -369,7 +369,11 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const policyFor = (names: ReadonlySet<string>) => resolveEditPolicy(options.editPolicy, names);
 	const promptFor = (names: ReadonlySet<string>) => {
 		const { effective } = policyFor(names);
-		return [applyToolMarkers(prompt, names, effective), ...pinned.map((skill) => applyToolMarkers(`## ${skill.name}\n${skill.text}`, names, effective))].join("\n\n");
+		// Models trained to say "I can't browse" ignore a bare tool listing, so state the access plainly.
+		const webAccess = names.has("web_search")
+			? [`You can search the internet with web_search${names.has("web_fetch") ? " and read a page with web_fetch" : ""}. Use them for current or online information; do not say you cannot browse.`]
+			: [];
+		return [applyToolMarkers(prompt, names, effective), ...webAccess, ...pinned.map((skill) => applyToolMarkers(`## ${skill.name}\n${skill.text}`, names, effective))].join("\n\n");
 	};
 	for (const name of unavailableToolMentions(prompt, agentFile.tools, have)) {
 		skillNotes.push(`The agent instructions mention "${name}", which is not available in this run. The instructions were kept as written.`);
