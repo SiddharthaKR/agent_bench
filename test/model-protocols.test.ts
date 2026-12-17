@@ -43,6 +43,7 @@ describe("REL2-P protocol fixtures", () => {
 		expect(nativeToolList(placeholder, tools)).toBeUndefined();
 		expect(nativeToolList({ ...placeholder, nativeTools: true }, tools)).toHaveLength(2);
 		expect(nativeToolList({ ...placeholder, model: "openai/gpt-oss-20b" }, tools)).toHaveLength(2);
+		expect(nativeToolList({ ...placeholder, model: "qwen3-coder-next-mlx" }, tools)).toHaveLength(2);
 		expect(nativeToolList({ ...placeholder, model: "openai/gpt-oss-20b", nativeTools: false }, tools)).toBeUndefined();
 		const { bodies } = await runTurn({ ...placeholder, nativeTools: true }, sse([delta({ content: "done" }, { finish_reason: "stop" }), DONE]));
 		expect(bodies[0]!.tools).toHaveLength(2);

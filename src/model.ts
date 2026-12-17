@@ -385,10 +385,11 @@ export function nativeCallText(name: string, argsJson: string): string {
 /**
  * gpt-oss makes its calls in its own function-call format however it is asked. LM Studio drops such a
  * call when the request lists no tools (an empty reply), so its requests list them; the call then comes
+ * (Qwen3-Coder likewise answers in its own XML tool format, which the server parses only when tools are listed.)
  * back in tool_calls and readReply turns it into an @tool block. Other models keep the plain @tool prompt.
  */
 export function nativeToolList(server: ServerConfig, tools: ToolHelp[]): unknown[] | undefined {
-	if (!(server.nativeTools ?? /gpt-oss/i.test(server.model)) || tools.length === 0) return undefined;
+	if (!(server.nativeTools ?? /gpt-oss|qwen3-coder/i.test(server.model)) || tools.length === 0) return undefined;
 	return tools.map((tool) => ({
 		type: "function",
 		function: {
