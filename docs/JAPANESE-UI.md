@@ -9,6 +9,7 @@ Decision agreed 2026-12-16.
 - Support a flag for launching Japanese mode and a flag for building shareable Linux AppImage and Debian installers. Japanese installers default to Japanese and have distinct names/output locations so earlier English installers remain available.
 - Keep the implementation small. No translation service, new model, model download, background translation, UI redesign or engineering-validation changes.
 - Preserve ongoing development and live sessions. Work in reviewable commits: record this decision, implement localization/launch behavior with regression checks, then qualify and record Linux artifacts.
+- The window title stays English ("Agent Bench — <user>") in both editions, by decision on 2026-12-17.
 - Report actual checks and remaining gaps. Existing release evidence does not qualify the changed Japanese candidate. Installed Vivado and actual model-server acceptance remain separate gates.
 
 Implementation commands, installer paths, hashes and verification results will be added after they exist.
