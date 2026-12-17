@@ -799,7 +799,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 							setPreset(e.target.value);
 							const p = projectCommands?.templates?.find(p=>p.name===e.target.value);
 							if (p) { setAddCmdName(p.name); setAddCmdRun(p.run); setAddCmdLabel(p.label); }
-						}}><option value="">{t("Custom command")}</option>{projectCommands?.templates?.map(p=><option key={p.name} value={p.name}>{p.label}</option>)}</select>
+						}}><option value="">{t("Custom command")}</option>{projectCommands?.templates?.map(p=><option key={p.name} value={p.name}>{t(p.label)}</option>)}</select>
 						<input className="input mono small" placeholder={t("name (e.g. sim)")} required value={addCmdName} onChange={(e) => setAddCmdName(e.target.value)} />
 						<input className="input mono small" placeholder={t("shell command")} required value={addCmdRun} onChange={(e) => setAddCmdRun(e.target.value)} />
 						<div className="work-cmd-form-row">

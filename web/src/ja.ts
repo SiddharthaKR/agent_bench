@@ -32,4 +32,6 @@ export const ja: Readonly<Record<string, string>> = {
 	"Searching…": "検索中…", "Showing first 500 matches.": "最初の500件を表示しています。", "Clear message": "メッセージを消去", "Clear message (for example text sent from the terminal)": "メッセージを消去（ターミナルから送った内容など）", "× Clear": "× クリア",
 	"View trace": "トレースを表示", "Delete:": "削除：", "? This cannot be undone.": "削除しますか？元に戻せません。",
 	"RTL waveforms": "RTL 波形", "Signal waveforms": "信号波形", "Signal": "信号", "Search signals": "信号を検索", "Radix": "基数", "Cursor": "カーソル", "Values at cursor": "カーソル位置の値", "Wave": "波形", "Open in GTKWave": "GTKWave で開く", "Open in Wireshark": "Wireshark で開く", "Save run": "実行結果を保存", "Saved run name": "保存する実行名", "Save & attach": "保存して添付", "Save &amp; attach": "保存して添付",
+	"Export block design SVG": "ブロックデザインを SVG で書き出し", "Export block design Tcl": "ブロックデザインを Tcl で書き出し", "Validate block design": "ブロックデザインを検証", "Report utilization": "使用率レポート", "Report timing": "タイミングレポート", "Export hardware platform": "ハードウェアプラットフォームを書き出し", "Simulate HLS design": "HLS デザインをシミュレーション", "Synthesize HLS design": "HLS デザインを合成",
+	"Summarize block design (cells, debug cores, clocks, streams)": "ブロックデザインの概要（セル、デバッグコア、クロック、ストリーム）", "Apply scripts/bd_change.tcl to the block design": "scripts/bd_change.tcl をブロックデザインに適用",
 };

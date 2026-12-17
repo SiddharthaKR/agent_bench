@@ -25,6 +25,86 @@ interface PresetDefinition {
 const PRESET_DEFINITIONS: Record<string, PresetDefinition> = {
 	bd_image: { label: "Export block design SVG", body: "write_bd_layout -force -format svg bd.svg" },
 	bd_tcl: { label: "Export block design Tcl", body: "file mkdir bd\nwrite_bd_tcl -force bd/design_1.tcl" },
+	// A short text view of the design for an agent or a person, instead of reading the .bd JSON.
+	bd_info: {
+		label: "Summarize block design (cells, debug cores, clocks, streams)",
+		body: String.raw`file mkdir reports
+set ::_info {}
+proc _p {s} { lappend ::_info $s; puts $s }
+proc _width {p} {
+  set l [get_property -quiet LEFT $p]; set r [get_property -quiet RIGHT $p]
+  if {$l eq "" || $r eq ""} { return 1 }
+  return [expr {abs($l - $r) + 1}]
+}
+proc _driver {n} {
+  return [join [concat [get_bd_pins -quiet -of_objects $n -filter {DIR == O}] [get_bd_ports -quiet -of_objects $n -filter {DIR == I}]] {, }]
+}
+proc _others {objs self} {
+  set out {}
+  foreach o $objs { if {$o ne $self} { lappend out $o } }
+  return [join $out {, }]
+}
+_p "Block design: [current_bd_design]"
+_p "== Cells"
+foreach c [lsort [get_bd_cells -hierarchical -quiet]] {
+  set v [get_property VLNV $c]
+  if {$v eq ""} { set v "(hierarchy)" }
+  _p "$c  $v"
+}
+_p "== Debug cores (ILA, VIO) and what they connect to"
+foreach c [lsort [get_bd_cells -hierarchical -quiet -filter {VLNV =~ "*:system_ila:*" || VLNV =~ "*:ila:*" || VLNV =~ "*:vio:*"}]] {
+  _p "$c  [get_property VLNV $c]"
+  foreach k {C_MON_TYPE C_NUM_MONITOR_SLOTS C_NUM_OF_PROBES C_DATA_DEPTH C_NUM_PROBE_IN C_NUM_PROBE_OUT} {
+    set val [get_property -quiet CONFIG.$k $c]
+    if {$val ne ""} { _p "  $k = $val" }
+  }
+  foreach ip [lsort [get_bd_intf_pins -quiet -of_objects $c]] {
+    set n [get_bd_intf_nets -quiet -of_objects $ip]
+    if {$n ne ""} { _p "  [get_property NAME $ip] <- $n ([_others [concat [get_bd_intf_pins -quiet -of_objects $n] [get_bd_intf_ports -quiet -of_objects $n]] $ip])" }
+  }
+  foreach p [lsort [get_bd_pins -quiet -of_objects $c]] {
+    set n [get_bd_nets -quiet -of_objects $p]
+    if {$n eq ""} { continue }
+    if {[get_property TYPE $p] eq "clk"} {
+      _p "  [get_property NAME $p] <- $n (clock, FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $p])"
+    } else {
+      _p "  [get_property NAME $p] \[[_width $p]\] <- $n (from [_driver $n])"
+    }
+  }
+}
+_p "== Clock nets"
+foreach n [lsort [get_bd_nets -hierarchical -quiet]] {
+  set src [concat [get_bd_pins -quiet -of_objects $n -filter {DIR == O && TYPE == clk}] [get_bd_ports -quiet -of_objects $n -filter {DIR == I && TYPE == clk}]]
+  if {$src eq ""} { continue }
+  set s [lindex $src 0]
+  _p "$n  from $s  FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $s]  CLK_DOMAIN=[get_property -quiet CONFIG.CLK_DOMAIN $s]  loads=[llength [get_bd_pins -quiet -of_objects $n -filter {DIR == I}]]"
+}
+_p "== AXI4-Stream nets"
+foreach n [lsort [get_bd_intf_nets -hierarchical -quiet]] {
+  set ends [concat [get_bd_intf_pins -quiet -of_objects $n] [get_bd_intf_ports -quiet -of_objects $n]]
+  set axis 0
+  foreach e $ends { if {[string match "*:axis_rtl:*" [get_property VLNV $e]]} { set axis 1; break } }
+  if {!$axis} { continue }
+  set m [lindex [concat [get_bd_intf_pins -quiet -of_objects $n -filter {MODE == Master}] [get_bd_intf_ports -quiet -of_objects $n -filter {MODE == Slave}]] 0]
+  if {$m eq ""} { set m [lindex $ends 0] }
+  _p "$n  from $m  to [_others $ends $m]  FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $m]  CLK_DOMAIN=[get_property -quiet CONFIG.CLK_DOMAIN $m]  TDATA_NUM_BYTES=[get_property -quiet CONFIG.TDATA_NUM_BYTES $m]"
+}
+set _fp [open reports/bd_info.txt w]
+puts $_fp [join $::_info "\n"]
+close $_fp
+puts "Wrote reports/bd_info.txt"`,
+	},
+	// Runs a change written as plain block design commands; opening, validating and saving stay here.
+	bd_apply: {
+		label: "Apply scripts/bd_change.tcl to the block design",
+		body: String.raw`# scripts/bd_change.tcl holds only block design commands (create_bd_cell, set_property CONFIG.*,
+# connect_bd_net, connect_bd_intf_net). This script opens the project and design, then validates and saves.
+set _change scripts/bd_change.tcl
+if {![file exists $_change]} { error "Write $_change first. Put only block design commands in it (create_bd_cell, set_property CONFIG.*, connect_bd_net, connect_bd_intf_net); bd_apply opens the project and design, then validates and saves." }
+source $_change
+validate_bd_design
+save_bd_design`,
+	},
 	validate_bd: {
 		label: "Validate block design",
 		body: [

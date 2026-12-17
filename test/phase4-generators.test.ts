@@ -67,9 +67,9 @@ async function serverTest(fn: (base: string) => Promise<void>) {
 	try { const address = server.address(); if (!address || typeof address === "string") throw Error("No address"); await fn("http://127.0.0.1:" + address.port); }
 	finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 }
-it("lists eight optional templates and installs each script only once", async () => serverTest(async base => {
+it("lists the optional templates and installs each script only once", async () => serverTest(async base => {
 	const presets = JSON.parse(projectTemplateJson()).templates;
-	for (const name of ["bd_image", "bd_tcl", "validate_bd", "report_util", "report_timing", "xsa", "hls_csim", "hls_csynth"]) {
+	for (const name of ["bd_image", "bd_tcl", "bd_info", "bd_apply", "validate_bd", "report_util", "report_timing", "xsa", "hls_csim", "hls_csynth"]) {
 		const preset = presets.find((p: { name: string }) => p.name === name);
 		expect(preset.run).toContain("scripts/agentbench/" + name + ".tcl");
 		const add = () => fetch(base + "/api/project-commands", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ folder: dir, action: "add", name, run: preset.run, preset: name }) });
