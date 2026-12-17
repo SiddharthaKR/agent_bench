@@ -56,4 +56,8 @@ export const jaAgentText: Readonly<Record<string, string>> = {
 	"Building bare-metal or Linux Vitis applications from an XSA, using xparameters.h and Xil_In32/Xil_Out32.": "XSA から、xparameters.h と Xil_In32/Xil_Out32 を使ってベアメタルまたは Linux の Vitis アプリケーションをビルドします。",
 	"Vitis HLS interface and loop pragmas, classic/unified flows, csynth report metrics, and cosim checks.": "Vitis HLS のインターフェースとループの pragma、classic/unified フロー、csynth レポートの指標、cosim の確認。",
 	"Running Vivado in batch Tcl mode, exporting block designs with write_bd_tcl, and reading timing/utilization reports.": "Vivado のバッチ Tcl モードでの実行、write_bd_tcl によるブロックデザインのエクスポート、タイミング/使用率レポートの読み方。",
+	"RFSoC RF Data Converter IP: tile settings, stream clock rates, sample format, multi-tile sync and bring-up checks.": "RFSoC の RF Data Converter IP：タイル設定、ストリームクロックのレート、サンプル形式、マルチタイル同期、立ち上げ時の確認。",
+	"RFSoC clock planning: converter reference clocks and tile PLLs, external clock chips, SYSREF, and fabric stream clocks.": "RFSoC のクロック計画：コンバーターの基準クロックとタイル PLL、外部クロック IC、SYSREF、ファブリックのストリームクロック。",
+	"Write clock and I/O constraints, read timing reports, and close timing on fast fabric clocks without weakening constraints.": "クロックと I/O の制約を書き、タイミングレポートを読み、制約を緩めずに高速なファブリッククロックでタイミングを収束させます。",
+	"Move signals safely between clock domains: synchronizers, pulses, multi-bit data, asynchronous FIFOs and resets.": "クロックドメイン間で信号を安全に受け渡します：同期化回路、パルス、複数ビットのデータ、非同期 FIFO、リセット。",
 };
