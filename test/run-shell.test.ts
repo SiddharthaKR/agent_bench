@@ -42,6 +42,15 @@ it("accepts a script after --- alone or after a command line, and the parser let
 	if (parsed.kind === "call") expect(checkCall(parsed.call, [runShell]).ok).toBe(true);
 });
 
+it("keeps a command: value that runs over several lines (python3 -c with a quoted script)", () => {
+	const parsed = parseReply("@tool run_shell\ncommand: python3 -c \"\nimport json\nfor k in [1]:\n    print(k)\n\" 2>&1 | head -40\n@end");
+	expect(parsed.kind).toBe("call");
+	if (parsed.kind !== "call") return;
+	const checked = checkCall(parsed.call, [runShell]);
+	expect(checked.ok).toBe(true);
+	if (checked.ok) expect(shellCommandText(checked.args)).toBe("python3 -c \"\nimport json\nfor k in [1]:\n    print(k)\n\" 2>&1 | head -40");
+});
+
 function fakeModel(replies: string[]) {
 	const requests: unknown[] = [];
 	const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {

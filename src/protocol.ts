@@ -119,7 +119,13 @@ export function parseReply(text: string): ParsedReply {
 		if (!isWord(key)) {
 			return { kind: "malformed", notes, problem: `"${key}" is not a valid argument name.` };
 		}
-		args[key] = line.slice(colon + 1).trim();
+		let value = line.slice(colon + 1).trim();
+		// A value that opens a quote it does not close (command: python3 -c "...) runs on to the closing quote.
+		while (key === "command" && openQuote(value) && i + 1 < lines.length && !lines[i + 1]!.trim().startsWith("@end")) {
+			i++;
+			value += `\n${lines[i]!}`;
+		}
+		args[key] = value;
 	}
 
 	const call: ParsedCall = { name, args };
@@ -186,4 +192,16 @@ export function renderToolHelp(tools: ToolHelp[]): string {
 		if (tool.body) out.push(`    then a --- line and ${tool.body.help}`);
 	}
 	return out.join("\n");
+}
+
+/** True when text leaves a shell-style quote open: an odd count of " or ' outside the other kind (backslash escapes ignored). */
+function openQuote(text: string): boolean {
+	let quote: string | null = null;
+	for (let k = 0; k < text.length; k++) {
+		const ch = text[k]!;
+		if (ch === "\\" && quote !== "'") { k++; continue; }
+		if (quote) { if (ch === quote) quote = null; }
+		else if (ch === '"' || ch === "'") quote = ch;
+	}
+	return quote !== null;
 }
