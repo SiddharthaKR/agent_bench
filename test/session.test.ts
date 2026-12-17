@@ -88,6 +88,30 @@ function open(model: ReturnType<typeof fakeModel>, askFirst: boolean, exec: Exec
 const WRITE = "I will create the file.\n@tool write_file\npath: a.v\n---\nmodule a;\nendmodule\n@end";
 
 describe("session", () => {
+	it("gives the chat the web tools when the search connector is on", async () => {
+		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "FPGA agent", tools: ["read_file", "web_search", "web_fetch"] }));
+		const model = fakeModel(["Done."]);
+		const session = await createSession({
+			id: "web-on",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+			connectors: { searxng: { enabled: true, url: "http://search.test" }, webFetch: { enabled: true } },
+		});
+		const done = idleAfterWork(session);
+		session.send("Can you search the web?");
+		await done;
+		const system = String(model.requests[0]!.messages[0]!.content);
+		expect(system).toContain("- web_search:");
+		expect(system).toContain("- web_fetch:");
+		expect(system).toContain("You can search the internet");
+	});
+
 	it("adds detected project context only when the setting is enabled", async () => {
 		await writeFile(path.join(workspace, "package.json"), JSON.stringify({ scripts: { test: "vitest run" } }));
 		await writeFile(path.join(workspace, "feature.ts"), "export const feature = true;\n");

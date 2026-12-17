@@ -97,6 +97,8 @@ export interface SessionOptions {
 	continueFrom?: { title: string; summary: string };
 	exec?: Exec;
 	fetchFn?: typeof fetch;
+	/** Search and fetch connectors from config; without them the chat has no web tools. */
+	connectors?: import("./config.ts").ConnectorsConfig;
 	summarizer?: Summarizer;
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
@@ -239,6 +241,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		runSubagent: (id, task, signal) => runSubagent(id, task, signal),
 		projectToolNames: projectCommandToolNames,
 		vivadoRoot: options.vivadoRoot,
+		connectors: options.connectors,
+		fetchFn: options.fetchFn,
 		chat: true,
 	});
 	const actPromptBody = promptFor(new Set(specs.map((spec) => spec.name)));

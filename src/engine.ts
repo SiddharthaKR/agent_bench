@@ -87,11 +87,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 	const configLocalPath = path.join(dataDir, "config.local.json");
 	const readConfig = () => loadConfig(options.root, configLocalPath);
 
-	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; vivadoRoot?: string; mcpServers?: import("./config.ts").McpLibraryServer[]; cloud?: import("./shared/cloud.ts").CloudConfig; hosts?: Record<string, HostConfig> }> => {
+	const pickServer = async (id: string, model?: string): Promise<{ server: ServerConfig; servers: Record<string, ServerConfig>; commands: CommandConfig; vivadoRoot?: string; mcpServers?: import("./config.ts").McpLibraryServer[]; cloud?: import("./shared/cloud.ts").CloudConfig; hosts?: Record<string, HostConfig>; connectors?: import("./config.ts").ConnectorsConfig }> => {
 		const config = await readConfig();
 		const server = config.servers[id];
 		if (!server) throw new Error(`No model server named "${id}" in config.json.`);
-		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, vivadoRoot: config.vivado?.root, mcpServers: config.mcpServers, cloud: config.cloud, hosts: config.hosts };
+		return { server: model ? { ...server, model } : server, servers: config.servers, commands: config.commands, vivadoRoot: config.vivado?.root, mcpServers: config.mcpServers, cloud: config.cloud, hosts: config.hosts, connectors: config.connectors };
 	};
 
 	const checkFolder = async (folder: string): Promise<string> => {
@@ -160,7 +160,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		},
 
 		async createSession(request) {
-			const { server: picked, servers, commands, vivadoRoot, mcpServers, cloud, hosts } = await pickServer(request.server, request.model);
+			const { server: picked, servers, commands, vivadoRoot, mcpServers, cloud, hosts, connectors } = await pickServer(request.server, request.model);
 			const server = await withLoadedContext(picked, options.fetchFn);
 			const workspace = await checkFolder(request.folder);
 			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
@@ -201,6 +201,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				protect: request.protect,
 				exec,
 				fetchFn: options.fetchFn,
+				connectors,
 				configLocalPath,
 				mcpServers,
 				proposeWorkflow: async (goal, signal) => {
