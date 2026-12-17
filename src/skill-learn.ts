@@ -8,7 +8,7 @@ import { canProposeSkill } from "./shared/skill-learning.ts";
 export { hasRecoveredCheck } from "./shared/skill-learning.ts";
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "terminal-free"]);
-const EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
+const EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text"]);
 
 export interface TurnLearningContext {
 	failingOutput: string;

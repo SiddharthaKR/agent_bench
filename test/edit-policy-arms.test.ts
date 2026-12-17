@@ -23,7 +23,7 @@ const BEFORE = {
 	fullSim: { tools: ["read_file", "write_file", "replace_lines", "compile", "run_sim"], hash: "31a028aa2c16d416cedcc52907752899d984a99f0470c4700ba47f18b14b0a86" },
 	fullNoSim: { tools: ["read_file", "write_file", "replace_lines", "compile"], hash: "769de9b7e8b17aa9eb8b8461ab04965f7da2be45bf53d4b0146cc25b89f4c332" },
 } as const;
-const DEFAULT_PROFILE_HASH = "fa4593953a164f8f4b224036be9f2a2b3194b27bd6675ab4e0c5615fecc570c4";
+const DEFAULT_PROFILE_HASH = "735f09f1568c1bade71868f115166651183661e2e68a699f33415d350a8bffde";
 
 const prompt = async (tools: readonly string[] | undefined, editPolicy?: EditPolicy) =>
 	(await loadAgent(FPGA, { ...(tools ? { overrides: { tools: [...tools] } } : {}), ...(editPolicy ? { editPolicy } : {}) })).systemPrompt;

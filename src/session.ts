@@ -105,12 +105,13 @@ export interface SessionOptions {
 
 /** Tools that change a file. Their calls can wait for the user. */
 const EDIT_TOOLS = FILE_EDIT_TOOLS;
-const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines"]);
+const CODE_EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text"]);
 const READ_ONLY_TOOLS = new Set([
 	"read_file",
 	"ask_user",
 	"use_skill",
 	"repo_map",
+	"search_code",
 	"calc_fixed",
 	"calc_cordic",
 	"calc_crc",

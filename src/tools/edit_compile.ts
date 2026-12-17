@@ -6,7 +6,7 @@ import { blank } from "./hdl_check.ts";
 import { looksLikeTestbench } from "./edit_policy.ts";
 import { resolveInWorkspace } from "./paths.ts";
 
-const EDIT_TOOLS = new Set(["write_file", "replace_lines", "tb_skeleton", "tb_checks", "regmap_generate"]);
+const EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text", "tb_skeleton", "tb_checks", "regmap_generate"]);
 const SKIP_DIRS = new Set([".build", ".git", ".agentbench", "node_modules", "runs", "build", "out", "dist"]);
 const MAX_FILES = 200;
 

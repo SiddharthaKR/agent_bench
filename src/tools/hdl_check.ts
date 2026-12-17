@@ -85,12 +85,14 @@ export function isCompleteHdlOutput(rel: string, ctx: ProtectedContext): boolean
 }
 
 /** Refusal text for proposed file contents, or undefined when they may be saved. Nothing is changed or stripped. */
-export function hdlContentRefusal(path: string, proposed: string, ctx: ProtectedContext, how: "write_file" | "replace_lines" = "write_file"): string | undefined {
+export function hdlContentRefusal(path: string, proposed: string, ctx: ProtectedContext, how: "write_file" | "replace_lines" | "edit_text" = "write_file"): string | undefined {
 	const resolved = resolveInWorkspace(ctx.workspace, path);
 	if (!resolved.ok || !isCompleteHdlOutput(resolved.rel, ctx)) return undefined;
 	const problem = checkHdlStructure(proposed);
 	if (!problem) return undefined;
-	const next = how === "replace_lines"
+	const next = how === "edit_text"
+		? `Read ${resolved.rel}, then send an edit_text that keeps every module inside module ... endmodule, or rewrite the whole file with write_file.`
+		: how === "replace_lines"
 		? `Read ${resolved.rel}, then send a replace_lines range that keeps every module inside module ... endmodule, or rewrite the whole file with write_file.`
 		: `Send the complete file again with write_file: only module ... endmodule blocks, directives and comments, with no explanation text and one endmodule per module.`;
 	return `Refused: ${resolved.rel} was not changed. Structure problem (${problem.kind}) at line ${problem.line}: "${problem.construct}". ${problem.detail} ${next}`;

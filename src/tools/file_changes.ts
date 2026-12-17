@@ -5,10 +5,11 @@ import { resolveInWorkspace } from "./paths.ts";
 import { planTbChecks } from "./tb_checks.ts";
 import { planTbSkeleton } from "./tb_skeleton.ts";
 import { MAX_NOTES_CHARS, NOTES_PATH } from "./update_notes.ts";
+import { editTexts, planEditText } from "./edit_text.ts";
 import { omittedContentRefusal } from "../omitted-content.ts";
 
 /** Tools that write project files. One list for approval, checkpoint and evidence. */
-export const FILE_EDIT_TOOLS: ReadonlySet<string> = new Set(["write_file", "replace_lines", "update_notes", "tb_checks", "tb_skeleton"]);
+export const FILE_EDIT_TOOLS: ReadonlySet<string> = new Set(["write_file", "replace_lines", "edit_text", "update_notes", "tb_checks", "tb_skeleton"]);
 
 /** One file a call will write. */
 export interface PlannedFile {
@@ -46,6 +47,12 @@ export async function planFileChanges(tool: string, args: Record<string, unknown
 	const repair = (value: string) => /\.(v|sv|vh|svh)$/i.test(resolved.rel) ? autofixVerilog(value).text : value;
 	if (tool === "write_file" || tool === "update_notes") return [{ path: resolved.rel, before, after: repair(text), isNew }];
 	if (isNew) return null;
+	if (tool === "edit_text") {
+		const texts = editTexts(args);
+		if (!texts.ok) return null;
+		const plan = planEditText(before, texts.oldText, texts.newText, /^(true|yes|1)$/i.test(String(args.replace_all ?? "")), resolved.rel);
+		return plan.ok ? [{ path: resolved.rel, before, after: repair(plan.after), isNew: false }] : null;
+	}
 	const lines = before.split("\n");
 	if (lines[lines.length - 1] === "") lines.pop();
 	const from = Number(args.from);

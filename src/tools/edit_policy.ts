@@ -26,7 +26,7 @@ export function taskWantsTestbench(task: string): boolean {
 }
 
 export function protectedRefusal(tool: string, args: Record<string, unknown>, ctx: ProtectedContext): string | undefined {
-	if (tool !== "write_file" && tool !== "replace_lines") return undefined;
+	if (tool !== "write_file" && tool !== "replace_lines" && tool !== "edit_text") return undefined;
 	const resolved = resolveInWorkspace(ctx.workspace, String(args.path ?? ""));
 	if (!resolved.ok) return undefined;
 	const fold = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
@@ -79,7 +79,7 @@ export function resolveEditPolicy(requested: EditPolicy | undefined, tools: Read
 
 export interface EditSummary {
 	path: string;
-	method: "write_file" | "replace_lines";
+	method: "write_file" | "replace_lines" | "edit_text";
 	created: boolean;
 	linesBefore: number;
 	linesAfter: number;

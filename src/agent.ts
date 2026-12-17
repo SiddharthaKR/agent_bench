@@ -554,7 +554,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				}
 				hintsDelivered += text.split(PROVENANCE).length - 1;
 				let terminate: boolean | undefined;
-				if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
+				if (["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
 					const callArgs = (args ?? {}) as Record<string, unknown>;
 					if (!isError) guard.clearDenials(callArgs.path);
 					else if (text.startsWith("Refused:")) {
@@ -592,7 +592,7 @@ ${denial.text}`; changed = true; }
 						return { block: true, reason: denial.text ? `${refusal}
 ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 					}
-					if (toolCall.name === "write_file" || toolCall.name === "replace_lines") {
+					if (["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
 						await repairEdits?.beforeWrite((args as Record<string, unknown> | undefined)?.path);
 						editsBefore.set(toolCall.id, readEditTarget(ctx.workspace, (args as Record<string, unknown> | undefined)?.path));
 					}
@@ -630,9 +630,9 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			} else if (event.type === "tool_execution_end") {
 				const text: string = event.result?.content?.[0]?.text ?? "";
 				toolCalls++;
-				if (!event.isError && ["write_file", "replace_lines"].includes(event.toolName)) saved = true;
+				if (!event.isError && ["write_file", "replace_lines", "edit_text"].includes(event.toolName)) saved = true;
 				// Verilog files changed since they last compiled; checked before the run may end.
-				if (!event.isError && ["write_file", "replace_lines", "tb_skeleton", "tb_checks"].includes(event.toolName)) {
+				if (!event.isError && ["write_file", "replace_lines", "edit_text", "tb_skeleton", "tb_checks"].includes(event.toolName)) {
 					const file = String(lastArgs.path ?? "").replace(/\\/g, "/");
 					if (/\.(?:v|sv|vh|svh)$/i.test(file)) { uncompiled.add(file); touched.add(file); }
 				}
@@ -665,7 +665,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 					if (event.isError) toolErrors++;
 				}
 				let edit: EditSummary | undefined;
-				if (!event.isError && (event.toolName === "write_file" || event.toolName === "replace_lines")) {
+				if (!event.isError && (event.toolName === "write_file" || event.toolName === "replace_lines" || event.toolName === "edit_text")) {
 					const before = editsBefore.get(event.toolCallId);
 					const after = readEditTarget(ctx.workspace, lastArgs.path);
 					if (before && after.text !== undefined) {

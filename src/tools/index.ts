@@ -4,6 +4,8 @@ import { compile } from "./compile.ts";
 import { askUser } from "./ask_user.ts";
 import { readFile } from "./read_file.ts";
 import { replaceLines } from "./replace_lines.ts";
+import { editText } from "./edit_text.ts";
+import { searchCode } from "./search_code.ts";
 import { runSim } from "./run_sim.ts";
 import { cocotbSim } from "./cocotb_sim.ts";
 import { writeFile } from "./write_file.ts";
@@ -26,7 +28,7 @@ import { traceDrivers } from "./trace_drivers.ts";
 export { realExec } from "./exec.ts";
 export { resolveInWorkspace } from "./paths.ts";
 
-export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, runShell, runPython, vivadoBuild, vivadoJob, vivadoReport, compile, runSim, cocotbSim, askUser, tbSkeleton, tbChecks, traceDrivers, ...CALC_TOOLS, csvSummary, csvPlot, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
+export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, editText, searchCode, runShell, runPython, vivadoBuild, vivadoJob, vivadoReport, compile, runSim, cocotbSim, askUser, tbSkeleton, tbChecks, traceDrivers, ...CALC_TOOLS, csvSummary, csvPlot, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
 
 export function pickTools(names: string[], vivadoRoot?: string): ToolSpec[] {
 	const configured = vivadoRoot ? ipTools(vivadoRoot) : [];

@@ -604,6 +604,8 @@ describe("pickTools", () => {
 			"read_file",
 			"write_file",
 			"replace_lines",
+			"edit_text",
+			"search_code",
 			"run_shell",
 			"run_python",
 			"vivado_build",

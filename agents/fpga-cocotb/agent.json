@@ -5,6 +5,8 @@
 		"read_file",
 		"write_file",
 		"replace_lines",
+		"edit_text",
+		"search_code",
 		"compile",
 		"run_sim",
 		"cocotb_sim",

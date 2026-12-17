@@ -49,7 +49,7 @@ async function publish(staging: string, target: string, revision: string) {
 	}
 }
 
-const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
+const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "edit_text", "search_code", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
 
 function inside(root: string, relative: string) {
 	const result = resolveInWorkspace(root, relative);

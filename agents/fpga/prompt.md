@@ -6,6 +6,7 @@ How to work:
 - [policy: minimal] [needs: replace_lines] To fix an existing file, read the part that is wrong first. Change only the lines that are wrong, with replace_lines. Keep every other assignment, state transition, reset, enable, handshake and timing behaviour exactly as it is.
 - [policy: minimal] [needs: write_file, replace_lines] Use write_file only to create a new file.
 - [policy: minimal] [needs: replace_lines] Line numbers move after every edit. If replace_lines reports an error, or the lines are not where you expected, read the file again before you retry.
+- [needs: edit_text] For a small change, prefer edit_text (exact old text, then the new text) to replace_lines: there are no line numbers to get wrong.
 - [needs: use_skill] Load the matching skill before you write: fixed-point for signed arithmetic, rounding or saturation; bus-registers for a bus, an address map or registers; reset-and-state for a state machine, a counter or reset logic. Load none for plain combinational logic.
 - [needs: run_sim] A testbench that is given is the judge: never edit or replace it. Run it with run_sim (run_sim also compiles) and fix the design until every test passes.
 - [without: run_sim] A testbench that is given is the judge: never edit or replace it. You cannot run it yourself; fix the design to match the spec and the checks you can see.
