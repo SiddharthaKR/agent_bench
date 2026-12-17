@@ -286,17 +286,21 @@ describe("starters", () => {
 			expect(parsed.config.agentTools).toEqual(["csim"]);
 		}
 
-		// Compile HLS testbench with g++ -fsyntax-only if g++ is on PATH.
-		let hasGpp = true;
+		// Compile HLS testbench with g++ -fsyntax-only when g++ and the Vitis HLS headers are available.
+		const includes = ["-I", path.join(dir, "src"), ...(process.env.XILINX_HLS ? ["-I", path.join(process.env.XILINX_HLS, "include")] : [])];
+		const probe = path.join(dir, "hls-probe.cpp");
+		await writeFile(probe, "#include <hls_stream.h>\n");
+		let hlsReady = true;
 		try {
-			await execFileAsync("g++", ["--version"]);
+			await execFileAsync("g++", ["-fsyntax-only", ...includes, probe]);
 		} catch {
-			hasGpp = false;
+			hlsReady = false;
 		}
-		if (hasGpp) {
-			await execFileAsync("g++", ["-fsyntax-only", "-I", path.join(dir, "src"), path.join(dir, "tb/tb_fir_filter.cpp")]);
+		await rm(probe, { force: true });
+		if (hlsReady) {
+			await execFileAsync("g++", ["-fsyntax-only", ...includes, path.join(dir, "tb/tb_fir_filter.cpp")]);
 		} else {
-			console.info("Skipping g++ -fsyntax-only check: g++ is not on PATH.");
+			console.info("Skipping g++ -fsyntax-only check: g++ or Vitis HLS headers (hls_stream.h) are not available.");
 		}
 	});
 
