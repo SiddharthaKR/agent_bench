@@ -79,3 +79,10 @@ describe("native tool-call formats of other model families", () => {
 		expect(parseReply(out.text).kind).toBe("call");
 	});
 });
+
+it("reads a Qwen call closed by </NAME> with <key>value</key> arguments", () => {
+	const text = `<tool_call>\n<function=run_shell>\n<command>cd /home/u/vv && python3 -c "import json;print(1)" | head -120</command>\n</run_shell>`;
+	const recovered = recoverNativeCall(text, "");
+	expect(recovered.source).toBe("qwen-xml");
+	expect(parseReply(recovered.text)).toMatchObject({ kind: "call", call: { name: "run_shell", args: { command: 'cd /home/u/vv && python3 -c "import json;print(1)" | head -120' } } });
+});
