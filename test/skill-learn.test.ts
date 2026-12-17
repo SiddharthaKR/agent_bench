@@ -95,10 +95,11 @@ describe("proposeSkillFromTurn and saveLearnedSkill", () => {
 		expect(draft.text).toContain("sess-42");
 		expect(draft.text).toContain("turn 1");
 
-		await saveLearnedSkill(agentDir, draft);
-		const saved = await readFile(path.join(agentDir, "skills", "iverilog-always-ff.md"), "utf8");
+		const shared = path.join(tmpDir, "home-skills");
+		await saveLearnedSkill(agentDir, draft, shared);
+		const saved = await readFile(path.join(shared, "iverilog-always-ff.md"), "utf8");
 		expect(saved).toContain("always: false");
-		const loaded = await loadAgent(agentDir);
+		const loaded = await loadAgent(agentDir, { globalSkillDirs: [shared] });
 		// Must be turned off for the agent until the user turns it on.
 		expect(loaded.specs.some((s) => s.name === "use_skill")).toBe(false);
 	});

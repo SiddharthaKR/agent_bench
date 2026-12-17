@@ -1,4 +1,5 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { ServerConfig } from "./model.ts";
 import type { SessionEvent } from "./shared/api.ts";
@@ -163,7 +164,12 @@ export async function proposeSkillFromTurn(input: {
 	};
 }
 
-export async function saveLearnedSkill(agentDir: string, draft: LearnedSkillDraft): Promise<void> {
+/** Where saved skills go: the user's shared skill folder, read by every agent and kept across app reinstalls. */
+export function learnedSkillsDir(): string {
+	return path.join(homedir(), ".agents", "skills");
+}
+
+export async function saveLearnedSkill(agentDir: string, draft: LearnedSkillDraft, skillsDir = learnedSkillsDir()): Promise<void> {
 	if (!isValidSkillName(draft.name)) {
 		throw new Error(`Invalid skill name "${draft.name}". Use 1 to 64 lowercase letters, digits, or dashes.`);
 	}
@@ -177,7 +183,6 @@ export async function saveLearnedSkill(agentDir: string, draft: LearnedSkillDraf
 	} else {
 		agentFile.skills = agentFile.skills.filter((n) => n !== draft.name);
 	}
-	const skillsDir = path.join(agentDir, "skills");
 	await mkdir(skillsDir, { recursive: true });
 	const skillPath = path.join(skillsDir, `${draft.name}.md`);
 	await writeFile(skillPath, `---\nname: ${draft.name}\ndescription: ${description}\nalways: false\n---\n\n${draft.text.trim()}\n`, "utf8");
