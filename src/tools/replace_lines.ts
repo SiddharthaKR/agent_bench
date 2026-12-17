@@ -63,7 +63,7 @@ export const replaceLines: ToolSpec = {
 		if (ctx.editViews?.get(p.rel) && ctx.editViews.get(p.rel)!.text !== onDisk) ctx.editViews.delete(p.rel);
 		const stale = staleRefusal(ctx.editViews?.get(p.rel), p.rel, from, to, body, count);
 		if (stale) return { ok: false, text: stale };
-		const added = body === "" ? [] : splitLines(body.endsWith("\n") || body.endsWith("\r") ? body : body + "\n");
+		const added = reindent(body === "" ? [] : splitLines(body.endsWith("\n") || body.endsWith("\r") ? body : body + "\n"), lines.slice(from - 1, to));
 		const combined = joinLines([...lines.slice(0, from - 1), ...added, ...lines.slice(to)]);
 		const malformed = hdlContentRefusal(p.rel, combined, ctx, "replace_lines");
 		if (malformed) return { ok: false, text: malformed };
@@ -87,3 +87,15 @@ export const replaceLines: ToolSpec = {
 		return { ok: true, text: [head, ...echo, ...repaired.notes].join("\n") };
 	},
 };
+
+/**
+ * Small models often send replacement lines with no leading whitespace. When the replaced lines were
+ * indented and the new block's first non-blank line starts flush left, re-apply the first replaced
+ * line's indentation to every non-blank new line; indentation inside the new block is kept relative.
+ */
+export function reindent(added: string[], replaced: string[]): string[] {
+	const base = replaced.find((line) => line.trim() !== "")?.match(/^[ \t]*/)?.[0] ?? "";
+	const first = added.find((line) => line.trim() !== "");
+	if (base === "" || first === undefined || /^[ \t]/.test(first)) return added;
+	return added.map((line) => (line.trim() === "" ? line : base + line));
+}
