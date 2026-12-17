@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createStreamFn, makeModel, nativeToolList, readReply } from "../src/model.ts";
+import { completeCallInReasoning, createStreamFn, makeModel, nativeToolList, readReply } from "../src/model.ts";
 import { INVALID_CALL, parseReply } from "../src/protocol.ts";
 import type { ToolHelp, TraceWriter } from "../src/types.ts";
 
@@ -117,5 +117,26 @@ describe("REL2-P protocol fixtures", () => {
 		expect(call).toMatchObject({ name: INVALID_CALL });
 		expect(String(call?.arguments?.problem)).toMatch(/cut off|too long|length/i);
 		expect(String(call?.arguments?.problem)).toContain("write_file");
+	});
+});
+
+describe("a tool call written only in the thinking", () => {
+	const tools = [{ name: "run_shell", summary: "", args: [{ name: "command", type: "string" as const, required: false, help: "" }], body: { help: "" } }];
+	const call = "@tool run_shell\ncommand: ls -la\n@end";
+	const loop = "\n\nDone.\n\nOK. Sending.\n\nHere.".repeat(40);
+
+	it("runs the call once the model keeps thinking well past it, without waiting for the loop to end", async () => {
+		let read = 0;
+		const chunks = [delta({ reasoning_content: "I'll list files.\n" + call }), ...Array.from({ length: 200 }, () => delta({ reasoning_content: loop.slice(0, 40) }))];
+		const reply = await readReply(sse(chunks), () => { read++; }, undefined, (reasoning) => completeCallInReasoning(reasoning, tools));
+		expect(reply.generationStopped).toBe("reasoning_tool");
+		expect(parseReply(reply.text)).toMatchObject({ kind: "call", call: { name: "run_shell", args: { command: "ls -la" } } });
+		expect(read).toBeLessThan(200);
+	});
+
+	it("leaves a call that is still being drafted, a broken call, or a visible answer alone", () => {
+		expect(completeCallInReasoning("draft:\n" + call + "\nhmm", tools)).toBeUndefined();
+		expect(completeCallInReasoning("@tool nope\nx: 1\n@end" + loop, tools)).toBeUndefined();
+		expect(completeCallInReasoning(call + loop, tools)).toBe(call);
 	});
 });
