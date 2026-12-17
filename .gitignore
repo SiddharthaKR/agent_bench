@@ -16,6 +16,7 @@ workflows/workflow-[0-9]*.json
 
 # Desktop app build output: never committed (installers are built locally; Linux on the office server)
 dist-desktop/
+dist-desktop-ja/
 desktop/server-bundle.mjs
 examples/eval/plugin.bundle.mjs
 
