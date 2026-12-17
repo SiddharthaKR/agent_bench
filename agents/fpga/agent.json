@@ -7,6 +7,8 @@
 		"replace_lines",
 		"edit_text",
 		"search_code",
+		"web_search",
+		"web_fetch",
 		"compile",
 		"run_sim",
 		"tb_skeleton",
