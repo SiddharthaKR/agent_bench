@@ -498,7 +498,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 							</>}
 						</div>}
 					</section>
-					<section className="card agents-card"><h2>{t("Sub-agents")}</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agents.find((item) => item.id === subagent.id)?.name ?? subagent.name}</label>) : <p className="muted">{t("No other agents yet.")}</p>}</section>
+					<section className="card agents-card"><h2>{t("Sub-agents")}</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agentName(agents.find((item) => item.id === subagent.id) ?? subagent)}</label>) : <p className="muted">{t("No other agents yet.")}</p>}</section>
 					<McpCard key={`mcp:${agent.id}`} agentId={agent.id} servers={agent.mcp as McpServerWithTools[]} onChange={(mcp) => edit({ ...agent, mcp: mcp as McpServerInfo[] })} />
 				</fieldset>
 				<div className="agents-delete"><button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>{t("Delete agent")}</button></div>
