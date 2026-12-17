@@ -6,6 +6,7 @@ import { StreamLanguage } from "@codemirror/language";
 import { verilog } from "@codemirror/legacy-modes/mode/verilog";
 import { python } from "@codemirror/legacy-modes/mode/python";
 import { extractSelection, type EditorSelection } from "./editor-selection.ts";
+import { editorSearch } from "./editor-search.ts";
 
 interface EditorProps {
 	path: string;
@@ -31,6 +32,7 @@ export function Editor(props: EditorProps) {
 				lineNumbers(), history(), language, EditorView.lineWrapping,
 				EditorView.contentAttributes.of({ "aria-label": `File contents: ${props.path}` }),
 				keymap.of([{ key: "Mod-s", run: () => { callbacks.current.onSave(); return true; } }, ...defaultKeymap, ...historyKeymap]),
+				editorSearch(),
 				EditorView.updateListener.of((update) => {
 					if (update.docChanged) callbacks.current.onChange(update.state.doc.toString());
 					if (update.selectionSet || update.docChanged) {
@@ -47,6 +49,11 @@ export function Editor(props: EditorProps) {
 					".cm-cursor, .cm-dropCursor": { borderLeft: "2px solid var(--tintink)" },
 					".cm-selectionBackground, &.cm-focused .cm-selectionBackground, .cm-content ::selection": { backgroundColor: "var(--tint)" },
 					"&.cm-focused": { outline: "none" },
+					".cm-panels": { backgroundColor: "var(--bg)", color: "var(--ink)", borderColor: "var(--line)" },
+					".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-gotoLine input": { backgroundColor: "var(--card)", color: "var(--ink)", border: "1px solid var(--line)", backgroundImage: "none" },
+					".cm-searchMatch": { backgroundColor: "var(--tint)", outline: "1px solid var(--tintink)" },
+					".cm-searchMatch-selected": { backgroundColor: "var(--tintink)", color: "var(--card)" },
+					".cm-selectionMatch": { backgroundColor: "var(--tint)" },
 				}),
 			] }),
 		});
