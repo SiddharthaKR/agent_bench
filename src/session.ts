@@ -421,6 +421,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let turnPrompt = "";
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
 		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
+		/** After a failed summary, trim only until the conversation has grown this far, instead of failing again every turn. */
+		let summaryPausedUntil = 0;
 		const applyCompaction = (messages: AgentMessage[]): AgentMessage[] => {
 			if (!compaction || messages.length <= compaction.upToCount) return messages;
 			const firstUser = messages.findIndex((m) => m.role === "user");
@@ -657,7 +659,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
 						return fitContext(base, { budget, systemPrompt: promptNow });
 					}
-					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer });
+					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil });
 					if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
 						const keptTail = base.length - result.tailStart;
 						compaction = { upToCount: Math.max(0, messages.length - keptTail), summary: result.summaryMessage };
@@ -665,9 +667,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						note(text);
 						trace.write({ type: "note", text });
 					} else if (result.failed) {
+						summaryPausedUntil = messages.length + 10;
 						const text = "Context compaction failed; trimmed older messages.";
-						note(text, "bad");
-						trace.write({ type: "note", text });
+						note(text, "bad", result.error);
+						trace.write({ type: "note", text, ...(result.error ? { error: result.error } : {}) });
 					}
 					return result.messages;
 				},
@@ -1154,8 +1157,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					emit({ type: "usage", modelCalls, contextTokens: result.afterTokens, outputTokens, ...usageLimits(options.server) });
 				} else if (result.failed) {
 					const text = "Context compaction failed.";
-					note(text, "bad");
-					trace.write({ type: "note", text });
+					note(text, "bad", result.error);
+					trace.write({ type: "note", text, ...(result.error ? { error: result.error } : {}) });
 				} else {
 					note("Nothing to compact yet.");
 				}

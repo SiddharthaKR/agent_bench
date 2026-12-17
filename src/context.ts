@@ -156,12 +156,16 @@ export type Summarizer = (messages: readonly AgentMessage[]) => Promise<string>;
 export interface CompactOptions extends FitOptions {
 	summarizer: Summarizer;
 	force?: boolean;
+	/** Trim without calling the summarizer (used to pause retries after a failed summary). */
+	skipSummary?: boolean;
 }
 
 export interface CompactResult {
 	messages: AgentMessage[];
 	compacted: boolean;
 	failed?: boolean;
+	/** Why the summary call failed, for the trace and the note's details. */
+	error?: string;
 	beforeTokens: number;
 	afterTokens: number;
 	summaryMessage?: AgentMessage;
@@ -171,7 +175,10 @@ export interface CompactResult {
 export function createSummarizer(server: ServerConfig, fetchFn: typeof fetch = fetch): Summarizer {
 	return async (messages) => {
 		const chat = toChatMessages([...messages] as never[]);
-		const transcript = chat.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+		const full = chat.map((m) => `${m.role}: ${m.content}`).join("\n\n");
+		// The request must fit the server's window with room for the reply; keep the most recent part.
+		const maxChars = Math.floor((server.contextTokens ?? DEFAULT_CONTEXT_TOKENS) * 0.6) * CHARS_PER_TOKEN - COMPACT_PROMPT.length;
+		const transcript = full.length > maxChars ? `(earlier part omitted)\n${full.slice(-(maxChars - 30))}` : full;
 		const response = await fetchFn(`${server.baseUrl.replace(/\/+$/, "")}/chat/completions`, {
 			method: "POST",
 			// A hung server or a long reasoning reply must not stall the session; the caller falls back to trimming.
@@ -270,7 +277,7 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 
 	const middle = trimmed.filter((_, index) => middleSet.has(index));
 	// A 300-word summary cannot save much when nearly all the conversation (system prompt aside) sits in protected messages; trim instead of paying for a model call.
-	if (!options.force && estimateMessagesTokens(middle) < estimateMessagesTokens(trimmed) * 0.15) {
+	if (options.skipSummary || (!options.force && estimateMessagesTokens(middle) < estimateMessagesTokens(trimmed) * 0.15)) {
 		const fitted = fitContext(trimmed, { budget, systemPrompt });
 		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
 	}
@@ -304,12 +311,13 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 			summaryMessage,
 			tailStart,
 		};
-	} catch {
+	} catch (error) {
 		const fallback = fitContext(trimmed, { budget, systemPrompt });
 		return {
 			messages: fallback,
 			compacted: false,
 			failed: true,
+			error: error instanceof Error ? error.message : String(error),
 			beforeTokens,
 			afterTokens: estimateMessagesTokens(fallback, systemPrompt),
 		};

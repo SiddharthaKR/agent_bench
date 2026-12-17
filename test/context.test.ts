@@ -216,3 +216,14 @@ it("skips the summary call when the summarizable middle is too small to help", a
 	expect(result.afterTokens).toBeLessThanOrEqual(Math.floor(DEFAULT_CONTEXT_TOKENS * 0.7));
 	expect(result.messages.some((m) => m.role === "toolResult" && JSON.stringify(m.content).includes("TAIL-B"))).toBe(true);
 });
+
+it("keeps the summary request inside the server's context window", async () => {
+	let sent = "";
+	const fetchFn = (async (_url: string, init: RequestInit) => { sent = String(init.body); return new Response(JSON.stringify({ choices: [{ message: { content: "Goal: g" } }] }), { status: 200 }); }) as typeof fetch;
+	const summarize = createSummarizer({ baseUrl: "http://fake/v1", model: "m", contextTokens: 4096 }, fetchFn);
+	const huge = Array.from({ length: 40 }, (_, i) => ({ role: "user", content: `step ${i} ` + "z".repeat(3000), timestamp: i })) as AgentMessage[];
+	expect(await summarize(huge)).toBe("Goal: g");
+	const transcript = (JSON.parse(sent) as { messages: { content: string }[] }).messages[1]!.content;
+	expect(transcript.length / 3).toBeLessThanOrEqual(4096 * 0.6);
+	expect(transcript).toContain("step 39");
+});

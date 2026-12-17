@@ -295,6 +295,33 @@ describe("session", () => {
 		}));
 	});
 
+	it("shows why compaction failed and does not retry the summary on every turn", async () => {
+		const model = fakeModel(Array.from({ length: 8 }, (_, i) => `Done ${i}.`));
+		let calls = 0;
+		const session = await createSession({
+			id: "s-compact-fail-once",
+			agentDir: path.join(root, "agents", "fpga"),
+			workspace,
+			server: { baseUrl: "http://fake/v1", model: "fake", contextTokens: 160 },
+			commands: { compile: ["iverilog"], simulate: ["vvp"] },
+			runsDir: path.join(root, "runs"),
+			askFirst: false,
+			exec: okExec,
+			fetchFn: model.fetchFn,
+			summarizer: async () => { calls++; throw new Error("Model server answered 400: context exceeded"); },
+		});
+		for (const msg of ["First task", "Middle " + "a".repeat(400), "Turn 3", "Turn 4", "Turn 5"]) {
+			const done = idleAfterWork(session);
+			session.send(msg);
+			await done;
+		}
+		const failures = session.events.filter((e) => e.type === "note" && e.text.includes("Context compaction failed"));
+		expect(failures.length).toBeGreaterThanOrEqual(1);
+		expect(failures[0]).toMatchObject({ tone: "bad", details: expect.stringContaining("400: context exceeded") });
+		expect(calls).toBe(1);
+		expect(failures.length).toBe(1);
+	});
+
 	it("shows the repaired range edit in its proposal", async () => {
 		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Writer", tools: ["replace_lines"], smallFileLines: 0 }));
 		await writeFile(path.join(workspace, "a.v"), "/*\ncomment\n*/\nold\n");

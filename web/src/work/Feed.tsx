@@ -245,7 +245,7 @@ export function Feed({
 	}
 	if (item.type === "note") {
 		if (item.details) {
-			return <details className="work-thinking"><summary className="small muted">{item.text}</summary><div className="work-thinking-text">{item.details}</div></details>;
+			return <details className="work-thinking"><summary className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</summary><div className="work-thinking-text">{item.details}</div></details>;
 		}
 		return <div className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</div>;
 	}
