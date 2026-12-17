@@ -25,7 +25,7 @@ import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
 import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
 import { connectMcp } from "./mcp.ts";
-import type { SessionEvent, StepStatus } from "./shared/api.ts";
+import type { ReasoningEffort, SessionEvent, StepStatus } from "./shared/api.ts";
 import type { Session } from "./shared/engine.ts";
 import { realExec, resolveInWorkspace } from "./tools/index.ts";
 import { createUpdateNotesTool, MAX_NOTES_CHARS, NOTES_PATH, updateNotes } from "./tools/update_notes.ts";
@@ -78,6 +78,7 @@ export interface SessionOptions {
 	askFirst: boolean;
 	yolo?: boolean;
 	mode?: SessionMode;
+	effort?: ReasoningEffort;
 	branch?: boolean;
 	loadNotes?: boolean;
 	responseLanguage?: "ja";
@@ -201,6 +202,7 @@ export interface ResumableSession extends Session {
 	compact(): Promise<void>;
 	close(): void;
 	setMode?(mode: SessionMode): void;
+	setEffort?(effort: ReasoningEffort | undefined): void;
 	getMode?(): SessionMode;
 	listCheckpoints?(): Promise<CheckpointSummary[]>;
 	previewRestore?(turn: number): Promise<RestorePreview>;
@@ -376,7 +378,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			askRemote: options.askRemote,
 			hostManager,
 		};
-		let currentServer = options.server;
+		// Per-session reasoning effort overrides the server's extra.reasoning_effort; undefined keeps the server config.
+		let effort = options.effort;
+		let escalated = false;
+		const withEffort = (server: ServerConfig): ServerConfig => effort ? { ...server, extra: { ...server.extra, reasoning_effort: effort } } : server;
+		let currentServer = withEffort(options.server);
 		let currentServerName = options.serverName ?? options.server.baseUrl;
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
 		trace.write({ type: "run_start", sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
@@ -586,7 +592,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		const makeStream = (server: ServerConfig) => createStreamFn({
 			server,
-			serverId: server === options.server ? options.serverId : undefined,
+			serverId: !escalated ? options.serverId : undefined,
 			speculativeDecoding: options.speculativeDecoding,
 			onSpeculativeStatus: (status) => {
 				emit({ type: "speculative", ...status });
@@ -700,6 +706,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				const move = await escalation.noteToolResult(toolCall.name, !isError);
 				if (move.moved) {
+					escalated = true;
 					currentServer = move.server;
 					currentServerName = move.toServer;
 					currentStreamFn = makeStream(currentServer);
@@ -1075,6 +1082,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			close() { progressClosed = true; if (progressTimer) clearTimeout(progressTimer); void mcp?.close(); void hostManager.stopAll(ctx); },
 			setMode(next) { applyMode(next); },
+			setEffort(next) {
+				effort = next;
+				if (escalated) return;
+				currentServer = withEffort(options.server);
+				currentStreamFn = makeStream(currentServer);
+				agent.state.model = makeModel(currentServer);
+			},
 			getMode() { return mode; },
 			async listCheckpoints() {
 				await pendingCheckpointInit;

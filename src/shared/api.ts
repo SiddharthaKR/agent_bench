@@ -138,7 +138,12 @@ type SessionEventBody =
 /** Execution owner for history/evidence; absent on global status/usage/streams and in legacy snapshots. */
 export type SessionEvent = SessionEventBody & { turn?: number };
 
+export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh"] as const;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number];
+
 export interface CreateSessionRequest {
+	/** Per-session reasoning effort; absent keeps the server's extra.reasoning_effort. */
+	effort?: ReasoningEffort;
 	/** Opt-in prose preference; code, identifiers and tool protocols remain unchanged. */
 	responseLanguage?: "ja";
 	protect?: string[];

@@ -182,6 +182,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				globalSkillDirs,
 				agentsDirs,
 				mode: reqExtra.mode,
+				effort: request.effort,
 				branch: request.branch,
 				loadNotes: request.loadNotes,
 				responseLanguage: request.responseLanguage,

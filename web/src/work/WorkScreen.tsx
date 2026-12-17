@@ -34,8 +34,9 @@ import { buildChatNotesSource } from "./notes.ts";
 import { RepoMapTree } from "./RepoMapTree.tsx";
 import { ContextChips, prepareMessageWithSessionChips, selectionKey, type ChatContext, type ChatSessionRef } from "./context-chips.tsx";
 import { SessionPicker } from "./SessionPicker.tsx";
+import { EffortSelect, type Effort } from "./EffortSelect.tsx";
 import { Closable, closedPanels, PanelClose, ReopenBar, SectionHeader, usePanelsOpen } from "./panel-visibility.tsx";
-import { compactSession, createSessionWithMode, fetchSessionSummary, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionMode, type SessionInfo } from "./sessions.ts";
+import { compactSession, createSessionWithMode, fetchSessionSummary, lastSession, listCheckpoints, previewRestore, restoreCheckpoint, sessionRequest, setSessionEffort, setSessionMode, type SessionInfo } from "./sessions.ts";
 import {
 	addProjectCommand,
 	commandResultOnData,
@@ -185,6 +186,9 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const [mode, setMode] = useState<SessionMode>("act");
 	const modeRef = useRef<SessionMode>(mode);
 	modeRef.current = mode;
+	const [effort, setEffort] = useState<Effort>("");
+	const effortRef = useRef(effort);
+	effortRef.current = effort;
 	const [workOnBranch, setWorkOnBranch] = useState(false);
 	const branchRef = useRef(workOnBranch);
 	branchRef.current = workOnBranch;
@@ -448,7 +452,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			setActive(info);
 			setAskFirst(info.askFirst);
 			setYolo(info.yolo === true);
-			setMode(info.mode ?? "act");
+			setMode(info.mode ?? "act"); setEffort((info.effort ?? "") as Effort);
 			lastSession(props.folder, id);
 			onTraceSession?.(id);
 			close.current = listen<SessionEvent>(sessionEventsUrl(id), (event) => { if (version === generation.current) receive(event); });
@@ -548,7 +552,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 						model: props.model,
 						askFirst: initialAsk,
 						...(yolo ? { yolo: true } : {}),
-						mode: initialMode,
+						mode: initialMode, ...(effortRef.current ? { effort: effortRef.current } : {}),
 						loadNotes: props.settings.loadNotes,
 						projectContext: props.settings.projectContext,
 						verifyAfterEdit: props.settings.verifyAfterEdit,
@@ -1027,7 +1031,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 						}} />{t("YOLO · auto-approve")}
 					</label>
 					{gitStatus?.repo && !active && <label className="check small"><input type="checkbox" checked={workOnBranch} onChange={(event) => setWorkOnBranch(event.target.checked)} />{t("Work on a branch")}</label>}
-					<div className="work-mode-switch" role="group" aria-label={t("Session mode")}>
+					<EffortSelect value={effort} onChange={(next) => { setEffort(next); if (session.current) void setSessionEffort(session.current, next).catch(report); }} />
+						<div className="work-mode-switch" role="group" aria-label={t("Session mode")}>
 						<button type="button" className={`btn ${mode === "act" ? "btn-primary" : ""}`} aria-pressed={mode === "act"} onClick={() => {
 							setMode("act");
 							if (session.current) void setSessionMode(session.current, "act").catch(report);

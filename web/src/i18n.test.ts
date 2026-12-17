@@ -42,6 +42,17 @@ it.each(["en", "ja"] as const)("renders the %s edition without translating proje
 	expect(traces).toContain(language === "ja" ? "トレース" : "Trace");
 });
 
+it.each(["en", "ja"] as const)("renders the %s reasoning effort select with translated label and options", async language => {
+	vi.resetModules();
+	vi.stubGlobal("window", { location: { search: language === "ja" ? "?lang=ja" : "" } });
+	const { EffortSelect } = await import("./work/EffortSelect.tsx");
+	const html = renderToStaticMarkup(createElement(EffortSelect, { value: "", onChange: () => {} }));
+	expect(html).toContain(language === "ja" ? 'aria-label="推論の強さ"' : 'aria-label="Reasoning effort"');
+	for (const [value, en, ja] of [["", "Default", "既定"], ["low", "Low", "低"], ["medium", "Medium", "中"], ["high", "High", "高"], ["xhigh", "XHigh", "最高"]]) {
+		expect(html).toContain(`<option value="${value}"${value === "" ? ' selected=""' : ""}>${language === "ja" ? ja : en}</option>`);
+	}
+});
+
 it.each(["en", "ja"] as const)("sets the %s session prose preference only when opted in", async language => {
 	vi.resetModules();
 	vi.stubGlobal("window", { location: { search: language === "ja" ? "?lang=ja" : "" } });

@@ -10,6 +10,7 @@ export interface SessionInfo {
 	askFirst: boolean;
 	yolo?: boolean;
 	mode?: SessionMode;
+	effort?: string;
 }
 
 export async function sessionRequest<T>(url: string, method = "GET", title?: string): Promise<T> {
@@ -58,6 +59,10 @@ export async function createSessionWithMode(
 
 export async function setSessionMode(id: string, mode: SessionMode): Promise<{ ok: true }> {
 	return sessionPost<{ ok: true }>(`/${encodeURIComponent(id)}/mode`, { mode });
+}
+
+export async function setSessionEffort(id: string, effort: string): Promise<{ ok: true }> {
+	return sessionPost<{ ok: true }>(`/${encodeURIComponent(id)}/effort`, { effort: effort || null });
 }
 
 export async function listCheckpoints(id: string): Promise<CheckpointInfo[]> {

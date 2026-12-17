@@ -13,7 +13,7 @@ import type { ResumableSession, SessionSnapshot } from "../session.ts";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Engine, Session, WorkflowRun } from "../shared/engine.ts";
-import type { CreateSessionRequest, RunWorkflowRequest, Workflow } from "../shared/api.ts";
+import { REASONING_EFFORTS, type CreateSessionRequest, type ReasoningEffort, type RunWorkflowRequest, type Workflow } from "../shared/api.ts";
 import { projectFolder, readRawFile, readTree, readText, searchFiles, writeText, serveStatic, filePath, createEntry, renameEntry, deleteEntry } from "./files.ts";
 import { savePlotPng } from "./plot-export.ts";
 import { changedFilesWithStats, currentBranch, fileDiff, isRepo } from "../git.ts";
@@ -969,6 +969,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.escalate !== undefined && typeof body.escalate !== "boolean") throw new HttpError(400, "Escalate to a bigger model must be true or false.");
 			if (body.notesLimit !== undefined && (typeof body.notesLimit !== "number" || !Number.isInteger(body.notesLimit) || body.notesLimit < 1)) throw new HttpError(400, "Notes limit must be a positive integer.");
 			if (body.mode !== undefined && body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
+			if (body.effort !== undefined && !(REASONING_EFFORTS as readonly unknown[]).includes(body.effort)) throw new HttpError(400, "Reasoning effort must be low, medium, high or xhigh.");
 			const mode = body.mode === "plan" ? "plan" : "act";
 			let continueFromContext: { title: string; summary: string } | undefined;
 			let initialTitle = "New session";
@@ -1020,7 +1021,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			const { summary } = await getSessionSummary(summaryRoute[1]!);
 			return sendJson(response, { summary });
 		}
-		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|yolo|answer|compact|mode|checkpoints|restore|restore-preview|propose-skill)$/.exec(pathname);
+		const sessionRoute = /^\/api\/sessions\/([^/]+)\/(events|message|stop|resolve|ask-first|yolo|answer|compact|mode|effort|checkpoints|restore|restore-preview|propose-skill)$/.exec(pathname);
 		if (sessionRoute) {
 			const [, id, action] = sessionRoute;
 			method(request, action === "events" || action === "checkpoints" || action === "restore-preview" ? "GET" : "POST");
@@ -1086,6 +1087,14 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 					if (body.mode !== "act" && body.mode !== "plan") throw new HttpError(400, "Mode must be act or plan.");
 					info.mode = body.mode;
 					(session as Partial<ResumableSession>).setMode?.(body.mode);
+					touch(info);
+				}
+				if (action === "effort") {
+					// null or absent clears the override, so the server's own config applies again.
+					if (body.effort != null && !(REASONING_EFFORTS as readonly unknown[]).includes(body.effort)) throw new HttpError(400, "Reasoning effort must be low, medium, high or xhigh.");
+					const next = body.effort == null ? undefined : body.effort as ReasoningEffort;
+					if (next) info.effort = next; else delete info.effort;
+					(session as Partial<ResumableSession>).setEffort?.(next);
 					touch(info);
 				}
 				if (action === "restore") {
