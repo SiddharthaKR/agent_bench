@@ -1,6 +1,6 @@
 import type { SearxngConfig } from "../../config.ts";
 import type { ToolSpec } from "../../types.ts";
-import { MAX_RESEARCH_HITS, clipHit, combineSignals, isHttpUrl, isTimeoutError } from "./shared.ts";
+import { MAX_RESEARCH_HITS, NOT_SEARCHED, clipHit, combineSignals, describeFetchError, isHttpUrl, isTimeoutError } from "./shared.ts";
 
 interface SearxngResponse {
 	results?: Array<{ title?: string; url?: string; content?: string }>;
@@ -33,7 +33,7 @@ export function createWebSearchTool(config: SearxngConfig, fetchFn: typeof fetch
 				});
 			} catch (error) {
 				if (isTimeoutError(error)) return { ok: false, text: "SearXNG did not answer in 10 s." };
-				return { ok: false, text: `SearXNG request failed: ${(error as Error).message}` };
+				return { ok: false, text: `SearXNG request failed: ${describeFetchError(error)}. ${NOT_SEARCHED}` };
 			}
 
 			if (!response.ok) return { ok: false, text: `SearXNG returned HTTP ${response.status}.` };

@@ -119,6 +119,21 @@ describe("web_search (SearXNG)", () => {
 		const timeoutOut = await timeoutTool!.run({ query: "test" }, dummyCtx);
 		expect(timeoutOut).toEqual({ ok: false, text: "SearXNG did not answer in 10 s." });
 	});
+
+	it("names the network error behind \"fetch failed\" and tells the model the search did not run", async () => {
+		const url = await startFakeServer((_req, res) => { res.end(); });
+		const closed = servers.pop()!;
+		await new Promise<void>((resolve) => closed.close(() => resolve()));
+		const [search, page] = buildResearchTools({ searxng: { enabled: true, url }, webFetch: { enabled: true, allowLocal: true } });
+		const searchOut = await search!.run({ query: "test" }, dummyCtx);
+		expect(searchOut.ok).toBe(false);
+		expect(searchOut.text).toContain("ECONNREFUSED");
+		expect(searchOut.text).toContain(new URL(url).host);
+		expect(searchOut.text).toContain("do not present remembered facts as search results");
+		const pageOut = await page!.run({ url }, dummyCtx);
+		expect(pageOut.text).toContain("ECONNREFUSED");
+		expect(pageOut.text).toContain("do not present remembered facts");
+	});
 });
 
 describe("web_fetch", () => {

@@ -1,6 +1,6 @@
 import type { WebFetchConfig } from "../../config.ts";
 import type { ToolSpec } from "../../types.ts";
-import { combineSignals, isTimeoutError } from "./shared.ts";
+import { NOT_SEARCHED, combineSignals, describeFetchError, isTimeoutError } from "./shared.ts";
 
 const DEFAULT_MAX_CHARS = 4000;
 
@@ -73,7 +73,7 @@ export function createWebFetchTool(config: WebFetchConfig, fetchFn: typeof fetch
 				});
 			} catch (error) {
 				if (isTimeoutError(error)) return { ok: false, text: "Page did not answer in 15 s." };
-				return { ok: false, text: `Fetch failed: ${(error as Error).message}` };
+				return { ok: false, text: `Fetch failed: ${describeFetchError(error)}. ${NOT_SEARCHED}` };
 			}
 
 			if (!response.ok) return { ok: false, text: `Page returned HTTP ${response.status}.` };
