@@ -4,6 +4,7 @@ import {
 	extractLastLines,
 	initialTerminalLayout,
 	mapTerminalShortcut,
+	pointerAction,
 	reduceTerminalLayout,
 } from "./pty-layout.ts";
 
@@ -120,6 +121,19 @@ describe("terminal keyboard shortcut mapping", () => {
 		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: true, key: "C" })).toBe("copy");
 		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: true, key: "V" })).toBe("paste");
 		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: false, key: "c" })).toBeNull();
+	});
+
+	it("copies on plain Ctrl+C only while text is selected, so Ctrl+C still interrupts otherwise", () => {
+		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: false, key: "c" }, true)).toBe("copy");
+		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: false, key: "C" }, true)).toBe("copy");
+		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: false, key: "c" }, false)).toBeNull();
+		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: false, altKey: true, key: "c" }, true)).toBeNull();
+		expect(mapTerminalShortcut({ ctrlKey: true, shiftKey: true, key: "C" }, false)).toBe("copy");
+	});
+
+	it("right-click copies a selection and pastes when nothing is selected", () => {
+		expect(pointerAction(true)).toBe("copy");
+		expect(pointerAction(false)).toBe("paste");
 	});
 });
 

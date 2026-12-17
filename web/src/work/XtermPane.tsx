@@ -4,7 +4,19 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "../api.ts";
 import { ptyStreamUrl, resizePty, sendPtyInput, type PtyEvent } from "./pty.ts";
-import { terminalQuote, mapTerminalShortcut, type TerminalShortcutAction } from "./pty-layout.ts";
+import { terminalQuote, mapTerminalShortcut, pointerAction, type TerminalShortcutAction } from "./pty-layout.ts";
+
+/** Copies the selection to the clipboard and clears it, so the next Ctrl+C interrupts again. */
+function copySelection(term: Terminal) {
+	const text = term.getSelection();
+	if (text) void navigator.clipboard?.writeText(text).catch(() => {});
+	term.clearSelection();
+}
+
+/** Pastes through xterm so bracketed paste and line endings are handled; onData sends it to the shell. */
+function pasteClipboard(term: Terminal) {
+	void navigator.clipboard?.readText().then((text) => { if (text) term.paste(text); }).catch(() => {});
+}
 
 function readCssVar(name: string, fallback: string): string {
 	const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -91,17 +103,16 @@ export function XtermPane(props: XtermPaneProps) {
 
 		term.attachCustomKeyEventHandler((event) => {
 			if (event.type !== "keydown") return true;
-			const action = mapTerminalShortcut(event);
+			const action = mapTerminalShortcut(event, term.hasSelection());
 			if (!action) return true;
 			if (action === "copy") {
-				const sel = term.getSelection();
-				if (sel) void navigator.clipboard?.writeText(sel);
+				event.preventDefault();
+				copySelection(term);
 				return false;
 			}
 			if (action === "paste") {
-				void navigator.clipboard?.readText().then((text) => {
-					if (text) void sendPtyInput(props.shellId, text).catch(() => {});
-				}).catch(() => {});
+				event.preventDefault();
+				pasteClipboard(term);
 				return false;
 			}
 			event.preventDefault();
@@ -172,9 +183,10 @@ export function XtermPane(props: XtermPaneProps) {
 		onMouseDown={() => onFocusRef.current()}
 		onContextMenu={(event) => {
 			event.preventDefault();
-			void navigator.clipboard?.readText().then((text) => {
-				if (text) void sendPtyInput(props.shellId, text).catch(() => {});
-			}).catch(() => {});
+			const term = termRef.current;
+			if (!term) return;
+			if (pointerAction(term.hasSelection()) === "copy") copySelection(term);
+			else pasteClipboard(term);
 		}}
 	>
 		<div className="work-pty-canvas" ref={containerRef} />

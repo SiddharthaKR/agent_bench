@@ -273,7 +273,9 @@ export function mapTerminalShortcut(event: {
 	altKey?: boolean;
 	key: string;
 	code?: string;
-}): TerminalShortcutAction | null {
+}, hasSelection = false): TerminalShortcutAction | null {
+	// Like Windows Terminal and VS Code: Ctrl+C copies a selection and interrupts only when nothing is selected.
+	if (hasSelection && event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.key.toUpperCase() === "C") return "copy";
 	if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return null;
 	if (event.code === "Digit5" || event.key === "5" || event.key === "%") return "split-right";
 	if (event.code === "Quote" || event.key === '"') return "split-down";
@@ -286,6 +288,11 @@ export function mapTerminalShortcut(event: {
 	if (upper === "C") return "copy";
 	if (upper === "V") return "paste";
 	return null;
+}
+
+/** Right-click copies the selection when there is one, otherwise pastes. */
+export function pointerAction(hasSelection: boolean): "copy" | "paste" {
+	return hasSelection ? "copy" : "paste";
 }
 
 export function extractLastLines(lines: readonly string[], maxLines = 60): string {
