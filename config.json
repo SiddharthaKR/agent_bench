@@ -1,8 +1,10 @@
 {
 	"vivado": { "root": "" },
 	"gtkwave": "",
-	"searxng": { "enabled": true, "url": "http://172.20.1.157:8080" },
-	"webFetch": { "enabled": true },
+	"connectors": {
+		"searxng": { "enabled": true, "url": "http://172.20.1.157:8080" },
+		"webFetch": { "enabled": true }
+	},
 	"servers": {
 		"local": {
 			"baseUrl": "http://localhost:11434/v1",
