@@ -34,6 +34,18 @@ if [ ! -d node_modules ]; then
 	exit 1
 fi
 
+# The Japanese edition needs CJK fonts to show Japanese text; install them once if missing.
+if [ "${AGENT_BENCH_UI_LANGUAGE:-}" = "ja" ] && ! fc-list :lang=ja 2>/dev/null | grep -q .; then
+	echo "Installing Japanese fonts (fonts-noto-cjk)..."
+	if command -v apt-get >/dev/null 2>&1; then
+		sudo apt-get install -y fonts-noto-cjk || echo "Could not install fonts-noto-cjk; Japanese text may show as boxes."
+	elif command -v dnf >/dev/null 2>&1; then
+		sudo dnf install -y google-noto-sans-cjk-fonts || echo "Could not install Noto CJK fonts; Japanese text may show as boxes."
+	else
+		echo "Install a Japanese font (Noto CJK) with your package manager; Japanese text may show as boxes."
+	fi
+fi
+
 TARGET="desktop:dist"
 if [ "${1:-}" = "--with-evals" ]; then
 	if [ ! -d external/verilog-eval/dataset_spec-to-rtl ]; then

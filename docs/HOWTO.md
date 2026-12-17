@@ -422,8 +422,7 @@ The AppImage cannot be built on Windows; build it on the Linux machine. The scri
    ```
    **Japanese edition (Work, Agents and Traces only):** build it next to the English one; it has its own name, profile and output folder, so both can be installed together.
    ```bash
-   sudo apt install -y fonts-noto-cjk                          # Japanese fonts, once per machine
-   bash scripts/linux/build-desktop.sh --japanese             # AppImage and .deb into dist-desktop-ja/
+   bash scripts/linux/build-desktop.sh --japanese             # installs Japanese fonts if missing; AppImage and .deb into dist-desktop-ja/
    sudo apt install ./dist-desktop-ja/Agent-Bench-Japanese-*.deb
    ```
    The installed Japanese app opens in Japanese; start it with `--english` for troubleshooting. Scope: [JAPANESE-UI.md](JAPANESE-UI.md).
