@@ -1,4 +1,4 @@
-import { t, japanese, agentName } from "../i18n.ts";
+import { t, japanese, agentName, agentText } from "../i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { AgentDetail, McpLibraryInfo, McpServerInfo, SkillInfo, ToolInfo } from "../../../src/shared/agents.ts";
@@ -31,7 +31,7 @@ export function ToolsCard({ tools, onChange }: { tools: ToolInfo[]; onChange: (t
 		const action = tool.enabled ? "Disable" : "Enable";
 		return <div className="agents-item" key={tool.name}>
 			<span><span className="mono agents-tool">{tool.name}</span>{tool.connectorEnabled === false && <span className="small muted"> {t("(connector off)")}</span>}
-				<span className="small muted agents-description">{tool.summary}</span></span>
+				<span className="small muted agents-description">{agentText(tool.summary)}</span></span>
 			<button type="button" className="btn btn-ghost small" aria-label={`${action} tool ${tool.name}`} onClick={() => onChange(tools.map((item) => item.name === tool.name ? { ...item, enabled: !item.enabled } : item))}>{t(action)}</button>
 		</div>;
 	}
@@ -62,8 +62,8 @@ export function SkillsPicker({ skills, onChange, onEdit }: {
 		return <div className="agents-item" key={skill.name}>
 			<span><span className="mono agents-tool">{skill.name}</span>
 				{skill.global && <span className="small muted"> {t("· Global library")}</span>}
-				<span className="small muted agents-description">{skill.description}</span>
-				<span className="small muted">{skill.always ? "Always in the prompt when enabled" : "Loaded on request"}</span>
+				<span className="small muted agents-description">{agentText(skill.description)}</span>
+				<span className="small muted">{skill.always ? t("Always in the prompt when enabled") : t("Loaded on request")}</span>
 			</span>
 			<div className="agents-item-actions">
 				<button type="button" className="btn btn-ghost small" aria-label={`${action} skill ${skill.name}`} onClick={() => onChange(skills.map((item) => item.name === skill.name ? { ...item, enabled: !item.enabled } : item))}>{t(action)}</button>
