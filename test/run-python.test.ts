@@ -153,10 +153,13 @@ describe("chat path with project tools", () => {
 			runsDir,
 			askFirst: false,
 			mode: "act",
+			// IP pins scan a locally installed Vivado catalog on the first turn
+			// (~2 s); this test is about project tools, not IP pins.
+			ipPins: false,
 			fetchFn,
 		});
 		session.send("hello");
-		await new Promise((r) => setTimeout(r, 300));
+		for (let waited = 0; seen.length === 0 && waited < 5000; waited += 25) await new Promise((r) => setTimeout(r, 25));
 		session.close();
 		expect(seen[0]).toContain("- synthesis: Runs the project's Synthesis command");
 		expect(seen[0]).toContain("- run_shell:");
