@@ -53,3 +53,11 @@ it.each(["en", "ja"] as const)("sets the %s session prose preference only when o
 	expect(body.responseLanguage).toBe(language === "ja" ? "ja" : undefined);
 	expect(body.askFirst).toBe(true);
 });
+
+it.each(["en", "ja"] as const)("shows %s display names for the shipped General and FPGA agents only", async language => {
+	const { agentName } = await import("./i18n.ts");
+	expect(agentName({ id: "general", name: "General" }, language)).toBe(language === "ja" ? "汎用エージェント" : "General");
+	expect(agentName({ id: "fpga", name: "FPGA agent" }, language)).toBe(language === "ja" ? "FPGA エージェント" : "FPGA agent");
+	expect(agentName({ id: "fpga", name: "My FPGA" }, language)).toBe("My FPGA");
+	expect(agentName({ id: "gpu", name: "GPU agent" }, language)).toBe("GPU agent");
+});

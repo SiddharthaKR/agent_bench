@@ -1,4 +1,4 @@
-import { t, japanese, localizedView } from "./i18n.ts";
+import { t, japanese, localizedView, agentName } from "./i18n.ts";
 import { AgentsScreen } from "./agents/AgentsScreen.tsx";
 import { useCallback, useEffect, useState } from "react";
 import type { AppConfig } from "../../src/shared/api.ts";
@@ -195,7 +195,7 @@ export function App() {
 					>
 						{available.agents.map((a) => (
 							<option key={a.id} value={a.id}>
-								{a.name}
+								{agentName(a)}
 							</option>
 						))}
 					</select>
