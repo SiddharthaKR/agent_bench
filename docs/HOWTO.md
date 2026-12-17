@@ -420,6 +420,13 @@ The AppImage cannot be built on Windows; build it on the Linux machine. The scri
    bash scripts/linux/install-desktop-entry.sh              # AppImage into the app menu (undo: --remove)
    sudo apt install ./dist-desktop/Agent Bench-*.deb       # or the .deb instead (Debian/Ubuntu)
    ```
+   **Japanese edition (Work, Agents and Traces only):** build it next to the English one; it has its own name, profile and output folder, so both can be installed together.
+   ```bash
+   sudo apt install -y fonts-noto-cjk                          # Japanese fonts, once per machine
+   bash scripts/linux/build-desktop.sh --japanese             # AppImage and .deb into dist-desktop-ja/
+   sudo apt install ./dist-desktop-ja/Agent-Bench-Japanese-*.deb
+   ```
+   The installed Japanese app opens in Japanese; start it with `--english` for troubleshooting. Scope: [JAPANESE-UI.md](JAPANESE-UI.md).
    **Test build with the Evals tab:** `bash scripts/linux/build-desktop.sh --with-evals` makes `Agent Bench-evals-<version>` instead. The normal build, for sharing, leaves the eval add-on out, so its Evals tab has nothing behind it. The test build adds the add-on as one plain-JS bundle (`examples/eval/plugin.bundle.mjs`, from `desktop/build-server.mjs --evals`), the app's `src/`, `tsx` and the runtime packages the eval scripts import, and the benchmark checkouts in `external/` (`verilog-eval` is required; `rtllm` and `cvdp` when present). Settings: [`desktop/electron-builder-evals.cjs`](../desktop/electron-builder-evals.cjs). The machine still needs Icarus for scoring, Python for CVDP, and `node` on `PATH` for **Model and hardware**.
 4. **Headless server (no screen):** use the browser version. On the server run `npm run app -- --folder <project>`; on your PC keep `ssh -L 4600:127.0.0.1:4600 <user>@<server>` open and browse to http://localhost:4600. Details: [server.md](server.md). `ssh -X` also works for the desktop app but is slow.
 
@@ -429,7 +436,7 @@ Notes for the desktop app on Linux:
 - **Your data:** settings, window state, agents and runs live in `~/.config/Agent Bench`.
 - **Tools:** an app started from the menu does not read your shell profile. It adds Icarus from `/usr/local/bin`, `/opt/iverilog/bin` and `/snap/bin`, and the newest Vivado under `/tools/Xilinx` or `/opt/Xilinx` (sets `XILINX_VIVADO`), when they are not already on `PATH`. Anything else must be on the `PATH` your desktop session has.
 - **Terminal panel:** opens `$SHELL` (bash if unset) as a login shell.
-- Never commit `dist-desktop/`.
+- Never commit `dist-desktop/` or `dist-desktop-ja/`.
 
 ### Check the Linux desktop app from Windows (WSL)
 
