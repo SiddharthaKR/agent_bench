@@ -15,7 +15,8 @@
 			"baseUrl": "http://172.20.1.126:1234/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
 			"temperature": 0.2,
-			"seconds": 1800
+			"seconds": 1800,
+			"maxTokens": 32768
 		},
 		"mac-gptoss": {
 			"baseUrl": "http://172.20.1.187:1234/v1",
@@ -37,7 +38,8 @@
 		"office-shim": {
 			"baseUrl": "http://127.0.0.1:8088/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
-			"temperature": 0.2
+			"temperature": 0.2,
+			"maxTokens": 32768
 		},
 		"local-fast": {
 			"baseUrl": "http://localhost:11434/v1",
