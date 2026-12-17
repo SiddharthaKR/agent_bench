@@ -5,6 +5,8 @@ import { runShellCommand } from "./exec.ts";
 import { digestXilinxLog } from "./xilinx_digest.ts";
 
 const MAX_LINES = 80;
+/** Vivado project/XML/JSON lines can be thousands of characters, so lines alone do not bound the context cost. */
+const MAX_CHARS = 8000;
 const DEFAULT_SECONDS = 120;
 
 /** The full shell text a run_shell call will run: the command line, then any multi-line body. */
@@ -41,9 +43,13 @@ export const runShell: ToolSpec = {
 			return { ok: !result.timedOut && result.code === 0, text: digest.text };
 		}
 		const lines = raw.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
-		const shown = lines.slice(-MAX_LINES);
+		let shown = lines.slice(-MAX_LINES).join("\n");
 		const head = result.timedOut ? `Timed out after ${seconds} s.` : `Exit code: ${result.code ?? "none"}`;
-		const cut = lines.length > MAX_LINES ? `\n(showing the last ${MAX_LINES} of ${lines.length} lines)` : "";
-		return { ok: !result.timedOut && result.code === 0, text: `${head}${cut}\n${shown.join("\n")}`.trimEnd() };
+		let cut = lines.length > MAX_LINES ? `\n(showing the last ${MAX_LINES} of ${lines.length} lines)` : "";
+		if (shown.length > MAX_CHARS) {
+			cut += `\n(showing the last ${MAX_CHARS} of ${shown.length} characters)`;
+			shown = shown.slice(-MAX_CHARS);
+		}
+		return { ok: !result.timedOut && result.code === 0, text: `${head}${cut}\n${shown}`.trimEnd() };
 	},
 };

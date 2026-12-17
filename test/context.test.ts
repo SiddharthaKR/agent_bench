@@ -174,3 +174,45 @@ it("gives up on a summary that takes longer than the server's time limit", async
 	const summarize = createSummarizer({ ...server, seconds: 0.05 }, hang);
 	await expect(summarize(middle)).rejects.toThrow();
 }, 5000);
+
+const bigResult = (id: string, text: string) => [
+	{ role: "assistant", content: [{ type: "toolCall", id, name: "run_shell", arguments: { command: "cat design.xpr" } }], timestamp: 10 },
+	{ role: "toolResult", toolCallId: id, toolName: "run_shell", content: [{ type: "text", text }], isError: false, timestamp: 11 },
+] as AgentMessage[];
+
+it("keeps a compacted context inside the window when recent tool output is huge", async () => {
+	const messages = [
+		{ role: "system", content: "System", timestamp: 1 },
+		{ role: "user", content: "Understand this Vivado project", timestamp: 2 },
+		...Array.from({ length: 10 }, (_, i) => ({ role: "user", content: `older step ${i} ` + "o".repeat(6000), timestamp: 3 })),
+		...bigResult("a", "Exit code: 0\n" + "x".repeat(60000) + "\nTAIL-A"),
+		...bigResult("b", "Exit code: 0\n" + "y".repeat(60000) + "\nTAIL-B"),
+	] as AgentMessage[];
+	let calls = 0;
+	const result = await compactContext(messages, { budget: DEFAULT_CONTEXT_TOKENS, summarizer: async () => { calls++; return "Goal: g"; } });
+	expect(calls).toBe(1);
+	expect(result.compacted).toBe(true);
+	expect(result.afterTokens).toBeLessThanOrEqual(Math.floor(DEFAULT_CONTEXT_TOKENS * 0.7));
+	expect(estimateMessagesTokens(result.messages)).toBe(result.afterTokens);
+	const texts = result.messages.filter((m) => m.role === "toolResult").map((m) => (m.content as { text: string }[])[0]!.text);
+	expect(texts.every((t) => t.startsWith("Exit code: 0"))).toBe(true);
+	expect(texts[0]).toContain("TAIL-A");
+	expect(texts[1]).toContain("TAIL-B");
+	expect(texts.join("")).toContain("(output shortened to fit the context window)");
+});
+
+it("skips the summary call when the summarizable middle is too small to help", async () => {
+	const messages = [
+		{ role: "system", content: "System", timestamp: 1 },
+		{ role: "user", content: "Understand this Vivado project", timestamp: 2 },
+		{ role: "user", content: "a short older note", timestamp: 3 },
+		...bigResult("a", "Exit code: 0\n" + "x".repeat(70000) + "\nTAIL-A"),
+		...bigResult("b", "Exit code: 0\n" + "y".repeat(70000) + "\nTAIL-B"),
+	] as AgentMessage[];
+	let calls = 0;
+	const result = await compactContext(messages, { budget: DEFAULT_CONTEXT_TOKENS, summarizer: async () => { calls++; return "Goal: g"; } });
+	expect(calls).toBe(0);
+	expect(result.compacted).toBe(false);
+	expect(result.afterTokens).toBeLessThanOrEqual(Math.floor(DEFAULT_CONTEXT_TOKENS * 0.7));
+	expect(result.messages.some((m) => m.role === "toolResult" && JSON.stringify(m.content).includes("TAIL-B"))).toBe(true);
+});

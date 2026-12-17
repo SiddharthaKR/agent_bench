@@ -92,6 +92,39 @@ function messageGroups(messages: readonly AgentMessage[]): number[][] {
 	return groups;
 }
 
+const SHORTENED_NOTE = "(output shortened to fit the context window)";
+const MIN_RESULT_CHARS = 1500;
+
+function resultText(message: AgentMessage): string {
+	return message.role === "toolResult" ? message.content.filter((block) => block.type === "text").map((block) => block.text).join("\n") : "";
+}
+
+function shortenResult(message: AgentMessage, cap: number): AgentMessage {
+	if (message.role !== "toolResult") return message;
+	const text = resultText(message);
+	if (text.length <= cap) return message;
+	const newline = text.indexOf("\n");
+	const head = newline >= 0 && newline < 200 ? text.slice(0, newline + 1) : "";
+	const keep = Math.max(0, cap - head.length - SHORTENED_NOTE.length - 1);
+	return { ...message, content: [{ type: "text" as const, text: `${head}${SHORTENED_NOTE}\n${text.slice(-keep)}` }, ...message.content.filter((block) => block.type !== "text")] };
+}
+
+/** Last resort when protected messages alone overflow: cut the largest tool results to one shared cap, keeping each first line and its end. */
+function shortenToolResults(messages: AgentMessage[], systemPrompt: string, limit: number): AgentMessage[] {
+	if (estimateMessagesTokens(messages, systemPrompt) <= limit) return messages;
+	const longest = Math.max(0, ...messages.map((message) => resultText(message).length));
+	if (longest <= MIN_RESULT_CHARS) return messages;
+	const apply = (cap: number) => messages.map((message) => shortenResult(message, cap));
+	let low = MIN_RESULT_CHARS;
+	let high = longest;
+	while (high - low > 64) {
+		const mid = Math.floor((low + high) / 2);
+		if (estimateMessagesTokens(apply(mid), systemPrompt) <= limit) low = mid;
+		else high = mid;
+	}
+	return apply(low);
+}
+
 export function fitContext(messages: AgentMessage[], options: FitOptions = {}): AgentMessage[] {
 	const budget = options.budget ?? DEFAULT_CONTEXT_TOKENS;
 	const limit = Math.floor(budget * 0.7);
@@ -114,7 +147,8 @@ export function fitContext(messages: AgentMessage[], options: FitOptions = {}): 
 			currentChars -= messageChars(working[index]!);
 		}
 	}
-	return dropped.size === 0 ? working : working.filter((_, index) => !dropped.has(index));
+	const fitted = dropped.size === 0 ? working : working.filter((_, index) => !dropped.has(index));
+	return shortenToolResults(fitted, systemPrompt, limit);
 }
 
 export type Summarizer = (messages: readonly AgentMessage[]) => Promise<string>;
@@ -235,6 +269,11 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 	}
 
 	const middle = trimmed.filter((_, index) => middleSet.has(index));
+	// A 300-word summary cannot save much when nearly all the conversation (system prompt aside) sits in protected messages; trim instead of paying for a model call.
+	if (!options.force && estimateMessagesTokens(middle) < estimateMessagesTokens(trimmed) * 0.15) {
+		const fitted = fitContext(trimmed, { budget, systemPrompt });
+		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
+	}
 	try {
 		const raw = (await options.summarizer(middle)).trim();
 		if (!raw) throw new Error("Summary response was empty.");
@@ -256,11 +295,12 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 			compacted.push(trimmed[i]!);
 		}
 		if (!inserted) compacted.push(summaryMessage);
+		const fitted = shortenToolResults(compacted, systemPrompt, Math.floor(budget * 0.7));
 		return {
-			messages: compacted,
+			messages: fitted,
 			compacted: true,
 			beforeTokens,
-			afterTokens: estimateMessagesTokens(compacted, systemPrompt),
+			afterTokens: estimateMessagesTokens(fitted, systemPrompt),
 			summaryMessage,
 			tailStart,
 		};

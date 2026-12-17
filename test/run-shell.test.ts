@@ -154,3 +154,12 @@ it("writes the approval and the session id into the trace", async () => {
 	expect(approvals[0]).not.toHaveProperty("diff");
 	expect(await summary()).toMatchObject({ sessionId: "sid1", task: "make a file" });
 }, 30_000);
+
+it("limits output by characters as well as lines, keeping the end", async () => {
+	const result = await runShell.run({ command: `node -e "process.stdout.write('x'.repeat(50000) + 'END')"` }, ctx());
+	expect(result.ok).toBe(true);
+	expect(result.text.startsWith("Exit code: 0")).toBe(true);
+	expect(result.text.length).toBeLessThan(9000);
+	expect(result.text).toContain("END");
+	expect(result.text).toContain("characters");
+});
