@@ -38,7 +38,7 @@ export function SessionPicker({ sessions, activeId, initiallyOpen = false, onOpe
 	return <div className="session-picker" ref={root}>
 		<button type="button" className="input session-picker-button" aria-label={t("Session")} aria-haspopup="listbox" aria-expanded={open}
 			onClick={() => { if (!open) onOpen(); setOpen(!open); }}>
-			<span className="session-picker-title">{current?.title ?? "New session"}</span>
+			<span className="session-picker-title">{current?.title ?? t("New session")}</span>
 			<span aria-hidden="true">▾</span>
 		</button>
 		{open && <div className="session-picker-list" role="listbox" aria-label={t("Sessions")}>

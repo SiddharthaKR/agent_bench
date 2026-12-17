@@ -737,7 +737,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				</form></Closable>}
 				{shown.commands && <><div id="work-commands-section" className={`work-project-commands${folded.commands ? " folded" : ""}`} aria-label={t("Project commands")} style={folded.commands ? undefined : { height: commandsPanel.width }}>
 					<SectionHeader panel="commands" folded={!!folded.commands} onToggle={() => toggleFold("commands")} onClose={() => setShown("commands", false)}
-						actions={<button type="button" className="btn btn-ghost small" title={t("Add a project command")} aria-label={t("Add a project command")} onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>+ Add</button>} />
+						actions={<button type="button" className="btn btn-ghost small" title={t("Add a project command")} aria-label={t("Add a project command")} onClick={() => { setAddCmdOpen((v) => !v); setAddCmdError(""); }}>{t("+ Add")}</button>} />
 					{!folded.commands && <>
 					{projectCommands?.error ? (
 						<p className="small tone-bad" role="alert">{projectCommands.error}</p>
@@ -751,7 +751,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 									setCommandResults(initialCommandResults(next.commands.map((c) => c.name)));
 									void loadTree();
 								}).catch(report);
-							}}>Create Vivado/Vitis examples</button>
+							}}>{t("Create Vivado/Vitis examples")}</button>
 						</div>
 					) : projectCommands && projectCommands.commands.length > 0 ? (
 						<div className="work-cmd-list">
@@ -837,7 +837,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				</div>{!hasFileTree && <Separator {...changesPanel} followsPanel controls="work-changes-section" folded={!!folded.changes} onUnfold={() => toggleFold("changes")} />}</>}
 				{shown.repoMap && <>{hasFileTree && <Separator {...repoMapPanel} controls="work-repo-map-section" folded={!!folded.repoMap} onUnfold={() => toggleFold("repoMap")} />}<div id="work-repo-map-section" className={`work-repo-map${folded.repoMap ? " folded" : ""}`} aria-label={t("Repo map")} style={folded.repoMap ? undefined : { height: repoMapPanel.width }}>
 					<SectionHeader panel="repoMap" folded={!!folded.repoMap} onToggle={() => toggleFold("repoMap")} onClose={() => setShown("repoMap", false)}
-						actions={<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? "Building…" : repoMap ? t("Refresh") : "Build"}</button>} />
+						actions={<button type="button" className="btn btn-ghost small" disabled={repoMapBusy} onClick={() => void loadRepoMap()}>{repoMapBusy ? t("Building…") : repoMap ? t("Refresh") : t("Build")}</button>} />
 					{!folded.repoMap && repoMapError && <p className="small tone-bad">{repoMapError}</p>}
 					{!folded.repoMap && repoMap && <div className="work-repo-map-list mono small">
 						<RepoMapTree entries={repoMap.entries} open={(path) => { void file.open(path); }} />
