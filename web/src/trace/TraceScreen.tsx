@@ -142,7 +142,7 @@ export function TraceScreen({ sessionId, visible, requestedTraceId, onClearReque
 			{(listError || detailError) && <div className="tone-bad" role="alert">{listError || detailError}</div>}
 			<div className="trace-columns">
 				<aside className="trace-runs card" aria-label={t("Runs")}>
-					<div className="label">{t("Runs")} {loaded && `· ${filtered.length} of ${runs.length}`}</div>
+					<div className="label">{t("Runs")} {loaded && `· ${filtered.length} ${t("of")} ${runs.length}`}</div>
 					{currentChatHidden && <p className="small muted">{t("The current chat is hidden by the filters.")}</p>}
 					{sessionId && loaded && !currentChat && <p className="small muted">{t("The current chat has no trace in the recent runs.")}</p>}
 					{!loaded && !listError && <p className="muted">{t("Loading traces…")}</p>}

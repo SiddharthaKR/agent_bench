@@ -12,7 +12,7 @@ it.each(["en", "ja"] as const)("renders the %s edition without translating proje
 	expect(readUiLanguage("?lang=ja")).toBe("ja");
 	expect(readUiLanguage("?lang=invalid")).toBe("en");
 	expect(t("Save")).toBe(language === "ja" ? "保存" : "Save");
-	for (const label of ["New session", "+ Add", "Build", "Create Vivado/Vitis examples"]) expect(t(label) === label).toBe(language === "en");
+	for (const label of ["New session", "+ Add", "Build", "Create Vivado/Vitis examples", "Setup:", "Unnamed agent", "tools", "skills", "of"]) expect(t(label) === label).toBe(language === "en");
 	expect(t("/project/Save.sv")).toBe("/project/Save.sv");
 	expect(localizedView("workflows")).toBe(language === "ja" ? "work" : "workflows");
 	const { App } = await import("./App.tsx");

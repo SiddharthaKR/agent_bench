@@ -54,7 +54,8 @@ export function SearchBox(props: SearchBoxProps) {
 				ref={props.inputRef}
 				className="input"
 				aria-label={t("Find in files")}
-				placeholder={t("Find in files (Ctrl+Shift+F)")}
+				placeholder={t("Find in files")}
+				title={t("Find in files (Ctrl+Shift+F)")}
 				value={query}
 				onChange={(event) => {
 					setQuery(event.target.value);

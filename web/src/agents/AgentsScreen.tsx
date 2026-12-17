@@ -392,7 +392,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 	return <div className="agents-screen">
 		<aside className="card agents-list" aria-label={t("Agents")}>
 			<span className="label">{t("Agents")}</span>
-			{agents.map((item) => <button type="button" className="btn agents-choice" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}><span>{item.name || "Unnamed agent"}</span><span className="small muted">{item.tools.filter((tool) => tool.enabled).length} tools · {item.skills.filter((skill) => skill.enabled).length} skills</span></button>)}
+			{agents.map((item) => <button type="button" className="btn agents-choice" key={item.id} aria-pressed={selected === item.id} onClick={() => setSelected(item.id)}><span>{item.name || t("Unnamed agent")}</span><span className="small muted">{item.tools.filter((tool) => tool.enabled).length} {t("tools")} · {item.skills.filter((skill) => skill.enabled).length} {t("skills")}</span></button>)}
 			{loading && <span className="muted">{t("Loading agents…")}</span>}
 			<button type="button" className="btn btn-dashed" disabled={loading || busy} onClick={() => setAdding(true)}>{t("Add agent")}</button>
 			{adding && <form className="agents-form" onSubmit={(event) => { event.preventDefault(); void create(); }}>
@@ -403,7 +403,7 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 		</aside>
 		<div className="agents-main">
 			{agent ? <>
-				<header className="agents-row agents-header"><h1>Setup: {agent.name}</h1><span className="mono muted">agents/{agent.id}/</span><span className={`pill ${saved[agent.id] === snapshot(agent) && !errors[agent.id] ? "" : "warn"}`} role="status">{saved[agent.id] === snapshot(agent) && !errors[agent.id] ? t("Saved") : t("Unsaved")}</span><span className="small muted">{t("System prompt:")} {agent.promptChars} {t("characters")}</span></header>
+				<header className="agents-row agents-header"><h1>{t("Setup:")} {agent.name}</h1><span className="mono muted">agents/{agent.id}/</span><span className={`pill ${saved[agent.id] === snapshot(agent) && !errors[agent.id] ? "" : "warn"}`} role="status">{saved[agent.id] === snapshot(agent) && !errors[agent.id] ? t("Saved") : t("Unsaved")}</span><span className="small muted">{t("System prompt:")} {agent.promptChars} {t("characters")}</span></header>
 				{errors[agent.id] && <div className="tone-bad" role="alert">{errors[agent.id]}</div>}
 			</> : !loading && <p className="muted">{t("No agents yet.")}</p>}
 			{errors[""] && <div className="tone-bad" role="alert">{errors[""]}</div>}
