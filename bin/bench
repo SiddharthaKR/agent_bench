@@ -1,3 +1,8 @@
 #!/bin/sh
 # Shim: lets `bench` run from the app's terminal on Linux and macOS. Spaces in the path are fine.
-exec node "$(dirname "$0")/bench.mjs" "$@"
+# Uses node when installed; otherwise the app's own runtime (the installed app needs no Node).
+dir="$(dirname "$0")"
+if command -v node >/dev/null 2>&1; then exec node "$dir/bench.mjs" "$@"; fi
+if [ -n "$AGENT_BENCH_NODE" ]; then ELECTRON_RUN_AS_NODE=1 exec "$AGENT_BENCH_NODE" "$dir/bench.mjs" "$@"; fi
+echo "bench: Node.js not found. Run bench in the Agent Bench terminal, or install Node 22.19+." >&2
+exit 127

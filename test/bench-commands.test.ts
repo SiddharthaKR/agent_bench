@@ -67,6 +67,7 @@ describe("launch", () => {
 		expect(env.Path!.startsWith("C:\\my app\\bin")).toBe(true);
 		expect(env.Path).toContain("C:\\Windows");
 		expect(env.PATH).toBeUndefined();
+		expect(env.AGENT_BENCH_NODE).toBe(process.execPath);
 		expect(benchEnv({}, undefined, undefined)).toEqual({});
 	});
 });

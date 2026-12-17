@@ -97,6 +97,8 @@ export function benchEnv(base: Record<string, string | undefined>, shimDir: stri
 	if (shimDir) {
 		const key = Object.keys(base).find((name) => name.toLowerCase() === "path") ?? "PATH";
 		out[key] = [shimDir, base[key]].filter(Boolean).join(path.delimiter);
+		// The installed app may run on a machine with no Node: the shim falls back to this runtime.
+		out.AGENT_BENCH_NODE = process.execPath;
 	}
 	return out;
 }
