@@ -39,6 +39,18 @@ describe("block design presets", () => {
 		expect(script).toMatch(/if \{!\[file exists \$_change\]\} \{ error /);
 	});
 
+	it("validate_bd and report_timing write whole JSON objects, as their readers expect", async () => {
+		const validate = await installed("validate_bd");
+		expect(validate).toContain('proc _obj {s} { return "\\{$s\\}" }');
+		expect(validate).toContain("lappend _segs [_obj [format");
+		expect(validate).toContain('puts $_fp [_obj "\\"segments\\":\\[[join $_segs ,]\\]"]');
+		expect(validate).not.toContain('format {"segments":');
+		const timing = await installed("report_timing");
+		expect(timing).toContain("lappend out [_obj [format");
+		expect(timing).toContain("puts $_fp [_obj [format {\"part\":");
+		expect(timing).not.toContain("-unconstrained");
+	});
+
 	it("has a Japanese label for every preset", () => {
 		expect(templates.filter((t) => !ja[t.label]).map((t) => t.label)).toEqual([]);
 	});
