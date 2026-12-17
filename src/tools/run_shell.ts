@@ -7,15 +7,22 @@ import { digestXilinxLog } from "./xilinx_digest.ts";
 const MAX_LINES = 80;
 const DEFAULT_SECONDS = 120;
 
+/** The full shell text a run_shell call will run: the command line, then any multi-line body. */
+export function shellCommandText(args: Record<string, unknown>): string {
+	return [args.command, args.content].map((part) => String(part ?? "").trim()).filter(Boolean).join("\n");
+}
+
 export const runShell: ToolSpec = {
 	name: "run_shell",
 	summary: "Run a shell command in the project folder and see its output.",
 	args: [
-		{ name: "command", type: "string", required: true, help: "the command line to run" },
+		{ name: "command", type: "string", required: false, help: "the command line to run (or put a multi-line script after ---)" },
 		{ name: "seconds", type: "number", required: false, help: `time limit, default ${DEFAULT_SECONDS}` },
 	],
+	body: { help: "optional multi-line script; runs after the command line, or alone when there is none" },
 	async run(args, ctx) {
-		const command = String(args.command ?? "").trim();
+		// Models often send a multi-line script as the body; join it to the command line (heredocs keep working).
+		const command = shellCommandText(args);
 		if (!command) return { ok: false, text: "Give a command to run." };
 		const seconds = Number(args.seconds) > 0 ? Number(args.seconds) : DEFAULT_SECONDS;
 		const result = await runShellCommand(command, { cwd: ctx.workspace, timeoutMs: seconds * 1000, signal: ctx.signal });

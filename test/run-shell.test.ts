@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { createSession } from "../src/session.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
 import type { Session } from "../src/shared/engine.ts";
-import { runShell } from "../src/tools/run_shell.ts";
+import { runShell, shellCommandText } from "../src/tools/run_shell.ts";
+import { checkCall } from "../src/model.ts";
+import { parseReply } from "../src/protocol.ts";
 import type { Exec } from "../src/types.ts";
 
 let root: string;
@@ -27,6 +29,17 @@ it("reports a failing command as not ok and refuses an empty one", async () => {
 	expect(failed.ok).toBe(false);
 	expect(failed.text).toContain("Exit code: 3");
 	expect((await runShell.run({ command: "  " }, ctx())).ok).toBe(false);
+});
+
+it("accepts a script after --- alone or after a command line, and the parser lets it through", async () => {
+	expect(shellCommandText({ content: "echo one\necho two\n" })).toBe("echo one\necho two");
+	expect(shellCommandText({ command: "cd sub", content: "ls" })).toBe("cd sub\nls");
+	const result = await runShell.run({ content: "echo first" }, ctx());
+	expect(result.ok).toBe(true);
+	expect(result.text).toContain("first");
+	const parsed = parseReply("@tool run_shell\n---\necho a\necho b\n@end");
+	expect(parsed.kind).toBe("call");
+	if (parsed.kind === "call") expect(checkCall(parsed.call, [runShell]).ok).toBe(true);
 });
 
 function fakeModel(replies: string[]) {

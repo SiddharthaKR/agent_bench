@@ -4,6 +4,7 @@
  * the screen can show, and edits can wait for the user's yes or no.
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
+import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -791,7 +792,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (!delegation && !isEdit) return undefined;
 				let plannedFiles: Awaited<ReturnType<typeof planFileChanges>> = null;
 				const preview = shell
-					? { path: `run_shell: ${String(typed.command ?? "").trim()}`, before: "", after: String(typed.command ?? "").trim(), isNew: true }
+					? { path: `run_shell: ${shellCommandText(typed).split("\n")[0]}`, before: "", after: shellCommandText(typed), isNew: true }
 					: delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
 					: (plannedFiles = await planFileChanges(toolCall.name, typed, ctx, notesLimit))?.[0];
