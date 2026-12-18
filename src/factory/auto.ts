@@ -116,7 +116,7 @@ export function lintOf(request: string): boolean {
 /** REL3-H4: the furthest Vivado stage the request asks for. Bitstream implies implementation, which implies synthesis. */
 export type VivadoStage = "synth" | "impl" | "bitstream";
 export type ExcludedStage = VivadoStage | "simulation";
-export interface StageScope { stage?: VivadoStage; excluded: ExcludedStage[]; conflict?: string }
+export interface StageScope { stage?: VivadoStage; simulation?: true; excluded: ExcludedStage[]; conflict?: string }
 const STAGE_ORDER: readonly VivadoStage[] = ["synth", "impl", "bitstream"];
 export const STAGE_NAMES: Record<ExcludedStage, string> = { synth: "synthesis", impl: "implementation", bitstream: "bitstream generation", simulation: "simulation" };
 // One scan, longest names first, so インプリメンテーション is one mention and "synthesis" is never also "synth".
@@ -134,6 +134,7 @@ export function stageScopeOf(request: string): StageScope {
 	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|'[^']*'|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ");
 	const wanted = new Set<VivadoStage>();
 	const excluded = new Set<ExcludedStage>();
+	let simulation = false;
 	for (const clause of text.split(/[.;!?。．；！？\n,、]|\bbut\b|けど|が、/i)) {
 		const mentions = [...clause.matchAll(STAGE_MENTION)].map((m) => ({ stage: (["bitstream", "impl", "synth", "simulation"] as const)[m.slice(1).findIndex(Boolean)]!, start: m.index!, end: m.index! + m[0].length }));
 		mentions.forEach((m, i) => {
@@ -144,15 +145,17 @@ export function stageScopeOf(request: string): StageScope {
 			const after = NEGATION_AFTER.test(clause.slice(m.end, mentions[i + 1]?.start ?? clause.length));
 			if (before || after) excluded.add(m.stage);
 			else if (m.stage !== "simulation") wanted.add(m.stage);
+			else simulation = true;
 		});
 	}
 	const list = (["synth", "impl", "bitstream", "simulation"] as const).filter((s) => excluded.has(s));
 	const both = [...wanted].filter((s) => excluded.has(s));
+	if (simulation && excluded.has("simulation")) return { excluded: list, conflict: "The request both asks for and rules out simulation." };
 	if (both.length) return { excluded: list, conflict: `The request both asks for and rules out ${both.map((s) => STAGE_NAMES[s]).join(" and ")}.` };
 	const stage = STAGE_ORDER.filter((s) => wanted.has(s)).at(-1);
 	const needed = stage ? STAGE_ORDER.slice(0, STAGE_ORDER.indexOf(stage)).filter((s) => excluded.has(s)) : [];
 	if (stage && needed.length) return { excluded: list, conflict: `${STAGE_NAMES[stage][0]!.toUpperCase()}${STAGE_NAMES[stage].slice(1)} needs ${needed.map((s) => STAGE_NAMES[s]).join(" and ")}, which the request rules out.` };
-	return { ...(stage ? { stage } : {}), excluded: list };
+	return { ...(stage ? { stage } : {}), ...(simulation ? { simulation: true as const } : {}), excluded: list };
 }
 
 /** The Vivado stage a request authorizes, after its exclusions. */
@@ -261,7 +264,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (missing.length) return { ok: false, reason: "unsupported", text: `Files listed by ${facts.xpr} are missing: ${missing.join(", ")}.` };
 	const unsupported = simInputs.map((f) => f.path).filter((file) => !SIM_HDL.test(file) && !HEADER.test(file) && !/\.(?:xdc|tcl|wcfg)$/i.test(file));
 	// REL3-H lint: a lint-only request runs no simulation, so Icarus's input limits do not apply to it.
-	if (unsupported.length && !(intent === "verify" && lintOf(request))) {
+	if (unsupported.length && !(intent === "verify" && lintOf(request) && !stageScope.simulation)) {
 		return { ok: false, reason: "unsupported", text: `Local simulation with Icarus Verilog cannot use these simulation inputs: ${unsupported.map(toRoot).join(", ")}. VHDL, IP and block designs need the Vivado simulator, which automatic preparation does not run yet.` };
 	}
 	const designFiles = design[0]!.files.filter((f) => usedInSim(f) && SIM_HDL.test(f.path)).map((f) => toRoot(f.path));
@@ -318,7 +321,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const verify = operation === "verify";
 	// REL3-H lint: a lint-only check needs no bench, simulator or worker. The harness lints the target and the modules beneath it.
 	if (verify && lintOf(request)) {
-		if (stopOf(request)) return { ok: false, reason: "contradictory-stop", text: "A lint-only request runs one lint step, so it has no edit or simulation to stop after. Nothing was started. Ask the user whether they want lint only, or a change with checks." };
+		const simulate = stageScope.simulation === true;
+		if (stageScope.stage) return { ok: false, reason: "unsupported", text: "Combined lint and Vivado build requests are not supported by this route yet. Nothing was started. Request lint first, then the intended Vivado stage." };
+		if (stopOf(request) && !(simulate && stopOf(request) === "simulation")) return { ok: false, reason: "contradictory-stop", text: "A lint-only request runs one lint step, so it has no edit or simulation to stop after. Nothing was started. Ask the user whether they want lint only, or a change with checks." };
+		if (simulate && (!simulation?.top || !benchFiles.length)) return { ok: false, reason: "unsupported", text: `${facts.xpr} has no self-checking simulation bench, so lint and simulation cannot both be checked. Nothing was started.` };
 		const lintFiles: string[] = [];
 		const seen = new Set<string>();
 		const visit = (name: string) => {
@@ -340,8 +346,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 			: engine === "verilator"
 				? `Lint of ${lintFiles.join(", ")} (${target.name} and the modules beneath it) on an isolated copy, with the configured Verilator lint and the built-in text checks.`
 				: `Built-in text checks of ${lintFiles.join(", ")} (${target.name} and the modules beneath it). No lint engine runs: limited coverage.` }];
+		if (simulate) lintChecks.push({ id: "regression", description: `After lint passes, run the selected project bench ${simulation!.top} with Icarus Verilog.` });
 		const lintPlan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software: [], added: [], target: { module: target.name, file: target.file, instances: allOfTarget }, editable: [], checks: lintChecks, limitations: [
-			"Lint only: nothing is compiled, simulated, synthesized or edited, and nothing is offered for apply. Lint does not show that the design works.",
+			simulate ? "Lint runs first, then the selected existing simulation. No editing worker, synthesis, implementation, bitstream or apply runs." : "Lint only: nothing is compiled, simulated, synthesized or edited, and nothing is offered for apply. Lint does not show that the design works.",
 			engine === "vivado" ? "If Vivado is not installed, lint is reported as unavailable and the task does not pass. No other linter runs in its place."
 				: engine === "verilator" ? "If the configured Verilator is not installed, lint is reported as unavailable and the task does not pass." : "Built-in checks launch no process.",
 			...(facts.ips.length || facts.blockDesigns.length ? ["IP and block designs are not linted."] : []),
@@ -353,11 +360,16 @@ export async function prepareAutoFactory(folder: string, request: string, option
 			factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", promote: false },
 			task: request,
 			vars: { rtl: target.file, xpr: facts.xpr, lintFiles: lintFiles.join(" "), lintChecks: engine, lintXpr: facts.xpr, lintTop: target.name },
-			protect: ["project.json", "checks", AUTO_GOAL_PATH],
-			steps: [{ id: "lint", name: "Lint the design", type: "command", command: ["rtl-lint-check"] }],
+			protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
+			steps: [{ id: "lint", name: "Lint the design", type: "command", command: ["rtl-lint-check"] }, ...(simulate ? [{ id: "regression", name: "Run the project's bench", type: "command" as const, projectCommand: "regression" }] : [])],
 		};
-		const lintGoal = { goalChecks: ["lint"], requirements: [{ id: "request", text: request, checks: ["lint"] }] };
-		return { ok: true, plan: lintPlan, workflow: lintWorkflow, files: { "project.json": JSON.stringify({ commands: {} }, null, "\t") + "\n", [AUTO_GOAL_PATH]: JSON.stringify(lintGoal, null, "\t") + "\n" }, inputs: [...new Set([facts.xpr, ...lintFiles, ...(engine === "vivado" ? design[0]!.files.map((f) => toRoot(f.path)) : [])])] };
+		const ids = lintChecks.map((check) => check.id);
+		const lintGoal = { goalChecks: ids, requirements: [{ id: "request", text: request, checks: ids }] };
+		return { ok: true, plan: lintPlan, workflow: lintWorkflow, files: {
+			"project.json": JSON.stringify({ commands: simulate ? { regression: `node ${AUTO_DRIVER_PATH} regression` } : {} }, null, "\t") + "\n",
+			[AUTO_GOAL_PATH]: JSON.stringify(lintGoal, null, "\t") + "\n",
+			...(simulate ? { [AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original: {}, checks: { regression: { top: simulation!.top, files: benchFiles, seconds: 300 } } }, null, "\t") + "\n", [AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE } : {}),
+		}, inputs: [...new Set([facts.xpr, ...lintFiles, ...(simulate ? simInputs.map((f) => toRoot(f.path)) : []), ...(engine === "vivado" ? design[0]!.files.map((f) => toRoot(f.path)) : [])])] };
 	}
 	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
 	// REL3-B1: an instance change edits only that instance's override; a shared definition change needs the user to say so.

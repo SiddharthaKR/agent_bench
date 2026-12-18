@@ -1011,6 +1011,21 @@ describe("retry and continuation requests", () => {
 // REL3-H lint: a lint-only request schedules exactly one harness lint step: no worker, bench, simulation, synthesis or apply.
 describe("lint-only factory tasks", () => {
 	it.each([
+		["English", "Run lint and simulation only on sync_fifo. Do not edit."],
+		["Japanese", "sync_fifo のリントとシミュレーションのみ実行してください。変更はしないでください。"],
+	])("runs lint before the selected simulation and nothing else (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.workflow.steps.map((s) => s.id)).toEqual(["lint", "regression"]);
+		expect(result.plan.checks.map((c) => c.id)).toEqual(["lint", "regression"]);
+		expect(result.plan.editable).toEqual([]);
+		expect(result.workflow.factory?.promote).toBe(false);
+		expect(result.files["checks/bench-auto.json"]).toContain("tb_stream_top");
+		expect(describeAutoFactoryPlan(result.plan)).not.toContain("nothing is compiled, simulated");
+	});
+	it.each([
 		["English", "Lint sync_fifo only. Do not edit."],
 		["Japanese", "sync_fifo の lint のみ実行してください。変更はしないでください。"],
 	])("plans only the lint step (%s)", async (_locale, request) => {

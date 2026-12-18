@@ -697,6 +697,35 @@ describe("native Vivado lint in the Factory", () => {
 });
 
 // REL3-H1 stage exclusions through chat: the preview states the exclusion and nothing outside it runs.
+describe("lint and simulation without edits", () => {
+	it.each([
+		["English, clean", "Run lint and simulation only on sync_fifo. Do not edit.", true],
+		["Japanese, clean", "sync_fifo のリントとシミュレーションのみ実行してください。変更はしないでください。", true],
+		["English, lint failure", "Run lint and simulation only on sync_fifo. Do not edit.", false],
+		["Japanese, lint failure", "sync_fifo のリントとシミュレーションのみ実行してください。変更はしないでください。", false],
+	])("runs simulation only after lint passes (%s)", async (_locale, request, clean) => {
+		const tools = await mkdtemp(path.join(tmpdir(), "fake-vivado-combined-"));
+		vi.stubEnv("FAKE_VIVADO_LOG", path.join(tools, "calls.jsonl"));
+		const fake = path.join(tools, process.platform === "win32" ? "vivado.cmd" : "vivado");
+		const script = path.join(import.meta.dirname, "fixtures", "vivado-lint", "fake-vivado.mjs");
+		await writeFile(fake, process.platform === "win32" ? `@node "${script}" %*\r\n` : `#!/bin/sh\nexec node "${script}" "$@"\n`, { mode: 0o755 });
+		vi.stubEnv("VIVADO_BIN", fake);
+		vi.stubEnv("FAKE_VIVADO_TRANSCRIPT", path.join(import.meta.dirname, "fixtures", "vivado-lint", clean ? "clean.log" : "faulty.log"));
+		try {
+			const before = await readFile(path.join(folder, "hw/tb/tb_stream_top.sv"), "utf8");
+			const f = await openFactory(["Checked."]);
+			await f.turn(f.session, request);
+			expect(f.model.workers()).toBe(0);
+			expect(f.cards.map((c) => c.label)).not.toContain("Apply verified changes");
+			const [id] = await readdir(path.join(root, "runs/workflow-runs"));
+			const saved = JSON.parse(await readFile(path.join(root, "runs/workflow-runs", id!, "run.json"), "utf8"));
+			expect(saved.state.steps.filter((s: { status: string }) => ["passed", "failed"].includes(s.status)).map((s: { stepId: string }) => s.stepId)).toEqual(clean ? ["lint", "regression"] : ["lint"]);
+			if (clean) expect(saved.state.steps.find((s: { stepId: string }) => s.stepId === "regression").text).toContain("PASS: 16 words in order");
+			expect(await readFile(path.join(folder, "hw/tb/tb_stream_top.sv"), "utf8")).toBe(before);
+		} finally { vi.unstubAllEnvs(); await rm(tools, { recursive: true, force: true }); }
+	});
+});
+
 describe("stage exclusions in Factory chat", () => {
 	it.each([
 		["English", "Run synthesis on stream_top, no bitstream."],
@@ -742,7 +771,10 @@ describe("plan handed over from an FPGA Agent session", () => {
 		const f = await openFactory(["Linted."]);
 		const fifo = path.join(folder, "hw", "rtl", "sync_fifo.sv");
 		const source = await readFile(fifo, "utf8");
-		vi.stubEnv("VIVADO_BIN", path.join(folder, "no-vivado.bat"));
+		// A nonexistent override falls back to the host installation; use an executable unavailable fixture.
+		const unavailable = path.join(folder, process.platform === "win32" ? "unavailable-vivado.cmd" : "unavailable-vivado");
+		await writeFile(unavailable, process.platform === "win32" ? "@echo ERROR: Vivado unavailable in this fixture\r\n@exit /b 1\r\n" : "#!/bin/sh\necho 'ERROR: Vivado unavailable in this fixture'\nexit 1\n", { mode: 0o755 });
+		vi.stubEnv("VIVADO_BIN", unavailable);
 		try {
 			await f.turn(f.session, `Earlier session "${context.title}":\n${context.summary}\n\n${task}`, task);
 		} finally {
