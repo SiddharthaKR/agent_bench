@@ -16,7 +16,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 2 · REL3-G P0 | [Local model dispatch](#r3-dispatch) | G1–G4 fixes exist. Check latest results before repeating anything. Prove explicit tasks start once and questions start nothing. R3: DONE. Completion with real qwen3:8b workers: verify-only verified in 38 s; the change task ended not verified after a wrong model edit, correctly caught by the independent bench (1/2 completed, 0 false passes). G1–G4 offline fixes plus deterministic routing `455fe06`, vague-request rule `446d21c`, guard and bench fixes `443011c`, `514803f`. Local qwen3:8b: English 15/15 (6/6 explicit tasks started once, 9/9 questions, ambiguous and prohibited requests started nothing). Real Vivado G4 proof passed. |
 | 3 · REL3-A5/C1 P0 | [Trustworthy verification](#r3-verification) | Classify simulation results, then prove the reported failure before RTL repair. R3: DONE offline (`cf32500`, `1135d10`, `a81be94`): classified results, no `pass count 0` or empty-control pass, reported failure proven before the first RTL edit, waveform bound to its run. Open: a debug baseline that already fails is not yet separated from the reported defect. |
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
-| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: first deliverable done offline (`6919d8d`, `2f825f7`): RTL-only stop and continuation through simulation on the same candidate. H2 strict range DONE (`3105a2f`); H3 chat status and cancel DONE (`d9709b9`). Open: pause, continuation after restart, retry control, H4 Vivado stages. |
+| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Preserve standalone Factory New and separate sessions. Transfer a reviewed action plan only on request. |
 | 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
@@ -1264,6 +1264,42 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-18 · REL3-H remainder on r3/daily-fpga-agent: pause and durable continuation (714c0a3), retry (5ba408e), lint (3202a25, e6e3943, 4549102, fd05125), H4 Vivado stages (3a4e090, 045551d).** Each gap was reproduced with a failing test first.
+
+*Control:*
+- A whole-message Pause (一時停止) pauses after the working step and never interrupts a step.
+- Saved runs record their session. A reopened session continues its latest stopped or paused run on the same candidate after an app restart.
+- Retry (再試行) reruns only the failed step within the approved range.
+- Resume clears an earlier boundary stop, so a continued run that is later cancelled is not continuable.
+
+*Lint:*
+- An explicit check selection launches only the selected tools. A requested tool that cannot run is unavailable, not a pass.
+- `rtl_lint` serves the FPGA Agent. The Factory runs lint-only requests as one harness `rtl-lint-check` step on the candidate.
+- A Vivado project defaults to the native Vivado RTL linter (`synth_design -lint`, harness Tcl, project opened read-only). Verilator and built-in are available by name.
+- Projects with IP or block designs are refused for Vivado lint, with the alternatives offered.
+- Japanese 変更はしないで is now no-edit; it previously routed to a change.
+
+*H4:*
+- Synthesis, implementation and bitstream requests run the candidate project's own active runs in project mode. The build runs after the other checks; stage-only requests run no simulation.
+- Reports go to `factory/reports/` and are never applied. Implementation adds `factory-timing-check`, and a bitstream must be fresh from the same build.
+- IP and block-design projects are refused. A missing Vivado is reported unavailable, and the build has no repair loop.
+
+*Checks (mocked):* regression runs 72/72, 260/260, 329/329, 156/156, 472/472, 326/326 and 492/492, plus the focused suites. Both typechecks pass at each commit. Fake Vivado tests assert one call and the exact stage or `-lint` arguments.
+
+*Actual (Vivado 2025.2, disposable copies of the Vivado-written `fifo-active-srcset`, part xcku5p):*
+- Synthesis-only: the project's non-default active run `synth_main` passed in 69.1 s, reports were written, and the project folder was restored.
+- A hand-written .xpr failed `open_project` with a Tcl error that had no `ERROR:` prefix. The driver now shows that output tail.
+- Vivado lint through both the Factory step and `rtl_lint`, in a path with a space: clean gave 0 messages; faulty gave `ASSIGN-6` at `sync_fifo.sv:33`. About 42 s each; the original copy was unchanged.
+- Verilator is not installed here and is reported unavailable.
+
+*Not done:*
+- Lint repair with a before/after finding comparison, and "lint and simulation only".
+- Implementation and bitstream on live Vivado: these are reserved for an explicit acceptance run.
+- IP and block-design build and lint.
+- Run status in Work beyond chat notes.
+
+Next: B2 evaluation, then REL3-J, then A6.
 
 **2026-12-18 · REL3-H2 strict range (3105a2f) and REL3-H3 chat status and cancel (d9709b9) on r3/daily-fpga-agent; REL3-B2 section reconciled (14458ea).** Offline, with mocked models. *Reproduced first:*
 - In the workflow runner, a failure at `fromStep` jumped back before it (cmd2, cmd1, cmd2).
