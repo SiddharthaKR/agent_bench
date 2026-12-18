@@ -227,17 +227,27 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		},
 	);
 	const workflow: Workflow = {
-		id: "auto-factory",
+		id: AUTO_WORKFLOW_ID,
 		name: `${verify ? "Verify" : "Factory task"} • ${target.name}`,
 		description: `Prepared automatically from ${facts.xpr}.`,
 		factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", ...(verify ? { promote: false } : {}) },
 		task: request,
-		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH },
+		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH, xpr: facts.xpr },
 		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
 		steps,
 	};
 	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path))])];
 	return { ok: true, plan, workflow, files, inputs };
+}
+
+export const AUTO_WORKFLOW_ID = "auto-factory";
+
+/** The parts of an automatic workflow that preparing it again must reproduce before a saved task re-runs. */
+export function autoWorkflowShape(workflow: Workflow): string {
+	return JSON.stringify({
+		vars: workflow.vars, protect: workflow.protect, factory: workflow.factory,
+		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}) })),
+	});
 }
 
 /** Identity of a prepared task: an approved plan runs only if preparing again gives the same workflow and inputs. */

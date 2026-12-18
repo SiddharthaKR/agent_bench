@@ -19,7 +19,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
-import { describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory } from "./factory/auto.ts";
+import { AUTO_WORKFLOW_ID, autoWorkflowShape, describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory } from "./factory/auto.ts";
 import { applicableChanges, applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
@@ -448,6 +448,15 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const libraryRunId = runId ?? randomUUID();
 			// Factory runs show library hints unless the switch is explicitly false.
 			const errorHints = switches?.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
+			if (workflow.id === AUTO_WORKFLOW_ID && workflow.factory && !generated && !runOptions?.restore) {
+				// A saved automatic task (Past runs, Workflows) re-runs by preparing its inputs again from the same request and project.
+				const again = await prepareAutoFactory(workspace, task, { xpr: workflow.vars.xpr });
+				if (!again.ok || autoWorkflowShape(again.workflow) !== autoWorkflowShape(workflow)) {
+					throw new Error(`The project changed since this automatic task was prepared${again.ok ? "" : ` (${again.text})`}. Ask for the task again in Work to review the new plan.`);
+				}
+				generated = again.files;
+				required = again.inputs;
+			}
 			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore), generated, required);
 			workspace = candidate?.workspace ?? workspace;
 			const hostManager = new HostManager(workspace);
