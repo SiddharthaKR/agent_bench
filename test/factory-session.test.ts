@@ -789,3 +789,30 @@ describe("plan handed over from an FPGA Agent session", () => {
 		expect(await readFile(fifo, "utf8")).toBe(source);
 	});
 });
+
+// REL3-A6 live finding: the chat turn's budget (the fpga agent's maxSeconds) also timed the approved factory run, so a
+// local-model run that had just reproduced the defect was cut off mid-repair and its log said "Stopped by you".
+it("does not let the chat turn's time limit stop an approved factory run", async () => {
+	const file = path.join(root, "agents", "fpga", "agent.json");
+	await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), maxSeconds: 3 }));
+	const model = chatModel(["The factory task finished."], async () => { await new Promise((resolve) => setTimeout(resolve, 1200)); return undefined; });
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const session = await engine.createSession({ agent: "fpga", factory: true, server: "local", folder, askFirst: true } as Parameters<typeof engine.createSession>[0]);
+	const idle = new Promise<void>((resolve) => {
+		const off = session.subscribe((event) => {
+			if (event.type === "proposal" && event.state === "pending") session.resolve(event.id, event.label !== "Apply verified changes");
+			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+		});
+	});
+	const started = Date.now();
+	session.send(english);
+	await idle;
+	expect(model.workers()).toBeGreaterThan(2);
+	expect(Date.now() - started).toBeGreaterThan(4000);
+	const notes = session.events.filter((e) => e.type === "note").map((e) => String((e as { text: unknown }).text));
+	expect(notes.join("\n")).not.toMatch(/Ended: time/);
+	const runs = await readdir(path.join(root, "runs", "workflow-runs"));
+	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", runs[0]!, "run.json"), "utf8")) as { state: { status: string; log: string[] } };
+	expect(saved.state.status).not.toBe("stopped");
+	expect(saved.state.log.join("\n")).not.toMatch(/Stopped by you/);
+}, 60000);

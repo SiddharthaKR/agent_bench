@@ -299,14 +299,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					{ name: "fromStep", type: "string", required: false, help: "Optional step id or 1-based index to start from" },
 					{ name: "toStep", type: "string", required: false, help: "Optional step id or 1-based index to stop after" },
 				],
-				run: async (args, toolCtx) => options.runWorkflow!({
+				// REL3-A6: an approved run is timed by its own step budgets and can be cancelled from chat; the chat turn's
+				// time limit stops while it runs, so a long local-model repair is not cut off mid-step.
+				run: async (args, toolCtx) => { deadline?.hold(); try { return await options.runWorkflow!({
 					workflow: String(args.workflow ?? ""),
 					task: String(args.task ?? ""),
 					...(typeof args.project === "string" && args.project.trim() ? { project: args.project } : {}),
 					...takeApprovedPlan(args),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
 					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
-				}, toolCtx.signal, { ...applyHooks(args), onRun: (run, steps) => { liveFactoryRun = { run, steps }; } }),
+				}, toolCtx.signal, { ...applyHooks(args), onRun: (run, steps) => { liveFactoryRun = { run, steps }; } }); } finally { deadline?.release(); } },
 			};
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
