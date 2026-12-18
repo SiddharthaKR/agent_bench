@@ -434,6 +434,8 @@ export interface WorkflowRunOptions {
 	fromStep?: string | number;
 	toStep?: string | number;
 	restore?: WorkflowRunState;
+	/** REL3-H2: a scoped request. No step before fromStep runs, not even to repair a failure. */
+	strict?: boolean;
 }
 
 function resolveStepRef(steps: readonly WorkflowStep[], ref: string | number, label: string): number {
@@ -573,7 +575,16 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const repairStepId = workflow.factory && step.onFail?.routeByOutput && repair?.type === "agent" ? repair.id : undefined;
 		failure = { stepId: step.id, name: step.name, text, round: state.round, repeated, repairStepId, routed: target !== undefined && routedOwner.get(step.id) === target, hinted: outcome.hintStats?.generated ?? 0 };
 	};
+	// Every failure route (sequential, parallel group, graph loop, resume) asks here, so the strict range is enforced once.
 	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, fallback: number): number => {
+		const target = routeRepair(failedIndex, outcome, fallback);
+		if (options?.strict && target >= 0 && target < range.fromIndex) {
+			state.log.push(`${workflow.steps[failedIndex]!.name} failed. A repair would go back to ${workflow.steps[target]!.name}, outside the approved steps, so the run stopped.`);
+			return -1;
+		}
+		return target;
+	};
+	const routeRepair = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, fallback: number): number => {
 		const source = outcome.failureEvidence?.source;
 		const failed = workflow.steps[failedIndex]!;
 		if (!failed.onFail?.routeByOutput) return fallback;

@@ -514,6 +514,18 @@ describe("partial workflow runs", () => {
 		expect(run.state.stoppedAtStep).toBe(2);
 	});
 
+	// REL3-H2: a scoped request never runs a step outside its approved range, even to repair.
+	it("never jumps before fromStep in a strict range", async () => {
+		const ran: string[] = [];
+		const d = deps({ exec: vi.fn(async (prog) => { ran.push(prog); return prog === "cmd2" ? result({ stdout: "FAIL" }) : result(); }) });
+		const w = three([s1, { ...s2, onFail: { goTo: "s1", maxRounds: 2 } }, s3]);
+		const run = createWorkflowRun("r4", w, "", d, { fromStep: 2, toStep: 3, strict: true });
+		await settle(run, () => run.start());
+		expect(ran).toEqual(["cmd2"]);
+		expect(run.state.status).toBe("failed");
+		expect(run.state.log.join("\n")).toMatch(/would go back to Step 1, outside the approved steps/);
+	});
+
 	it("rejects invalid fromStep or toStep values", () => {
 		for (const bad of [{ fromStep: "missing" }, { toStep: "missing" }, { fromStep: 0 }, { toStep: 4 }, { fromStep: 3, toStep: 1 }]) {
 			expect(() => createWorkflowRun("r", three(), "", deps(), bad)).toThrow();

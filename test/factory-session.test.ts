@@ -26,14 +26,14 @@ afterEach(async () => { await rm(root, { recursive: true, force: true, maxRetrie
 const english = "Change the FIFO depth to 32, preserve latency and verify.";
 const japanese = "FIFO の深さを 32 に変更し、レイテンシを保って検証してください。";
 
-/** The chat model replies in order; workers (their prompts name the factory steps) always answer "Done.". */
-function chatModel(replies: string[]) {
+/** The chat model replies in order; workers (their prompts name the factory steps) answer "Done." unless `worker` scripts them. */
+function chatModel(replies: string[], worker?: (messages: Array<{ role: string; content: string }>) => string | undefined) {
 	const chat: string[] = [];
 	let workers = 0;
 	const fetchFn = async (_url: unknown, init?: RequestInit) => {
 		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
 		const system = body.messages[0]?.content ?? "";
-		if (!system.includes("## FPGA Factory") && !system.includes("You are plain.")) { workers++; return Response.json({ choices: [{ message: { content: "Done." }, finish_reason: "stop" }] }); }
+		if (!system.includes("## FPGA Factory") && !system.includes("You are plain.")) { workers++; return Response.json({ choices: [{ message: { content: worker?.(body.messages) ?? "Done." }, finish_reason: "stop" }] }); }
 		chat.push(system);
 		const content = replies.shift() ?? "Done.";
 		return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
@@ -189,8 +189,8 @@ type FactorySession = Awaited<ReturnType<ReturnType<typeof createEngine>["create
 	snapshot(): unknown; restore(snapshot: unknown): void;
 };
 /** A Factory session whose chat model replies from a queue; workers answer "Done.". */
-async function openFactory(replies: string[], options: { askFirst?: boolean; decide?: (label: string) => boolean | Promise<boolean> } = {}) {
-	const model = chatModel(replies);
+async function openFactory(replies: string[], options: { askFirst?: boolean; decide?: (label: string) => boolean | Promise<boolean>; worker?: Parameters<typeof chatModel>[1] } = {}) {
+	const model = chatModel(replies, options.worker);
 	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
 	const create = async () => await engine.createSession({ agent: "fpga", factory: true, server: "local", folder, askFirst: options.askFirst ?? false } as Parameters<typeof engine.createSession>[0]) as FactorySession;
 	const session = await create();
@@ -478,6 +478,26 @@ describe("continuing a stopped factory run", () => {
 		expect(after.state.steps.find((s) => s.stepId === "review")?.status).toBe("waiting");
 		expect(f.model.workers()).toBeGreaterThan(workersBefore);
 		expect(f.cards.map((c) => c.label)).not.toContain("Apply verified changes");
+	}, 240000);
+
+	// REL3-H2: "through simulation only" runs the remaining checks once. A failing check stops; it never re-runs the edit.
+	it("stops on a failing check instead of repairing outside the approved continuation", async () => {
+		const failing = "module acceptance_tb; initial begin $display(\"FAIL: depth\"); $fatal(1, \"FAIL: depth\"); end endmodule";
+		const worker = (messages: Array<{ role: string; content: string }>) => {
+			const last = messages.at(-1)!;
+			if (last.role !== "user" || !/Write one self-checking SystemVerilog bench/.test(messages.map((m) => m.content).join("\n"))) return undefined;
+			return messages.some((m) => m.role === "assistant") ? "Done." : `@tool write_file\npath: factory/tests/acceptance_tb.sv\n---\n${failing}\n@end`;
+		};
+		const f = await openFactory(["Stopped.", "Continued."], { worker });
+		await f.turn(f.session, stopRequest);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const implemented = (await savedRun(id!)).state.steps.find((s) => s.stepId === "implement")!;
+		await f.turn(f.session, "Continue through simulation only.");
+		const after = await savedRun(id!);
+		expect(after.state.steps.find((s) => s.stepId === "testbench")?.status).toBe("passed");
+		expect(after.state.steps.find((s) => s.stepId === "implement")).toMatchObject({ status: implemented.status, round: implemented.round });
+		expect(after.state.status).toBe("failed");
+		expect((after as unknown as { state: { log: string[] } }).state.log.join("\n")).toMatch(/outside the approved steps/);
 	}, 240000);
 
 	it("refuses to continue after the project changed", async () => {

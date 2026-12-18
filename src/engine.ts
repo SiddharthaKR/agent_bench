@@ -311,9 +311,10 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						}
 					}
 					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirs);
-					const range = resumed ? { toStep: resumed.end } : autoPlan?.stopAfter ? { toStep: autoPlan.stopAfter } : { fromStep: req.fromStep, toStep: req.toStep };
+					// REL3-H2: a continuation is strict: it runs only from the step after the stop, never back into completed work.
+					const range = resumed ? { fromStep: resumed.from, toStep: resumed.end } : autoPlan?.stopAfter ? { toStep: autoPlan.stopAfter } : { fromStep: req.fromStep, toStep: req.toStep };
 					const task = resumed?.saved.task ?? req.task;
-					const run = await workflowRun(prepared, task, workspace, request.server, server, servers, commands, undefined, { ...range, ...(resumed ? { restore: { ...resumed.saved.state, status: "stopped" as const } } : {}) }, resumed?.saved.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
+					const run = await workflowRun(prepared, task, workspace, request.server, server, servers, commands, undefined, { ...range, ...(resumed ? { restore: { ...resumed.saved.state, status: "stopped" as const }, strict: true } : autoPlan?.stopAfter ? { strict: true } : {}) }, resumed?.saved.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task,
