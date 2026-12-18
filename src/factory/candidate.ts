@@ -73,7 +73,7 @@ function driverCommand(command: string) {
 }
 
 /** Each run owns its candidate and stores trusted metadata outside of model-writable paths. */
-export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false, generated: Readonly<Record<string, string>> = {}) {
+export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false, generated: Readonly<Record<string, string>> = {}, required: readonly string[] = []) {
 	if (!workflow.factory) return undefined;
 	if (!/^[\w-]+$/.test(id)) throw new Error("Invalid factory run ID.");
 	const source = await realpath(sourceDir);
@@ -92,7 +92,13 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 	} else {
 		await mkdir(path.dirname(root), { recursive: true });
 		await mkdir(root);
-		const { snapshot } = await copyProjectSources(source, workspace);
+		const { snapshot } = await copyProjectSources(source, workspace, undefined, new Set(required));
+		// Never let a worker or check run without an input it needs: name the dependency instead.
+		const unstaged = required.filter(name => !snapshot.has(name));
+		if (unstaged.length) {
+			await rm(root, { recursive: true, force: true });
+			throw new Error(`Required input was not staged: ${unstaged.join(", ")}. Build products, links and excluded folders are not copied into the candidate.`);
+		}
 		// Generated check inputs are sealed with the copy. A project file at the same path is configuration we never overwrite.
 		for (const [name, content] of Object.entries(generated)) {
 			const file = inside(workspace, name);

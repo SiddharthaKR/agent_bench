@@ -223,6 +223,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				runWorkflow: async (req, signal) => {
 					let workflow: Workflow | undefined;
 					let generated: Record<string, string> | undefined;
+					let required: string[] | undefined;
 					let planText = "";
 					if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
@@ -230,6 +231,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						if (!auto.ok) return { ok: false, text: auto.text };
 						workflow = auto.workflow;
 						generated = auto.files;
+						required = auto.inputs;
 						planText = `Prepared factory task:\n${describeAutoFactoryPlan(auto.plan)}\n\n`;
 					} else {
 						if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
@@ -254,7 +256,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated);
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -416,11 +418,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		return { folder: workspace, servers, draftServer: config.draftServer, sessionServer: request.server, agents, examples, fetchFn: options.fetchFn, signal };
 	}
 
-	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }, generated?: Record<string, string>) {
+	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }, generated?: Record<string, string>, required?: string[]) {
 			const libraryRunId = runId ?? randomUUID();
 			// Factory runs show library hints unless the switch is explicitly false.
 			const errorHints = switches?.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
-			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore), generated);
+			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore), generated, required);
 			workspace = candidate?.workspace ?? workspace;
 			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(libraryRunId, workflow, task, {

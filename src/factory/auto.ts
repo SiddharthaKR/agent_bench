@@ -35,7 +35,7 @@ export interface AutoFactoryPlan {
 }
 
 export type AutoFactoryResult =
-	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string> }
+	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string>; inputs: string[] }
 	| { ok: false; reason: "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "unsupported"; text: string; candidates?: string[] };
 
 const SIM_HDL = /\.(?:sv|v)$/i;
@@ -182,7 +182,8 @@ export async function prepareAutoFactory(folder: string, request: string): Promi
 		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
 		steps,
 	};
-	return { ok: true, plan, workflow, files };
+	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path))])];
+	return { ok: true, plan, workflow, files, inputs };
 }
 
 /** A compact plan for the conversation: target, files that may change, checks and limits. */

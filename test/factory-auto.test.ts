@@ -125,6 +125,32 @@ describe("automatic factory candidate", () => {
 		await writeFile(path.join(root, "checks", "bench-auto.json"), "{}");
 		await expect(prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files)).rejects.toThrow(/already has checks\/bench-auto.json/);
 	});
+
+	it("stages a required design file over the 5 MiB per-file copy limit instead of silently omitting it", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const big = path.join(root, "hw", "rtl", "sync_fifo.sv");
+		await writeFile(big, (await readFile(big, "utf8")) + `// ${"x".repeat(6 * 1024 * 1024)}\n`);
+		// An unrelated large file outside the project's inputs is still skipped.
+		await writeFile(path.join(root, "capture.bin"), Buffer.alloc(6 * 1024 * 1024));
+		const result = await prepareAutoFactory(root, english);
+		if (!result.ok) throw new Error(result.text);
+		expect(result.inputs).toEqual(expect.arrayContaining(["hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr", "hw/rtl/sync_fifo.sv", "hw/tb/tb_stream_top.sv"]));
+		const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
+		expect((await readFile(path.join(candidate.workspace, "hw", "rtl", "sync_fifo.sv"))).equals(await readFile(big))).toBe(true);
+		await expect(readFile(path.join(candidate.workspace, "capture.bin"))).rejects.toThrow();
+	});
+
+	it("stops with the dependency when a required input cannot be staged", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const result = await prepareAutoFactory(root, english);
+		if (!result.ok) throw new Error(result.text);
+		await expect(prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, [...result.inputs, "hw/vivado/fifo_demo_prj/fifo_demo_prj.cache/ip/x.sv"]))
+			.rejects.toThrow(/Required input was not staged: hw\/vivado\/fifo_demo_prj\/fifo_demo_prj.cache\/ip\/x.sv/);
+	});
 });
 
 const env = withIcarusOnPath();
