@@ -179,6 +179,20 @@ describe("automatic factory preparation", () => {
 		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.acceptance.control).toBe(true);
 	});
 
+	// REL3-E4: an HDL-only route never presents a mixed hardware/software request as complete.
+	it.each([
+		["English", "Change the FIFO depth in stream_top from 16 to 32 and update the Python driver in sw/fifo_driver.py to match.", "sw/fifo_driver.py"],
+		["Japanese", "stream_top の FIFO の深さを 16 から 32 に変更し、Python ドライバも合わせて更新してください。", "Python"],
+	])("marks the software half of a mixed request as not done (%s)", async (_locale, request, mention) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.software).toContain(mention);
+		expect(result.plan.limitations.join("\n")).toContain("edits HDL only");
+		expect(result.plan.editable.every((f) => /\.s?v$/.test(f))).toBe(true);
+	});
+
 	it("asks for the module when the request names none it can match", async () => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Make the design faster.");

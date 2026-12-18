@@ -375,11 +375,10 @@ const acceptanceBench = `module accept_depth_tb;
 		$finish;
 	end
 endmodule`;
-async function verifiedFactoryChat(accept: boolean) {
+async function verifiedFactoryChat(accept: boolean, request = "Run the factory to change FIFO depth from 16 to 32.") {
 	await cp(fifoFixture, folder, { recursive: true });
 	for (const agent of ["fpga", "factory-testbench", "verifier"]) await cp(path.resolve("agents", agent), path.join(root, "agents", agent), { recursive: true });
 	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
-	const request = "Run the factory to change FIFO depth from 16 to 32.";
 	const seen = new Set<string>();
 	const fetchFn = async (_url: unknown, init?: RequestInit) => {
 		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
@@ -426,6 +425,13 @@ describe.skipIf(!hasIcarus)("applying a verified factory change from chat", () =
 		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toContain(".DEPTH(32)");
 		await expect(readFile(path.join(folder, "factory", "tests", "acceptance_tb.sv"), "utf8")).rejects.toThrow();
 		await expect(readFile(path.join(folder, "project.json"), "utf8")).rejects.toThrow();
+	}, 120000);
+
+	it("does not offer to apply or call complete a mixed request whose software half was not done", async () => {
+		const { step, cards, top } = await verifiedFactoryChat(true, "Run the factory to change FIFO depth from 16 to 32 and update the Python driver in sw/fifo_driver.py.");
+		expect(step?.result).toContain("Not complete: the request also needs software changes (sw/fifo_driver.py), which this route does not make.");
+		expect(cards.some((c) => c.label === "Apply verified changes")).toBe(false);
+		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
 	}, 120000);
 
 	it("leaves the project untouched when the user declines", async () => {

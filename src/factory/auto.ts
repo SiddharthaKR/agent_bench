@@ -33,6 +33,8 @@ export interface AutoFactoryPlan {
 	target: { module: string; file: string; instances: { parent: string; name: string; file: string }[] };
 	/** verify runs checks only: no editing worker, no promotion. */
 	operation: "modify" | "verify" | "add" | "debug";
+	/** Software the request also asks to change (paths, or the words naming it). This route never edits it. */
+	software: string[];
 	/** New HDL files the request names, with the module each must define. */
 	added: { module: string; file: string }[];
 	/** The only source files a worker may change. */
@@ -196,10 +198,15 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		const sourceSet = design[0]!.name;
 		for (const a of added) limitations.push(`Add ${a.file} to ${sourceSet} in ${facts.xpr} before building in Vivado. This task does not edit the .xpr.`);
 	}
+	// REL3-E4: a mixed request is never presented as complete by an HDL-only route.
+	const softwarePaths = [...new Set(request.match(/[\w./-]+\.(?:py|c|cc|cpp|h|hpp|rs|js|ts)(?![\w])/g) ?? [])];
+	const softwareWords = [...new Set([...(request.match(/\b(?:python|driver|firmware|software|vitis)\b/gi) ?? []), ...(request.match(/ソフトウェア|ドライバ|ファームウェア/g) ?? [])])];
+	const software = softwarePaths.length ? softwarePaths : softwareWords;
+	if (software.length) limitations.push(`The request also mentions software (${software.join(", ")}). This route edits HDL only, so the software half is not changed or tested, and the task is not complete without it.`);
 	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
 
-	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
+	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
 	const goal = {
 		goalChecks: checks.map((c) => c.id),
 		requirements: verify ? [{ id: "request", text: request, checks: ["regression"] }] : [

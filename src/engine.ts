@@ -228,6 +228,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					let workflow: Workflow | undefined;
 					let generated: Record<string, string> | undefined;
 					let required: string[] | undefined;
+					let software: string[] = [];
 					let planText = "";
 					if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
@@ -239,6 +240,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						workflow = auto.workflow;
 						generated = auto.files;
 						required = auto.inputs;
+						software = auto.plan.software;
 						planText = `Prepared factory task:\n${describeAutoFactoryPlan(auto.plan)}\n\n`;
 					} else {
 						if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
@@ -311,7 +313,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							let applied: { files: string[]; backup: string } | undefined;
 							const reviewed = applicableChanges(changes);
 							// REL3-A4.5: only a verified, publishing run offers to apply, and only its reviewed source changes.
-							if (finalState.verifiedCandidate && prepared.factory?.promote !== false && reviewed.length && hooks?.approveApply && !signal?.aborted) {
+							// REL3-E4: an HDL-only result for a mixed request is not complete and is not applied by itself.
+							if (software.length) lines.push("", `Not complete: the request also needs software changes (${software.join(", ")}), which this route does not make.`);
+							if (!software.length && finalState.verifiedCandidate && prepared.factory?.promote !== false && reviewed.length && hooks?.approveApply && !signal?.aborted) {
 								const summary = ["Apply these verified changes to the open project?", ...reviewed.map((c) => `- ${c.status} ${c.path} (+${c.added} -${c.removed})${diffs[c.path] ? "\n" + diffs[c.path] : ""}`)].join("\n");
 								if (await hooks.approveApply(summary)) {
 									try {
