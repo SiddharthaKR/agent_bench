@@ -12,10 +12,14 @@ let dir: string;
 let server: Server;
 let base: string;
 let localConfigPath: string;
+// Saved learned skills go to ~/.agents/skills, read by every agent. Point the home folder at the temp
+// dir so this test never writes into the real one (it leaked into General/FPGA on the qualification host).
+const realHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 
 beforeEach(async () => {
 	dir = await mkdtemp(path.join(os.tmpdir(), "phase3-routes-"));
 	localConfigPath = path.join(dir, "config.local.json");
+	process.env.HOME = process.env.USERPROFILE = dir;
 	const agentsDir = path.join(dir, "agents");
 	await createAgent(agentsDir, "one", "One");
 
@@ -64,6 +68,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	for (const [key, value] of Object.entries(realHome)) {
+		if (value === undefined) delete process.env[key];
+		else process.env[key] = value;
+	}
 	await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
 	await rm(dir, { recursive: true, force: true });
 });
@@ -182,5 +190,6 @@ describe("Phase 3 server routes", () => {
 		const agentRes = await call("/api/agents/one");
 		const agentDetail = await agentRes.json() as { skills: { name: string; enabled: boolean }[] };
 		expect(agentDetail.skills.find((s) => s.name === "learned-rule")?.enabled).toBe(false);
+		expect((await readFile(path.join(dir, ".agents", "skills", "learned-rule.md"), "utf8"))).toContain("name: learned-rule");
 	});
 });
