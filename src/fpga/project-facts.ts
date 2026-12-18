@@ -32,6 +32,8 @@ export interface ProjectFacts {
 	kind: "xpr" | "rtl-folder" | "empty";
 	root: string;
 	xpr?: string;
+	/** Every .xpr found, workspace-relative and sorted by depth then name. More than one means `xpr` is not an authoritative choice. */
+	xprCandidates: string[];
 	part?: string;
 	top?: { name: string; source: "xpr" | "inferred" };
 	topCandidates: string[];
@@ -287,7 +289,8 @@ function resolveXprPath(raw: string, xprDir: string, stem: string): { abs?: stri
 
 async function findXpr(root: string): Promise<{ xpr?: string; extra: string[] }> {
 	const found: string[] = [];
-	for (const file of await walk(root, 2)) if (/\.xpr$/i.test(file)) found.push(file);
+	// GUI-created projects often sit a few folders down (hw/vivado/<name>/<name>.xpr).
+	for (const file of await walk(root, 4)) if (/\.xpr$/i.test(file)) found.push(file);
 	found.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length || a.localeCompare(b));
 	return { xpr: found[0], extra: found.slice(1) };
 }
@@ -304,7 +307,7 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 	const unknowns: string[] = [];
 	const { xpr, extra } = await findXpr(root);
 	const facts: Omit<ProjectFacts, "cached" | "hash"> = {
-		kind: "empty", root, topCandidates: [], filesets: [], ips: [], blockDesigns: [], clocks: [], generatedClocks: [], pins: [], resets: [], modules: [], unknowns,
+		kind: "empty", root, xprCandidates: [], topCandidates: [], filesets: [], ips: [], blockDesigns: [], clocks: [], generatedClocks: [], pins: [], resets: [], modules: [], unknowns,
 	};
 	const hashInputs: Array<[string, string]> = [];
 	const rel = (base: string, abs: string): string => posix(path.relative(base, abs));
@@ -319,6 +322,7 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 		const xprDir = path.dirname(xpr);
 		baseDir = xprDir;
 		facts.xpr = rel(root, xpr);
+		facts.xprCandidates = [xpr, ...extra].map((file) => rel(root, file));
 		const stem = path.basename(xpr).replace(/\.xpr$/i, "");
 		if (extra.length) unknowns.push(`more than one .xpr found; using ${facts.xpr} (others: ${extra.map((e) => rel(root, e)).join(", ")})`);
 		const xml = await readFile(xpr, "utf8");

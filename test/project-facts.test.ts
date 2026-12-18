@@ -77,6 +77,24 @@ describe("project facts: XPR project", () => {
 	});
 });
 
+describe("project facts: nested GUI-created project (REL3-A2)", () => {
+	it("finds a non-default XPR three folders below the open folder and lists every XPR it saw", async () => {
+		const root = await tmp();
+		await cp(path.join(fixtures, "fifo-nested"), root, { recursive: true });
+		const facts = await collectProjectFacts(root);
+		expect(facts.kind).toBe("xpr");
+		expect(facts.xpr).toBe("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+		expect(facts.xprCandidates).toEqual(["hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"]);
+		expect(facts.top?.name).toBe("stream_top");
+		expect(facts.filesets.find((s) => s.type === "SimulationSrcs")?.top).toBe("tb_stream_top");
+
+		await mkdir(path.join(root, "alt", "other"), { recursive: true });
+		await writeFile(path.join(root, "alt", "other", "other.xpr"), "<Project/>");
+		const two = await collectProjectFacts(root);
+		expect(two.xprCandidates).toEqual(["alt/other/other.xpr", "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"]);
+	});
+});
+
 describe("project facts: RTL-only folder", () => {
 	it("infers the top as the uninstantiated module and still finds resets", async () => {
 		const facts = await collectProjectFacts(path.join(fixtures, "rtl-only"));
