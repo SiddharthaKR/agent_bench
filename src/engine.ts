@@ -19,7 +19,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
-import { AUTO_WORKFLOW_ID, autoWorkflowShape, describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory } from "./factory/auto.ts";
+import { AUTO_WORKFLOW_ID, autoWorkflowShape, describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory, stagedSourcesMatch, type AutoFactoryPlan } from "./factory/auto.ts";
 import { applicableChanges, applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
@@ -230,6 +230,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					let generated: Record<string, string> | undefined;
 					let required: string[] | undefined;
 					let software: string[] = [];
+					let autoPlan: AutoFactoryPlan | undefined;
 					let planText = "";
 					if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
@@ -242,6 +243,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						generated = auto.files;
 						required = auto.inputs;
 						software = auto.plan.software;
+						autoPlan = auto.plan;
 						planText = `Prepared factory task:\n${describeAutoFactoryPlan(auto.plan)}\n\n`;
 					} else {
 						if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
@@ -266,7 +268,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required);
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -449,7 +451,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		return { folder: workspace, servers, draftServer: config.draftServer, sessionServer: request.server, agents, examples, fetchFn: options.fetchFn, signal };
 	}
 
-	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }, generated?: Record<string, string>, required?: string[]) {
+	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }, generated?: Record<string, string>, required?: string[], plan?: AutoFactoryPlan) {
 			const libraryRunId = runId ?? randomUUID();
 			// Factory runs show library hints unless the switch is explicitly false.
 			const errorHints = switches?.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
@@ -461,8 +463,13 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				}
 				generated = again.files;
 				required = again.inputs;
+				plan = again.plan;
 			}
 			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore), generated, required);
+			// REL3-G3: a save that landed after the plan was read would make the candidate differ from what was approved.
+			if (plan && candidate && !(await stagedSourcesMatch(candidate.workspace, plan))) {
+				throw new Error("The project's sources changed while the task was being staged, so nothing ran. Ask for the task again in Work to review the new plan.");
+			}
 			workspace = candidate?.workspace ?? workspace;
 			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(libraryRunId, workflow, task, {

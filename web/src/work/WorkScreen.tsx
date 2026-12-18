@@ -1,5 +1,6 @@
 import { t, japanese } from "../i18n.ts";
 import { sessionIdentity } from "../agent-choice.ts";
+import { saveBeforeFactory } from "./factory-send.ts";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
@@ -536,11 +537,21 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			if (version === generation.current) { setOpening(false); report(error); }
 		}
 	};
+	const factorySending = useRef(false);
 	const send = async (text: string) => {
 		if (!text.trim() || !props.model || opening || changingYolo) return;
 		const version = generation.current;
+		// REL3-G3: a Factory task reads the saved files, so the editor's saves land first; a second click waits for the first.
+		const factory = session.current ? Boolean(active?.factory) : Boolean(props.factory);
+		if (factory && factorySending.current) return;
+		if (factory) factorySending.current = true;
 		setSending(true);
 		try {
+			if (factory) {
+				const blocked = await saveBeforeFactory({ tabs: file.tabsNow, flush: file.flush });
+				if (version !== generation.current) return;
+				if (blocked) { report(new Error(blocked)); return; }
+			}
 			let id = session.current;
 			if (!id) {
 				if (!creating.current) creating.current = (async () => {
@@ -595,7 +606,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				if (version === generation.current) setActive(rows.find((row) => row.id === id) ?? null);
 			}
 		} catch (error) { if (version === generation.current) { creating.current = null; report(error); } }
-		finally { if (version === generation.current) setSending(false); }
+		finally { if (factory) factorySending.current = false; if (version === generation.current) setSending(false); }
 	};
 	// File edits wait on their own editor tab. Commands wait in the chat feed, on the step that asked.
 	const edits = pendingEdits(state.items);

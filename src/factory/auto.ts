@@ -310,6 +310,12 @@ export function fingerprintAutoFactory(result: Extract<AutoFactoryResult, { ok: 
 	return createHash("sha256").update(JSON.stringify([result.workflow, result.files, result.inputs, result.plan.factsHash])).digest("hex");
 }
 
+/** REL3-G3: the staged candidate holds the project sources the approved plan read (XPR, design, simulation, constraints). */
+export async function stagedSourcesMatch(workspace: string, plan: Pick<AutoFactoryPlan, "xpr" | "factsHash">): Promise<boolean> {
+	const staged = await collectProjectFacts(workspace, { xpr: plan.xpr }).catch(() => undefined);
+	return staged?.hash === plan.factsHash;
+}
+
 /** A compact plan for the conversation: target, files that may change, checks and limits. */
 export function describeAutoFactoryPlan(plan: AutoFactoryPlan): string {
 	return [

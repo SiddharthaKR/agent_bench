@@ -211,6 +211,8 @@ export function useFile(folder: string, report: (error: unknown) => void) {
 		close,
 		save: saveTab,
 		flush,
+		/** The tabs as they are now, not as of the last render (REL3-G3). */
+		tabsNow: () => current.current.tabs,
 		changed,
 		reload,
 		edit: (text: string) => {

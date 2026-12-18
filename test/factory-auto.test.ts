@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { prepareAutoFactory } from "../src/factory/auto.ts";
+import { prepareAutoFactory, stagedSourcesMatch } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
@@ -248,6 +248,21 @@ describe("automatic factory preparation", () => {
 		} else {
 			expect(result.plan.editable.length).toBeGreaterThan(0);
 		}
+	});
+
+	// REL3-G3: what the candidate staged must be what the approved plan read.
+	it("detects a source that changed between the plan and the staged candidate", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const result = await prepareAutoFactory(root, english);
+		if (!result.ok) throw new Error(result.text);
+		const candidate = (await prepareFactoryCandidate(root, runs, "same", result.workflow, false, result.files, result.inputs))!;
+		expect(await stagedSourcesMatch(candidate.workspace, result.plan)).toBe(true);
+		const bench = path.join(root, "hw", "tb", "tb_stream_top.sv");
+		await writeFile(bench, (await readFile(bench, "utf8")) + "\n// saved late\n");
+		const late = (await prepareFactoryCandidate(root, runs, "late", result.workflow, false, result.files, result.inputs))!;
+		expect(await stagedSourcesMatch(late.workspace, result.plan)).toBe(false);
 	});
 
 	it("asks for the module when the request names none it can match", async () => {
