@@ -16,7 +16,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 2 · REL3-G P0 | [Local model dispatch](#r3-dispatch) | G1–G4 fixes exist. Check latest results before repeating anything. Prove explicit tasks start once and questions start nothing. R3: DONE. Completion with real qwen3:8b workers: verify-only verified in 38 s; the change task ended not verified after a wrong model edit, correctly caught by the independent bench (1/2 completed, 0 false passes). G1–G4 offline fixes plus deterministic routing `455fe06`, vague-request rule `446d21c`, guard and bench fixes `443011c`, `514803f`. Local qwen3:8b: English 15/15 (6/6 explicit tasks started once, 9/9 questions, ambiguous and prohibited requests started nothing). Real Vivado G4 proof passed. |
 | 3 · REL3-A5/C1 P0 | [Trustworthy verification](#r3-verification) | Classify simulation results, then prove the reported failure before RTL repair. R3: DONE offline (`cf32500`, `1135d10`, `a81be94`): classified results, no `pass count 0` or empty-control pass, reported failure proven before the first RTL edit, waveform bound to its run. Open: a debug baseline that already fails is not yet separated from the reported defect. |
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
-| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: first deliverable done offline (`6919d8d`, `2f825f7`): RTL-only stop and continuation through simulation on the same candidate. NEXT: H2 strict range, H3 pause/status/cancel and durable continuation, H4 Vivado stages. |
+| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: first deliverable done offline (`6919d8d`, `2f825f7`): RTL-only stop and continuation through simulation on the same candidate. H2 strict range DONE (`3105a2f`); H3 chat status and cancel DONE (`d9709b9`). Open: pause, continuation after restart, retry control, H4 Vivado stages. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Preserve standalone Factory New and separate sessions. Transfer a reviewed action plan only on request. |
 | 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
@@ -1228,6 +1228,25 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-18 · REL3-H2 strict range (3105a2f) and REL3-H3 chat status and cancel (d9709b9) on r3/daily-fpga-agent; REL3-B2 section reconciled (14458ea).** Offline, with mocked models. *Reproduced first:*
+- In the workflow runner, a failure at `fromStep` jumped back before it (cmd2, cmd1, cmd2).
+- In a Factory session, "Continue through simulation only" with a failing acceptance bench ran `implement` again.
+- While a factory run worked, "Status" and "Cancel" typed in Work reached the model only after the whole run ended.
+
+*Fix:*
+- Workflow runs take `strict`. Every failure route (sequential, parallel group, graph loop and resume) passes through `repairTarget`, which refuses a target before the approved start and logs what the repair would have needed. Unscoped workflows keep the legacy jump and its test.
+- The Factory uses strict for continuations, which now start at the step after the stop, and for runs with a requested stop.
+- The engine hands the live run to the session through the existing `run_workflow` hooks. While it runs, a whole-message Status (進捗, 状況) gets a read-only note, and Cancel (キャンセル, 中止) stops that run with its owned cancellation. Notes are in Japanese for a Japanese session. Other messages, including "stop after simulation", are unchanged.
+
+*Checks:* failing first, then passing. workflow: 1 case. factory-session: 1 continuation case and 2 control cases (EN/JA). Regressions 278/278 (8 files) and 157/157 (6 files); both typechecks pass. *Not done (H):*
+- Pause at a safe boundary: the runner has no pause.
+- Continuation after an app restart: the stopped run is remembered in memory.
+- "Retry the failed step" as its own control.
+- The remaining table rows (bounded repair limits, run existing simulation only).
+- H4 Vivado stages.
+
+B2 stays conditional and is not started.
 
 **2026-12-18 · REL3-B1 target selection (56284b1) on r3/daily-fpga-agent.** Offline, on variants of the fifo-nested fixture built inside the tests. *Reproduced, 10 failing cases in EN, JA and both fileset orders:*
 - With two simulation sets, the first one with a top judged the task, so the order of the .xpr decided the bench.
