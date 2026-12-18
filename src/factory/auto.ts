@@ -7,7 +7,7 @@
  * inputs that prepareFactoryCandidate writes into the isolated candidate only. Anything ambiguous or
  * unsupported stops here with the candidates or the precise reason, before any worker or build call.
  */
-import { stat } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
 import type { AgentStep, CommandStep, Workflow } from "../shared/api.ts";
@@ -15,6 +15,8 @@ import { AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE } from "./auto-d
 
 export const AUTO_GOAL_PATH = "factory/goal.json";
 export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
+/** Sealed copies of the original editable sources, used as the acceptance bench's known-bad control. */
+export const AUTO_ORIGINAL_DIR = "checks/original";
 /** Generated inputs. An existing file at any of these paths means the project is already configured. */
 export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH];
 
@@ -112,7 +114,7 @@ export async function prepareAutoFactory(folder: string, request: string): Promi
 
 	const limitations: string[] = [];
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
@@ -120,7 +122,7 @@ export async function prepareAutoFactory(folder: string, request: string): Promi
 		limitations.push("The project has no self-checking simulation bench, so preserved behavior is not checked.");
 	}
 	checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
-	checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300 };
+	checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, control: true };
 	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
 
@@ -132,12 +134,15 @@ export async function prepareAutoFactory(folder: string, request: string): Promi
 			...(checkConfig.regression ? [{ id: "preserve", text: `Preserve the behavior checked by the project's simulation bench ${simulation!.top}.`, checks: ["regression"] }] : []),
 		],
 	};
+	const original = Object.fromEntries(editable.map((file) => [file, `${AUTO_ORIGINAL_DIR}/${file}`]));
 	const commands = Object.fromEntries(checks.map((c) => [c.id, `node ${AUTO_DRIVER_PATH} ${c.id}`]));
 	const files: Record<string, string> = {
 		"project.json": JSON.stringify({ commands }, null, "\t") + "\n",
 		[AUTO_GOAL_PATH]: JSON.stringify(goal, null, "\t") + "\n",
-		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, checks: checkConfig }, null, "\t") + "\n",
+		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original, checks: checkConfig }, null, "\t") + "\n",
 		[AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE,
+		// Sealed copies of the editable files: the known-bad control for the acceptance bench.
+		...Object.fromEntries(await Promise.all(editable.map(async (file) => [original[file]!, await readFile(path.join(root, file), "utf8")]))),
 	};
 
 	const scope = [

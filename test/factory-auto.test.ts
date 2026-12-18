@@ -47,7 +47,8 @@ describe("automatic factory preparation", () => {
 		expect(plan.checks.map((c) => c.id)).toEqual(["regression", "acceptance"]);
 		expect(plan.request).toBe(request);
 		expect(JSON.parse(files["factory/goal.json"]!).requirements[0].text).toBe(request);
-		expect(Object.keys(files).sort()).toEqual(["checks/bench-auto-sim.mjs", "checks/bench-auto.json", "factory/goal.json", "project.json"]);
+		expect(Object.keys(files).sort()).toEqual(["checks/bench-auto-sim.mjs", "checks/bench-auto.json", "checks/original/hw/rtl/stream_top.sv", "checks/original/hw/rtl/sync_fifo.sv", "factory/goal.json", "project.json"]);
+		expect(files["checks/original/hw/rtl/stream_top.sv"]).toBe(await readFile(path.join(root, "hw", "rtl", "stream_top.sv"), "utf8"));
 		const config = JSON.parse(files["checks/bench-auto.json"]!);
 		expect(config.design).toEqual(["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv"]);
 		expect(config.checks.regression).toMatchObject({ top: "tb_stream_top", files: ["hw/tb/tb_stream_top.sv"] });
@@ -237,7 +238,46 @@ endmodule
 		}
 	}, 120000);
 
-	it.skipIf(!hasSimulator)("does not accept a silent simulation as a pass", async () => {
+	// REL3-A4.1: success needs a line-anchored marker, no failure marker, and a bench that fails on the unmodified design.
+	const depthBench = (marker: string) => `module accept_depth_tb;
+	logic clk = 0, rst = 1, in_valid = 0, out_ready = 0;
+	logic [7:0] in_data = 0;
+	wire in_ready, out_valid;
+	wire [7:0] out_data;
+	int n = 0;
+	stream_top dut (.*);
+	always #5 clk = ~clk;
+	initial begin
+		repeat (2) @(posedge clk);
+		#1 rst = 0;
+		in_valid = 1;
+		while (in_ready && n < 64) begin in_data = n[7:0]; @(posedge clk); #1 n++; end
+		if (n != 32) $fatal(1, "FAIL: depth %0d", n);
+		$display("${marker}");
+		$finish;
+	end
+endmodule
+`;
+	const vacuous = "module vacuous_tb; stream_top dut (.clk(1'b0), .rst(1'b1), .in_valid(1'b0), .in_data(8'd0), .out_ready(1'b0), .in_ready(), .out_valid(), .out_data()); initial begin $display(\"PASS\"); $finish; end endmodule\n";
+	it.skipIf(!hasSimulator).each([
+		["a silent simulation", "module quiet_tb; initial $finish; endmodule\n", true, /no success marker/],
+		["NOT PASS", "module neg_tb; initial begin $display(\"NOT PASS\"); $finish; end endmodule\n", true, /no success marker/],
+		["a vacuous bench that also passes on the unmodified design", vacuous, true, /also passes on the unmodified design/],
+		["a known-bad implementation (depth left at 16)", depthBench("PASS: depth 32"), false, /FAIL: depth 16/],
+	])("rejects %s", async (_name, bench, changeDepth, reason) => {
+		const out = await acceptance(bench, changeDepth);
+		expect(out.code).not.toBe(0);
+		expect(out.text).toMatch(reason);
+	}, 60000);
+
+	it.skipIf(!hasSimulator)("accepts a bench that checks the change and fails on the unmodified design", async () => {
+		const out = await acceptance(depthBench("PASS: depth 32"), true);
+		expect(out.text).toMatch(/BENCH_AUTO acceptance PASS/);
+		expect(out.text).toMatch(/control: the bench fails on the unmodified design/);
+		expect(out.code).toBe(0);
+	}, 60000);
+
+	async function acceptance(bench: string, changeDepth: boolean) {
 		const root = await copyFixture();
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
 		dirs.push(runs);
@@ -246,15 +286,18 @@ endmodule
 		try {
 			const result = await prepareAutoFactory(root, english);
 			if (!result.ok) throw new Error(result.text);
-			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files))!;
+			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
+			if (changeDepth) {
+				const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
+				await writeFile(top, (await readFile(top, "utf8")).replace(".DEPTH(16)", ".DEPTH(32)"));
+			}
 			await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
-			await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), "module quiet_tb; initial $finish; endmodule\n");
+			await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), bench);
 			const { program, args } = await candidate.resolveFactoryCommand("acceptance");
 			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 60000 });
-			expect(out.code).not.toBe(0);
-			expect(out.stdout + out.stderr).toMatch(/no success marker/);
+			return { code: out.code, text: out.stdout + out.stderr };
 		} finally {
 			vi.unstubAllEnvs();
 		}
-	}, 60000);
+	}
 });

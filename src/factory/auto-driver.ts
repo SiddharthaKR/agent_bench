@@ -26,6 +26,27 @@ function show(result) {
 	if (text) process.stdout.write(text.endsWith("\\n") ? text : text + "\\n");
 	return text;
 }
+function simulate(files, top, seconds) {
+	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
+	try {
+		const image = path.join(dir, "sim.vvp");
+		const include = config.include.flatMap((folder) => ["-I", path.resolve(folder)]);
+		const compile = spawnSync("iverilog", ["-g2012", "-s", top, "-o", image, ...include, ...files.map((file) => path.resolve(file))], { encoding: "utf8", timeout: 120000 });
+		const compiled = (compile.stdout ?? "") + (compile.stderr ?? "");
+		if (compile.error) return { ok: false, text: compiled, reason: "could not run iverilog: " + compile.error.message };
+		if (compile.status !== 0) return { ok: false, text: compiled, reason: "compilation failed for " + top };
+		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: seconds * 1000 });
+		const text = compiled + (sim.stdout ?? "") + (sim.stderr ?? "");
+		if (sim.error) return { ok: false, text, reason: "simulation did not finish: " + sim.error.message };
+		if (sim.status !== 0) return { ok: false, text, reason: "simulation exited with " + sim.status };
+		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(text)) return { ok: false, text, reason: "the bench reported a failure" };
+		// Success is a line that starts with the marker, so "NOT PASS" or "pass count 0" never counts.
+		if (!/^\\s*(?:(?:ALL\\s+)?TESTS?\\s+)?PASS(?:ED)?\\b/im.test(text)) return { ok: false, text, reason: "no success marker; a silent simulation is not evidence" };
+		return { ok: true, text };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
 function run() {
 	if (!check) return fail("unknown check " + name);
 	const files = [...config.design, ...check.files];
@@ -34,24 +55,17 @@ function run() {
 	let top = check.top;
 	if (!top) top = /^\\s*module\\s+([A-Za-z_]\\w*)/m.exec(readFileSync(check.files[0], "utf8"))?.[1];
 	if (!top) return fail("no module found in " + check.files[0]);
-	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
-	try {
-		const image = path.join(dir, "sim.vvp");
-		const include = config.include.flatMap((folder) => ["-I", path.resolve(folder)]);
-		const compile = spawnSync("iverilog", ["-g2012", "-s", top, "-o", image, ...include, ...files.map((file) => path.resolve(file))], { encoding: "utf8", timeout: 120000 });
-		show(compile);
-		if (compile.error) return fail("could not run iverilog: " + compile.error.message);
-		if (compile.status !== 0) return fail("compilation failed for " + top);
-		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: check.seconds * 1000 });
-		const text = show(sim);
-		if (sim.error) return fail("simulation did not finish: " + sim.error.message);
-		if (sim.status !== 0) return fail("simulation exited with " + sim.status);
-		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(text)) return fail("the bench reported a failure");
-		if (!/\\bPASS(?:ED)?\\b/.test(text)) return fail("no success marker; a silent simulation is not evidence");
-		console.log("BENCH_AUTO " + name + " PASS (" + top + ")");
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
+	const result = simulate(files, top, check.seconds);
+	show({ stdout: result.text });
+	if (!result.ok) return fail(result.reason);
+	if (check.control) {
+		// Known-bad control: the same bench on the sealed original design must fail, or it does not check the change.
+		const original = [...config.design.map((file) => config.original[file] ?? file), ...check.files];
+		const control = simulate(original, top, check.seconds);
+		if (control.ok) return fail("the bench also passes on the unmodified design, so it does not check the requested change");
+		console.log("control: the bench fails on the unmodified design (" + control.reason + ")");
 	}
+	console.log("BENCH_AUTO " + name + " PASS (" + top + ")");
 }
 run();
 `;
