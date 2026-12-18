@@ -42,13 +42,13 @@ function stripHtml(html: string): string {
 }
 
 /**
- * The fetch web_fetch uses: plain fetch, or one that goes through HTTPS_PROXY / HTTP_PROXY
- * (either case) and skips NO_PROXY hosts. Only web_fetch uses it; web_search and model
- * calls stay direct.
+ * The fetch web_fetch uses: plain fetch, or one that goes through the proxy saved in
+ * Settings (`configured`) or else HTTPS_PROXY / HTTP_PROXY (either case), skipping NO_PROXY
+ * hosts. Only web_fetch uses it; web_search and model calls stay direct.
  */
-export function webFetchFromEnv(env: NodeJS.ProcessEnv = process.env): typeof fetch {
-	const httpsProxy = env.HTTPS_PROXY || env.https_proxy;
-	const httpProxy = env.HTTP_PROXY || env.http_proxy;
+export function webFetchFromEnv(env: NodeJS.ProcessEnv = process.env, configured?: string): typeof fetch {
+	const httpsProxy = configured || env.HTTPS_PROXY || env.https_proxy;
+	const httpProxy = configured || env.HTTP_PROXY || env.http_proxy;
 	if (!httpsProxy && !httpProxy) return globalThis.fetch;
 	const dispatcher = new EnvHttpProxyAgent({
 		httpProxy: httpProxy ?? "",

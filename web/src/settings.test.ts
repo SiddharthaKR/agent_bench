@@ -44,6 +44,7 @@ it("renders a compact settings panel with initially collapsed categories", () =>
 	expect(open).toContain("Cloud provider");
 	expect(open).toContain("Edit redaction list");
 	expect(open).toContain("SearXNG URL");
+	expect(open).toContain("Proxy for web_fetch");
 	// AGENT_BENCH_GUIDES=off removes the guides switch.
 	expect(renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: false, initiallyOpen: true }))).not.toContain("Beginner guides");
 });
@@ -64,5 +65,6 @@ it("labels the connectors section and SearXNG URL field in Japanese", async () =
 	const open = renderToStaticMarkup(createElement(JaSettingsMenu, { settings: defaults, change: () => {}, guidesAllowed: true, initiallyOpen: true }));
 	expect(open).toContain("<summary>コネクター</summary>");
 	expect(open).toContain("SearXNG の URL");
+	expect(open).toContain("web_fetch 用プロキシ");
 	expect(open).toContain("保存");
 });

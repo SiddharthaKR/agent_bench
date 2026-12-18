@@ -102,6 +102,32 @@ describe("SearXNG connector settings", () => {
 	});
 });
 
+describe("web_fetch proxy setting", () => {
+	const put = (body: unknown) => fetch(base + "/api/connectors/web-fetch", {
+		method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+	});
+	const get = () => fetch(base + "/api/connectors/web-fetch").then((r) => r.json());
+	it("saves and clears connectors.webFetch.proxy without touching other settings", async () => {
+		const local = path.join(folder, "local.json");
+		await fs.writeFile(path.join(folder, "config.json"), JSON.stringify({ servers: {}, connectors: { webFetch: { enabled: true, maxChars: 8000 } } }));
+		await fs.writeFile(local, JSON.stringify({ theme: "dark", connectors: { searxng: { url: "http://10.0.0.1:8888" } } }));
+		expect(await get()).toEqual({ proxy: "" });
+		const saved = await put({ proxy: " http://proxy.office:3128 " });
+		expect(saved.status).toBe(200);
+		expect(await saved.json()).toEqual({ proxy: "http://proxy.office:3128" });
+		expect(JSON.parse(await fs.readFile(local, "utf8"))).toEqual({ theme: "dark", connectors: { searxng: { url: "http://10.0.0.1:8888" }, webFetch: { proxy: "http://proxy.office:3128" } } });
+		expect((await put({ proxy: "" })).status).toBe(200);
+		expect(await get()).toEqual({ proxy: "" });
+		expect(JSON.parse(await fs.readFile(local, "utf8")).connectors.webFetch).toEqual({});
+	});
+	it("rejects a proxy that is not http or https without writing local settings", async () => {
+		for (const body of [{ proxy: "proxy.office:3128" }, { proxy: "socks5://p:1080" }, { proxy: 42 }, { enabled: true }]) {
+			expect((await put(body)).status).toBe(400);
+		}
+		expect(await fs.readdir(folder)).not.toContain("local.json");
+	});
+});
+
 describe("find in files (/api/search)", () => {
 	it("finds plain string and regex matches, skips ignored folders and binaries, trims to 200 chars, and caps at 500", async () => {
 		await fs.mkdir(path.join(folder, "rtl"), { recursive: true });

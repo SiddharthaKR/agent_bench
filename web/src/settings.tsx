@@ -3,7 +3,7 @@ import { t } from "./i18n.ts";
 // Saved per user in browser storage ("ab.settings"); the desktop app keeps it in its own profile.
 import { useEffect, useRef, useState } from "react";
 import { CloudSettingsControls } from "./cloud-settings.tsx";
-import { SearxngUrlControl } from "./connector-settings.tsx";
+import { ConnectorSettingsControls } from "./connector-settings.tsx";
 
 export interface Settings {
 	/** Live thinking while the agent works, and the folded "Thinking" above answers. */
@@ -195,7 +195,7 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 			<details name="settings-category" className="settings-category">
 				<summary>{t("Connectors")}</summary>
 				<div className="settings-category-items">
-					<SearxngUrlControl />
+					<ConnectorSettingsControls />
 				</div>
 			</details>
 		</section>}

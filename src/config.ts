@@ -25,6 +25,8 @@ export interface WebFetchConfig {
 	enabled: boolean;
 	maxChars?: number;
 	allowLocal?: boolean;
+	/** http(s) proxy for web_fetch only; used ahead of HTTPS_PROXY / HTTP_PROXY. */
+	proxy?: string;
 }
 
 export interface KnowledgeSourceConfig {
@@ -338,6 +340,21 @@ export async function saveSearxngUrl(configLocalPath: string, url: string): Prom
 	await serializePerFile(configLocalPath, async () => {
 		const local = await readLocalConfig(configLocalPath);
 		const connectors = { ...local.connectors, searxng: { ...local.connectors?.searxng, url } } as ConnectorsConfig;
+		await writeTextAtomic(configLocalPath, JSON.stringify({ ...local, connectors }, null, "\t") + "\n");
+	});
+}
+
+/** The web_fetch proxy saved in Settings ("" when none). */
+export async function loadWebFetchProxy(root?: string, configLocal?: string): Promise<{ proxy: string }> {
+	return { proxy: (await loadConnectors(root, configLocal))?.webFetch?.proxy ?? "" };
+}
+
+/** Save the web_fetch proxy in config.local.json; "" removes it. Other local settings stay. */
+export async function saveWebFetchProxy(configLocalPath: string, proxy: string): Promise<void> {
+	await serializePerFile(configLocalPath, async () => {
+		const local = await readLocalConfig(configLocalPath);
+		const { proxy: _old, ...webFetch } = local.connectors?.webFetch ?? {};
+		const connectors = { ...local.connectors, webFetch: proxy ? { ...webFetch, proxy } : webFetch } as ConnectorsConfig;
 		await writeTextAtomic(configLocalPath, JSON.stringify({ ...local, connectors }, null, "\t") + "\n");
 	});
 }

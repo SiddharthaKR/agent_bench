@@ -31,7 +31,7 @@ export function buildResearchTools(connectors?: ConnectorsConfig, injectedFetch?
 		tools.push(createWebSearchTool(connectors.searxng, fetchFn));
 	}
 	if (isResearchToolEnabled("web_fetch", connectors) && connectors.webFetch) {
-		tools.push(createWebFetchTool(connectors.webFetch, injectedFetch ?? webFetchFromEnv()));
+		tools.push(createWebFetchTool(connectors.webFetch, injectedFetch ?? webFetchFromEnv(process.env, connectors.webFetch.proxy)));
 	}
 	if (isResearchToolEnabled("knowledge_search", connectors)) {
 		const enabledKnowledge = (connectors.knowledge ?? []).filter((s) => s.enabled && s.url);
