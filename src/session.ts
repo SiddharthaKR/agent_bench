@@ -840,16 +840,21 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					if (String(typed.workflow ?? "").trim()) return block("In FPGA Factory, tasks are prepared from the open project. Call run_workflow without workflow.");
 					const owner = activeRequest;
 					if (!owner) return block("No user request is running, so no factory task can start.");
-					const task = String(typed.task ?? "").replace(/\r\n/g, "\n").trim();
+					// A copy that differs only in final punctuation is the same request (measured with qwen3:8b); the user's exact words run.
+					const ending = (text: string) => text.replace(/[\s.!?。！？]+$/u, "");
+					const copied = String(typed.task ?? "").replace(/\r\n/g, "\n").trim();
+					const task = ending(copied) === ending(owner.request) ? owner.request : copied;
+					if (task !== copied) typed.task = task;
 					const project = typeof typed.project === "string" ? typed.project.trim() : "";
 					let continuing = false;
 					if (task !== owner.request) {
 						const pending = pendingProject;
-						if (!pending || pending.turn !== owner.turn - 1 || task !== pending.task) {
+						if (!pending || pending.turn !== owner.turn - 1 || ending(task) !== ending(pending.task)) {
 							return block("Pass the user's current request verbatim as task: copy their latest message exactly as they wrote it. An earlier request cannot be started again from a later one.");
 						}
 						if (!pending.candidates.includes(project)) return block(`${project || "That"} is not one of the Vivado projects offered: ${pending.candidates.join(", ")}. Ask the user which one to use.`);
 						continuing = true;
+						typed.task = pending.task;
 					}
 					if (factoryDispatchedFor === owner.id) return block("A factory task already started for this message. Report its result instead of starting it again.");
 					factoryOwner = { id: owner.id, continuing };

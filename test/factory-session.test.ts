@@ -135,6 +135,31 @@ it.each([
 	expect(await readFile(path.join(folder, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(before);
 });
 
+// Measured with local qwen3:8b (A/B arm A): the model copied the request but dropped its final period, the guard refused
+// it as "an earlier request", and the model looped. Trailing punctuation is not a different request; wording still is.
+it.each([
+	["English, final period dropped", english, english.replace(/\.$/, ""), undefined],
+	["English, trailing space", english, english + "  ", undefined],
+	["Japanese, final 。 dropped", japanese, japanese.replace(/。$/, ""), "ja" as const],
+])("starts the user's exact request when the model's copy differs only at the end (%s)", async (_name, request, copied, language) => {
+	const { cards, runs } = await factoryTurn([`@tool run_workflow\ntask: ${copied}\n@end`], request, { language });
+	expect(cards[0]).toMatchObject({ label: "Run factory task" });
+	expect(runs).toHaveLength(1);
+	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", runs[0]!, "run.json"), "utf8")) as { task: string };
+	expect(saved.task).toBe(request);
+}, 120000);
+
+it.each([
+	["a changed word", english.replace("32", "64")],
+	["a dropped clause", "Change the FIFO depth to 32."],
+	["an added ending", english + " Also add a counter."],
+])("still refuses a copy with %s", async (_name, copied) => {
+	const { steps, runs, model } = await factoryTurn([`@tool run_workflow\ntask: ${copied}\n@end`], english);
+	expect(steps.find((s) => s.tool === "run_workflow")?.result).toMatch(/verbatim/);
+	expect(runs).toHaveLength(0);
+	expect(model.workers()).toBe(0);
+});
+
 // Seen with local qwen3:8b: code in a Factory reply drew the save reminder, which names write_file, a tool this session does not have.
 it.each([
 	["English", undefined],
