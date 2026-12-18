@@ -1271,3 +1271,26 @@ describe("stage exclusions", () => {
 		expect(await readdir(projectDir)).toEqual(before);
 	}, 60000);
 });
+
+// REL3-A6 finding: a defect report that asks for a fix must reproduce the defect before any edit (debug), even
+// without the words "bug" or "debug". Plain changes and lint fixes keep their routes.
+describe("repair requests that describe faulty behavior", () => {
+	it.each([
+		"sync_fifo accepts only 15 words: full asserts one entry early, so the 16th write is refused. Fix it, then run synthesis only.",
+		"The counter overflows one cycle late. Fix it.",
+		"out_valid should stay low when the FIFO is empty, but it goes high. Please fix that.",
+		"sync_fifo は 15 語しか受け付けません。full が 1 つ早く立ちます。修正してください。",
+		"カウンタが正しくない値を出します。直してください。",
+	])("routes %j to debug", (request) => {
+		expect(operationOf(request)).toBe("debug");
+	});
+	it.each([
+		["Change the FIFO depth in stream_top from 16 to 32.", "modify"],
+		["Fix the lint errors in sync_fifo.", "modify"],
+		["Fix the FIFO depth at 32 for every instance.", "modify"],
+		["sync_fifo の深さを 32 に変更してください。", "modify"],
+		["The FIFO drops data when full. Fix it.", "debug"],
+	] as const)("keeps %j as %s", (request, route) => {
+		expect(operationOf(request)).toBe(route);
+	});
+});

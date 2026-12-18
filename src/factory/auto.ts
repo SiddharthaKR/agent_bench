@@ -176,6 +176,9 @@ export function operationOf(request: string): AutoIntent {
 	const vague = (/\b(?:better|nicer|cleaner|good|great|best|improved?|improves|optimi[sz]ed?)\b/i.test(text) || /いい感じ|良く|よく|改善|最適化/.test(text)) && !/\d/.test(text);
 	const debug = /\b(?:debug|diagnose|bug|broken|drops?|dropped|dropping|loses?|lost|hangs?|stuck|wrong)\b/i.test(text) || /デバッグ|不具合|バグ|失われ|欠落|ハング/.test(text);
 	const repair = /\b(?:fix|repair|correct)\b/i.test(text) || /修正|直し|直して/.test(text);
+	// REL3-A6: a fix asked for alongside described misbehavior is a defect to reproduce first, even without "bug".
+	const symptom = /\b(?:only|instead\s+of|should(?:n'?t|\s+not)?|refus(?:e|es|ed|ing)|reject(?:s|ed|ing)?|early|late|incorrect(?:ly)?|fail(?:s|ed|ing)?|miss(?:es|ed|ing)|never|off[-\s]by[-\s]one|glitch(?:es|ing)?|overflows?|underflows?|stalls?|stalled)\b/i.test(text)
+		|| /しか|早く|遅く|早すぎ|遅すぎ|正しくない|誤っ|誤り|ずれ|失敗|おかしい|できない|されない/.test(text);
 	const polite = /^\s*(?:please\b|(?:can|could|would|will)\s+you\b)/i.test(text) || /(?:て|で)(?:ください|もらえ|くれ|いただけ)/.test(text);
 	const question = /[?？]\s*$/.test(text) || /(?:です|ます)か[。]?\s*$/.test(text);
 	if (question && !polite) return "read-only";
@@ -185,6 +188,7 @@ export function operationOf(request: string): AutoIntent {
 	// REL3-H4: asking for a Vivado stage with nothing to change is a check of the current design.
 	if (vivadoStageOf(text) && !change) return "verify";
 	if (debug) return repair ? "debug" : "verify";
+	if (repair && symptom) return "debug";
 	if (change) return vague ? "unclear" : "modify";
 	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト(?!ベンチ)/.test(text)) return "verify";
 	if (/\b(?:explain|describe|what|how|why|where|which)\b/i.test(text) || /説明|教えて|なぜ|どう/.test(text)) return "read-only";
