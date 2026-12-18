@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 import { prepareAutoFactory } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
-import { describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
+import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
 import { realExec } from "../src/tools/exec.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
@@ -306,6 +306,23 @@ endmodule
 			expect(text).toContain("-\tsync_fifo #(.WIDTH(8), .DEPTH(16)) u_fifo (");
 			expect(text).toContain("+\tsync_fifo #(.WIDTH(8), .DEPTH(32)) u_fifo (");
 			expect(text).toContain("Not applied to the open project.");
+
+			// A4.5: applying needs the verified revision and an unchanged source; it writes only the reviewed source changes.
+			const revision = run.state.factory!.revision;
+			await expect(applyFactoryCandidate(candidate.workspace, "0".repeat(64))).rejects.toThrow(/not the verified revision/);
+			const topFile = path.join(root, "hw", "rtl", "stream_top.sv");
+			await writeFile(topFile, top + "// local edit\n");
+			await expect(applyFactoryCandidate(candidate.workspace, revision)).rejects.toThrow(/hw\/rtl\/stream_top.sv changed since the candidate was created. Nothing was applied/);
+			expect(await readFile(topFile, "utf8")).toBe(top + "// local edit\n");
+			await writeFile(topFile, top);
+			const applied = await applyFactoryCandidate(candidate.workspace, revision);
+			expect(applied.files).toEqual(["hw/rtl/stream_top.sv"]);
+			expect(await readFile(topFile, "utf8")).toContain(".DEPTH(32)");
+			expect(await readFile(path.join(applied.backup, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+			// Run metadata, generated check inputs and the harness's own tests stay out of the project.
+			expect((await listFiles(root)).filter((f) => !before.includes(f))).toEqual([]);
+			// Applying twice is refused: the source no longer matches the candidate's origin.
+			await expect(applyFactoryCandidate(candidate.workspace, revision)).rejects.toThrow(/changed since the candidate was created/);
 		} finally {
 			vi.unstubAllEnvs();
 		}

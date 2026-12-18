@@ -104,7 +104,7 @@ export interface SessionOptions {
 	mcpServers?: McpLibraryServer[];
 	/** Prepares an automatic factory task without running it, for the approval card. */
 	previewWorkflow?: (request: { task: string; project?: string }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false }>;
-	runWorkflow?: (request: { workflow: string; task: string; project?: string; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
+	runWorkflow?: (request: { workflow: string; task: string; project?: string; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean> }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
@@ -303,7 +303,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					...takeApprovedPlan(args),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
 					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
-				}, toolCtx.signal),
+				}, toolCtx.signal, applyHooks(args)),
 			};
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
@@ -315,6 +315,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const fingerprint = approvedPlans.get(planKey(args));
 			approvedPlans.delete(planKey(args));
 			return fingerprint ? { approvedPlan: fingerprint } : {};
+		};
+		// Applying a verified factory change to the open project always asks (unless the user chose yolo), on the call's own card.
+		const workflowCalls = new Map<string, string>();
+		const applyHooks = (args: Record<string, unknown>) => {
+			const id = workflowCalls.get(planKey(args));
+			workflowCalls.delete(planKey(args));
+			return id ? { approveApply: (summary: string) => requestApproval({ type: "proposal", id, path: "run_workflow: apply", kind: "command", label: "Apply verified changes", command: summary, isNew: false, diff: lineDiff("", summary) }, true) } : {};
 		};
 		const pendingWorkflowDrafts: import("./shared/api.ts").DraftWorkflowSuccess[] = [];
 		if (agentFile.tools.includes("propose_workflow") && options.proposeWorkflow && !specs.some((spec) => spec.name === "propose_workflow")) {
@@ -806,6 +813,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
 				// "Ask me before edits" on, wait for the user like an edit does.
+				if (toolCall.name === "run_workflow") workflowCalls.set(planKey(typed), toolCall.id);
 				if (toolCall.name === "run_workflow" && !String(typed.workflow ?? "").trim() && options.previewWorkflow) {
 					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
 					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}) });

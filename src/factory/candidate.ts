@@ -229,7 +229,7 @@ export async function factoryCandidateChanges(workspace: string): Promise<Factor
 }
 
 /** A reviewable result for the conversation: verification, where the candidate is, what changed, and that nothing was applied. */
-export function describeFactoryResult(state: WorkflowRunState, changes: FactoryCandidateChange[], diffs: Record<string, string> = {}): string {
+export function describeFactoryResult(state: WorkflowRunState, changes: FactoryCandidateChange[], diffs: Record<string, string> = {}, applied?: { files: string[]; backup: string }): string {
 	const factory = state.factory;
 	if (!factory) return "";
 	const lines = [state.verifiedCandidate
@@ -242,7 +242,9 @@ export function describeFactoryResult(state: WorkflowRunState, changes: FactoryC
 		lines.push(`- ${change.status} ${change.path} (+${change.added} -${change.removed})`);
 		if (diffs[change.path]) lines.push(diffs[change.path]!);
 	}
-	lines.push("Not applied to the open project. Applying the change needs the user's approval.");
+	lines.push(applied
+		? `Applied to the open project: ${applied.files.join(", ")}. The originals are kept in ${applied.backup}.`
+		: "Not applied to the open project. Applying the change needs the user's approval.");
 	return lines.join("\n");
 }
 
@@ -257,4 +259,61 @@ export async function factoryCandidateDiffs(workspace: string, changes: FactoryC
 		out[change.path] = shown.join("\n");
 	}
 	return out;
+}
+
+/** Files a factory run may apply to the source: reviewed changes only, never run metadata or generated check inputs. */
+export function applicableChanges(changes: FactoryCandidateChange[]): FactoryCandidateChange[] {
+	return changes.filter(change => !/^(?:factory|checks)\//i.test(change.path));
+}
+
+/**
+ * REL3-A4.5: apply a verified candidate's reviewed source changes to the open project.
+ * Refuses unless the candidate is still at the verified revision and every affected source file is unchanged since
+ * the candidate was created. Originals are kept under the run's applied/ folder first, and a failed write restores them.
+ */
+export async function applyFactoryCandidate(workspace: string, verifiedRevision: string): Promise<{ files: string[]; backup: string }> {
+	const runRoot = path.dirname(workspace);
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(runRoot, "candidate.json"), "utf8"));
+	if (!/^[a-f0-9]{64}$/.test(verifiedRevision) || await candidateRevision(workspace) !== verifiedRevision) {
+		throw new Error("The candidate is not the verified revision. Nothing was applied.");
+	}
+	const changes = applicableChanges(await factoryCandidateChanges(workspace));
+	for (const change of changes) {
+		const current = await readFile(inside(record.source, change.path).abs).then(hash, error => {
+			if (error.code === "ENOENT") return undefined;
+			throw error;
+		});
+		if (current !== record.files[change.path]) throw new Error(`${change.path} changed since the candidate was created. Nothing was applied.`);
+	}
+	const backup = path.join(runRoot, "applied", verifiedRevision);
+	await rm(backup, { recursive: true, force: true });
+	await mkdir(backup, { recursive: true });
+	for (const change of changes.filter(c => c.status !== "added")) {
+		const target = path.join(backup, change.path);
+		await mkdir(path.dirname(target), { recursive: true });
+		await writeFile(target, await readFile(inside(record.source, change.path).abs));
+	}
+	await writeFile(path.join(backup, "applied.json"), JSON.stringify({ source: record.source, revision: verifiedRevision, changes }, null, "\t"));
+	const done: FactoryCandidateChange[] = [];
+	try {
+		for (const change of changes) {
+			const target = inside(record.source, change.path).abs;
+			if (change.status === "deleted") await rm(target);
+			else {
+				await mkdir(path.dirname(target), { recursive: true });
+				const temp = `${target}.bench-apply-${process.pid}`;
+				await writeFile(temp, await readFile(path.join(workspace, change.path)));
+				await rename(temp, target);
+			}
+			done.push(change);
+		}
+	} catch (error) {
+		for (const change of done.reverse()) {
+			const target = inside(record.source, change.path).abs;
+			if (change.status === "added") await rm(target, { force: true });
+			else await writeFile(target, await readFile(path.join(backup, change.path)));
+		}
+		throw new Error(`Applying failed and the original files were restored: ${(error as Error).message}`);
+	}
+	return { files: changes.map(c => c.path), backup };
 }

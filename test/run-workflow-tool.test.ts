@@ -1,7 +1,9 @@
 import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 import { createEngine } from "../src/engine.ts";
 import { loadAgent } from "../src/agent.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
@@ -350,4 +352,86 @@ it("runs nothing when the project changes after the plan was approved", async ()
 	});
 	expect(step?.result).toContain("changed after the plan was approved");
 	await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
+});
+
+// REL3-A4.5: a verified change is applied to the open project only after the user approves the reviewed diff.
+const icarusEnv = withIcarusOnPath();
+const hasIcarus = spawnSync("iverilog", ["-V"], { env: icarusEnv }).status === 0;
+const acceptanceBench = `module accept_depth_tb;
+	logic clk = 0, rst = 1, in_valid = 0, out_ready = 0;
+	logic [7:0] in_data = 0;
+	wire in_ready, out_valid;
+	wire [7:0] out_data;
+	int n = 0;
+	stream_top dut (.*);
+	always #5 clk = ~clk;
+	initial begin
+		repeat (2) @(posedge clk);
+		#1 rst = 0;
+		in_valid = 1;
+		while (in_ready && n < 64) begin in_data = n[7:0]; @(posedge clk); #1 n++; end
+		if (n != 32) $fatal(1, "FAIL: depth %0d", n);
+		$display("PASS: depth 32");
+		$finish;
+	end
+endmodule`;
+async function verifiedFactoryChat(accept: boolean) {
+	await cp(fifoFixture, folder, { recursive: true });
+	for (const agent of ["fpga", "factory-testbench", "verifier"]) await cp(path.resolve("agents", agent), path.join(root, "agents", agent), { recursive: true });
+	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
+	const request = "Run the factory to change FIFO depth from 16 to 32.";
+	const seen = new Set<string>();
+	const fetchFn = async (_url: unknown, init?: RequestInit) => {
+		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
+		const all = body.messages.map((m) => m.content).join("\n");
+		const first = (key: string) => !seen.has(key) && (seen.add(key), true);
+		let content = "Done.";
+		if (all.includes("Make exactly this change") && first("implement")) content = `@tool write_file\npath: hw/rtl/stream_top.sv\n---\n${top.replace(".DEPTH(16)", ".DEPTH(32)").trimEnd()}\n@end`;
+		else if (all.includes("Write one self-checking SystemVerilog bench") && first("bench")) content = `@tool write_file\npath: factory/tests/acceptance_tb.sv\n---\n${acceptanceBench}\n@end`;
+		else if (!all.includes("Make exactly this change") && !all.includes("Write one self-checking") && !all.includes("report residual risks") && first("chat")) content = `@tool run_workflow\ntask: ${request}\n@end`;
+		return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+	};
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn });
+	const session = await engine.createSession({ agent: "helper", server: "local", folder, askFirst: true });
+	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
+	const idle = new Promise<void>((resolve) => {
+		const off = session.subscribe((event) => {
+			if (event.type === "proposal" && event.state === "pending") {
+				cards.push(event);
+				session.resolve(event.id, event.label === "Apply verified changes" ? accept : true);
+			}
+			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+		});
+	});
+	session.send(request);
+	await idle;
+	const step = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
+	return { step, cards, top };
+}
+
+describe.skipIf(!hasIcarus)("applying a verified factory change from chat", () => {
+	beforeEach(() => {
+		const key = Object.keys(icarusEnv).find((k) => k.toLowerCase() === "path")!;
+		vi.stubEnv(key, icarusEnv[key]);
+	});
+	afterEach(() => { vi.unstubAllEnvs(); });
+
+	it("applies only the reviewed source change after approval", async () => {
+		const { step, cards } = await verifiedFactoryChat(true);
+		expect(step?.result, step?.result).toContain("Verified candidate: regression, acceptance passed on the final revision.");
+		const apply = cards.find((c) => c.label === "Apply verified changes");
+		expect(apply?.command).toContain("- modified hw/rtl/stream_top.sv (+1 -1)");
+		expect(apply?.command).not.toContain("acceptance_tb.sv");
+		expect(step?.result).toContain("Applied to the open project: hw/rtl/stream_top.sv");
+		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toContain(".DEPTH(32)");
+		await expect(readFile(path.join(folder, "factory", "tests", "acceptance_tb.sv"), "utf8")).rejects.toThrow();
+		await expect(readFile(path.join(folder, "project.json"), "utf8")).rejects.toThrow();
+	}, 120000);
+
+	it("leaves the project untouched when the user declines", async () => {
+		const { step, top } = await verifiedFactoryChat(false);
+		expect(step?.result).toContain("Verified candidate");
+		expect(step?.result).toContain("Not applied to the open project.");
+		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+	}, 120000);
 });

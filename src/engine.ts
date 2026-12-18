@@ -20,7 +20,7 @@ import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
 import { describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory } from "./factory/auto.ts";
-import { describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
+import { applicableChanges, applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
@@ -224,7 +224,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
 					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false };
 				},
-				runWorkflow: async (req, signal) => {
+				runWorkflow: async (req, signal, hooks) => {
 					let workflow: Workflow | undefined;
 					let generated: Record<string, string> | undefined;
 					let required: string[] | undefined;
@@ -307,7 +307,21 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						if (finalState.factory) {
 							// REL3-A4: say what changed, where the candidate is and that nothing was applied.
 							const changes = await factoryCandidateChanges(finalState.factory.workspace).catch(() => []);
-							lines.push("", describeFactoryResult(finalState, changes, await factoryCandidateDiffs(finalState.factory.workspace, changes).catch(() => ({}))));
+							const diffs: Record<string, string> = await factoryCandidateDiffs(finalState.factory.workspace, changes).catch(() => ({}));
+							let applied: { files: string[]; backup: string } | undefined;
+							const reviewed = applicableChanges(changes);
+							// REL3-A4.5: only a verified, publishing run offers to apply, and only its reviewed source changes.
+							if (finalState.verifiedCandidate && prepared.factory?.promote !== false && reviewed.length && hooks?.approveApply && !signal?.aborted) {
+								const summary = ["Apply these verified changes to the open project?", ...reviewed.map((c) => `- ${c.status} ${c.path} (+${c.added} -${c.removed})${diffs[c.path] ? "\n" + diffs[c.path] : ""}`)].join("\n");
+								if (await hooks.approveApply(summary)) {
+									try {
+										applied = await applyFactoryCandidate(finalState.factory.workspace, finalState.factory.revision);
+									} catch (error) {
+										lines.push("", `Apply refused: ${(error as Error).message}`);
+									}
+								}
+							}
+							lines.push("", describeFactoryResult(finalState, changes, diffs, applied));
 						}
 						const ok = finalState.status === "done" || (finalState.status === "stopped" && finalState.stoppedAtStep !== undefined);
 						return { ok, text: lines.join("\n") };
