@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -191,4 +191,76 @@ it("returns a clear error for an unknown workflow id", async () => {
 	const stepEvent = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
 	expect(stepEvent?.status).toBe("error");
 	expect(stepEvent?.result).toContain("Unknown workflow");
+});
+
+// REL3-A1: an explicitly requested factory task from Work with no saved workflow, project.json or goal file.
+const fifoFixture = path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-nested");
+async function sendOnce(engine: ReturnType<typeof createEngine>, project: string, text: string, responseLanguage?: "ja") {
+	const session = await engine.createSession({ agent: "helper", server: "local", folder: project, askFirst: false, ...(responseLanguage ? { responseLanguage } : {}) });
+	const idle = new Promise<void>((resolve) => {
+		const off = session.subscribe((event) => {
+			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+		});
+	});
+	session.send(text);
+	await idle;
+	return session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
+}
+function scripted(call: string) {
+	let calls = 0;
+	return {
+		count: () => calls,
+		fetchFn: async () => {
+			calls++;
+			const content = calls === 1 ? call : "Done.";
+			return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+		},
+	};
+}
+
+it.each([
+	["English", "Run the factory to change FIFO depth from 16 to 32. Preserve width and latency.", undefined],
+	["Japanese", "ファクトリーで FIFO の深さを 16 から 32 に変更してください。", "ja" as const],
+])("prepares a factory task from the open Vivado project when no workflow id is given (%s)", async (_locale, request, language) => {
+	await cp(fifoFixture, folder, { recursive: true });
+	const model = scripted(`@tool run_workflow\ntask: ${request}\n@end`);
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const step = await sendOnce(engine, folder, request, language);
+	expect(step?.result).toContain("Vivado project: hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+	expect(step?.result).toContain("Target: sync_fifo in hw/rtl/sync_fifo.sv; instances stream_top.u_fifo");
+	expect(step?.result).not.toContain("Unknown workflow");
+	const savedDirs = await readdir(path.join(root, "runs", "workflow-runs"));
+	expect(savedDirs).toHaveLength(1);
+	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", savedDirs[0]!, "run.json"), "utf8")) as { workflow: { id: string }; task: string };
+	expect(saved.workflow.id).toBe("auto-factory");
+	expect(saved.task).toBe(request);
+	// The open project gains no setup files.
+	await expect(readFile(path.join(folder, "project.json"), "utf8")).rejects.toThrow();
+	await expect(readFile(path.join(folder, "factory", "goal.json"), "utf8")).rejects.toThrow();
+}, 60000);
+
+it("lists the Vivado projects and starts no worker when the folder holds several", async () => {
+	await cp(fifoFixture, folder, { recursive: true });
+	await mkdir(path.join(folder, "alt", "b"), { recursive: true });
+	await writeFile(path.join(folder, "alt", "b", "b.xpr"), "<Project/>");
+	const model = scripted("@tool run_workflow\ntask: Change the FIFO depth to 32.\n@end");
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const step = await sendOnce(engine, folder, "Run the factory to change the FIFO depth to 32.");
+	expect(step?.status).toBe("error");
+	expect(step?.result).toContain("alt/b/b.xpr");
+	expect(step?.result).toContain("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+	expect(model.count()).toBe(2);
+	await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
+});
+
+it("does not run a saved factory workflow whose goal file the project lacks", async () => {
+	await cp(fifoFixture, folder, { recursive: true });
+	await writeFile(path.join(root, "workflows", "fpga-factory.json"), await readFile(path.resolve("workflows", "fpga-factory.json"), "utf8"));
+	const model = scripted("@tool run_workflow\nworkflow: fpga-factory\ntask: Change the FIFO depth to 32.\n@end");
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const step = await sendOnce(engine, folder, "Run the factory to change the FIFO depth to 32.");
+	expect(step?.status).toBe("error");
+	expect(step?.result).toContain("factory/goal.json");
+	expect(step?.result).toMatch(/[Oo]mit the workflow/);
+	expect(model.count()).toBe(2);
 });

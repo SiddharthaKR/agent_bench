@@ -19,6 +19,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
+import { describeAutoFactoryPlan, prepareAutoFactory } from "./factory/auto.ts";
 import { prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
@@ -220,24 +221,40 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					};
 				},
 				runWorkflow: async (req, signal) => {
-					if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
-						return { ok: false, text: `Unknown workflow "${req.workflow}".` };
-					}
 					let workflow: Workflow | undefined;
-					for (const dir of [path.join(workspace, "workflows"), ...workflowDirs]) {
-						try {
-							workflow = JSON.parse(await readFile(path.join(dir, `${req.workflow}.json`), "utf8")) as Workflow;
-							break;
-						} catch {
-							// Try next location.
+					let generated: Record<string, string> | undefined;
+					let planText = "";
+					if (!req.workflow.trim()) {
+						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
+						const auto = await prepareAutoFactory(workspace, req.task);
+						if (!auto.ok) return { ok: false, text: auto.text };
+						workflow = auto.workflow;
+						generated = auto.files;
+						planText = `Prepared factory task:\n${describeAutoFactoryPlan(auto.plan)}\n\n`;
+					} else {
+						if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
+							return { ok: false, text: `Unknown workflow "${req.workflow}".` };
+						}
+						for (const dir of [path.join(workspace, "workflows"), ...workflowDirs]) {
+							try {
+								workflow = JSON.parse(await readFile(path.join(dir, `${req.workflow}.json`), "utf8")) as Workflow;
+								break;
+							} catch {
+								// Try next location.
+							}
+						}
+						if (!workflow) return { ok: false, text: `Unknown workflow "${req.workflow}".` };
+						// A saved factory workflow belongs to a configured project. Never run its sample paths against another design.
+						const goal = workflow.factory?.goal;
+						if (goal && !await stat(path.join(workspace, goal)).then(() => true, () => false)) {
+							return { ok: false, text: `Workflow "${req.workflow}" needs ${goal} in this project, which it does not have. Omit the workflow to prepare a factory task from the open Vivado project.` };
 						}
 					}
-					if (!workflow) return { ok: false, text: `Unknown workflow "${req.workflow}".` };
 					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirs);
 					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
 						fromStep: req.fromStep,
 						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts });
+					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
@@ -263,7 +280,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							run.start();
 							check(run.state);
 						});
-						const lines = [`Status: ${finalState.status} (round ${finalState.round})`];
+						const lines = [`${planText}Status: ${finalState.status} (round ${finalState.round})`];
 						let firstFailure: { name: string; text: string } | undefined;
 						for (const stepRun of finalState.steps) {
 							const step = prepared.steps.find((s) => s.id === stepRun.stepId);
@@ -399,11 +416,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 		return { folder: workspace, servers, draftServer: config.draftServer, sessionServer: request.server, agents, examples, fetchFn: options.fetchFn, signal };
 	}
 
-	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }) {
+	async function workflowRun(workflow: Workflow, task: string, workspace: string, defaultServerId: string, defaultServer: ServerConfig, servers: Record<string, ServerConfig>, commands: CommandConfig, runSpecial?: WorkflowDeps["runSpecial"], runOptions?: WorkflowRunOptions, runId?: string, switches?: { ipPins?: boolean; compileAfterEdit?: boolean; vivadoLogDigest?: boolean; errorLibraryHints?: boolean; collectErrorCandidates?: boolean; askRemote?: boolean; escalate?: boolean; hosts?: Record<string, HostConfig> }, generated?: Record<string, string>) {
 			const libraryRunId = runId ?? randomUUID();
 			// Factory runs show library hints unless the switch is explicitly false.
 			const errorHints = switches?.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
-			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore));
+			const candidate = await prepareFactoryCandidate(workspace, runsDir, libraryRunId, workflow, Boolean(runOptions?.restore), generated);
 			workspace = candidate?.workspace ?? workspace;
 			const hostManager = new HostManager(workspace);
 			return createWorkflowRun(libraryRunId, workflow, task, {

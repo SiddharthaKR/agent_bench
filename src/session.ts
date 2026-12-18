@@ -286,9 +286,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (agentFile.tools.includes("run_workflow") && options.runWorkflow && !specs.some((spec) => spec.name === "run_workflow")) {
 			const runWfSpec: ToolSpec = {
 				name: "run_workflow",
-				summary: "Run a saved workflow on this project and wait for its result.",
+				summary: "Run a saved workflow on this project and wait for its result. For a factory task the user asked for, omit workflow and the harness prepares it from the open Vivado project.",
 				args: [
-					{ name: "workflow", type: "string", required: true, help: "Saved workflow id" },
+					{ name: "workflow", type: "string", required: false, help: "Saved workflow id. Omit for a factory task from the open Vivado project." },
 					{ name: "task", type: "string", required: true, help: "Task text for {task}" },
 					{ name: "fromStep", type: "string", required: false, help: "Optional step id or 1-based index to start from" },
 					{ name: "toStep", type: "string", required: false, help: "Optional step id or 1-based index to stop after" },
