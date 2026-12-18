@@ -3,7 +3,7 @@
 import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createEngine } from "../src/engine.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
 
@@ -632,9 +632,9 @@ describe("controlling a running factory task from chat", () => {
 // REL3-H lint: a lint-only request runs one harness lint step on the copy. No worker, bench or simulation runs.
 describe("lint-only factory requests", () => {
 	it.each([
-		["English", "Lint sync_fifo only. Do not edit."],
-		["Japanese", "sync_fifo の lint のみ実行してください。変更はしないでください。"],
-	])("runs only the lint step and reports what ran (%s)", async (_locale, request) => {
+		["English", "Lint sync_fifo with Verilator only. Do not edit."],
+		["Japanese", "sync_fifo を Verilator で lint のみ実行してください。変更はしないでください。"],
+	])("runs only the Verilator lint step when the request names it (%s)", async (_locale, request) => {
 		const f = await openFactory(["Linted."]);
 		const fifo = path.join(folder, "hw", "rtl", "sync_fifo.sv");
 		const source = await readFile(fifo, "utf8");
@@ -647,10 +647,51 @@ describe("lint-only factory requests", () => {
 		expect(saved.state.steps.map((s) => s.stepId)).toEqual(["lint"]);
 		const text = saved.state.steps[0]!.text;
 		expect(text).toMatch(/Tools: /);
-		expect(text).toMatch(/Lint only: nothing was compiled, simulated, synthesized or changed/);
+		expect(text).toMatch(/Lint only: nothing was compiled, simulated, synthesized, implemented or changed/);
 		// The real machine decides whether Verilator ran; when it is missing it is reported, never passed silently.
 		if (!/Tools: verilator/.test(text)) expect(text).toContain("Unavailable: verilator");
 		expect(await readFile(fifo, "utf8")).toBe(source);
 		expect(f.cards.map((c) => c.label)).not.toContain("Apply verified changes");
+	}, 120000);
+});
+
+// REL3-H lint: for a Vivado project, lint defaults to the native Vivado RTL linter, run once on the candidate copy.
+describe("native Vivado lint in the Factory", () => {
+	it.each([
+		["English, default engine", "Lint sync_fifo only. Do not edit."],
+		["English, named engine", "Run Vivado lint only on sync_fifo."],
+		["Japanese, named engine", "sync_fifo の Vivado の RTL リントのみ実行してください。"],
+	])("runs only synth_design -lint and reports the violation (%s)", async (_name, request) => {
+		const tools = await mkdtemp(path.join(tmpdir(), "fake-vivado-"));
+		const log = path.join(tools, "calls.jsonl");
+		const fake = path.join(tools, process.platform === "win32" ? "vivado.cmd" : "vivado");
+		const script = path.join(import.meta.dirname, "fixtures", "vivado-lint", "fake-vivado.mjs");
+		await writeFile(fake, process.platform === "win32" ? `@node "${script}" %*\r\n` : `#!/bin/sh\nexec node "${script}" "$@"\n`, { mode: 0o755 });
+		vi.stubEnv("VIVADO_BIN", fake);
+		vi.stubEnv("FAKE_VIVADO_LOG", log);
+		vi.stubEnv("FAKE_VIVADO_TRANSCRIPT", path.join(import.meta.dirname, "fixtures", "vivado-lint", "faulty.log"));
+		try {
+			const f = await openFactory(["Linted."]);
+			const fifo = path.join(folder, "hw", "rtl", "sync_fifo.sv");
+			const source = await readFile(fifo, "utf8");
+			await f.turn(f.session, request);
+			expect(f.cards.at(-1)?.command).toMatch(/Native Vivado RTL lint \(synth_design -lint\) of sync_fifo/);
+			expect(f.model.workers()).toBe(0);
+			const calls = (await readFile(log, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; tcl: string });
+			expect(calls).toHaveLength(1);
+			expect(calls[0]!.tcl).toMatch(/^synth_design -top \$top -part \$part -lint$/m);
+			expect(calls[0]!.args.slice(-2)[1]).toBe("sync_fifo");
+			// The candidate copy, never the open project.
+			expect(path.resolve(calls[0]!.args.at(-2)!).startsWith(path.resolve(folder))).toBe(false);
+			const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+			const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")) as { state: { status: string; steps: { stepId: string; status: string; text: string }[] } };
+			expect(saved.state.steps.map((s) => [s.stepId, s.status])).toEqual([["lint", "failed"]]);
+			expect(saved.state.steps[0]!.text).toContain("hw/rtl/sync_fifo.sv:34: vivado:ASSIGN-6 WARNING: Signal 'narrow' was assigned but not read. (hierarchy sync_fifo, narrow)");
+			expect(saved.state.steps[0]!.text).toContain("Result: 1 linter message(s).");
+			expect(await readFile(fifo, "utf8")).toBe(source);
+		} finally {
+			vi.unstubAllEnvs();
+			await rm(tools, { recursive: true, force: true });
+		}
 	}, 120000);
 });

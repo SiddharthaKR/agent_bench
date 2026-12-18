@@ -12,6 +12,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
 import type { AgentStep, CommandStep, Workflow } from "../shared/api.ts";
+import { lintBackendOf } from "../tools/rtl_lint.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 export const AUTO_GOAL_PATH = "factory/goal.json";
@@ -214,7 +215,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const missing = simInputs.filter((f) => !f.exists).map((f) => toRoot(f.path));
 	if (missing.length) return { ok: false, reason: "unsupported", text: `Files listed by ${facts.xpr} are missing: ${missing.join(", ")}.` };
 	const unsupported = simInputs.map((f) => f.path).filter((file) => !SIM_HDL.test(file) && !HEADER.test(file) && !/\.(?:xdc|tcl|wcfg)$/i.test(file));
-	if (unsupported.length) {
+	// REL3-H lint: a lint-only request runs no simulation, so Icarus's input limits do not apply to it.
+	if (unsupported.length && !(intent === "verify" && lintOf(request))) {
 		return { ok: false, reason: "unsupported", text: `Local simulation with Icarus Verilog cannot use these simulation inputs: ${unsupported.map(toRoot).join(", ")}. VHDL, IP and block designs need the Vivado simulator, which automatic preparation does not run yet.` };
 	}
 	const designFiles = design[0]!.files.filter((f) => usedInSim(f) && SIM_HDL.test(f.path)).map((f) => toRoot(f.path));
@@ -283,10 +285,20 @@ export async function prepareAutoFactory(folder: string, request: string, option
 			for (const child of definition.instances) visit(child.module);
 		};
 		visit(target.name);
-		const lintChecks = [{ id: "lint", description: `Lint of ${lintFiles.join(", ")} (${target.name} and the modules beneath it) on an isolated copy, with the configured Verilator lint and the built-in text checks.` }];
+		// Auto prefers the native Vivado RTL linter on the project's own design source set; a named engine is honored.
+		const engine = lintBackendOf(request) ?? "vivado";
+		if (engine === "vivado" && (facts.ips.length || facts.blockDesigns.length)) {
+			return { ok: false, reason: "unsupported", text: `${facts.xpr} uses IP or block designs, whose output products an isolated copy does not reproduce, so Vivado lint of it is not supported yet. Nothing was started. Ask the user whether to lint ${target.name} with Verilator or the built-in text checks instead: they read the RTL files only, not the project.` };
+		}
+		const lintChecks = [{ id: "lint", description: engine === "vivado"
+			? `Native Vivado RTL lint (synth_design -lint) of ${target.name} and the modules beneath it, from the active design source set ${design[0]!.name} of ${facts.xpr}, on an isolated copy.`
+			: engine === "verilator"
+				? `Lint of ${lintFiles.join(", ")} (${target.name} and the modules beneath it) on an isolated copy, with the configured Verilator lint and the built-in text checks.`
+				: `Built-in text checks of ${lintFiles.join(", ")} (${target.name} and the modules beneath it). No lint engine runs: limited coverage.` }];
 		const lintPlan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software: [], added: [], target: { module: target.name, file: target.file, instances: allOfTarget }, editable: [], checks: lintChecks, limitations: [
 			"Lint only: nothing is compiled, simulated, synthesized or edited, and nothing is offered for apply. Lint does not show that the design works.",
-			"If the configured Verilator is not installed, lint is reported as unavailable and the task does not pass.",
+			engine === "vivado" ? "If Vivado is not installed, lint is reported as unavailable and the task does not pass. No other linter runs in its place."
+				: engine === "verilator" ? "If the configured Verilator is not installed, lint is reported as unavailable and the task does not pass." : "Built-in checks launch no process.",
 			...(facts.ips.length || facts.blockDesigns.length ? ["IP and block designs are not linted."] : []),
 		] };
 		const lintWorkflow: Workflow = {
@@ -295,12 +307,12 @@ export async function prepareAutoFactory(folder: string, request: string, option
 			description: `Prepared automatically from ${facts.xpr}.`,
 			factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", promote: false },
 			task: request,
-			vars: { rtl: target.file, xpr: facts.xpr, lintFiles: lintFiles.join(" "), lintChecks: "verilator" },
+			vars: { rtl: target.file, xpr: facts.xpr, lintFiles: lintFiles.join(" "), lintChecks: engine, lintXpr: facts.xpr, lintTop: target.name },
 			protect: ["project.json", "checks", AUTO_GOAL_PATH],
 			steps: [{ id: "lint", name: "Lint the design", type: "command", command: ["rtl-lint-check"] }],
 		};
 		const lintGoal = { goalChecks: ["lint"], requirements: [{ id: "request", text: request, checks: ["lint"] }] };
-		return { ok: true, plan: lintPlan, workflow: lintWorkflow, files: { "project.json": JSON.stringify({ commands: {} }, null, "\t") + "\n", [AUTO_GOAL_PATH]: JSON.stringify(lintGoal, null, "\t") + "\n" }, inputs: [...new Set([facts.xpr, ...lintFiles])] };
+		return { ok: true, plan: lintPlan, workflow: lintWorkflow, files: { "project.json": JSON.stringify({ commands: {} }, null, "\t") + "\n", [AUTO_GOAL_PATH]: JSON.stringify(lintGoal, null, "\t") + "\n" }, inputs: [...new Set([facts.xpr, ...lintFiles, ...(engine === "vivado" ? design[0]!.files.map((f) => toRoot(f.path)) : [])])] };
 	}
 	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
 	// REL3-B1: an instance change edits only that instance's override; a shared definition change needs the user to say so.

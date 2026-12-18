@@ -316,7 +316,10 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		if (step.command[0] === "rtl-lint-check") {
 			// REL3-H lint: the harness lints the files the approved plan named, on this workspace, with the shared check.
 			const { runRtlLint } = await import("./tools/rtl_lint.ts");
-			return runRtlLint(deps.workspace, deps.exec, { lint: deps.lintCommand ?? [] }, vars.lintFiles ?? "", vars.lintChecks === "builtin" ? "builtin" : "verilator");
+			// The engine is the one the approved plan named; an unknown value runs nothing rather than a default engine.
+			const engine = vars.lintChecks;
+			if (engine !== "vivado" && engine !== "verilator" && engine !== "builtin") return { ok: false, text: `Unknown lint engine "${engine ?? ""}". Nothing was run.` };
+			return runRtlLint(deps.workspace, deps.exec, { lint: deps.lintCommand ?? [] }, vars.lintFiles ?? "", engine, { ...(engine === "vivado" ? { vivado: { xpr: vars.lintXpr ?? "", top: vars.lintTop ?? "" } } : {}), signal });
 		}
 		if (step.command[0] === "factory-timing-check") {
 			// REL3-H4: the routed timing of the factory's own build, from the reports it wrote under factory/reports/.

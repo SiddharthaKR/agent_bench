@@ -3,7 +3,9 @@ import { lintVerilog } from "../src/tools/lint.ts";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { rtlLint } from "../src/tools/rtl_lint.ts";
+import { lintBackendOf, rtlLint } from "../src/tools/rtl_lint.ts";
+import { parseVivadoLint, VIVADO_LINT_TCL, vivadoLintVerdict } from "../src/fpga/vivado-lint.ts";
+import { readFileSync } from "node:fs";
 import type { Exec, ToolContext } from "../src/types.ts";
 
 const undriven = "Hint: output dout is never assigned, so it reads x. Assign dout itself.";
@@ -120,7 +122,7 @@ describe("rtl_lint tool", () => {
 		expect(calls).toEqual([["verilator", "--lint-only", "m.v"]]);
 		expect(out.ok).toBe(false);
 		expect(out.text).toContain("m.v:1: verilator:LATCH: Latch inferred for signal 'm.y'");
-		expect(out.text).toContain("Lint only: nothing was compiled, simulated, synthesized or changed.");
+		expect(out.text).toContain("Lint only: nothing was compiled, simulated, synthesized, implemented or changed.");
 	}));
 	it("runs built-in checks alone, refuses paths outside the project and reports a missing linter", () => run(async (cwd) => {
 		await writeFile(path.join(cwd, "ok.v"), "module ok(input a, output y); assign y=a; endmodule");
@@ -134,4 +136,36 @@ describe("rtl_lint tool", () => {
 		expect(missing.text).toContain("Unavailable: verilator");
 		expect(calls).toEqual(["verilator"]);
 	}));
+});
+
+// REL3-H lint: the native Vivado linter, parsed from real Vivado 2025.2 transcripts captured on disposable projects.
+describe("native Vivado lint", () => {
+	const transcript = (name: string) => readFileSync(path.join(import.meta.dirname, "fixtures", "vivado-lint", `${name}.log`), "utf8");
+	it("runs only the linter: read-only project, synth_design -lint, no build, simulation or project writes", () => {
+		expect(VIVADO_LINT_TCL).toContain("open_project -read_only $xpr");
+		expect(VIVADO_LINT_TCL).toMatch(/^synth_design -top \$top -part \$part -lint$/m);
+		for (const forbidden of ["launch_runs", "opt_design", "place_design", "route_design", "write_bitstream", "launch_simulation", "generate_target", "save_project", "-rtl"]) expect(VIVADO_LINT_TCL).not.toContain(forbidden);
+	});
+	it("reads clean and violating transcripts with rule, severity, hierarchy, signal, file and line", () => {
+		const clean = parseVivadoLint(transcript("clean"));
+		expect(clean).toMatchObject({ finished: true, total: 0, findings: [], version: "2025.2", fileset: "rtl_main", part: "xcku5p-ffvb676-2-e" });
+		expect(vivadoLintVerdict(0, clean)).toEqual({ status: "clean" });
+		const faulty = parseVivadoLint(transcript("faulty"));
+		expect(faulty.findings).toEqual([{ rule: "ASSIGN-6", severity: "WARNING", message: "Signal 'narrow' was assigned but not read.", rtlName: "narrow", hierarchy: "sync_fifo", file: "{XPRDIR}/../../rtl/sync_fifo.sv", line: 34 }]);
+		expect(vivadoLintVerdict(0, faulty)).toEqual({ status: "findings" });
+	});
+	it("never calls an unfinished, uncounted or failed run clean", () => {
+		const clean = transcript("clean");
+		expect(vivadoLintVerdict(0, parseVivadoLint(clean.replace(/^.*Linter Run Finished!.*$/m, ""))).status).toBe("inconclusive");
+		expect(vivadoLintVerdict(0, parseVivadoLint(clean.replace(/^.*Total of 0 linter.*$/m, ""))).status).toBe("inconclusive");
+		expect(vivadoLintVerdict(0, parseVivadoLint(transcript("faulty").replace(/^WARNING: \[Synth 37-93\].*$/m, ""))).status).toBe("inconclusive");
+		expect(vivadoLintVerdict(1, parseVivadoLint(clean)).status).toBe("inconclusive");
+		expect(vivadoLintVerdict(0, parseVivadoLint("")).status).toBe("inconclusive");
+	});
+	it("chooses the engine the request names", () => {
+		expect(lintBackendOf("Lint sync_fifo with Verilator only.")).toBe("verilator");
+		expect(lintBackendOf("Run Vivado lint only.")).toBe("vivado");
+		expect(lintBackendOf("組み込みチェックで lint してください。")).toBe("builtin");
+		expect(lintBackendOf("Lint sync_fifo only.")).toBeUndefined();
+	});
 });

@@ -1129,3 +1129,25 @@ describe("Vivado stages in factory tasks", () => {
 		expect(await readdir(projectDir)).toEqual(before);
 	}, 60000);
 });
+
+// REL3-H lint: Vivado lint needs the project to be reproducible on a copy; an explicitly named file-level engine does not.
+describe("lint engine selection for projects with IP", () => {
+	it("refuses Vivado lint for a project with IP and offers a named alternative, which then runs without Icarus limits", async () => {
+		const root = path.resolve(import.meta.dirname, "fixtures", "projects", "xpr-demo");
+		const auto = await prepareAutoFactory(root, "Lint the design only. Do not edit.");
+		expect(auto).toMatchObject({ ok: false, reason: "unsupported" });
+		expect(auto.ok ? "" : auto.text).toMatch(/uses IP or block designs[\s\S]*Verilator or the built-in text checks/);
+		const named = await prepareAutoFactory(root, "Lint the design with Verilator only. Do not edit.");
+		expect(named.ok, named.ok ? "" : named.text).toBe(true);
+		if (!named.ok) return;
+		expect(named.workflow.vars).toMatchObject({ lintChecks: "verilator", lintTop: "top" });
+		expect(named.workflow.steps.map((s) => s.id)).toEqual(["lint"]);
+	});
+	it("defaults to Vivado for a plain project and records the engine, project and top it approved", async () => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, "Lint sync_fifo only. Do not edit.");
+		if (!result.ok) throw new Error(result.text);
+		expect(result.workflow.vars).toMatchObject({ lintChecks: "vivado", lintXpr: result.plan.xpr, lintTop: "sync_fifo" });
+		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Native Vivado RTL lint \(synth_design -lint\) of sync_fifo/);
+	});
+});
