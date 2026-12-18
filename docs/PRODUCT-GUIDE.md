@@ -699,7 +699,7 @@ Where `config.local.json` lives: repo root in development, `<userData>/config.lo
 
 Environment variables seen in code: `AGENT_BENCH_VIVADO` / `FACTORY_VIVADO` (Vivado executable), `AGENT_BENCH_PYTHON` (Python), `AGENT_BENCH_GUIDES=off` (hide guides, `guidesEnabled`, `config.ts:504`), `AGENT_BENCH_UI_LANGUAGE=ja` (packaging), `AGENT_BENCH_DATA` (bench data dir), `AGENT_BENCH_URL`, `AGENT_BENCH_TERMINAL_ID`, `AGENT_BENCH_NODE` (terminal `bench`), `AGENT_BENCH_LIBRARY_DIR` (error library in the packaged app), `AGENT_BENCH_PENDING_PHASE`, `XILINX_VIVADO`, `GEMINI_API_KEY` (named by `cloud.gemini.apiKeyEnv`).
 
-The shipped `config.json` turns on office web search under `connectors`: `"connectors": {"searxng": {"enabled": true, "url": "http://172.20.1.157:8080"}, "webFetch": {"enabled": true}}`. Only keys under `connectors` are read (`mergeConnectors`, `src/config.ts:117`); `test/shipped-config.test.ts` checks that both tools are enabled. A server that cannot reach the SearXNG host gets a clear tool error.
+The shipped `config.json` turns on office web search under `connectors`: `"connectors": {"searxng": {"enabled": true, "url": "http://172.20.1.157:8080"}, "webFetch": {"enabled": true}}`. Only keys under `connectors` are read (`mergeConnectors`, `src/config.ts:117`); `test/shipped-config.test.ts` checks that both tools are enabled. A server that cannot reach the SearXNG host gets a clear tool error. To point at a different SearXNG address, use Settings → Connectors → SearXNG URL; it saves `connectors.searxng.url` in `config.local.json` (`PUT /api/connectors/searxng`, `saveSearxngUrl`), and new chat sessions use it.
 
 ### 9.3 `project.json` (per project)
 

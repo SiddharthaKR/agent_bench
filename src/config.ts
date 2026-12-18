@@ -327,6 +327,21 @@ export async function loadConnectors(root?: string, configLocal?: string): Promi
 	return mergeConnectors(undefined, local.connectors);
 }
 
+/** The web_search server address as new sessions will see it (shared config plus local override). */
+export async function loadSearxngSettings(root?: string, configLocal?: string): Promise<SearxngConfig> {
+	const searxng = (await loadConnectors(root, configLocal))?.searxng;
+	return { enabled: searxng?.enabled === true, ...(searxng?.url ? { url: searxng.url } : {}) };
+}
+
+/** Save the SearXNG URL in config.local.json; other local settings stay as they are. */
+export async function saveSearxngUrl(configLocalPath: string, url: string): Promise<void> {
+	await serializePerFile(configLocalPath, async () => {
+		const local = await readLocalConfig(configLocalPath);
+		const connectors = { ...local.connectors, searxng: { ...local.connectors?.searxng, url } } as ConnectorsConfig;
+		await writeTextAtomic(configLocalPath, JSON.stringify({ ...local, connectors }, null, "\t") + "\n");
+	});
+}
+
 export async function readAgentMcpEnv(configLocalPath: string, agentId: string): Promise<Record<string, Record<string, string>>> {
 	const local = await readLocalConfig(configLocalPath);
 	return local.mcpEnv?.[agentId] ?? {};
