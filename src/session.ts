@@ -472,7 +472,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const prefix = messages.slice(0, compaction.upToCount).filter((m, idx) => m.role === "system" || idx === firstUser);
 			return [...prefix, compaction.summary, ...messages.slice(compaction.upToCount)];
 		};
-		const canWrite = specs.some((spec) => CODE_EDIT_TOOLS.has(spec.name));
+		// REL3-G: from the tools act mode really offers; a Factory session has no edit tool, so it never gets the save reminder.
+		const canWrite = actSpecs.some((spec) => CODE_EDIT_TOOLS.has(spec.name));
 		/** Reasoning and notes of the reply that made the current tool call. */
 		let thinking = "";
 		const waiting = new Map<string, (accept: boolean) => void>();

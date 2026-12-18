@@ -135,6 +135,18 @@ it.each([
 	expect(await readFile(path.join(folder, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(before);
 });
 
+// Seen with local qwen3:8b: code in a Factory reply drew the save reminder, which names write_file, a tool this session does not have.
+it.each([
+	["English", undefined],
+	["Japanese", "ja" as const],
+])("never tells the model to save code with write_file (%s)", async (_name, language) => {
+	const code = "```systemverilog\nmodule stream_top;\n\tsync_fifo #(.DEPTH(32)) u_fifo ();\nendmodule\n```";
+	const { steps, runs, model } = await factoryTurn([code, "Done."], language ? japanese : english, { language });
+	expect(model.chat).toHaveLength(1);
+	expect(steps).toHaveLength(0);
+	expect(runs).toHaveLength(0);
+});
+
 it("answers a question without starting anything", async () => {
 	const { runs, model, steps } = await factoryTurn(["The FIFO is 16 words deep."], "How deep is the FIFO?");
 	expect(steps.some((s) => s.tool === "run_workflow")).toBe(false);
