@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { prepareAutoFactory, stagedSourcesMatch } from "../src/factory/auto.ts";
+import { describeAutoFactoryPlan, prepareAutoFactory, stagedSourcesMatch } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
@@ -234,6 +234,33 @@ describe("automatic factory preparation", () => {
 	});
 
 	// REL3-G2: one intent decision before any worker; only an affirmative change may write.
+	// REL3-H1: a stopping point in the user's words is part of the plan the user approves, resolved against the generated steps.
+	it.each([
+		["Change the FIFO depth to 32. Stop after the RTL edit and show the diff.", "implement"],
+		["FIFO の深さを 32 に変更してください。RTL の編集後に停止して差分を見せてください。", "implement"],
+		["Change the FIFO depth to 32 and stop before simulation.", "implement"],
+		["Change the FIFO depth to 32. Run through simulation only.", "acceptance"],
+		["FIFO の深さを 32 に変更して、シミュレーションまで実行して停止してください。", "acceptance"],
+		["Change the FIFO depth to 32, preserve latency and verify.", undefined],
+	])("plans the stopping point of %j", async (request, stop) => {
+		const result = await prepareAutoFactory(await copyFixture(), request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.stopAfter).toBe(stop);
+		const text = describeAutoFactoryPlan(result.plan);
+		if (!stop) { expect(text).not.toMatch(/Stops after/); return; }
+		const ids = result.workflow.steps.map((step) => step.id);
+		const after = ids.slice(ids.indexOf(stop) + 1);
+		expect(text).toContain(`Stops after: ${result.workflow.steps.find((step) => step.id === stop)!.name} (${stop}).`);
+		expect(text).toContain(`Not run: ${after.join(", ")}.`);
+		expect(text).toMatch(/not verified and is not offered for apply/);
+	});
+
+	it("does not plan a stop after an edit for a verification-only request", async () => {
+		const result = await prepareAutoFactory(await copyFixture(), "Verify sync_fifo with the existing bench. Stop after the RTL edit.");
+		expect(result).toMatchObject({ ok: false, reason: "contradictory-stop" });
+	});
+
 	it.each([
 		["How deep is this FIFO?", "read-only"],
 		["Would adding a counter change latency?", "read-only"],

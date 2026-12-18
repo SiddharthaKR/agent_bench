@@ -874,6 +874,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				if (toolCall.name === "run_workflow") workflowCalls.set(planKey(typed), toolCall.id);
 				if (toolCall.name === "run_workflow" && !String(typed.workflow ?? "").trim() && options.previewWorkflow) {
+					// REL3-H1: the approved plan carries the stopping point from the user's words; a call cannot narrow or widen it.
+					if (typed.fromStep !== undefined || typed.toStep !== undefined) {
+						return { block: true, reason: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Call run_workflow without fromStep or toStep." };
+					}
 					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
 					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}) });
 					if (!preview.ok) {

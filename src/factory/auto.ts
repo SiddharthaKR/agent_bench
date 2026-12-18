@@ -41,11 +41,15 @@ export interface AutoFactoryPlan {
 	editable: string[];
 	checks: { id: string; description: string }[];
 	limitations: string[];
+	/** REL3-H1: the generated step the user asked to stop after, its name, and the steps this request does not run. */
+	stopAfter?: string;
+	stopName?: string;
+	notRun?: string[];
 }
 
 export type AutoFactoryResult =
 	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string>; inputs: string[] }
-	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "unsupported"; text: string; candidates?: string[] };
+	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "contradictory-stop" | "unsupported"; text: string; candidates?: string[] };
 
 const SIM_HDL = /\.(?:sv|v)$/i;
 const HEADER = /\.(?:svh|vh)$/i;
@@ -69,8 +73,20 @@ function matchModules(request: string, names: string[]): string[] {
  * (not a restriction on one interface) makes it verification only. Text in quotes is an example, not the request.
  */
 export type AutoIntent = "read-only" | "unclear" | "verify" | "debug" | "modify";
+/** REL3-H1: "stop after the edit" (before any check on the change) and "through simulation" (before review and apply). */
+const STOP_EDIT = /\bstop\s+(?:right\s+)?(?:after|at)\s+(?:the\s+)?(?:rtl\s+|code\s+|design\s+|hdl\s+)?(?:edit|edits|change|changes|modification)\b|\bstop\s+before\s+(?:any\s+|the\s+)?(?:simulation|checks?|tests?|testing)\b|(?:編集|変更)の?(?:後|あと)(?:で|に)?\s*(?:停止|止め)|シミュレーションの?前で?\s*(?:停止|止め)/gi;
+const STOP_SIMULATION = /\b(?:run\s+)?through\s+(?:the\s+)?simulation(?:\s+only)?\b|\bstop\s+after\s+(?:the\s+)?simulation\b|シミュレーションまで(?:実行して|で)?\s*(?:停止|止め)?/gi;
+
+/** The stage a request asks to stop at, if any. */
+export function stopOf(request: string): "edit" | "simulation" | undefined {
+	if (new RegExp(STOP_EDIT.source, "i").test(request)) return "edit";
+	if (new RegExp(STOP_SIMULATION.source, "i").test(request)) return "simulation";
+	return undefined;
+}
+
 export function operationOf(request: string): AutoIntent {
-	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").trim();
+	// A stopping point is a boundary, not the task: "stop after the edit" does not make a verification a change.
+	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
 	const noEdit = /\b(?:do not|don't|dont|never|without|no)\s+(?:edit|editing|edits|modify|modifying|change|changing|touch|touching|changes)(?:\s+(?:anything|any\s+files?|the\s+(?:code|design|files?|project|rtl|sources?)|files?|it))?\s*(?:[.!?]|$)/im.test(text)
 		|| /\bread[- ]only\b/i.test(text)
 		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)/.test(text);
@@ -237,6 +253,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
 
+	const stop = stopOf(request);
+	if (stop === "edit" && verify) return { ok: false, reason: "contradictory-stop", text: "A verification-only request edits nothing, so it cannot stop after an edit. Nothing was started. Ask the user whether to change the design or only run the checks." };
 	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
 	const goal = {
 		goalChecks: checks.map((c) => c.id),
@@ -315,6 +333,15 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		steps,
 	};
 	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path))])];
+	if (stop) {
+		// Resolved against the steps generated for this project, never fixed positions: debug and modify order them differently.
+		const ids = steps.map((step) => step.id);
+		const simulation = ["regression", "acceptance", "elaboration"].filter((id) => ids.includes(id));
+		const after = stop === "edit" ? "implement" : simulation.reduce((last, id) => ids.indexOf(id) > ids.indexOf(last) ? id : last, simulation[0]!);
+		plan.stopAfter = after;
+		plan.stopName = steps.find((step) => step.id === after)!.name;
+		plan.notRun = ids.slice(ids.indexOf(after) + 1);
+	}
 	return { ok: true, plan, workflow, files, inputs };
 }
 
@@ -330,7 +357,7 @@ export function autoWorkflowShape(workflow: Workflow): string {
 
 /** Identity of a prepared task: an approved plan runs only if preparing again gives the same workflow and inputs. */
 export function fingerprintAutoFactory(result: Extract<AutoFactoryResult, { ok: true }>): string {
-	return createHash("sha256").update(JSON.stringify([result.workflow, result.files, result.inputs, result.plan.factsHash])).digest("hex");
+	return createHash("sha256").update(JSON.stringify([result.workflow, result.files, result.inputs, result.plan.factsHash, result.plan.stopAfter ?? null])).digest("hex");
 }
 
 /** REL3-G3: the staged candidate holds the project sources the approved plan read (XPR, design, simulation, constraints). */
@@ -348,6 +375,7 @@ export function describeAutoFactoryPlan(plan: AutoFactoryPlan): string {
 		plan.operation === "verify" ? "May change: nothing (verification only)" : `May change: ${plan.editable.join(", ")}`,
 		`Checks: ${plan.checks.map((c) => `${c.id} — ${c.description}`).join(" ")}`,
 		...plan.limitations.map((l) => `Limit: ${l}`),
+		...(plan.stopAfter ? [`Stops after: ${plan.stopName} (${plan.stopAfter}).`, `Not run: ${plan.notRun!.join(", ")}.`, "The result is not verified and is not offered for apply. Continuing later runs the rest on the same candidate."] : []),
 		plan.operation === "verify"
 			? "The checks run on an isolated copy. Nothing is edited, published or applied."
 			: "The open project is not changed. Verified results are published as a separate candidate snapshot.",

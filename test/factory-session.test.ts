@@ -291,6 +291,14 @@ describe("choosing among several Vivado projects", () => {
 		expect(await f.runs()).toBe(0);
 		expect(f.calls(f.session).at(-1)?.result).toMatch(/not one of the Vivado projects offered/);
 	});
+	it("refuses a range the model adds when it continues with the chosen project", async () => {
+		const ranged = `@tool run_workflow\ntask: ${english}\nproject: ${xpr}\ntoStep: review\n@end`;
+		const f = await openFactory([callWith(english), "Which project?", ranged]);
+		await f.turn(f.session, english);
+		await f.turn(f.session, "The first one.");
+		expect(await f.runs()).toBe(0);
+		expect(f.calls(f.session).at(-1)?.result).toMatch(/stopping point comes from the user's own words/);
+	});
 	it("forgets the pending choice after Stop", async () => {
 		const f = await openFactory([callWith(english), "Which project?", callWith(english, xpr)]);
 		await f.turn(f.session, english);
@@ -416,3 +424,28 @@ it("goes from the Work choice through the session route to one prepared run on t
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
 }, 120000);
+
+// REL3-H1/H2: a stopping point in the user's words is shown on the plan card and enforced by the run.
+it.each([
+	["English", "Change the FIFO depth to 32. Stop after the RTL edit and show the diff.", undefined],
+	["Japanese", "FIFO の深さを 32 に変更してください。RTL の編集後に停止して差分を見せてください。", "ja" as const],
+])("stops after the RTL edit when the user asks (%s)", async (_locale, request, language) => {
+	const { model, cards, steps, runs } = await factoryTurn(["Stopped as asked."], request, { language });
+	expect(cards.map((c) => c.label)).toEqual(["Run factory task"]);
+	expect(cards[0]!.command).toContain("Stops after: Change sync_fifo (implement).");
+	expect(runs).toHaveLength(1);
+	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", runs[0]!, "run.json"), "utf8")) as { state: { status: string; stoppedAtStep?: number; verifiedCandidate?: unknown; steps: { stepId: string; status: string }[] } };
+	expect(saved.state.status).toBe("stopped");
+	expect(saved.state.verifiedCandidate).toBeUndefined();
+	const ran = saved.state.steps.filter((s) => s.status !== "waiting" && s.status !== "skipped").map((s) => s.stepId);
+	expect(ran).not.toContain("testbench");
+	expect(ran).not.toContain("acceptance");
+	expect(ran).not.toContain("review");
+	// Only the implementer worked: no test writer or reviewer.
+	expect(model.workers()).toBeGreaterThan(0);
+	const result = String(steps.find((s) => s.tool === "run_workflow")?.result);
+	expect(result).toMatch(/Stopped after Change sync_fifo \(implement\) as requested\./);
+	expect(result).toMatch(/Not run yet: testbench, regression, acceptance, review\./);
+	expect(result).toContain(`Run: ${runs[0]}`);
+}, 180000);
+

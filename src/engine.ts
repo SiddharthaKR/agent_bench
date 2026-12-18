@@ -236,6 +236,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
 						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
 						if (!auto.ok) return { ok: false, text: auto.text };
+						// REL3-H1: the range is the approved plan's, from the user's words; a different one is never run.
+						if (req.fromStep !== undefined || req.toStep !== undefined) return { ok: false, text: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Nothing ran." };
 						if (req.approvedPlan && fingerprintAutoFactory(auto) !== req.approvedPlan) {
 							return { ok: false, text: "The project changed after the plan was approved, so nothing ran. Prepare the task again and show the new plan." };
 						}
@@ -265,18 +267,15 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						}
 					}
 					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirs);
-					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, {
-						fromStep: req.fromStep,
-						toStep: req.toStep,
-					}, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
+					const range = autoPlan?.stopAfter ? { toStep: autoPlan.stopAfter } : { fromStep: req.fromStep, toStep: req.toStep };
+					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, range, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task: req.task,
 						folder: workspace,
 						server: request.server,
 						model: server.model,
-						fromStep: req.fromStep,
-						toStep: req.toStep,
+						...range,
 					}, run);
 					const onAbort = () => run.stop();
 					signal?.addEventListener("abort", onAbort, { once: true });
@@ -295,6 +294,10 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							check(run.state);
 						});
 						const lines = [`${planText}Status: ${finalState.status} (round ${finalState.round})`];
+						// REL3-H1: a requested stop is reported with what did not run and the run to continue.
+						if (autoPlan?.stopAfter && finalState.status === "stopped" && finalState.stoppedAtStep !== undefined) {
+							lines.push(`Stopped after ${autoPlan.stopName} (${autoPlan.stopAfter}) as requested.`, `Not run yet: ${autoPlan.notRun!.join(", ")}.`, `Run: ${run.id}`);
+						}
 						let firstFailure: { name: string; text: string } | undefined;
 						for (const stepRun of finalState.steps) {
 							const step = prepared.steps.find((s) => s.id === stepRun.stepId);
