@@ -607,6 +607,55 @@ describe("session", () => {
 		]);
 	});
 
+	describe("REL2-QA10 drafts in the thinking never run, even with approvals off", () => {
+		const draft = "@tool write_file\npath: a.v\n---\nmodule a;\nendmodule\n@end";
+		const thought = `I could send:\n${draft}\nNo, the user only asked a question, so I will not write anything.${" Explaining instead.".repeat(20)}`;
+		function reasoningModel(replies: string[], reasoning = thought) {
+			const requests: { messages: { role: string; content: string }[] }[] = [];
+			const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {
+				requests.push(JSON.parse(String(init?.body)));
+				const content = replies[requests.length - 1] ?? "Done.";
+				return new Response(JSON.stringify({ choices: [{ message: { content, reasoning }, finish_reason: "stop" }] }), { status: 200, headers: { "content-type": "application/json" } });
+			}) as unknown as typeof fetch;
+			return { fetchFn, requests };
+		}
+
+		for (const [locale, question] of [["English", "What is a FIFO?"], ["Japanese", "FIFO とは何ですか？"]] as const) {
+			it(`answers without a tool step, proposal or write (${locale})`, async () => {
+				const session = await open(reasoningModel(["A first-in first-out buffer; I left the workspace unchanged."]), false);
+				const done = idleAfterWork(session);
+				session.send(question);
+				await done;
+				expect(session.events.filter((e) => e.type === "step" || e.type === "proposal" || e.type === "file")).toEqual([]);
+				await expect(stat(path.join(workspace, "a.v"))).rejects.toThrow();
+				expect((session.events.find((e) => e.type === "agent") as { text: string }).text).toContain("unchanged");
+			});
+		}
+
+		it("an empty visible reply after a draft that ends the thinking is retried, not run", async () => {
+			const model = reasoningModel(["", "I left the workspace unchanged."], `Maybe:\n${draft}`);
+			const session = await open(model, false);
+			const done = idleAfterWork(session);
+			session.send("Should a.v exist?");
+			await done;
+			expect(session.events.filter((e) => e.type === "proposal" || e.type === "file")).toEqual([]);
+			await expect(stat(path.join(workspace, "a.v"))).rejects.toThrow();
+			expect(model.requests).toHaveLength(2);
+			expect(JSON.stringify(model.requests[1])).not.toContain("module a;");
+		});
+
+		it("runs a different explicit call after the rejected draft exactly once", async () => {
+			await writeFile(path.join(workspace, "b.v"), "module b;\nendmodule\n");
+			const session = await open(reasoningModel(["@tool read_file\npath: b.v\n@end", "b.v is an empty module."]), false);
+			const done = idleAfterWork(session);
+			session.send("Read b.v.");
+			await done;
+			const steps = session.events.filter((e) => e.type === "step") as Extract<SessionEvent, { type: "step" }>[];
+			expect(steps.map((s) => s.tool)).toEqual(["read_file"]);
+			await expect(stat(path.join(workspace, "a.v"))).rejects.toThrow();
+		});
+	});
+
 	it("passes a message sent while it is working to the model as steering", async () => {
 		const model = fakeModel([WRITE, "Done."]);
 		const session = await open(model, true);

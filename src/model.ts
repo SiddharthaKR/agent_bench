@@ -188,7 +188,7 @@ function usageOf(raw: unknown): Usage {
 }
 
 interface Reply {
-	generationStopped?: "complete_tool" | "reasoning_tool";
+	generationStopped?: "complete_tool";
 	text: string;
 	reasoning: string;
 	usage: unknown;
@@ -213,7 +213,7 @@ function errorText(raw: unknown): string | undefined {
  * many minutes for one reply, and a non-streamed request is cut off by Node's
  * 5-minute wait for the response headers. A plain JSON answer is accepted too.
  */
-export async function readReply(response: Response, onDelta?: DeltaListener, stopAfterTool?: (text: string) => boolean, callInReasoning?: (reasoning: string) => string | undefined): Promise<Reply> {
+export async function readReply(response: Response, onDelta?: DeltaListener, stopAfterTool?: (text: string) => boolean): Promise<Reply> {
 	const reply: Reply = { text: "", reasoning: "", usage: undefined, finish: null };
 	let phase: "prefix" | "thinking" | "text" = "prefix";
 	let pending = "";
@@ -331,42 +331,14 @@ export async function readReply(response: Response, onDelta?: DeltaListener, sto
 			reply.finish = "stop";
 			break;
 		}
-		// Reasoning models sometimes write the whole call in their thinking and then keep thinking
-		// ("Done. OK. Sending.") without ever answering. Run that call instead of waiting out the loop.
-		if (!reply.finish && !native.name && reply.text.trim() === "") {
-			const call = callInReasoning?.(reply.reasoning);
-			if (call) {
-				reply.text = call;
-				reply.generationStopped = "reasoning_tool";
-				reply.finish = "stop";
-				break;
-			}
-		}
+		// A call written only in the reasoning is a draft, never an instruction (REL2-QA10): the
+		// model may have rejected it. Only the visible reply or an explicit tool_calls event runs.
 	}
 	takeLine(buffer.trim());
 	content("", true);
 	addNativeCall();
 	splitLoneThinkClose(reply);
 	return reply;
-}
-
-/** How much thinking after a finished @tool ... @end block in the reasoning shows the model is not going to answer. */
-export const REASONING_CALL_GRACE_CHARS = 300;
-
-/**
- * The last complete, valid @tool ... @end block in the reasoning, once the model has kept thinking
- * well past it (it believes it already sent the call). Undefined while it may still be drafting.
- */
-export function completeCallInReasoning(reasoning: string, tools: ToolHelp[]): string | undefined {
-	const start = reasoning.lastIndexOf("@tool ");
-	if (start < 0) return undefined;
-	const end = /^[ \t]*@end[ \t]*$/m.exec(reasoning.slice(start));
-	if (!end) return undefined;
-	const blockEnd = start + end.index + end[0].length;
-	if (reasoning.length - blockEnd < REASONING_CALL_GRACE_CHARS) return undefined;
-	const block = reasoning.slice(start, blockEnd);
-	const parsed = parseReply(block);
-	return parsed.kind === "call" && checkCall(parsed.call, tools).ok ? block : undefined;
 }
 
 function validArgs(json: string): boolean {
@@ -567,7 +539,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 						const call = parseReply(text);
 						return call.kind === "call" && checkCall(call.call, options.tools).ok;
 					} : undefined;
-				reply = await readReply(response, onDelta, stopAfterTool, (reasoning) => completeCallInReasoning(reasoning, options.tools));
+				reply = await readReply(response, onDelta, stopAfterTool);
 				if (reply.error) return fail("error", `Model server reported an error: ${reply.error.slice(0, 500)}`);
 			} catch (error) {
 				if (streamOptions?.signal?.aborted) return fail("aborted", "Stopped.");
@@ -576,8 +548,8 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			const ended = Date.now();
 
 			// Qwen, Mistral, Llama, DeepSeek and gpt-oss may fall back to their own native call format,
-			// or (with an empty reply) write the call only in their reasoning.
-			const recovered = recoverNativeCall(reply.text, reply.reasoning);
+			// in the visible reply. Reasoning is never read for calls (REL2-QA10).
+			const recovered = recoverNativeCall(reply.text);
 			if (recovered.source) reply.text = recovered.text;
 			const text = reply.text;
 			const reasoning = reply.reasoning;

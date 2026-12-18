@@ -7,7 +7,7 @@
 import { recoverHarmonyCall } from "./harmony.ts";
 import { nativeCallText } from "./model.ts";
 
-export type NativeSource = "hermes" | "qwen-xml" | "mistral" | "llama" | "deepseek" | "harmony-text" | "harmony-final" | "harmony-reasoning" | "reasoning-block";
+export type NativeSource = "hermes" | "qwen-xml" | "mistral" | "llama" | "deepseek" | "harmony-text" | "harmony-final";
 
 const HAS_TOOL_BLOCK = /^\s*@tool\b/m;
 
@@ -115,15 +115,8 @@ function findIn(text: string): { text: string; source: NativeSource } | undefine
 	return undefined;
 }
 
-export function recoverNativeCall(text: string, reasoning: string): { text: string; source?: NativeSource | `reasoning:${NativeSource}` } {
+/** Recovers a native call from the visible reply only. A call drafted in the reasoning is never a request (REL2-QA10). */
+export function recoverNativeCall(text: string): { text: string; source?: NativeSource } {
 	if (HAS_TOOL_BLOCK.test(text)) return { text };
-	const own = findIn(text);
-	if (own) return own;
-	const harmony = recoverHarmonyCall(text, reasoning);
-	if (harmony.source) return harmony as { text: string; source: NativeSource };
-	if (text.trim() !== "") return { text };
-	// Empty visible reply: a native call the reasoning ends with is what the model meant to do.
-	const inReasoning = findIn(reasoning);
-	if (inReasoning) return { text: inReasoning.text.split("\n").filter((l, i, all) => i >= all.findIndex((x) => x.startsWith("@tool"))).join("\n"), source: `reasoning:${inReasoning.source}` };
-	return { text };
+	return findIn(text) ?? recoverHarmonyCall(text);
 }

@@ -1,12 +1,12 @@
 /**
  * gpt-oss is trained on OpenAI's Harmony format: reasoning in an "analysis" channel and tool
  * calls as native function calls (`commentary to=functions.NAME ... {json}`). Agent Bench asks
- * for @tool text blocks instead. When a server passes Harmony output through as text, or the
- * model writes its call only in the reasoning, recover the call so the turn does not end.
+ * for @tool text blocks instead. When a server passes Harmony output through as visible text,
+ * recover the call so the turn does not end. The reasoning (analysis channel) is never read for calls.
  */
 import { nativeCallText } from "./model.ts";
 
-export type RecoverySource = "harmony-text" | "harmony-final" | "harmony-reasoning" | "reasoning-block";
+export type RecoverySource = "harmony-text" | "harmony-final";
 
 const HARMONY_CALL = /to=functions\.([A-Za-z_][\w.-]*)/;
 const HARMONY_TOKEN = /<\|[a-z_]+\|>/g;
@@ -43,19 +43,7 @@ function harmonyCall(text: string): { block: string; start: number; end: number 
 	return { block: nativeCallText(match[1]!, args.json), start: match.index, end: args.end };
 }
 
-/** A trailing, complete @tool ... @end block with nothing but whitespace after it. */
-function trailingToolBlock(reasoning: string): string | undefined {
-	const lines = reasoning.replace(/\s+$/, "").split(/\r?\n/);
-	if (lines[lines.length - 1]?.trim() !== "@end") return undefined;
-	for (let i = lines.length - 2; i >= 0; i--) {
-		const t = lines[i]!.trim();
-		if (t === "@end") return undefined;
-		if (/^@tool\b/.test(t)) return lines.slice(i).join("\n");
-	}
-	return undefined;
-}
-
-export function recoverHarmonyCall(text: string, reasoning: string): { text: string; source?: RecoverySource } {
+export function recoverHarmonyCall(text: string): { text: string; source?: RecoverySource } {
 	if (HAS_TOOL_BLOCK.test(text)) return { text };
 	const inText = harmonyCall(text);
 	if (inText) {
@@ -64,12 +52,5 @@ export function recoverHarmonyCall(text: string, reasoning: string): { text: str
 	}
 	const final = /<\|channel\|>\s*final\s*<\|message\|>([\s\S]*?)(?:<\|(?:end|return)\|>|$)/.exec(text);
 	if (final) return { text: final[1]!.trim(), source: "harmony-final" };
-	if (text.trim() !== "") return { text };
-	// The visible reply is empty; an empty reply is never accepted as finished, so a call the
-	// model clearly ended its reasoning with is the better reading of what it meant to do.
-	const inReasoning = harmonyCall(reasoning);
-	if (inReasoning && reasoning.slice(inReasoning.end).replace(HARMONY_TOKEN, "").trim() === "") return { text: inReasoning.block, source: "harmony-reasoning" };
-	const block = trailingToolBlock(reasoning);
-	if (block) return { text: block, source: "reasoning-block" };
 	return { text };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { completeCallInReasoning, createStreamFn, makeModel, nativeToolList, readReply } from "../src/model.ts";
+import { createStreamFn, makeModel, nativeToolList, readReply } from "../src/model.ts";
 import { INVALID_CALL, parseReply } from "../src/protocol.ts";
 import type { ToolHelp, TraceWriter } from "../src/types.ts";
 
@@ -120,23 +120,81 @@ describe("REL2-P protocol fixtures", () => {
 	});
 });
 
-describe("a tool call written only in the thinking", () => {
-	const tools = [{ name: "run_shell", summary: "", args: [{ name: "command", type: "string" as const, required: false, help: "" }], body: { help: "" } }];
-	const call = "@tool run_shell\ncommand: ls -la\n@end";
-	const loop = "\n\nDone.\n\nOK. Sending.\n\nHere.".repeat(40);
+describe("REL2-QA10 a tool call written only in the thinking is never run", () => {
+	const draft = "@tool write_file\npath: rtl/top.sv\n---\nmodule top; endmodule\n@end";
+	const shell = "@tool read_file\npath: secrets.txt\n@end";
+	const rejected = (call: string) => `For example I could send:\n${call}\nNo. That would overwrite the user's file, so I will not do it.` + " I will only explain instead.".repeat(15);
+	const toolCalls = (content: Block[]) => content.filter((b) => b.type === "toolCall" && b.name !== INVALID_CALL);
+	// Chunk boundaries vary: the whole thought at once, 7-character pieces and 61-character pieces.
+	const splits = [10_000, 7, 61];
+	const chunked = (text: string, size: number) => Array.from({ length: Math.ceil(text.length / size) }, (_, i) => text.slice(i * size, (i + 1) * size));
 
-	it("runs the call once the model keeps thinking well past it, without waiting for the loop to end", async () => {
-		let read = 0;
-		const chunks = [delta({ reasoning_content: "I'll list files.\n" + call }), ...Array.from({ length: 200 }, () => delta({ reasoning_content: loop.slice(0, 40) }))];
-		const reply = await readReply(sse(chunks), () => { read++; }, undefined, (reasoning) => completeCallInReasoning(reasoning, tools));
-		expect(reply.generationStopped).toBe("reasoning_tool");
-		expect(parseReply(reply.text)).toMatchObject({ kind: "call", call: { name: "run_shell", args: { command: "ls -la" } } });
-		expect(read).toBeLessThan(200);
+	for (const nativeTools of [false, true]) {
+		for (const size of splits) {
+			it(`keeps the visible no-edit answer and dispatches nothing (native tools ${nativeTools}, chunks of ${size})`, async () => {
+				const { end, content } = await runTurn({ baseUrl: "http://h:1234/v1", model: "qwen3.5", nativeTools }, sse([
+					...chunked(rejected(draft), size).map((piece) => delta({ reasoning_content: piece })),
+					delta({ content: "I left rtl/top.sv unchanged." }, { finish_reason: "stop" }),
+					DONE,
+				]));
+				expect(toolCalls(content)).toEqual([]);
+				expect(end.message?.stopReason).toBe("stop");
+				expect(content.find((b) => b.type === "text")?.text).toBe("I left rtl/top.sv unchanged.");
+			});
+		}
+	}
+
+	for (const [label, call] of [["write_file", draft], ["read_file", shell], ["harmony", 'commentary to=functions.write_file json {"path":"rtl/top.sv","content":"x"}'], ["hermes", '<tool_call>{"name": "write_file", "arguments": {"path": "rtl/top.sv", "content": "x"}}</tool_call>']] as const) {
+		it(`an empty visible reply after a ${label} draft in the thinking becomes the bounded empty-reply retry, not a call`, async () => {
+			const { content } = await runTurn({ baseUrl: "http://h:1234/v1", model: "openai/gpt-oss-20b" }, sse([delta({ reasoning_content: `Maybe:\n${call}` }), delta({ content: "" }, { finish_reason: "stop" }), DONE]));
+			expect(toolCalls(content)).toEqual([]);
+			const retry = content.find((b) => b.type === "toolCall");
+			expect(retry?.name).toBe(INVALID_CALL);
+			expect(String(retry?.arguments?.raw)).toBe("(empty reply)");
+			expect(JSON.stringify(retry)).not.toContain("rtl/top.sv");
+		});
+	}
+
+	it("a looping thought with a complete call keeps streaming and is not cut off into a call", async () => {
+		const loop = "\n\nDone.\n\nOK. Sending.\n\nHere.".repeat(40);
+		const reply = await readReply(sse([delta({ reasoning_content: "I'll list files.\n" + draft }), ...Array.from({ length: 50 }, () => delta({ reasoning_content: loop.slice(0, 40) })), DONE]));
+		expect(reply.generationStopped).toBeUndefined();
+		expect(reply.text).toBe("");
 	});
 
-	it("leaves a call that is still being drafted, a broken call, or a visible answer alone", () => {
-		expect(completeCallInReasoning("draft:\n" + call + "\nhmm", tools)).toBeUndefined();
-		expect(completeCallInReasoning("@tool nope\nx: 1\n@end" + loop, tools)).toBeUndefined();
-		expect(completeCallInReasoning(call + loop, tools)).toBe(call);
+	it("a rejected draft followed by a different explicit call runs only the explicit call, once", async () => {
+		const { content } = await runTurn({ baseUrl: "http://h:1234/v1", model: "qwen3.5" }, sse([
+			delta({ reasoning_content: rejected(draft) }),
+			delta({ content: "@tool read_file\npath: rtl/top.sv\n@end" }, { finish_reason: "stop" }),
+			DONE,
+		]));
+		expect(toolCalls(content)).toEqual([expect.objectContaining({ name: "read_file", arguments: { path: "rtl/top.sv" } })]);
+	});
+
+	it("an explicit native tool event still runs (GPT-OSS / Qwen native)", async () => {
+		const { content } = await runTurn({ baseUrl: "http://h:1234/v1", model: "openai/gpt-oss-20b" }, sse([
+			delta({ reasoning_content: rejected(draft) }),
+			delta({ tool_calls: [{ index: 0, id: "c", function: { name: "read_file", arguments: "{\"path\":\"a.v\"}" } }] }, { finish_reason: "tool_calls" }),
+			DONE,
+		]));
+		expect(toolCalls(content)).toEqual([expect.objectContaining({ name: "read_file", arguments: { path: "a.v" } })]);
+	});
+
+	it("a cancelled stream with a draft in the thinking dispatches nothing", async () => {
+		const controller = new AbortController();
+		const encoder = new TextEncoder();
+		const body = new ReadableStream<Uint8Array>({
+			start(c) {
+				c.enqueue(encoder.encode(delta({ reasoning_content: rejected(draft) })));
+				controller.abort();
+				c.error(new Error("aborted"));
+			},
+		});
+		const server = { baseUrl: "http://h:1234/v1", model: "qwen3.5" };
+		const fetchFn = (async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })) as unknown as typeof fetch;
+		const events: { type: string; message?: { content: Block[] } }[] = [];
+		for await (const event of await createStreamFn({ server, serverId: "s", speculativeDecoding: false, tools, trace, fetchFn })(makeModel(server), ctx, { signal: controller.signal } as never)) events.push(event as never);
+		expect(events.at(-1)?.type).toBe("error");
+		expect(events.flatMap((e) => e.message?.content ?? []).filter((b) => b.type === "toolCall")).toEqual([]);
 	});
 });

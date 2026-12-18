@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { checkCall, createStreamFn, makeModel, readReply, toChatMessages } from "../src/model.ts";
-import { parseReply } from "../src/protocol.ts";
+import { INVALID_CALL, parseReply } from "../src/protocol.ts";
 import { clearSpeculativeCache } from "../src/speculative.ts";
 import type { ToolHelp } from "../src/types.ts";
 
@@ -173,7 +173,7 @@ describe("createStreamFn speculative decoding", () => {
 		for await (const _ of await stream) { /* drain */ }
 	}
 
-	it("turns gpt-oss Harmony and Qwen native calls (and reasoning-only calls) into real tool calls", async () => {
+	it("turns gpt-oss Harmony and Qwen native calls into real tool calls, but never a reasoning-only draft (REL2-QA10)", async () => {
 		const tools = [{ name: "read_file", summary: "Read a file.", args: [{ name: "path", type: "string", required: true, help: "file path" }] }] as unknown as import("../src/types.ts").ToolHelp[];
 		const server = { baseUrl: "http://localhost:1234/v1", model: "openai/gpt-oss-120b" };
 		const replies = [
@@ -182,7 +182,8 @@ describe("createStreamFn speculative decoding", () => {
 			sse([delta({ content: "<tool_call>\n{\"name\": \"read_file\", \"arguments\": {\"path\": \"rtl/c.sv\"}}\n</tool_call>" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]),
 			sse([delta({ content: "<tool_call>\n<function=read_file>\n<parameter=path>\nrtl/d.sv\n</parameter>\n</function>\n</tool_call>" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]),
 		];
-		const paths = ["rtl/a.sv", "rtl/b.sv", "rtl/c.sv", "rtl/d.sv"];
+		// The reasoning-only draft (rtl/b.sv) is the bounded empty-reply retry, not a read.
+		const paths = ["rtl/a.sv", undefined, "rtl/c.sv", "rtl/d.sv"];
 		for (const [i, response] of replies.entries()) {
 			const fetchFn = vi.fn(async () => response) as unknown as typeof fetch;
 			const streamFn = createStreamFn({ server, serverId: "oss", speculativeDecoding: false, tools, trace, fetchFn });
@@ -190,7 +191,8 @@ describe("createStreamFn speculative decoding", () => {
 			for await (const event of await streamFn(makeModel(server), ctx)) messages.push((event as { message?: unknown; partial?: unknown }).message ?? (event as { partial?: unknown }).partial);
 			const last = messages.filter(Boolean).at(-1) as { content: { type: string; name?: string; arguments?: Record<string, unknown> }[] };
 			const call = last.content.find((c) => c.type === "toolCall");
-			expect(call).toMatchObject({ name: "read_file", arguments: { path: paths[i] } });
+			if (paths[i]) expect(call).toMatchObject({ name: "read_file", arguments: { path: paths[i] } });
+			else expect(call).toMatchObject({ name: INVALID_CALL, arguments: { raw: "(empty reply)" } });
 		}
 	});
 
