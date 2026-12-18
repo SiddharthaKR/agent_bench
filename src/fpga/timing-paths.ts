@@ -1,5 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { parseCheckTiming, parseTimingSummary } from "../autonomous/impl-gates.ts";
+import { timingVerdict } from "./signoff.ts";
 
 export interface TimingPath {
 	slack: number | null;
@@ -213,37 +215,95 @@ async function readFirstExisting(paths: readonly string[]): Promise<{ path: stri
 	return null;
 }
 
-/** Check workspace timing reports (JSON timing paths first, falling back to timing_summary.rpt). */
-export async function checkTimingReport(workspace: string): Promise<{ ok: boolean; text: string }> {
-	const jsonFile = await readFirstExisting([
-		join(workspace, "reports/timing_paths.json"),
-		join(workspace, "timing_paths.json"),
-	]);
+export interface TimingCheckResult {
+	ok: boolean;
+	text: string;
+	/** Set when the evidence is missing, unreadable or contradictory: the workflow stops instead of editing RTL. */
+	pending?: { phase: string; gate: string; reason: string };
+}
+
+const fmtNs = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? `${v.toFixed(3)} ns` : "n/a");
+
+/**
+ * Standalone timing check for the fpga-timing-check workflow step (REL2-QA11). Uses the shared setup/hold
+ * verdict: a pass needs finite WNS and WHS >= 0 from the current reports. The full-design summary report
+ * (reports/timing_summary.rpt) is authoritative; timing_paths.json is a top-N path sample used for
+ * path comparison and checked for agreement. Bitstream and routing reports are not required here; full
+ * implementation signoff stays in src/fpga/signoff.ts.
+ */
+export async function checkTimingReport(workspace: string): Promise<TimingCheckResult> {
+	const rel = (file: string) => relative(workspace, file).replace(/\\/g, "/");
+	const unverified = (reason: string, detail: string[] = []): TimingCheckResult => ({
+		ok: false,
+		text: [`Timing evidence unverified: ${reason}`, "This is missing or unreadable evidence, not a measured timing violation. Regenerate the timing reports (report_timing preset) before changing RTL.", ...detail].join("\n"),
+		pending: { phase: "timing evidence", gate: "timing report", reason: `Timing evidence unverified: ${reason}` },
+	});
+
+	let rpt: { path: string; text: string } | null;
+	let jsonFile: { path: string; text: string } | null;
+	try {
+		rpt = await readFirstExisting([join(workspace, "reports/timing_summary.rpt"), join(workspace, "timing.rpt")]);
+		jsonFile = await readFirstExisting([join(workspace, "reports/timing_paths.json"), join(workspace, "timing_paths.json")]);
+	} catch (error) {
+		return unverified(`a timing report could not be read (${(error as Error).message}).`);
+	}
+	if (!rpt && !jsonFile) return unverified("no timing report found (expected reports/timing_summary.rpt or reports/timing_paths.json).");
+
+	const problems: string[] = [];
+	let snapshot: TimingSnapshot | undefined;
 	if (jsonFile) {
-		const current = parseTimingPathsJson(jsonFile.text);
-		const baselineFile = await readFirstExisting([
-			join(workspace, "reports/timing_paths.baseline.json"),
-			join(workspace, ".agentbench/timing-baseline.json"),
-			join(workspace, "reports/timing_paths.prev.json"),
-		]);
-		const baseline = baselineFile ? parseTimingPathsJson(baselineFile.text) : undefined;
-		const comp = compareTimingSnapshots(current, baseline);
-		const ok = (comp.worstSetupSlack === null || comp.worstSetupSlack >= 0) &&
-			(comp.worstHoldSlack === null || comp.worstHoldSlack >= 0);
-		return { ok, text: formatTimingComparison(comp, current) };
-	}
-
-	const rptFile = await readFirstExisting([
-		join(workspace, "reports/timing_summary.rpt"),
-		join(workspace, "timing.rpt"),
-	]);
-	if (rptFile) {
-		const match = /WNS\(ns\)[\s\S]*?\n\s*([-\d.]+)/.exec(rptFile.text);
-		if (match && Number(match[1]) < 0) {
-			return { ok: false, text: `Negative WNS in ${rptFile.path}: ${match[1]} ns\n${rptFile.text.slice(0, 1500)}` };
+		try {
+			snapshot = parseTimingPathsJson(jsonFile.text);
+		} catch (error) {
+			problems.push(`${rel(jsonFile.path)} is not valid timing JSON (${(error as Error).message}).`);
 		}
-		return { ok: true, text: match ? `Timing passed (WNS=${match[1]} ns).` : "Timing report checked." };
+	}
+	const summary = rpt ? parseTimingSummary(rpt.text) : undefined;
+	const fromRpt = rpt ? { source: rel(rpt.path), wns: summary?.wns, whs: summary?.whs } : undefined;
+	const fromJson = jsonFile && snapshot ? { source: `${rel(jsonFile.path)} (worst of ${snapshot.setup.length} setup / ${snapshot.hold.length} hold sampled paths)`, wns: minSlack(snapshot.setup) ?? undefined, whs: minSlack(snapshot.hold) ?? undefined } : undefined;
+
+	// Any measured negative slack in any current report fails: a positive file never hides a failing one.
+	const failed = [fromRpt, fromJson].flatMap((m) => (m ? timingVerdict(m.wns, m.whs).failed.map((f) => `${f} (${m.source})`) : []));
+	// The summary report covers the whole design; the JSON is a sample. Use the report when present.
+	const primary = fromRpt ?? fromJson;
+	if (!primary) return unverified(problems[0] ?? "no readable timing report.");
+	const verdict = timingVerdict(primary.wns, primary.whs);
+	if (verdict.missing.length) problems.push(`${primary.source} has no finite ${verdict.missing.join(" or ")} value.`);
+	if (fromRpt && fromJson) {
+		for (const [name, a, b] of [["WNS", fromRpt.wns, fromJson.wns], ["WHS", fromRpt.whs, fromJson.whs]] as const) {
+			if (a !== undefined && b !== undefined && Math.abs(a - b) > 0.002) problems.push(`${fromRpt.source} and ${rel(jsonFile!.path)} disagree on ${name} (${a} vs ${b} ns); they may come from different runs.`);
+		}
 	}
 
-	return { ok: false, text: "No timing report found (expected reports/timing_paths.json or timing.rpt)." };
+	const lines = [`Timing (${primary.source}): WNS=${fmtNs(primary.wns)}, WHS=${fmtNs(primary.whs)}`];
+	if (snapshot) {
+		let baseline: TimingSnapshot | undefined;
+		try {
+			const baselineFile = await readFirstExisting([
+				join(workspace, "reports/timing_paths.baseline.json"),
+				join(workspace, ".agentbench/timing-baseline.json"),
+				join(workspace, "reports/timing_paths.prev.json"),
+			]);
+			if (baselineFile) {
+				try {
+					baseline = parseTimingPathsJson(baselineFile.text);
+				} catch (error) {
+					lines.push(`Baseline ${rel(baselineFile.path)} is unreadable (${(error as Error).message}); path comparison skipped.`);
+				}
+			}
+		} catch (error) {
+			lines.push(`Baseline could not be read (${(error as Error).message}); path comparison skipped.`);
+		}
+		lines.push(formatTimingComparison(compareTimingSnapshots(snapshot, baseline), snapshot));
+	}
+	const checks = rpt ? parseCheckTiming(rpt.text).counts : {};
+	if (checks.no_clock !== undefined || checks.unconstrained_internal_endpoints !== undefined) {
+		lines.push(`Unconstrained coverage (check_timing in ${rel(rpt!.path)}): no_clock ${checks.no_clock ?? "n/a"}, unconstrained_internal_endpoints ${checks.unconstrained_internal_endpoints ?? "n/a"}.`);
+	} else if (!snapshot?.unconstrained.length) {
+		lines.push("Unconstrained coverage: not measured (a sample of the worst paths does not show unconstrained endpoints).");
+	}
+
+	if (failed.length) return { ok: false, text: [...failed, ...problems, ...lines].join("\n") };
+	if (problems.length) return unverified(problems[0]!, [...problems.slice(1), ...lines]);
+	return { ok: true, text: ["Timing met: WNS and WHS are both >= 0.", ...lines].join("\n") };
 }

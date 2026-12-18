@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { evaluateGate } from "../src/autonomous/impl-gates.ts";
-import { signoff, signoffFromGates, signoffFromReports } from "../src/fpga/signoff.ts";
+import { signoff, signoffFromGates, signoffFromReports, timingVerdict } from "../src/fpga/signoff.ts";
 import { analyzeBenchmark } from "../src/autonomous/analyze.ts";
 import { buildSpecFrom, generateXdc } from "../src/autonomous/constraints.ts";
 import type { DesignPlan } from "../src/autonomous/plan.ts";
@@ -51,5 +51,16 @@ describe("REL2-V signoff", () => {
 		expect(signoffFromGates(spec, ctx({ reports: { ...good, "drc.rpt": trunc } })).status).toBe("unverified");
 		expect(signoffFromGates(spec, ctx({ reports: { ...good, "timing_summary.rpt": good["timing_summary.rpt"]!.replace(/ 1\.895 /, " -0.512 ") } })).status).toBe("failed");
 		expect(signoffFromGates(spec, ctx({ spec: { ...spec, resourceLimits: { dsp: 4 } } })).status).toBe("unverified");
+	});
+});
+
+describe("REL2-QA11 shared timing verdict", () => {
+	it("needs finite WNS and WHS, and fails any measured negative slack even when the other is missing", () => {
+		expect(timingVerdict(0, 0).status).toBe("pass");
+		expect(timingVerdict(0.2, undefined)).toMatchObject({ status: "unverified", missing: ["WHS"] });
+		expect(timingVerdict(Number.NaN, 0.1)).toMatchObject({ status: "unverified", missing: ["WNS"] });
+		expect(timingVerdict(undefined, -0.3)).toMatchObject({ status: "fail", missing: ["WNS"] });
+		expect(timingVerdict(0.2, -0.3).failed).toEqual(["hold timing fails: WHS -0.3 ns"]);
+		expect(signoff({ implCompleted: true, whs: -0.3, requireBitstream: false }).status).toBe("failed");
 	});
 });

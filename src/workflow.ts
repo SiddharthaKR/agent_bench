@@ -75,7 +75,7 @@ interface StepOutcome {
 	/** Failed command checks only: could the hint detectors read this output, and how many hints were produced. */
 	hintStats?: { eligible: boolean; generated: number };
 	/** Failed command whose output carries the pending-phase marker: the check belongs to a later phase and cannot pass yet. */
-	pending?: { phase: string; gate: string };
+	pending?: { phase: string; gate: string; reason?: string };
 }
 
 export interface WorkflowDeps {
@@ -302,7 +302,7 @@ async function stageStepInputs(step: WorkflowStep, vars: Record<string, string>,
 	return undefined;
 }
 
-async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob, rowsFirst = false): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number }; pending?: { phase: string; gate: string } }> {
+async function runCommand(step: CommandStep, vars: Record<string, string>, deps: WorkflowDeps, signal: AbortSignal, job?: import("./factory/jobs.ts").FactoryJob, rowsFirst = false): Promise<{ ok: boolean; text: string; failureEvidence?: WorkflowFailureEvidence; hintStats?: { eligible: boolean; generated: number }; pending?: { phase: string; gate: string; reason?: string } }> {
 	const stageError = await stageStepInputs(step, vars, deps.workspace);
 	if (stageError) return { ok: false, text: stageError };
 	if (!step.projectCommand && step.command?.length === 1) {
@@ -1147,12 +1147,12 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 	}
 
 	/** End the run at a gate that belongs to a later phase: no loop back, no retry, never a pass. */
-	function blockOnPending(step: WorkflowStep, index: number, pending: { phase: string; gate: string }): void {
-		const reason = `${pending.gate} is a placeholder until phase ${pending.phase}; it has not been generated, so this step cannot pass.`;
+	function blockOnPending(step: WorkflowStep, index: number, pending: { phase: string; gate: string; reason?: string }): void {
+		const reason = pending.reason ?? `${pending.gate} is a placeholder until phase ${pending.phase}; it has not been generated, so this step cannot pass.`;
 		state.status = "failed";
 		state.current = step.id;
 		state.blocked = { stepId: step.id, phase: pending.phase, reason };
-		state.log.push(`Round ${state.round}: Blocked at step ${index + 1}, ${step.name}: pending phase ${pending.phase}. ${reason}`);
+		state.log.push(`Round ${state.round}: Blocked at step ${index + 1}, ${step.name}: ${pending.reason ? "" : `pending phase ${pending.phase}. `}${reason}`);
 		emitState();
 	}
 

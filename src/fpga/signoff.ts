@@ -26,14 +26,27 @@ export interface SignoffInput {
 
 export interface SignoffResult { status: SignoffStatus; failed: string[]; unverified: string[] }
 
+export interface TimingVerdict { status: "pass" | "fail" | "unverified"; failed: string[]; missing: ("WNS" | "WHS")[] }
+
+/**
+ * The one setup/hold decision (REL2-QA11). A pass needs finite WNS and WHS, both >= 0.
+ * Any measured negative slack fails, even when the other value is missing; a missing value is unverified.
+ */
+export function timingVerdict(wns: number | undefined | null, whs: number | undefined | null): TimingVerdict {
+	const finite = (v: number | undefined | null): v is number => typeof v === "number" && Number.isFinite(v);
+	const failed: string[] = [];
+	if (finite(wns) && wns < 0) failed.push(`setup timing fails: WNS ${wns} ns`);
+	if (finite(whs) && whs < 0) failed.push(`hold timing fails: WHS ${whs} ns`);
+	const missing = [...(finite(wns) ? [] : ["WNS" as const]), ...(finite(whs) ? [] : ["WHS" as const])];
+	return { status: failed.length ? "fail" : missing.length ? "unverified" : "pass", failed, missing };
+}
+
 export function signoff(i: SignoffInput): SignoffResult {
 	const failed: string[] = [], unverified: string[] = [];
 	if (!i.implCompleted) unverified.push("the implementation stage did not complete");
-	if (i.wns === undefined || i.whs === undefined) unverified.push("no WNS/WHS values, so timing is not judged");
-	else {
-		if (i.wns < 0) failed.push(`setup timing fails: WNS ${i.wns} ns`);
-		if (i.whs < 0) failed.push(`hold timing fails: WHS ${i.whs} ns`);
-	}
+	const timing = timingVerdict(i.wns, i.whs);
+	failed.push(...timing.failed);
+	if (timing.missing.length) unverified.push("no WNS/WHS values, so timing is not judged");
 	if (i.unrouted === undefined || i.routingErrors === undefined) unverified.push("no routing net counts, so routing completeness is not judged");
 	else {
 		if (i.unrouted > 0) failed.push(`routing incomplete: ${i.unrouted} unrouted net(s)`);

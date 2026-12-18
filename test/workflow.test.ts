@@ -914,3 +914,35 @@ describe("check-design shipped workflows", () => {
 		}
 	});
 });
+
+describe("REL2-QA11 fpga-timing-check in a workflow", () => {
+	const steps: WorkflowStep[] = [
+		{ id: "rtl", name: "Write RTL", type: "agent", agent: "fpga", task: "{task}" },
+		{ id: "timing_check", name: "Compare timing paths", type: "command", command: ["fpga-timing-check"], onFail: { goTo: "rtl", maxRounds: 2 } },
+	];
+	async function runWith(files: Record<string, string>) {
+		const ws = await mkdtemp(join(tmpdir(), "wf-qa11-"));
+		await mkdir(join(ws, "reports"), { recursive: true });
+		for (const [name, text] of Object.entries(files)) await writeFile(join(ws, name), text, "utf8");
+		const d = deps({ workspace: ws });
+		const run = createWorkflowRun("r-qa11", workflow(steps), "", d);
+		await settle(run, () => run.start());
+		await rm(ws, { recursive: true, force: true });
+		return { run, agentRuns: (d.runAgent as ReturnType<typeof vi.fn>).mock.calls.length };
+	}
+
+	it("stops on unreadable evidence without sending the RTL agent back, and never passes", async () => {
+		const { run, agentRuns } = await runWith({ "reports/timing_paths.json": "{}" });
+		expect(run.state.status).toBe("failed");
+		expect(agentRuns).toBe(1);
+		expect(run.state.blocked).toMatchObject({ stepId: "timing_check" });
+		expect(run.state.log.join("\n")).toMatch(/timing evidence/i);
+	});
+
+	it("sends a real violation back to RTL", async () => {
+		const { run, agentRuns } = await runWith({ "reports/timing_paths.json": JSON.stringify({ setup: [{ slack: 0.2, start: "a", end: "b" }], hold: [{ slack: -0.3, start: "c", end: "d" }] }) });
+		expect(run.state.status).toBe("failed");
+		expect(agentRuns).toBeGreaterThan(1);
+		expect(run.state.blocked).toBeUndefined();
+	});
+});

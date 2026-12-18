@@ -152,10 +152,10 @@ save_bd_design`,
 			"set _part [get_property PART [current_project]]",
 			"set _setup [_emit_paths [get_timing_paths -max_paths 10 -delay_type max -nworst 1]]",
 			"set _hold [_emit_paths [get_timing_paths -max_paths 10 -delay_type min -nworst 1]]",
-			// get_timing_paths has no -unconstrained option (Vivado 2025.2); the reader counts paths without slack as unconstrained.
-			"set _unc {[]}",
+			// get_timing_paths has no -unconstrained option (Vivado 2025.2). No "unconstrained" list is written: an empty list
+			// would claim a measured zero. The reader lists paths without slack, and check_timing in the summary report covers the rest.
 			"set _fp [open \"reports/timing_paths.json\" w]",
-			"puts $_fp [_obj [format {\"part\":\"%s\",\"stage\":\"impl_1\",\"setup\":%s,\"hold\":%s,\"unconstrained\":%s} [_json_str $_part] $_setup $_hold $_unc]]",
+			"puts $_fp [_obj [format {\"part\":\"%s\",\"stage\":\"impl_1\",\"setup\":%s,\"hold\":%s} [_json_str $_part] $_setup $_hold]]",
 			"close $_fp",
 		].join("\n"),
 	},
