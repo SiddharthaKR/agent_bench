@@ -1082,7 +1082,8 @@ describe("Vivado stages in factory tasks", () => {
 	it.each([
 		["Vivado is not installed", false],
 		["a fake Vivado records its arguments", true],
-	])("runs the build check only as requested when %s, and restores the project folder", async (_name, fakeInstalled) => {
+		["Vivado stops with a Tcl error", "tcl-error"],
+	] as const)("runs the build check only as requested when %s, and restores the project folder", async (_name, fakeInstalled) => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Run synthesis on sync_fifo only. Do not edit.");
 		if (!result.ok) throw new Error(result.text);
@@ -1093,7 +1094,11 @@ describe("Vivado stages in factory tasks", () => {
 		dirs.push(tools);
 		const log = path.join(tools, "calls.txt");
 		const fake = path.join(tools, process.platform === "win32" ? "fake-vivado.cmd" : "fake-vivado");
-		if (fakeInstalled) await writeFile(fake, process.platform === "win32"
+		// The live failure seen on a hand-written .xpr: a Tcl error with no ERROR: prefix must still reach the report.
+		if (fakeInstalled === "tcl-error") await writeFile(fake, process.platform === "win32"
+			? "@echo Unknown exception\r\n@echo     while executing\r\n@echo \"open_project $xpr\"\r\n@exit /b 1\r\n"
+			: "#!/bin/sh\necho 'Unknown exception'\necho '    while executing'\necho '\"open_project $xpr\"'\nexit 1\n", { mode: 0o755 });
+		else if (fakeInstalled) await writeFile(fake, process.platform === "win32"
 			? `@echo %*>>"${log}"\r\n@echo AB_RUN synth synth_1\r\n@echo AB_STAGE synth ok\r\n@echo AB_DONE\r\n@exit /b 0\r\n`
 			: `#!/bin/sh\necho "$*" >> "${log}"\necho AB_RUN synth synth_1\necho AB_STAGE synth ok\necho AB_DONE\n`, { mode: 0o755 });
 		const projectDir = path.join(candidate.workspace, path.dirname(result.plan.xpr));
@@ -1103,7 +1108,11 @@ describe("Vivado stages in factory tasks", () => {
 			const { program, args } = await candidate.resolveFactoryCommand("build");
 			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 60000 });
 			const text = out.stdout + out.stderr;
-			if (fakeInstalled) {
+			if (fakeInstalled === "tcl-error") {
+				expect(out.code).toBe(1);
+				expect(text).toMatch(/FAIL: Vivado synth did not complete/);
+				expect(text).toMatch(/Vivado output ends with:[\s\S]*Unknown exception[\s\S]*open_project/);
+			} else if (fakeInstalled) {
 				expect(out.code, text).toBe(0);
 				expect(text).toMatch(/BENCH_AUTO build PASS \(synth completed by Vivado/);
 				const calls = (await readFile(log, "utf8")).trim().split(/\r?\n/);

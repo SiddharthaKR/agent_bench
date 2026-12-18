@@ -260,7 +260,13 @@ function build(spec) {
 		const result = spawnSync(quote(vivado), args.map(quote), { cwd: dir, encoding: "utf8", timeout: spec.seconds * 1000, shell: process.platform === "win32", windowsHide: true });
 		const lines = ((result.stdout ?? "") + (result.stderr ?? "")).split(/\\r?\\n/);
 		for (const line of lines) if (/^AB_(?:RUN|STAGE|BITSTREAM) /.test(line) && !/ failed$/.test(line)) console.log(line);
-		const problems = () => { for (const line of lines) if (/^(?:ERROR|CRITICAL WARNING):|^AB_STAGE .* failed$/.test(line)) console.log(line); };
+		// A Tcl error (for example "Unknown exception ... while executing open_project") has no ERROR: prefix, so a
+		// failure also shows the end of Vivado's output: the reason must reach the report, not only "did not complete".
+		const problems = () => {
+			for (const line of lines) if (/^(?:ERROR|CRITICAL WARNING):|^AB_STAGE .* failed$/.test(line)) console.log(line);
+			const tail = lines.filter((line) => line.trim() && !/^(?:AB_|#|INFO:|\\s*\\*\\*)/.test(line)).slice(-6);
+			if (tail.length) console.log("Vivado output ends with:\\n" + tail.join("\\n"));
+		};
 		if (result.error) return fail("could not run Vivado: " + result.error.message);
 		for (const stage of stages) if (!lines.includes("AB_STAGE " + stage + " ok")) { problems(); return fail("Vivado " + stage + " did not complete on " + spec.xpr + (result.status !== 0 ? " (exit " + result.status + ")" : "")); }
 		if (result.status !== 0 || !lines.includes("AB_DONE")) { problems(); return fail("Vivado did not finish (exit " + result.status + ")"); }
