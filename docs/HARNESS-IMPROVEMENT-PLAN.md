@@ -17,7 +17,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 3 · REL3-A5/C1 P0 | [Trustworthy verification](#r3-verification) | Classify simulation results, then prove the reported failure before RTL repair. R3: DONE offline (`cf32500`, `1135d10`, `a81be94`): classified results, no `pass count 0` or empty-control pass, reported failure proven before the first RTL edit, waveform bound to its run. Open: a debug baseline that already fails is not yet separated from the reported defect. |
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
 | 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), stage exclusions (`3ae9b1e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
-| 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Preserve standalone Factory New and separate sessions. Transfer a reviewed action plan only on request. |
+| 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Preserve standalone Factory New and separate sessions. Transfer a reviewed action plan only on request. R3: `70a37b6`. The handoff UI reuses G request ownership, and findings are context only. Open: click-through in the running app and the JA layout, result-back, J4.4 measurement. |
 | 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
 | 9 · REL3-E/C2 P1 | [Mixed designs and real repair](#rel3-e-mixed-hardware-and-software-projects) | Exercise applicable Vitis, Python/RTL and DSP checks on synthetic projects. Preserve the existing incomplete-result guard now. |
@@ -1283,6 +1283,30 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-18 · REL3-J optional handoff (`70a37b6`) on r3/daily-fpga-agent.**
+
+*J0 review:*
+- Already covered: standalone Factory New and session reopen (REL3-F/G); session chips that send another session's summary as context; and G request ownership, where the server reads Factory intent only from the typed request at the end of a message.
+- Missing: an editable, reviewed transfer from an Agent reply into a new Factory chat.
+- Smallest change: Work UI only, with no server change, no model call and no new storage.
+
+*Implemented:*
+- "Send plan to Factory" appears on FPGA Agent replies, never in Factory.
+- An editable review offers the task (the user's own preceding request, verbatim) and the findings (the reply, marked unconfirmed).
+- Confirming opens a blank Factory chat in the same project, with the task in the composer and a removable plan chip.
+- The draft is in memory and used once. It is cleared by any reset (switch, New, project or agent change) and by Cancel.
+- The findings go as a context block; the typed task is the request.
+
+*Checks:*
+- Logic tests: 3.
+- The Factory runs only the sent task (EN/JA): handed-over findings asking for a depth edit and a bitstream yielded a lint-only plan, with no worker and the source unchanged.
+- Web 298/298 (69 files, including i18n coverage). Both typechecks pass.
+
+*Not done:*
+- Clicking through in the running app, and the Japanese layout: not checked this session.
+- Bringing a Factory result back to the Agent via the same mechanism.
+- J4.4 savings comparison. It needs paired traces, and no savings are claimed.
 
 **2026-12-18 · REL3-H1 stage exclusions (`3ae9b1e`) and REL3-B2 evaluation (`282f733`) on r3/daily-fpga-agent.**
 
