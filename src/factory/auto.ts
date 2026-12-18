@@ -32,7 +32,9 @@ export interface AutoFactoryPlan {
 	request: string;
 	target: { module: string; file: string; instances: { parent: string; name: string; file: string }[] };
 	/** verify runs checks only: no editing worker, no promotion. */
-	operation: "modify" | "verify";
+	operation: "modify" | "verify" | "add" | "debug";
+	/** New HDL files the request names, with the module each must define. */
+	added: { module: string; file: string }[];
 	/** The only source files a worker may change. */
 	editable: string[];
 	checks: { id: string; description: string }[];
@@ -63,13 +65,14 @@ function matchModules(request: string, names: string[]): string[] {
  * Verification-only when the request says not to edit, or asks to verify/check/test and names no change.
  * Deterministic: a model never widens a verify request into an edit.
  */
-export function operationOf(request: string): "modify" | "verify" {
+export function operationOf(request: string): "modify" | "verify" | "debug" {
 	const noEdit = /\b(?:without|no)\s+(?:edit|editing|chang|modif)|\b(?:do not|don't|dont|never)\s+(?:edit|change|modify|touch)\b|read[- ]only/i.test(request)
 		|| /(?:編集|変更|修正)(?:せず|しない|しないで|なし)/.test(request);
 	if (noEdit) return "verify";
 	const verifyWord = /\b(?:verify|check|test|validate|simulate)\b/i.test(request) || /検証|確認|テスト/.test(request);
 	const changeWord = /\b(?:change|add|fix|modify|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|debug)\b/i.test(request)
 		|| /変更|追加|修正|実装|削除|置き換|直し/.test(request);
+	if (/\b(?:debug|diagnose|bug|broken|drops?|dropped|loses?|lost|hangs?|stuck|wrong)\b/i.test(request) || /デバッグ|不具合|バグ|失われ|欠落|ハング/.test(request)) return "debug";
 	return verifyWord && !changeWord ? "verify" : "modify";
 }
 
@@ -134,7 +137,24 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const designSet = new Set(designFiles);
 	const modules = facts.modules.map((m) => ({ ...m, file: toRoot(m.file) })).filter((m) => designSet.has(m.file));
 	const names = [...new Set(modules.map((m) => m.name))].sort();
-	const operation = operationOf(request);
+	let operation: AutoFactoryPlan["operation"] = operationOf(request);
+	// REL3-A5: a request that names a new HDL file adds a module there. The file name is the module name.
+	const added: AutoFactoryPlan["added"] = [];
+	if (operation === "modify") {
+		for (const raw of new Set(request.match(/(?:\.{1,2}\/|\/)?[\w.-]+(?:\/[\w.-]+)*\.s?v(?![\w])/g) ?? [])) {
+			const file = path.posix.normalize(raw.replace(/\\/g, "/"));
+			if (designSet.has(file) || await stat(path.join(root, file)).then(() => true, () => false)) continue;
+			if (file.startsWith("../") || path.posix.isAbsolute(file)) {
+				return { ok: false, reason: "unsupported", text: `${raw} is outside the open folder. New files must be created inside the project.` };
+			}
+			const module = path.posix.basename(file).replace(/\.s?v$/, "");
+			if (!/^[A-Za-z_]\w*$/.test(module)) return { ok: false, reason: "unsupported", text: `${file} is not a valid module file name.` };
+			const existing = modules.find((m) => m.name === module);
+			if (existing) return { ok: false, reason: "unsupported", text: `Module ${module} already exists in ${existing.file}. Choose a new module name.` };
+			added.push({ module, file });
+		}
+		if (added.length) operation = "add";
+	}
 	let matched = matchModules(request, names);
 	// Verifying the whole design needs no module name: use the project's top.
 	if (operation === "verify" && !matched.length && facts.top && names.includes(facts.top.name)) matched = [facts.top.name];
@@ -151,11 +171,12 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const target = definitions[0]!;
 	const instances = modules.flatMap((m) => m.instances.filter((i) => i.module === target.name).map((i) => ({ parent: m.name, name: i.name, file: m.file })));
 	const verify = operation === "verify";
-	const editable = verify ? [] : [...new Set([target.file, ...instances.map((i) => i.file)])];
+	const editable = verify ? [] : [...new Set([...added.map((a) => a.file), target.file, ...instances.map((i) => i.file)])];
+	designFiles.push(...added.map((a) => a.file));
 
 	const limitations: string[] = [];
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; modules?: string[] }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
@@ -168,18 +189,27 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
 		checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, control: true };
 	}
+	if (added.length) {
+		if (!facts.top) return { ok: false, reason: "unsupported", text: `${facts.xpr} names no design top, so the added module cannot be checked for reachability.` };
+		checks.push({ id: "elaboration", description: `${added.map((a) => a.module).join(", ")} must be instantiated under ${facts.top.name}.` });
+		checkConfig.elaboration = { top: facts.top.name, files: [], seconds: 120, modules: added.map((a) => a.module) };
+		const sourceSet = design[0]!.name;
+		for (const a of added) limitations.push(`Add ${a.file} to ${sourceSet} in ${facts.xpr} before building in Vivado. This task does not edit the .xpr.`);
+	}
 	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
 
-	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
+	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
 	const goal = {
 		goalChecks: checks.map((c) => c.id),
 		requirements: verify ? [{ id: "request", text: request, checks: ["regression"] }] : [
 			{ id: "request", text: request, checks: ["acceptance"] },
 			...(checkConfig.regression ? [{ id: "preserve", text: `Preserve the behavior checked by the project's simulation bench ${simulation!.top}.`, checks: ["regression"] }] : []),
+			...(checkConfig.elaboration ? [{ id: "integrate", text: `Instantiate ${added.map((a) => a.module).join(", ")} under the design top ${facts.top!.name}.`, checks: ["elaboration"] }] : []),
 		],
 	};
-	const original = Object.fromEntries(editable.map((file) => [file, `${AUTO_ORIGINAL_DIR}/${file}`]));
+	// New files have no original: the control drops them.
+	const original = Object.fromEntries(editable.map((file) => [file, added.some((a) => a.file === file) ? "" : `${AUTO_ORIGINAL_DIR}/${file}`]));
 	const commands = Object.fromEntries(checks.map((c) => [c.id, `node ${AUTO_DRIVER_PATH} ${c.id}`]));
 	const files: Record<string, string> = {
 		"project.json": JSON.stringify({ commands }, null, "\t") + "\n",
@@ -187,35 +217,38 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original, checks: checkConfig }, null, "\t") + "\n",
 		[AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE,
 		// Sealed copies of the editable files: the known-bad control for the acceptance bench.
-		...Object.fromEntries(await Promise.all(editable.map(async (file) => [original[file]!, await readFile(path.join(root, file), "utf8")]))),
+		...Object.fromEntries(await Promise.all(editable.filter((file) => original[file]).map(async (file) => [original[file]!, await readFile(path.join(root, file), "utf8")]))),
 	};
 
 	const scope = [
 		`Vivado project: ${facts.xpr}${facts.part ? ` (part ${facts.part})` : ""}.`,
-		`Target module ${target.name} is defined in ${target.file}.`,
+		...added.map((a) => `Create ${a.file} defining module ${a.module}, and instantiate it in ${target.name}.`),
+		`${added.length ? "Integrate into" : "Target"} module ${target.name}, defined in ${target.file}.`,
 		...instances.map((i) => `It is instantiated as ${i.name} in ${i.parent} (${i.file}).`),
 		verify ? "This is a verification-only task. No file may be edited." : `Edit only: ${editable.join(", ")}. Keep ports, reset behavior and anything the request does not change.`,
 	].join("\n");
 	const implement: AgentStep = {
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
 		tools: ["read_file", "search_code", "replace_lines", "write_file"],
-		task: `Make exactly this change requested by the user:\n${request}\n\n${scope}`,
+		task: operation === "debug"
+			? `Fix this problem reported by the user:\n${request}\n\nA separate worker wrote the reproducer ${AUTO_ACCEPTANCE_PATH}; it fails on the current design. Read it and the failing output, find the cause in the design (not the bench), and make the smallest repair.\n\n${scope}`
+			: `Make exactly this change requested by the user:\n${request}\n\n${scope}`,
 		outputs: editable.map((file, i) => ({ name: i ? `rtl${i}` : "rtl", kind: "hdl_source" as const, path: file, required: true })),
 	};
 	const testbench: AgentStep = {
 		id: "testbench", name: "Write an independent acceptance bench", type: "agent", agent: "factory-testbench", takeover: "default",
 		tools: ["read_file", "write_file", "replace_lines", "calc_numbers"],
 		protect: editable,
-		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that checks this requested change:\n${request}\n\n${scope}\nInstantiate the design as the project uses it. Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
+		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\nInstantiate the design as the project uses it. Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });
 	const steps: Workflow["steps"] = verify ? [command("regression", "Run the project's bench")] : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
-		implement,
-		testbench,
+		...(operation === "debug" ? [testbench, implement] : [implement, testbench]),
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
 		command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 }),
+		...(checkConfig.elaboration ? [command("elaboration", "Check the added module is in the design", { goTo: "implement", maxRounds: 3 })] : []),
 	];
 	steps.push(
 		{

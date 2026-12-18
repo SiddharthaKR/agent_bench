@@ -47,6 +47,26 @@ function simulate(files, top, seconds) {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
+// The design top elaborates with every added module somewhere beneath it: an unused file that compiles is not a delivered feature.
+function elaborate(files, top, modules) {
+	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
+	try {
+		const image = path.join(dir, "elab.vvp");
+		const include = config.include.flatMap((folder) => ["-I", path.resolve(folder)]);
+		const compile = spawnSync("iverilog", ["-g2012", "-s", top, "-o", image, ...include, ...files.map((file) => path.resolve(file))], { encoding: "utf8", timeout: 120000 });
+		show(compile);
+		if (compile.error) return fail("could not run iverilog: " + compile.error.message);
+		if (compile.status !== 0) return fail("elaboration failed for " + top);
+		const scopes = readFileSync(image, "utf8");
+		// Icarus lists each instance as .scope module, "<instance>" "<module>".
+		const instantiated = new Set([...scopes.matchAll(/\\.scope module, "[^"]*" "([^"]+)"/g)].map((m) => m[1]));
+		const missing = modules.filter((module) => !instantiated.has(module));
+		if (missing.length) return fail(missing.join(", ") + " is not instantiated under " + top);
+		console.log("BENCH_AUTO " + name + " PASS (" + modules.join(", ") + " under " + top + ")");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
 function run() {
 	if (!check) return fail("unknown check " + name);
 	const files = [...config.design, ...check.files];
@@ -55,12 +75,13 @@ function run() {
 	let top = check.top;
 	if (!top) top = /^\\s*module\\s+([A-Za-z_]\\w*)/m.exec(readFileSync(check.files[0], "utf8"))?.[1];
 	if (!top) return fail("no module found in " + check.files[0]);
+	if (check.modules) return elaborate(files, top, check.modules);
 	const result = simulate(files, top, check.seconds);
 	show({ stdout: result.text });
 	if (!result.ok) return fail(result.reason);
 	if (check.control) {
 		// Known-bad control: the same bench on the sealed original design must fail, or it does not check the change.
-		const original = [...config.design.map((file) => config.original[file] ?? file), ...check.files];
+		const original = [...config.design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
 		const control = simulate(original, top, check.seconds);
 		if (control.ok) return fail("the bench also passes on the unmodified design, so it does not check the requested change");
 		console.log("control: the bench fails on the unmodified design (" + control.reason + ")");

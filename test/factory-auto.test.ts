@@ -17,6 +17,8 @@ const english = "Run the factory to change FIFO depth from 16 to 32. Preserve wi
 const japanese = "ファクトリーで FIFO の深さを 16 から 32 に変更してください。幅とレイテンシは維持してください。";
 const env = withIcarusOnPath();
 const hasSimulator = spawnSync("iverilog", ["-V"], { env }).status === 0;
+const addEnglish = "Add a new module pkt_counter in hw/rtl/pkt_counter.sv that counts accepted output words, and instantiate it in stream_top.";
+const addJapanese = "hw/rtl/pkt_counter.sv に新しいモジュール pkt_counter を追加し、stream_top でインスタンス化して出力ワード数を数えてください。";
 const dirs: string[] = [];
 async function copyFixture(): Promise<string> {
 	const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-"));
@@ -129,6 +131,52 @@ describe("automatic factory preparation", () => {
 		const result = await prepareAutoFactory(root, "Verify sync_fifo without editing it.");
 		expect(result).toMatchObject({ ok: false, reason: "unsupported" });
 		expect(result.ok ? "" : result.text).toContain("no self-checking simulation bench");
+	});
+
+	// REL3-A5: add a module in a new file, integrated into the named parent and checked for reachability from the top.
+	it.each([["English", addEnglish], ["Japanese", addJapanese]])("prepares an add task with the new file, its parent and an elaboration check (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe("add");
+		expect(result.plan.added).toEqual([{ module: "pkt_counter", file: "hw/rtl/pkt_counter.sv" }]);
+		expect(result.plan.target.module).toBe("stream_top");
+		expect(result.plan.editable).toEqual(["hw/rtl/pkt_counter.sv", "hw/rtl/stream_top.sv"]);
+		expect(result.plan.checks.map((c) => c.id)).toEqual(["regression", "acceptance", "elaboration"]);
+		expect(result.plan.limitations.join("\n")).toContain("Add hw/rtl/pkt_counter.sv to sources_1 in hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+		const config = JSON.parse(result.files["checks/bench-auto.json"]!);
+		expect(config.design).toContain("hw/rtl/pkt_counter.sv");
+		expect(config.checks.elaboration).toMatchObject({ top: "stream_top", modules: ["pkt_counter"] });
+		expect(result.inputs).not.toContain("hw/rtl/pkt_counter.sv");
+	});
+
+	it.each([
+		["a module name that already exists", "Add a new module sync_fifo in hw/rtl/extra/sync_fifo.sv and instantiate it in stream_top.", /sync_fifo already exists in hw\/rtl\/sync_fifo.sv/],
+		["a path outside the project", "Add a new module cnt in ../cnt.sv and instantiate it in stream_top.", /outside the open folder/],
+	])("refuses an add task with %s", async (_name, request, reason) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok).toBe(false);
+		expect(result.ok ? "" : result.text).toMatch(reason);
+	});
+
+	it.each([
+		["English", "Debug dropped words in sync_fifo when it is full and fix it."],
+		["Japanese", "sync_fifo が満杯のときにワードが失われる不具合をデバッグして修正してください。"],
+	])("prepares a debug task that writes the reproducer before the repair (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe("debug");
+		expect(result.workflow.steps.map((s) => s.id)).toEqual(["baseline", "testbench", "implement", "regression", "acceptance", "review"]);
+		const bench = result.workflow.steps.find((s) => s.id === "testbench") as AgentStep;
+		expect(bench.task).toContain("must fail on the current design");
+		const implement = result.workflow.steps.find((s) => s.id === "implement") as AgentStep;
+		expect(implement.task).toContain("smallest repair");
+		expect(implement.task).toContain("factory/tests/acceptance_tb.sv");
+		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.acceptance.control).toBe(true);
 	});
 
 	it("asks for the module when the request names none it can match", async () => {
@@ -390,6 +438,33 @@ endmodule
 			expect(run.state.factory?.promotedWorkspace).toBeUndefined();
 			expect(await factoryCandidateChanges(candidate.workspace)).toEqual([]);
 			expect(await listFiles(root)).toEqual(before);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 60000);
+
+	it.skipIf(!hasSimulator).each([
+		["instantiated under the top", true, 0, /BENCH_AUTO elaboration PASS/],
+		["compiled but never instantiated", false, 1, /pkt_counter is not instantiated under stream_top/],
+	])("checks that an added module is %s", async (_name, instantiate, code, output) => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		try {
+			const result = await prepareAutoFactory(root, addEnglish);
+			if (!result.ok) throw new Error(result.text);
+			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
+			await writeFile(path.join(candidate.workspace, "hw", "rtl", "pkt_counter.sv"), "module pkt_counter (input logic clk, rst, inc, output logic [15:0] count);\n\talways_ff @(posedge clk) count <= rst ? '0 : count + inc;\nendmodule\n");
+			if (instantiate) {
+				const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
+				await writeFile(top, (await readFile(top, "utf8")).replace("endmodule", "\tlogic [15:0] words;\n\tpkt_counter u_count (.clk(clk), .rst(rst), .inc(out_valid && out_ready), .count(words));\nendmodule"));
+			}
+			const { program, args } = await candidate.resolveFactoryCommand("elaboration");
+			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 60000 });
+			expect(out.code).toBe(code);
+			expect(out.stdout + out.stderr).toMatch(output);
 		} finally {
 			vi.unstubAllEnvs();
 		}
