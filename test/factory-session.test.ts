@@ -695,3 +695,38 @@ describe("native Vivado lint in the Factory", () => {
 		}
 	}, 120000);
 });
+
+// REL3-H1 stage exclusions through chat: the preview states the exclusion and nothing outside it runs.
+describe("stage exclusions in Factory chat", () => {
+	it.each([
+		["English", "Run synthesis on stream_top, no bitstream."],
+		["Japanese", "stream_top の論理合成のみ。ビットストリームは生成しないで。"],
+	])("previews synthesis only with the exclusion and builds nothing more (%s)", async (_locale, request) => {
+		vi.stubEnv("VIVADO_BIN", path.join(folder, "no-vivado.bat"));
+		try {
+			const f = await openFactory(["Built."]);
+			await f.turn(f.session, request);
+			expect(f.cards.at(-1)?.label).toBe("Run factory task");
+			expect(f.cards.at(-1)?.command).toMatch(/Vivado synthesis with the project's own active runs/);
+			expect(f.cards.at(-1)?.command).toMatch(/Ruled out by the request: bitstream generation/);
+			expect(f.model.workers()).toBe(0);
+			const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+			const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")) as { state: { steps: { stepId: string; text: string }[] } };
+			expect(saved.state.steps.map((s) => s.stepId)).toEqual(["build", "review"]);
+			expect(saved.state.steps[0]!.text).toMatch(/UNAVAILABLE: Vivado was not found, so synth did not run/);
+			expect(saved.state.steps[0]!.text).not.toMatch(/\bimpl\b|bitstream/);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	});
+	it.each([
+		["English", "Do not generate a bitstream."],
+		["English", "Generate a bitstream for stream_top but skip implementation."],
+	])("starts nothing for an exclusion alone or a conflict (%s: %s)", async (_locale, request) => {
+		const f = await openFactory(["What should run?"]);
+		await f.turn(f.session, request);
+		expect(f.cards.some((c) => c.label === "Run factory task")).toBe(false);
+		expect(f.model.workers()).toBe(0);
+		await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
+	});
+});

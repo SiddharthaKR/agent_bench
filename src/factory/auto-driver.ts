@@ -247,6 +247,9 @@ function integrate(spec) {
 function build(spec) {
 	const vivado = findVivado();
 	const stages = ["synth", ...(spec.stage !== "synth" ? ["impl"] : []), ...(spec.stage === "bitstream" ? ["bitstream"] : [])];
+	// REL3-H1: the approved exclusions bind the build whatever stage argument reaches it.
+	const refused = stages.filter((stage) => (spec.excluded ?? []).includes(stage));
+	if (refused.length) return fail("the request ruled out " + refused.join(", ") + ", so this build was refused. Nothing was run.");
 	if (!vivado) return fail("UNAVAILABLE: Vivado was not found, so " + stages.join(", ") + " did not run on " + spec.xpr + ". Nothing was built.");
 	const xprDir = path.dirname(path.resolve(spec.xpr));
 	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-viv-"));
@@ -270,6 +273,12 @@ function build(spec) {
 		if (result.error) return fail("could not run Vivado: " + result.error.message);
 		for (const stage of stages) if (!lines.includes("AB_STAGE " + stage + " ok")) { problems(); return fail("Vivado " + stage + " did not complete on " + spec.xpr + (result.status !== 0 ? " (exit " + result.status + ")" : "")); }
 		if (result.status !== 0 || !lines.includes("AB_DONE")) { problems(); return fail("Vivado did not finish (exit " + result.status + ")"); }
+		if (spec.stage !== "bitstream") {
+			const written = [];
+			const look = (folder) => { for (const entry of readdirSync(folder, { withFileTypes: true })) { const full = path.join(folder, entry.name); if (entry.isDirectory()) look(full); else if (entry.name.toLowerCase().endsWith(".bit") && statSync(full).mtimeMs >= started) written.push(path.relative(xprDir, full)); } };
+			look(xprDir);
+			if (written.length) return fail("Vivado wrote a bitstream (" + written.join(", ") + ") although only " + stages.join(", ") + " was approved. It is discarded with the project folder.");
+		}
 		if (spec.stage === "bitstream") {
 			const name = lines.find((line) => line.startsWith("AB_BITSTREAM "))?.slice(13);
 			const bit = name ? path.resolve("factory", "reports", name) : undefined;

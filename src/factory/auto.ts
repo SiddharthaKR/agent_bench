@@ -114,11 +114,50 @@ export function lintOf(request: string): boolean {
 }
 
 /** REL3-H4: the furthest Vivado stage the request asks for. Bitstream implies implementation, which implies synthesis. */
-export function vivadoStageOf(request: string): "synth" | "impl" | "bitstream" | undefined {
-	if (/\bbit\s*-?stream\b|\bbit\s*file\b/i.test(request) || /ビットストリーム/.test(request)) return "bitstream";
-	if (/\b(?:implementation|place[\s-]+and[\s-]+route|run\s+impl)\b/i.test(request) || /インプリメンテーション|インプリ|配置配線/.test(request)) return "impl";
-	if (/\bsynth(?:esis|esize|esise|esized|esised)?\b/i.test(request) || /合成/.test(request)) return "synth";
-	return undefined;
+export type VivadoStage = "synth" | "impl" | "bitstream";
+export type ExcludedStage = VivadoStage | "simulation";
+export interface StageScope { stage?: VivadoStage; excluded: ExcludedStage[]; conflict?: string }
+const STAGE_ORDER: readonly VivadoStage[] = ["synth", "impl", "bitstream"];
+export const STAGE_NAMES: Record<ExcludedStage, string> = { synth: "synthesis", impl: "implementation", bitstream: "bitstream generation", simulation: "simulation" };
+// One scan, longest names first, so インプリメンテーション is one mention and "synthesis" is never also "synth".
+const STAGE_MENTION = /(\bbit\s*-?stream\b|\bbit\s*file\b|ビットストリーム)|(\bimplementation\b|\bplace[\s-]+and[\s-]+route\b|\brun\s+impl\b|インプリメンテーション|インプリ|配置配線)|(\bsynth(?:esis|esize|esise|esized|esised)?\b|合成)|(\bsimulat(?:e|es|ed|ion|ions|ing)\b|\bsims?\b|シミュレーション)/gi;
+const NEGATION_BEFORE = /\b(?:no|not|without|never|skip|skipping|avoid|excluding|except|don'?t|dont|do\s+not|ask(?:\s+me)?\s+before|stop\s+before|wait\s+before|pause\s+before|confirm\s+before|check\s+with\s+me\s+before)\b/gi;
+const NEGATION_AFTER = /^\s*(?:is\s+|are\s+)?(?:not\s+(?:needed|required|wanted)|unnecessary)\b|^[^、。,]*?(?:しない|せず|不要|なし|無し|禁止|しなくて|やめて|前に(?:確認|聞|止め|停止)|前で(?:止め|停止)|の前まで)/i;
+
+/**
+ * REL3-H1 stage exclusions: which Vivado stage a request authorizes and which stages it rules out, clause by clause.
+ * Quoted examples carry no authority. An exclusion never authorizes a lower stage by itself, and a requested stage that
+ * needs an excluded one is a conflict to ask about, never a relaxed exclusion. "Stop before the simulation" after an
+ * edit is a stopping point (stopOf), not an exclusion.
+ */
+export function stageScopeOf(request: string): StageScope {
+	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|'[^']*'|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ");
+	const wanted = new Set<VivadoStage>();
+	const excluded = new Set<ExcludedStage>();
+	for (const clause of text.split(/[.;!?。．；！？\n,、]|\bbut\b|けど|が、/i)) {
+		const mentions = [...clause.matchAll(STAGE_MENTION)].map((m) => ({ stage: (["bitstream", "impl", "synth", "simulation"] as const)[m.slice(1).findIndex(Boolean)]!, start: m.index!, end: m.index! + m[0].length }));
+		mentions.forEach((m, i) => {
+			// A negation reaches the mention unless a coordinated phrase starts in between ("Don't edit and run synthesis").
+			const gap = clause.slice(i ? mentions[i - 1]!.end : 0, m.start);
+			const last = [...gap.matchAll(NEGATION_BEFORE)].at(-1);
+			const before = last !== undefined && !/\b(?:and|then|also)\b/i.test(gap.slice(last.index! + last[0].length));
+			const after = NEGATION_AFTER.test(clause.slice(m.end, mentions[i + 1]?.start ?? clause.length));
+			if (before || after) excluded.add(m.stage);
+			else if (m.stage !== "simulation") wanted.add(m.stage);
+		});
+	}
+	const list = (["synth", "impl", "bitstream", "simulation"] as const).filter((s) => excluded.has(s));
+	const both = [...wanted].filter((s) => excluded.has(s));
+	if (both.length) return { excluded: list, conflict: `The request both asks for and rules out ${both.map((s) => STAGE_NAMES[s]).join(" and ")}.` };
+	const stage = STAGE_ORDER.filter((s) => wanted.has(s)).at(-1);
+	const needed = stage ? STAGE_ORDER.slice(0, STAGE_ORDER.indexOf(stage)).filter((s) => excluded.has(s)) : [];
+	if (stage && needed.length) return { excluded: list, conflict: `${STAGE_NAMES[stage][0]!.toUpperCase()}${STAGE_NAMES[stage].slice(1)} needs ${needed.map((s) => STAGE_NAMES[s]).join(" and ")}, which the request rules out.` };
+	return { ...(stage ? { stage } : {}), excluded: list };
+}
+
+/** The Vivado stage a request authorizes, after its exclusions. */
+export function vivadoStageOf(request: string): VivadoStage | undefined {
+	return stageScopeOf(request).stage;
 }
 
 export function operationOf(request: string): AutoIntent {
@@ -163,7 +202,13 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const root = path.resolve(folder);
 	const intent = operationOf(request);
 	if (intent === "read-only") return { ok: false, reason: "read-only", text: "This is a question or status request, not a task to run, so nothing was started. Answer it by reading the project." };
-	if (intent === "unclear") return { ok: false, reason: "unclear", text: "The request does not say what to change or check, so nothing was started. Ask the user one question: what should change, or what should be verified?" };
+	// REL3-H1 stage exclusions: resolved once here, recorded in the approved config, enforced by the driver.
+	const stageScope = stageScopeOf(request);
+	const ruledOut = stageScope.excluded.map((s) => STAGE_NAMES[s]).join(", ");
+	if (stageScope.conflict) return { ok: false, reason: "contradictory-stop", text: `${stageScope.conflict} No exclusion is relaxed, so nothing was started. Ask the user which stage to run, or whether to lift the exclusion.` };
+	if (intent === "unclear") return { ok: false, reason: "unclear", text: stageScope.excluded.length && !stageScope.stage
+		? `The request only rules out ${ruledOut}; it does not ask for anything to run, so nothing was started. Ask the user one question: what should run?`
+		: "The request does not say what to change or check, so nothing was started. Ask the user one question: what should change, or what should be verified?" };
 	const present: string[] = [];
 	for (const rel of AUTO_GENERATED_PATHS) if (await stat(path.join(root, rel)).then(() => true, () => false)) present.push(rel);
 	if (present.length) {
@@ -327,7 +372,14 @@ export async function prepareAutoFactory(folder: string, request: string, option
 
 	// REL3-H4: a Vivado stage runs the project's own runs on the candidate copy. IP and block designs need output
 	// products this copy does not reproduce, so the stage is refused rather than replaced by an RTL-only build.
-	const stage = vivadoStageOf(request);
+	const stage = stageScope.stage;
+	// Every route except a stage-only build or lint checks with simulation, so an excluded simulation blocks it before any edit.
+	if (stageScope.excluded.includes("simulation") && !(verify && stage)) {
+		return { ok: false, reason: "contradictory-stop", text: verify
+			? `Checking ${target.name} without editing runs the project's simulation bench, and the request rules out simulation. Nothing was started. Ask the user whether to allow the simulation, or to run only lint or a Vivado stage.`
+			: `This route checks every change by simulation: an independent acceptance bench${simulation?.top ? ` and the project's bench ${simulation.top}` : ""}. The request rules out simulation, so nothing was started and nothing was edited. Ask the user whether to allow simulation for this change.` };
+	}
+	const excludedStages = stageScope.excluded.filter((s): s is VivadoStage => s !== "simulation");
 	// A build needs every design source and the active constraints, not only what simulation reads.
 	const buildInputs = stage ? [...design[0]!.files, ...facts.filesets.filter((s) => s.type === "Constrs").flatMap((s) => s.files)] : [];
 	const buildOutside = buildInputs.map((f) => toRoot(f.path)).filter((file) => file.startsWith("../") || path.posix.isAbsolute(file));
@@ -342,7 +394,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
 	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; modules?: string[]; build?: { script: string; xpr: string; stage: "synth" | "impl" | "bitstream"; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
@@ -356,7 +408,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (stage) {
 		const stageNames = { synth: "synthesis", impl: "synthesis and implementation", bitstream: "synthesis, implementation and the bitstream" } as const;
 		checks.push({ id: "build", description: `Vivado ${stageNames[stage]} with the project's own active runs on the candidate copy of ${facts.xpr}.` });
-		checkConfig.build = { files: [], seconds: 7200, build: { script: AUTO_BUILD_TCL, xpr: facts.xpr, stage, seconds: 7200 } };
+		checkConfig.build = { files: [], seconds: 7200, build: { script: AUTO_BUILD_TCL, xpr: facts.xpr, stage, excluded: excludedStages, seconds: 7200 } };
 		if (stage !== "synth") checks.push({ id: "timing", description: "Setup and hold slack from the routed design's timing summary of this build." });
 	}
 	if (!verify) {
@@ -389,6 +441,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		? `${verify ? "No simulation runs." : "Simulation uses Icarus Verilog."} Vivado runs the project's own ${stage === "synth" ? "synthesis run" : "synthesis and implementation runs"} on the candidate copy; without Vivado the build check reports unavailable and the task is not verified.${stage === "synth" ? " Implementation and timing are not run." : ""}`
 		: "Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
+	if (stageScope.excluded.length) limitations.push(`Ruled out by the request: ${ruledOut}. ${excludedStages.length ? "The build check refuses those stages and fails if Vivado writes a bitstream it was not approved to write." : "No step runs it."}`);
 
 	const stop = stopOf(request);
 	if (stop === "edit" && verify) return { ok: false, reason: "contradictory-stop", text: "A verification-only request edits nothing, so it cannot stop after an edit. Nothing was started. Ask the user whether to change the design or only run the checks." };

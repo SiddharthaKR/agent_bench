@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { continuationOf, describeAutoFactoryPlan, operationOf, prepareAutoFactory, retryOf, stagedSourcesMatch, vivadoStageOf } from "../src/factory/auto.ts";
+import { continuationOf, describeAutoFactoryPlan, operationOf, prepareAutoFactory, retryOf, stageScopeOf, stagedSourcesMatch, vivadoStageOf } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
@@ -1150,4 +1150,109 @@ describe("lint engine selection for projects with IP", () => {
 		expect(result.workflow.vars).toMatchObject({ lintChecks: "vivado", lintXpr: result.plan.xpr, lintTop: "sync_fifo" });
 		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Native Vivado RTL lint \(synth_design -lint\) of sync_fifo/);
 	});
+});
+
+// REL3-H1 stage exclusions: an exclusion binds the plan, the approved config and the build itself.
+describe("stage exclusions", () => {
+	const ids = (steps: { id: string }[]) => steps.map((s) => s.id);
+	it.each([
+		["Run synthesis on stream_top, no bitstream.", { stage: "synth", excluded: ["bitstream"] }],
+		["論理合成のみ。ビットストリームは生成しないで。", { stage: "synth", excluded: ["bitstream"] }],
+		["Run through implementation on stream_top without generating a bitstream.", { stage: "impl", excluded: ["bitstream"] }],
+		["配置配線まで。ビットストリームは不要。", { stage: "impl", excluded: ["bitstream"] }],
+		["ビットストリームを生成せずに配置配線まで実行して。", { stage: "impl", excluded: ["bitstream"] }],
+		["Run synthesis on stream_top and ask before implementation.", { stage: "synth", excluded: ["impl"] }],
+		["Edit the RTL. Do not run any simulation.", { excluded: ["simulation"] }],
+		["Lint only. Do not synthesize.", { excluded: ["synth"] }],
+		["Do not generate a bitstream.", { excluded: ["bitstream"] }],
+		// Positive controls and boundaries that are not exclusions.
+		["Generate the bitstream for stream_top. Do not edit.", { stage: "bitstream", excluded: [] }],
+		["Don't touch the RTL and run synthesis on stream_top.", { stage: "synth", excluded: [] }],
+		["Change the FIFO depth to 32, then stop before the simulation.", { excluded: [] }],
+		['Run synthesis. The doc says "no bitstream" somewhere.', { stage: "synth", excluded: [] }],
+	] as const)("resolves %j", (request, expected) => {
+		expect(stageScopeOf(request)).toEqual(expected);
+	});
+	it("never relaxes an exclusion to satisfy a stage that needs it", () => {
+		expect(stageScopeOf("Generate a bitstream for stream_top but skip implementation.").conflict).toMatch(/Bitstream generation needs implementation/);
+		expect(stageScopeOf("Run synthesis. Do not synthesize.").conflict).toMatch(/both asks for and rules out synthesis/);
+		expect(vivadoStageOf("Do not generate a bitstream.")).toBeUndefined();
+	});
+	it.each([
+		["Run synthesis on stream_top, no bitstream.", "synth", ["bitstream"], ["build", "review"]],
+		["stream_top の論理合成のみ。ビットストリームは生成しないで。", "synth", ["bitstream"], ["build", "review"]],
+		["Run through implementation on stream_top without generating a bitstream.", "impl", ["bitstream"], ["build", "timing", "review"]],
+		["Run synthesis on stream_top and ask before implementation.", "synth", ["impl"], ["build", "review"]],
+	] as const)("plans only the permitted stage and records the exclusion for %j", async (request, stage, excluded, steps) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		if (!result.ok) throw new Error(result.text);
+		expect(ids(result.workflow.steps)).toEqual(steps);
+		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.build.build).toMatchObject({ stage, excluded });
+		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Ruled out by the request: /);
+	});
+	it.each([
+		["Do not generate a bitstream.", "unclear", /only rules out bitstream generation/],
+		["Generate a bitstream for stream_top but skip implementation.", "contradictory-stop", /needs implementation, which the request rules out/],
+		["Add an almost_full output to sync_fifo. Do not run any simulation.", "contradictory-stop", /checks every change by simulation[\s\S]*nothing was edited/],
+		["Check sync_fifo with its bench. Do not edit. Do not run any simulation.", "contradictory-stop", /rules out simulation/],
+	] as const)("starts nothing for %j", async (request, reason, text) => {
+		const result = await prepareAutoFactory(await copyFixture(), request);
+		expect(result).toMatchObject({ ok: false, reason });
+		expect(result.ok ? "" : result.text).toMatch(text);
+	});
+	// Instrumented fake Vivado: altered stage arguments and an unapproved bitstream never pass.
+	it.each([
+		["a stage argument altered to bitstream is refused before Vivado runs", "tamper"],
+		["a bitstream written during implementation fails the build", "stray-bit"],
+		["implementation without a bitstream passes", "clean"],
+	] as const)("%s", async (_name, mode) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, "Run through implementation on stream_top without generating a bitstream.");
+		if (!result.ok) throw new Error(result.text);
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-excl-runs-"));
+		dirs.push(runs);
+		const candidate = (await prepareFactoryCandidate(root, runs, "excl", result.workflow, false, result.files, result.inputs))!;
+		const projectDir = path.join(candidate.workspace, path.dirname(result.plan.xpr));
+		if (mode === "tamper") {
+			const config = path.join(candidate.workspace, "checks", "bench-auto.json");
+			const parsed = JSON.parse(await readFile(config, "utf8"));
+			parsed.checks.build.build.stage = "bitstream";
+			await writeFile(config, JSON.stringify(parsed));
+		}
+		const tools = await mkdtemp(path.join(tmpdir(), "fake-vivado-"));
+		dirs.push(tools);
+		const log = path.join(tools, "calls.txt");
+		const bit = path.join(projectDir, "stray.runs", "impl_1", "stream_top.bit");
+		const fake = path.join(tools, process.platform === "win32" ? "fake-vivado.cmd" : "fake-vivado");
+		const writeBit = mode === "stray-bit";
+		await writeFile(fake, process.platform === "win32"
+			? `@echo %*>>"${log}"\r\n${writeBit ? `@mkdir "${path.dirname(bit)}"\r\n@echo bits>"${bit}"\r\n` : ""}@echo AB_STAGE synth ok\r\n@echo AB_STAGE impl ok\r\n@echo AB_DONE\r\n@exit /b 0\r\n`
+			: `#!/bin/sh\necho "$*" >> "${log}"\n${writeBit ? `mkdir -p "${path.dirname(bit)}"\necho bits > "${bit}"\n` : ""}echo AB_STAGE synth ok\necho AB_STAGE impl ok\necho AB_DONE\n`, { mode: 0o755 });
+		const before = await readdir(projectDir);
+		vi.stubEnv("VIVADO_BIN", fake);
+		try {
+			// The sealed config already stops an altered stage before any command; the driver refuses it on its own too.
+			if (mode === "tamper") await expect(candidate.resolveFactoryCommand("build")).rejects.toThrow(/input changed since the candidate was created: checks\/bench-auto\.json/);
+			const { program, args } = mode === "tamper" ? { program: process.execPath, args: ["checks/bench-auto-sim.mjs", "build"] } : await candidate.resolveFactoryCommand("build");
+			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 60000 });
+			const text = out.stdout + out.stderr;
+			const calls = await readFile(log, "utf8").then((t) => t.trim().split(/\r?\n/), () => []);
+			if (mode === "tamper") {
+				expect(out.code).toBe(1);
+				expect(text).toMatch(/the request ruled out bitstream, so this build was refused/);
+				expect(calls).toEqual([]);
+			} else if (mode === "stray-bit") {
+				expect(out.code).toBe(1);
+				expect(text).toMatch(/Vivado wrote a bitstream \(stray\.runs.impl_1.stream_top\.bit\) although only synth, impl was approved/);
+			} else {
+				expect(out.code, text).toBe(0);
+				expect(calls).toHaveLength(1);
+				expect(calls[0]).toMatch(/-tclargs impl\b/);
+			}
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(await readdir(projectDir)).toEqual(before);
+	}, 60000);
 });
