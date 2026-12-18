@@ -126,7 +126,7 @@ function show(result) {
 	if (text) process.stdout.write(text.endsWith("\\n") ? text : text + "\\n");
 	return text;
 }
-function simulate(files, top, seconds) {
+function simulate(files, top, seconds, target) {
 	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
 	try {
 		const image = path.join(dir, "sim.vvp");
@@ -137,11 +137,19 @@ function simulate(files, top, seconds) {
 		// "unavailable" say nothing about its behavior, and only "pass" is a pass.
 		if (compile.error) return { ok: false, kind: "unavailable", text: compiled, reason: "could not run iverilog: " + compile.error.message };
 		if (compile.status !== 0) return { ok: false, kind: "invalid", text: compiled, reason: "compilation failed for " + top };
+		// REL3-A6: a bench with no instance of the design cannot show anything about it, whatever it prints.
+		if (target && ![...readFileSync(image, "utf8").matchAll(/\\.scope module, "[^"]*" "([^"]+)"/g)].some((m) => m[1] === target)) {
+			return { ok: false, kind: "invalid", text: compiled, reason: "the bench does not instantiate " + target + ", so it cannot exercise the design" };
+		}
 		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: seconds * 1000 });
 		// The verdict reads the simulator's own output, never compiler messages.
 		const output = (sim.stdout ?? "") + (sim.stderr ?? "");
 		const text = compiled + output;
 		if (sim.error) return { ok: false, kind: "unavailable", text, reason: "simulation did not finish: " + sim.error.message };
+		// Icarus reports a misused system task (for example $fatal("...") without a finish number) as "ERROR: file:line:
+		// $task's ... must be ..." when the bench loads, whether or not the check runs: a broken bench, not a failure.
+		const misuse = /^ERROR: .+:\\d+: \\$\\w+'s .+ must be .*$/m.exec(output);
+		if (misuse) return { ok: false, kind: "invalid", text, reason: "Icarus rejected a system task call in the bench (" + misuse[0].replace(/^ERROR: .*?:\\d+: /, "") + ")" };
 		// Failure evidence wins over any success line.
 		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(output)) return { ok: false, kind: "mismatch", text, reason: "the bench reported a failure" };
 		if (sim.status !== 0) return { ok: false, kind: "invalid", text, reason: "simulation exited with " + sim.status + " without reporting a failure" };
@@ -309,7 +317,7 @@ function run() {
 		// REL3-C1: the reproducer runs on the sealed original design and must report a mismatch there. A pass, a broken
 		// bench or an unavailable simulator proves nothing about the reported problem, so no repair may start.
 		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
-		const shown = simulate(original, top, check.seconds);
+		const shown = simulate(original, top, check.seconds, check.target);
 		show({ stdout: shown.text });
 		if (shown.ok) return fail("the reproducer passes on the unmodified design, so the reported problem is not shown. No RTL was changed.");
 		if (shown.kind !== "mismatch") return fail("the reproducer could not show the reported problem (" + shown.kind + ": " + shown.reason + "). No RTL was changed.");

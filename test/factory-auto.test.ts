@@ -845,6 +845,10 @@ endmodule
 	it.skipIf(!hasSimulator).each([
 		["a reproducer that passes on the unmodified design", depthBench("PASS: depth 32").replace("n != 32", "n != 16"), false, /reproducer passes on the unmodified design/],
 		["a broken reproducer", "module broken_tb; initial begin undefined_task(); end endmodule\n", false, /could not show the reported problem \(invalid/],
+		// REL3-A6 live: qwen3:8b wrote a reproducer with no instance of the design; its $fatal("...") calls made Icarus
+		// print "ERROR: ... $fatal's finish number must be numeric" at load, which was taken as the bench failing.
+		["a reproducer with no instance of the design", "module no_dut_tb; logic full; initial begin if (full) $fatal(\"FAIL: full early\"); if (!full) $fatal(\"FAIL: full late\"); #10 $finish; end endmodule\n", false, /could not show the reported problem \(invalid: the bench does not instantiate stream_top/],
+		["a reproducer whose $fatal has no finish number", depthBench("PASS: depth 32").replace(`if (n != 32) $fatal(1, "FAIL: depth %0d", n);`, `if (n != 32 && n > 1000) $fatal("FAIL: depth %0d", n);`), false, /could not show the reported problem \(invalid: Icarus rejected a system task call/],
 		["a reproducer that shows the reported failure", depthBench("PASS: depth 32"), true, /reproduced: the bench fails on the unmodified design/],
 	])("checks %s before the first RTL edit", async (_name, bench, repairs, output) => {
 		const root = await copyFixture();
