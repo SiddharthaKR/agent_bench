@@ -628,3 +628,29 @@ describe("controlling a running factory task from chat", () => {
 		expect(await f.runs()).toBe(1);
 	}, 120000);
 });
+
+// REL3-H lint: a lint-only request runs one harness lint step on the copy. No worker, bench or simulation runs.
+describe("lint-only factory requests", () => {
+	it.each([
+		["English", "Lint sync_fifo only. Do not edit."],
+		["Japanese", "sync_fifo の lint のみ実行してください。変更はしないでください。"],
+	])("runs only the lint step and reports what ran (%s)", async (_locale, request) => {
+		const f = await openFactory(["Linted."]);
+		const fifo = path.join(folder, "hw", "rtl", "sync_fifo.sv");
+		const source = await readFile(fifo, "utf8");
+		await f.turn(f.session, request);
+		expect(f.cards.at(-1)?.label).toBe("Run factory task");
+		expect(f.cards.at(-1)?.command).toMatch(/Lint only/);
+		expect(f.model.workers()).toBe(0);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")) as { state: { steps: { stepId: string; text: string }[] } };
+		expect(saved.state.steps.map((s) => s.stepId)).toEqual(["lint"]);
+		const text = saved.state.steps[0]!.text;
+		expect(text).toMatch(/Tools: /);
+		expect(text).toMatch(/Lint only: nothing was compiled, simulated, synthesized or changed/);
+		// The real machine decides whether Verilator ran; when it is missing it is reported, never passed silently.
+		if (!/Tools: verilator/.test(text)) expect(text).toContain("Unavailable: verilator");
+		expect(await readFile(fifo, "utf8")).toBe(source);
+		expect(f.cards.map((c) => c.label)).not.toContain("Apply verified changes");
+	}, 120000);
+});

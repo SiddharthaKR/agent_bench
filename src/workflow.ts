@@ -95,6 +95,8 @@ export interface WorkflowDeps {
 	/** Absolute project folder used by commands. */
 	workspace: string;
 	exec: Exec;
+	/** REL3-H lint: the trusted lint command (commands.lint) for the harness lint step. Never from the workflow. */
+	lintCommand?: string[];
 	checkProblem?: () => Promise<{ ok: boolean; text: string }>;
 	/** Error library switches and state for command steps; absent means no library hints and no candidates. */
 	errorLibrary?: LibraryContext;
@@ -310,6 +312,11 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			if (deps.checkProblem) return deps.checkProblem();
 			if (deps.runSpecial) return deps.runSpecial({ id: step.id, type: "judge", name: step.name }, vars, signal);
 			return { ok: false, text: "A problem runner is required." };
+		}
+		if (step.command[0] === "rtl-lint-check") {
+			// REL3-H lint: the harness lints the files the approved plan named, on this workspace, with the shared check.
+			const { runRtlLint } = await import("./tools/rtl_lint.ts");
+			return runRtlLint(deps.workspace, deps.exec, { lint: deps.lintCommand ?? [] }, vars.lintFiles ?? "", vars.lintChecks === "builtin" ? "builtin" : "verilator");
 		}
 		if (step.command[0] === "fpga-timing-check") {
 			return checkTimingReport(deps.workspace);

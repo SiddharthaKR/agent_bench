@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { continuationOf, describeAutoFactoryPlan, prepareAutoFactory, retryOf, stagedSourcesMatch } from "../src/factory/auto.ts";
+import { continuationOf, describeAutoFactoryPlan, operationOf, prepareAutoFactory, retryOf, stagedSourcesMatch } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
@@ -1005,5 +1005,36 @@ describe("retry and continuation requests", () => {
 	});
 	it.each(["Retry with depth 64.", "Why did the retry fail?", "Change the FIFO depth to 32 and retry the checks.", "再試行の回数を3にして", "Continue."])("does not treat %j as a retry", (text) => {
 		expect(retryOf(text)).toBe(false);
+	});
+});
+
+// REL3-H lint: a lint-only request schedules exactly one harness lint step: no worker, bench, simulation, synthesis or apply.
+describe("lint-only factory tasks", () => {
+	it.each([
+		["English", "Lint sync_fifo only. Do not edit."],
+		["Japanese", "sync_fifo の lint のみ実行してください。変更はしないでください。"],
+	])("plans only the lint step (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe("verify");
+		expect(result.plan.editable).toEqual([]);
+		expect(result.plan.checks.map((c) => c.id)).toEqual(["lint"]);
+		expect(result.workflow.steps.map((s) => [s.id, s.type])).toEqual([["lint", "command"]]);
+		expect((result.workflow.steps[0] as { command?: string[] }).command).toEqual(["rtl-lint-check"]);
+		expect(result.workflow.vars.lintFiles?.split(" ")).toContain(result.plan.target.file);
+		expect(result.workflow.factory?.promote).toBe(false);
+		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Lint only/);
+	});
+	it("keeps lint questions and lint repairs out of the lint-only route", () => {
+		expect(operationOf("What does lint check?")).toBe("read-only");
+		expect(operationOf("Fix the lint errors in sync_fifo.")).toBe("modify");
+		expect(operationOf("Lint sync_fifo only.")).toBe("verify");
+	});
+	it("refuses a stopping point a lint-only task cannot reach", async () => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, "Lint sync_fifo only and stop after simulation.");
+		expect(result).toMatchObject({ ok: false, reason: "contradictory-stop" });
 	});
 });

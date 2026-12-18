@@ -107,12 +107,17 @@ export function resolveStop(steps: readonly { id: string; name: string }[], stop
 	return { after, name: steps[ids.indexOf(after)]!.name, notRun: ids.slice(ids.indexOf(after) + 1) };
 }
 
+/** REL3-H lint: the request asks for lint (a word, not "linter settings" in a question; questions are decided first). */
+export function lintOf(request: string): boolean {
+	return /\blint(?:ing)?\b/i.test(request) || /リント/.test(request);
+}
+
 export function operationOf(request: string): AutoIntent {
 	// A stopping point is a boundary, not the task: "stop after the edit" does not make a verification a change.
 	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
 	const noEdit = /\b(?:do not|don't|dont|never|without|no)\s+(?:edit|editing|edits|modify|modifying|change|changing|touch|touching|changes)(?:\s+(?:anything|any\s+files?|the\s+(?:code|design|files?|project|rtl|sources?)|files?|it))?\s*(?:[.!?]|$)/im.test(text)
 		|| /\bread[- ]only\b/i.test(text)
-		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)/.test(text);
+		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)|(?:^|[。．、！!\s])(?:変更|修正|編集)(?:は|を)?(?:しない|せず)/.test(text);
 	if (noEdit) return "verify";
 	const change = /\b(?:change|add|fix|modify|edit|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize|improve|optimi[sz]e)\b/i.test(text)
 		|| /変更|追加|修正|編集|書き換|実装|削除|置き換|直し|作成|増や|減ら|改善|最適化|を[^。、？?]{1,40}に(?:して|する|設定)/.test(text);
@@ -124,6 +129,8 @@ export function operationOf(request: string): AutoIntent {
 	const question = /[?？]\s*$/.test(text) || /(?:です|ます)か[。]?\s*$/.test(text);
 	if (question && !polite) return "read-only";
 	if (/\bstatus\b|進捗|状況/i.test(text) && !change) return "read-only";
+	// REL3-H lint: asking to lint, with nothing to change, is a check. "Fix the lint errors" stays a change.
+	if (lintOf(text) && !change) return "verify";
 	if (debug) return repair ? "debug" : "verify";
 	if (change) return vague ? "unclear" : "modify";
 	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト(?!ベンチ)/.test(text)) return "verify";
@@ -252,6 +259,39 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const target = definitions[0]!;
 	const allOfTarget = allInstances.filter((i) => i.module === target.name).map((i) => ({ parent: i.parent, name: i.name, file: i.file, ...(i.params ? { params: i.params } : {}) }));
 	const verify = operation === "verify";
+	// REL3-H lint: a lint-only check needs no bench, simulator or worker. The harness lints the target and the modules beneath it.
+	if (verify && lintOf(request)) {
+		if (stopOf(request)) return { ok: false, reason: "contradictory-stop", text: "A lint-only request runs one lint step, so it has no edit or simulation to stop after. Nothing was started. Ask the user whether they want lint only, or a change with checks." };
+		const lintFiles: string[] = [];
+		const seen = new Set<string>();
+		const visit = (name: string) => {
+			if (seen.has(name)) return;
+			seen.add(name);
+			const definition = modules.find((m) => m.name === name);
+			if (!definition) return;
+			if (!lintFiles.includes(definition.file)) lintFiles.push(definition.file);
+			for (const child of definition.instances) visit(child.module);
+		};
+		visit(target.name);
+		const lintChecks = [{ id: "lint", description: `Lint of ${lintFiles.join(", ")} (${target.name} and the modules beneath it) on an isolated copy, with the configured Verilator lint and the built-in text checks.` }];
+		const lintPlan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software: [], added: [], target: { module: target.name, file: target.file, instances: allOfTarget }, editable: [], checks: lintChecks, limitations: [
+			"Lint only: nothing is compiled, simulated, synthesized or edited, and nothing is offered for apply. Lint does not show that the design works.",
+			"If the configured Verilator is not installed, lint is reported as unavailable and the task does not pass.",
+			...(facts.ips.length || facts.blockDesigns.length ? ["IP and block designs are not linted."] : []),
+		] };
+		const lintWorkflow: Workflow = {
+			id: AUTO_WORKFLOW_ID,
+			name: `Lint • ${target.name}`,
+			description: `Prepared automatically from ${facts.xpr}.`,
+			factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", promote: false },
+			task: request,
+			vars: { rtl: target.file, xpr: facts.xpr, lintFiles: lintFiles.join(" "), lintChecks: "verilator" },
+			protect: ["project.json", "checks", AUTO_GOAL_PATH],
+			steps: [{ id: "lint", name: "Lint the design", type: "command", command: ["rtl-lint-check"] }],
+		};
+		const lintGoal = { goalChecks: ["lint"], requirements: [{ id: "request", text: request, checks: ["lint"] }] };
+		return { ok: true, plan: lintPlan, workflow: lintWorkflow, files: { "project.json": JSON.stringify({ commands: {} }, null, "\t") + "\n", [AUTO_GOAL_PATH]: JSON.stringify(lintGoal, null, "\t") + "\n" }, inputs: [...new Set([facts.xpr, ...lintFiles])] };
+	}
 	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
 	// REL3-B1: an instance change edits only that instance's override; a shared definition change needs the user to say so.
 	const scoped = allOfTarget.filter((i) => namedInstances.some((n) => n.parent === i.parent && n.name === i.name));

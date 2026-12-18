@@ -547,6 +547,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				interactiveQuestions: !runSpecial,
 				workspace,
 				exec,
+				lintCommand: (commands as CommandConfig & { lint?: string[] }).lint,
 				knownServers: Object.keys(servers),
 				defaultServer: defaultServerId,
 				hosts: switches?.hosts,
