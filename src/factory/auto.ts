@@ -75,8 +75,10 @@ export function operationOf(request: string): AutoIntent {
 		|| /\bread[- ]only\b/i.test(text)
 		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)/.test(text);
 	if (noEdit) return "verify";
-	const change = /\b(?:change|add|fix|modify|edit|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize)\b/i.test(text)
-		|| /変更|追加|修正|編集|書き換|実装|削除|置き換|直し|作成|増や|減ら/.test(text);
+	const change = /\b(?:change|add|fix|modify|edit|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize|improve|optimi[sz]e)\b/i.test(text)
+		|| /変更|追加|修正|編集|書き換|実装|削除|置き換|直し|作成|増や|減ら|改善|最適化|を[^。、？?]{1,40}に(?:して|する|設定)/.test(text);
+	// A change whose only goal is an evaluation (better, improve) with nothing measurable needs a question first.
+	const vague = (/\b(?:better|nicer|cleaner|good|great|best|improved?|improves|optimi[sz]ed?)\b/i.test(text) || /いい感じ|良く|よく|改善|最適化/.test(text)) && !/\d/.test(text);
 	const debug = /\b(?:debug|diagnose|bug|broken|drops?|dropped|dropping|loses?|lost|hangs?|stuck|wrong)\b/i.test(text) || /デバッグ|不具合|バグ|失われ|欠落|ハング/.test(text);
 	const repair = /\b(?:fix|repair|correct)\b/i.test(text) || /修正|直し|直して/.test(text);
 	const polite = /^\s*(?:please\b|(?:can|could|would|will)\s+you\b)/i.test(text) || /(?:て|で)(?:ください|もらえ|くれ|いただけ)/.test(text);
@@ -84,7 +86,7 @@ export function operationOf(request: string): AutoIntent {
 	if (question && !polite) return "read-only";
 	if (/\bstatus\b|進捗|状況/i.test(text) && !change) return "read-only";
 	if (debug) return repair ? "debug" : "verify";
-	if (change) return "modify";
+	if (change) return vague ? "unclear" : "modify";
 	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト(?!ベンチ)/.test(text)) return "verify";
 	if (/\b(?:explain|describe|what|how|why|where|which)\b/i.test(text) || /説明|教えて|なぜ|どう/.test(text)) return "read-only";
 	return "unclear";

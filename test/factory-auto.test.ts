@@ -257,6 +257,12 @@ describe("automatic factory preparation", () => {
 		["sync_fifo を書き換えて深さを 32 にしてください。", "modify"],
 		["sync_fifo を編集して深さを 32 にしてください。", "modify"],
 		["テストベンチで sync_fifo を検証してください。", "verify"],
+		// A change with nothing measurable is unclear: the factory asks what should change instead of guessing a goal.
+		["Make the FIFO better.", "unclear"],
+		["Improve sync_fifo.", "unclear"],
+		["sync_fifo を改善してください。", "unclear"],
+		["Make the sync_fifo depth 32 for better throughput.", "modify"],
+		["sync_fifo の深さを 32 にして性能を改善してください。", "modify"],
 	])("decides the intent of %j before preparing anything (%s)", async (request, expected) => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, request);
