@@ -53,7 +53,11 @@ export interface ProjectFacts {
 	cached: boolean;
 }
 
-export interface CollectOptions { cacheDir?: string }
+export interface CollectOptions {
+	cacheDir?: string;
+	/** Workspace-relative .xpr chosen by the user when several exist. It must be one of the XPRs found. */
+	xpr?: string;
+}
 
 /* ------------------------------- tiny XML ------------------------------- */
 
@@ -303,9 +307,17 @@ function inferTop(modules: FactModule[], testbenchOnly: Set<string>): { candidat
 	return { candidates: [...new Set(designRoots)].sort(), testbenches: roots.filter(isTb).sort() };
 }
 
-async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
+async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts, "cached">> {
 	const unknowns: string[] = [];
-	const { xpr, extra } = await findXpr(root);
+	const found = await findXpr(root);
+	let { xpr, extra } = found;
+	if (chosen) {
+		const all = [found.xpr, ...found.extra].filter((file): file is string => Boolean(file));
+		const match = all.find((file) => posix(path.relative(root, file)) === posix(chosen));
+		if (!match) throw new Error(`${chosen} is not one of the Vivado projects in this folder.`);
+		xpr = match;
+		extra = all.filter((file) => file !== match);
+	}
 	const facts: Omit<ProjectFacts, "cached" | "hash"> = {
 		kind: "empty", root, xprCandidates: [], topCandidates: [], filesets: [], ips: [], blockDesigns: [], clocks: [], generatedClocks: [], pins: [], resets: [], modules: [], unknowns,
 	};
@@ -324,7 +336,7 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 		facts.xpr = rel(root, xpr);
 		facts.xprCandidates = [xpr, ...extra].map((file) => rel(root, file));
 		const stem = path.basename(xpr).replace(/\.xpr$/i, "");
-		if (extra.length) unknowns.push(`more than one .xpr found; using ${facts.xpr} (others: ${extra.map((e) => rel(root, e)).join(", ")})`);
+		if (extra.length && !chosen) unknowns.push(`more than one .xpr found; using ${facts.xpr} (others: ${extra.map((e) => rel(root, e)).join(", ")})`);
 		const xml = await readFile(xpr, "utf8");
 		hashInputs.push([facts.xpr, xml]);
 		const tree = parseXml(xml);
@@ -432,8 +444,8 @@ const memory = new Map<string, Omit<ProjectFacts, "cached">>();
 
 export async function collectProjectFacts(root: string, options: CollectOptions = {}): Promise<ProjectFacts> {
 	const abs = path.resolve(root);
-	const fresh = await analyze(abs);
-	const key = `${createHash("sha256").update(abs).digest("hex").slice(0, 16)}-${fresh.hash.slice(0, 32)}`;
+	const fresh = await analyze(abs, options.xpr);
+	const key = `${createHash("sha256").update(abs + "\0" + (fresh.xpr ?? "")).digest("hex").slice(0, 16)}-${fresh.hash.slice(0, 32)}`;
 	const hit = options.cacheDir
 		? await readText(path.join(options.cacheDir, `project-facts-${key}.json`)).then((t) => (t ? JSON.parse(t) as Omit<ProjectFacts, "cached"> : memory.get(key)))
 		: memory.get(key);

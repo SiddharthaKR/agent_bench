@@ -227,7 +227,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					let planText = "";
 					if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
-						const auto = await prepareAutoFactory(workspace, req.task);
+						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
 						if (!auto.ok) return { ok: false, text: auto.text };
 						workflow = auto.workflow;
 						generated = auto.files;

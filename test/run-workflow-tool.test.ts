@@ -266,3 +266,17 @@ it("does not run a saved factory workflow whose goal file the project lacks", as
 	expect(step?.result).toMatch(/[Oo]mit the workflow/);
 	expect(model.count()).toBe(2);
 });
+
+it.each([
+	["English", "Change the FIFO depth from 16 to 32.", undefined],
+	["Japanese", "FIFO の深さを 16 から 32 に変更してください。", "ja" as const],
+])("continues with the project the user picked among several (%s)", async (_locale, request, language) => {
+	await cp(fifoFixture, folder, { recursive: true });
+	await mkdir(path.join(folder, "alt", "b"), { recursive: true });
+	await writeFile(path.join(folder, "alt", "b", "b.xpr"), "<Project/>");
+	const model = scripted(`@tool run_workflow\ntask: ${request}\nproject: hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr\n@end`);
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const step = await sendOnce(engine, folder, request, language);
+	expect(step?.result).toContain("Vivado project: hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+	expect(step?.result).not.toContain("alt/b/b.xpr");
+}, 60000);

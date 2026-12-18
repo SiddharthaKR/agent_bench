@@ -74,6 +74,35 @@ describe("automatic factory preparation", () => {
 		expect(result).toMatchObject({ ok: false, reason: "ambiguous-project", candidates: ["alt/other/other.xpr", "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"] });
 	});
 
+	it.each([["English", english], ["Japanese", japanese]])("uses the selected XPR among several and rejects one that is not listed (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		await mkdir(path.join(root, "alt", "other"), { recursive: true });
+		await writeFile(path.join(root, "alt", "other", "other.xpr"), "<Project/>");
+		const chosen = await prepareAutoFactory(root, request, { xpr: "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr" });
+		expect(chosen.ok, chosen.ok ? "" : chosen.text).toBe(true);
+		if (chosen.ok) expect(chosen.plan).toMatchObject({ xpr: "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr", target: { module: "sync_fifo" } });
+		const backslash = await prepareAutoFactory(root, request, { xpr: "hw\\vivado\\fifo_demo_prj\\fifo_demo_prj.xpr" });
+		expect(backslash.ok).toBe(true);
+		expect(await prepareAutoFactory(root, request, { xpr: "nope/x.xpr" })).toMatchObject({ ok: false, reason: "ambiguous-project", candidates: ["alt/other/other.xpr", "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"] });
+	});
+
+	it("selects the XPR the request names without asking", async () => {
+		const root = await copyFixture();
+		await mkdir(path.join(root, "alt", "other"), { recursive: true });
+		await writeFile(path.join(root, "alt", "other", "other.xpr"), "<Project/>");
+		const result = await prepareAutoFactory(root, "In fifo_demo_prj, change the FIFO depth from 16 to 32.");
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (result.ok) expect(result.plan.xpr).toBe("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+	});
+
+	it("says how to continue once the user picks a project", async () => {
+		const root = await copyFixture();
+		await mkdir(path.join(root, "alt", "other"), { recursive: true });
+		await writeFile(path.join(root, "alt", "other", "other.xpr"), "<Project/>");
+		const result = await prepareAutoFactory(root, english);
+		expect(result.ok ? "" : result.text).toContain("call run_workflow again with project set to the chosen path");
+	});
+
 	it("asks for the module when the request names none it can match", async () => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Make the design faster.");

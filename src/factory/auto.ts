@@ -56,21 +56,41 @@ function matchModules(request: string, names: string[]): string[] {
 	return names.filter((name) => name.toLowerCase().split("_").some((part) => part.length >= 3 && words.includes(part)));
 }
 
-export async function prepareAutoFactory(folder: string, request: string): Promise<AutoFactoryResult> {
+export interface AutoFactoryOptions {
+	/** Workspace-relative .xpr the user chose when the folder holds several. */
+	xpr?: string;
+}
+
+function nameAppears(text: string, name: string): boolean {
+	const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, (c) => "\\" + c);
+	return new RegExp(`(?:^|[^A-Za-z0-9_])${escaped}(?:$|[^A-Za-z0-9_])`, "i").test(text);
+}
+
+export async function prepareAutoFactory(folder: string, request: string, options: AutoFactoryOptions = {}): Promise<AutoFactoryResult> {
 	const root = path.resolve(folder);
 	const present: string[] = [];
 	for (const rel of AUTO_GENERATED_PATHS) if (await stat(path.join(root, rel)).then(() => true, () => false)) present.push(rel);
 	if (present.length) {
 		return { ok: false, reason: "configured", text: `This project already has Bench configuration (${present.join(", ")}). Automatic preparation never overwrites it. Run the project's saved workflow by its id instead.` };
 	}
-	const facts: ProjectFacts = await collectProjectFacts(root);
-	const xprs = facts.xprCandidates ?? (facts.xpr ? [facts.xpr] : []);
-	if (facts.kind !== "xpr" || !facts.xpr) {
+	const found: ProjectFacts = await collectProjectFacts(root);
+	const xprs = found.xprCandidates ?? (found.xpr ? [found.xpr] : []);
+	if (found.kind !== "xpr" || !found.xpr) {
 		return { ok: false, reason: "no-project", text: "No Vivado project (.xpr) was found in the open folder. Open the folder that contains the project." };
 	}
-	if (xprs.length > 1) {
-		return { ok: false, reason: "ambiguous-project", candidates: xprs, text: `The open folder contains ${xprs.length} Vivado projects. Name the one to use:\n${xprs.map((x) => `- ${x}`).join("\n")}` };
+	const choice = options.xpr?.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+	let selected = choice && xprs.includes(choice) ? choice : undefined;
+	// A request that names exactly one project (its path or file name) selects it without a question.
+	if (!choice && xprs.length > 1) {
+		const named = xprs.filter((x) => request.includes(x) || nameAppears(request, path.posix.basename(x, ".xpr")));
+		if (named.length === 1) selected = named[0];
 	}
+	if ((xprs.length > 1 || choice) && !selected) {
+		const prefix = choice ? `${choice} is not one of the Vivado projects here. ` : "";
+		return { ok: false, reason: "ambiguous-project", candidates: xprs, text: `${prefix}The open folder contains ${xprs.length} Vivado project${xprs.length === 1 ? "" : "s"}:\n${xprs.map((x) => `- ${x}`).join("\n")}\nAsk the user which one to use, then call run_workflow again with project set to the chosen path and the same task.` };
+	}
+	const facts: ProjectFacts = selected && selected !== found.xpr ? await collectProjectFacts(root, { xpr: selected }) : found;
+	if (!facts.xpr) return { ok: false, reason: "no-project", text: `Could not read ${selected}.` };
 	const xprDir = path.posix.dirname(facts.xpr);
 	const toRoot = (file: string) => path.posix.normalize(path.posix.join(xprDir, file));
 	const design = facts.filesets.filter((s) => s.type === "DesignSrcs");

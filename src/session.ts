@@ -102,7 +102,7 @@ export interface SessionOptions {
 	summarizer?: Summarizer;
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
-	runWorkflow?: (request: { workflow: string; task: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
+	runWorkflow?: (request: { workflow: string; task: string; project?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
@@ -290,12 +290,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				args: [
 					{ name: "workflow", type: "string", required: false, help: "Saved workflow id. Omit for a factory task from the open Vivado project." },
 					{ name: "task", type: "string", required: true, help: "Task text for {task}" },
+					{ name: "project", type: "string", required: false, help: "Vivado .xpr path the user chose when the folder holds several" },
 					{ name: "fromStep", type: "string", required: false, help: "Optional step id or 1-based index to start from" },
 					{ name: "toStep", type: "string", required: false, help: "Optional step id or 1-based index to stop after" },
 				],
 				run: async (args, toolCtx) => options.runWorkflow!({
 					workflow: String(args.workflow ?? ""),
 					task: String(args.task ?? ""),
+					...(typeof args.project === "string" && args.project.trim() ? { project: args.project } : {}),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
 					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
 				}, toolCtx.signal),
