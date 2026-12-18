@@ -343,6 +343,34 @@ describe("automatic factory candidate", () => {
 		await expect(prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files)).rejects.toThrow(/already has checks\/bench-auto.json/);
 	});
 
+	// Apply-time dependency conflicts: the verified result depends on every input the checks read, not only the edited files.
+	it.each([
+		["an unchanged design file the checks compiled", "hw/rtl/sync_fifo.sv"],
+		["the project's own bench", "hw/tb/tb_stream_top.sv"],
+		["the Vivado project", "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"],
+	])("refuses to apply when %s changed in the project after the candidate was copied", async (_name, dependency) => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const result = await prepareAutoFactory(root, english);
+		if (!result.ok) throw new Error(result.text);
+		expect(result.inputs).toContain(dependency);
+		const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
+		const topRel = path.join("hw", "rtl", "stream_top.sv");
+		const top = await readFile(path.join(root, topRel), "utf8");
+		await writeFile(path.join(candidate.workspace, topRel), top.replace(".DEPTH(16)", ".DEPTH(32)"));
+		const revision = await candidateRevision(candidate.workspace);
+		const original = await readFile(path.join(root, dependency), "utf8");
+		await writeFile(path.join(root, dependency), original + "\n// edited in the project meanwhile\n");
+		await expect(applyFactoryCandidate(candidate.workspace, revision)).rejects.toThrow(new RegExp(`${dependency.replace(/[.]/g, "\\.")} changed since the candidate was created\\. The checks used the earlier version\\. Nothing was applied`));
+		expect(await readFile(path.join(root, topRel), "utf8")).toBe(top);
+		// An unrelated file is not a dependency; once the input is back, apply proceeds.
+		await writeFile(path.join(root, dependency), original);
+		await writeFile(path.join(root, "NOTES.txt"), "unrelated\n");
+		const applied = await applyFactoryCandidate(candidate.workspace, revision);
+		expect(applied.files).toEqual(["hw/rtl/stream_top.sv"]);
+	});
+
 	it("stages a required design file over the 5 MiB per-file copy limit instead of silently omitting it", async () => {
 		const root = await copyFixture();
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));

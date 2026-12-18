@@ -268,8 +268,8 @@ export function applicableChanges(changes: FactoryCandidateChange[]): FactoryCan
 
 /**
  * REL3-A4.5: apply a verified candidate's reviewed source changes to the open project.
- * Refuses unless the candidate is still at the verified revision and every affected source file is unchanged since
- * the candidate was created. Originals are kept under the run's applied/ folder first, and a failed write restores them.
+ * Refuses unless the candidate is still at the verified revision and every affected source file, and every input the
+ * checks read, is unchanged since the candidate was created. Originals are kept under the run's applied/ folder first, and a failed write restores them.
  */
 export async function applyFactoryCandidate(workspace: string, verifiedRevision: string): Promise<{ files: string[]; backup: string }> {
 	const runRoot = path.dirname(workspace);
@@ -278,12 +278,18 @@ export async function applyFactoryCandidate(workspace: string, verifiedRevision:
 		throw new Error("The candidate is not the verified revision. Nothing was applied.");
 	}
 	const changes = applicableChanges(await factoryCandidateChanges(workspace));
+	const sourceHash = (name: string) => readFile(inside(record.source, name).abs).then(hash, error => {
+		if (error.code === "ENOENT") return undefined;
+		throw error;
+	});
 	for (const change of changes) {
-		const current = await readFile(inside(record.source, change.path).abs).then(hash, error => {
-			if (error.code === "ENOENT") return undefined;
-			throw error;
-		});
-		if (current !== record.files[change.path]) throw new Error(`${change.path} changed since the candidate was created. Nothing was applied.`);
+		if (await sourceHash(change.path) !== record.files[change.path]) throw new Error(`${change.path} changed since the candidate was created. Nothing was applied.`);
+	}
+	// The verified result also depends on the inputs its checks read without changing them: the project file, other
+	// design sources and the project's benches. Applying over a newer version would combine unverified pieces.
+	const changed = new Set(changes.map(change => change.path));
+	for (const name of (record.required ?? []).filter(name => !changed.has(name))) {
+		if (await sourceHash(name) !== record.files[name]) throw new Error(`${name} changed since the candidate was created. The checks used the earlier version. Nothing was applied.`);
 	}
 	const backup = path.join(runRoot, "applied", verifiedRevision);
 	await rm(backup, { recursive: true, force: true });
