@@ -61,7 +61,7 @@ describe("project facts: XPR project", () => {
 		expect(top.ports).toEqual(["clk_in", "rst_n", "led"]);
 		expect(top.instances).toEqual([
 			{ module: "clk_wiz_0", name: "u_clk", ip: true },
-			{ module: "blinker", name: "u_blink", ip: false },
+			{ module: "blinker", name: "u_blink", ip: false, params: { DIV: "24" } },
 		]);
 		expect(facts.modules.find((m) => m.name === "tb_top")!.instances[0]).toMatchObject({ module: "top", name: "dut" });
 		expect(facts.unknowns.some((u) => /IP status/.test(u))).toBe(true);

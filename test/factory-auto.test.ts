@@ -48,7 +48,7 @@ describe("automatic factory preparation", () => {
 		if (!result.ok) return;
 		const { plan, workflow, files } = result;
 		expect(plan.xpr).toBe("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
-		expect(plan.target).toEqual({ module: "sync_fifo", file: "hw/rtl/sync_fifo.sv", instances: [{ parent: "stream_top", name: "u_fifo", file: "hw/rtl/stream_top.sv" }] });
+		expect(plan.target).toEqual({ module: "sync_fifo", file: "hw/rtl/sync_fifo.sv", instances: [{ parent: "stream_top", name: "u_fifo", file: "hw/rtl/stream_top.sv", params: { WIDTH: "8", DEPTH: "16" } }] });
 		expect(plan.editable).toEqual(["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv"]);
 		expect(plan.checks.map((c) => c.id)).toEqual(["regression", "acceptance"]);
 		expect(plan.request).toBe(request);
@@ -917,4 +917,82 @@ endmodule
 			vi.unstubAllEnvs();
 		}
 	}
+});
+
+// REL3-B1: the simulation set, instance and editable scope are resolved before anything runs, never by file order.
+describe("target selection", () => {
+	const xprRel = "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr";
+	const simSet = (name: string, top: string, bench: string) => `    <FileSet Name="${name}" Type="SimulationSrcs" RelSrcDir="$PSRCDIR/${name}">
+      <File Path="$PPRDIR/../../tb/${bench}">
+        <FileInfo>
+          <Attr Name="UsedIn" Val="simulation"/>
+        </FileInfo>
+      </File>
+      <Config>
+        <Option Name="TopModule" Val="${top}"/>
+      </Config>
+    </FileSet>
+`;
+	async function twoSimSets(otherFirst: boolean, active: string | undefined): Promise<string> {
+		const root = await copyFixture();
+		await writeFile(path.join(root, "hw", "tb", "tb_fifo_only.sv"), "module tb_fifo_only; sync_fifo #(.WIDTH(8), .DEPTH(16)) dut (); initial begin $display(\"PASS\"); $finish; end endmodule\n");
+		const file = path.join(root, xprRel);
+		let xml = await readFile(file, "utf8");
+		const sim1 = xml.slice(xml.indexOf('    <FileSet Name="sim_1"'), xml.indexOf("  </FileSets>"));
+		const both = otherFirst ? simSet("sim_2", "tb_fifo_only", "tb_fifo_only.sv") + sim1 : sim1 + simSet("sim_2", "tb_fifo_only", "tb_fifo_only.sv");
+		xml = xml.replace(sim1, both);
+		xml = active ? xml.replace('Val="sim_1"/>', `Val="${active}"/>`) : xml.replace(/\s*<Option Name="ActiveSimSet"[^>]*\/>/, "");
+		await writeFile(file, xml);
+		return root;
+	}
+	it.each([true, false])("uses the active simulation set whatever the file order (other set first: %s)", async (otherFirst) => {
+		const result = await prepareAutoFactory(await twoSimSets(otherFirst, "sim_2"), "Verify sync_fifo without editing it.");
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.regression.top).toBe("tb_fifo_only");
+	});
+	it.each([
+		[true, "Verify sync_fifo without editing it."],
+		[false, "Verify sync_fifo without editing it."],
+		[true, "sync_fifo を編集せずに検証してください。"],
+	])("asks which simulation set when none is recorded as active (other set first: %s) %j", async (otherFirst, request) => {
+		const result = await prepareAutoFactory(await twoSimSets(otherFirst, undefined), request);
+		expect(result).toMatchObject({ ok: false, reason: "ambiguous-simulation", candidates: ["sim_1", "sim_2"] });
+	});
+
+	async function twoInstances(): Promise<string> {
+		const root = await copyFixture();
+		const top = path.join(root, "hw", "rtl", "stream_top.sv");
+		await writeFile(top, (await readFile(top, "utf8")).replace("endmodule", "\tsync_fifo #(.WIDTH(8), .DEPTH(8)) u_fifo_b (\n\t\t.clk(clk), .rst(rst), .wr_en(1'b0), .wr_data(8'd0), .rd_en(1'b0), .rd_data(), .full(), .empty()\n\t);\nendmodule"));
+		return root;
+	}
+	it.each([
+		"Change the sync_fifo depth to 32.",
+		"sync_fifo の深さを 32 に変更してください。",
+	])("asks which instance when the request does not say: %j", async (request) => {
+		const result = await prepareAutoFactory(await twoInstances(), request);
+		expect(result).toMatchObject({ ok: false, reason: "ambiguous-instance", candidates: ["stream_top.u_fifo", "stream_top.u_fifo_b"] });
+		if (!result.ok) expect(result.text).toMatch(/DEPTH=16.*\n.*DEPTH=8/);
+	});
+	it.each([
+		"Change the depth of sync_fifo instance u_fifo_b to 32.",
+		"Change the depth of u_fifo_b to 32.",
+		"u_fifo_b の深さを 32 に変更してください。",
+	])("limits an instance change to its override: %j", async (request) => {
+		const result = await prepareAutoFactory(await twoInstances(), request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.target).toMatchObject({ module: "sync_fifo", instances: [{ parent: "stream_top", name: "u_fifo_b", params: { WIDTH: "8", DEPTH: "8" } }] });
+		expect(result.plan.editable).toEqual(["hw/rtl/stream_top.sv"]);
+		const text = describeAutoFactoryPlan(result.plan);
+		expect(text).toContain("instances stream_top.u_fifo_b (DEPTH=8, WIDTH=8)");
+		expect(text).toMatch(/Limit: Only the override of stream_top\.u_fifo_b may change\. sync_fifo and stream_top\.u_fifo keep their values\./);
+	});
+	it("changes the shared definition only when the request says every instance, and names the impact", async () => {
+		const result = await prepareAutoFactory(await twoInstances(), "Change the depth of every sync_fifo instance to 32.");
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.editable.sort()).toEqual(["hw/rtl/stream_top.sv", "hw/rtl/sync_fifo.sv"]);
+		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Limit: Changing sync_fifo affects every instance: stream_top\.u_fifo, stream_top\.u_fifo_b\./);
+	});
 });

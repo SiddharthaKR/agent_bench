@@ -30,7 +30,8 @@ export interface AutoFactoryPlan {
 	factsHash: string;
 	/** The user's request, verbatim. */
 	request: string;
-	target: { module: string; file: string; instances: { parent: string; name: string; file: string }[] };
+	/** instances: the instances this task may affect, with their parameter overrides as written. */
+	target: { module: string; file: string; instances: { parent: string; name: string; file: string; params?: Record<string, string> }[] };
 	/** verify runs checks only: no editing worker, no promotion. */
 	operation: "modify" | "verify" | "add" | "debug";
 	/** Software the request also asks to change (paths, or the words naming it). This route never edits it. */
@@ -49,7 +50,7 @@ export interface AutoFactoryPlan {
 
 export type AutoFactoryResult =
 	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string>; inputs: string[] }
-	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "contradictory-stop" | "unsupported"; text: string; candidates?: string[] };
+	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "contradictory-stop" | "ambiguous-simulation" | "ambiguous-instance" | "unsupported"; text: string; candidates?: string[] };
 
 const SIM_HDL = /\.(?:sv|v)$/i;
 const HEADER = /\.(?:svh|vh)$/i;
@@ -170,7 +171,16 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		return { ok: false, reason: "unsupported", text: `${facts.xpr} lists ${designSets.length} design source sets and no current synthesis run says which is active. Open the project in Vivado and set the active run, then try again.` };
 	}
 	const design = [activeSet];
-	const simulation = facts.filesets.find((s) => s.type === "SimulationSrcs" && s.top) ?? facts.filesets.find((s) => s.type === "SimulationSrcs");
+	// REL3-B1: with several simulation sets, the one the project records as active, else the one the request names.
+	// Never the first in file order: a passing unrelated bench must not verify the task.
+	const simSets = facts.filesets.filter((s) => s.type === "SimulationSrcs" && s.files.some((f) => SIM_HDL.test(f.path)));
+	const namedSim = simSets.filter((s) => nameAppears(request, s.name) || (s.top && nameAppears(request, s.top)));
+	const simulation = simSets.length > 1
+		? simSets.find((s) => s.name === facts.simSet) ?? (namedSim.length === 1 ? namedSim[0] : undefined)
+		: simSets[0] ?? facts.filesets.find((s) => s.type === "SimulationSrcs");
+	if (simSets.length > 1 && !simulation) {
+		return { ok: false, reason: "ambiguous-simulation", candidates: simSets.map((s) => s.name).sort(), text: `${facts.xpr} has ${simSets.length} simulation sets and does not record which is active:\n${simSets.map((s) => `- ${s.name}${s.top ? ` (top ${s.top})` : ""}`).join("\n")}\nAsk the user which bench should judge this task, then call run_workflow again with the same task naming that simulation set.` };
+	}
 	const usedInSim = (f: FactFile) => !f.usedIn.length || f.usedIn.includes("simulation");
 	const simInputs = [...design[0]!.files.filter(usedInSim), ...(simulation?.files ?? [])];
 	const outside = simInputs.map((f) => toRoot(f.path)).filter((file) => file.startsWith("../") || path.posix.isAbsolute(file));
@@ -209,6 +219,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		if (added.length) operation = "add";
 	}
 	let matched = matchModules(request, names);
+	// REL3-B1: an instance the request names selects its module, also when its parent is named too.
+	const allInstances = modules.flatMap((m) => m.instances.map((i) => ({ ...i, parent: m.name, file: m.file })));
+	const namedInstances = allInstances.filter((i) => nameAppears(request, i.name));
+	const namedModules = [...new Set(namedInstances.map((i) => i.module))];
+	if (namedModules.length === 1 && matched.every((m) => m === namedModules[0] || namedInstances.some((i) => i.parent === m))) matched = [namedModules[0]!];
 	// Verifying the whole design needs no module name: use the project's top.
 	if (operation === "verify" && !matched.length && facts.top && names.includes(facts.top.name)) matched = [facts.top.name];
 	// The project's own bench is the judge of every change, so a request to change it is refused, not redirected.
@@ -228,12 +243,23 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		return { ok: false, reason: "ambiguous-target", candidates: definitions.map((m) => m.file), text: `Module ${matched[0]} is defined in more than one source file: ${definitions.map((m) => m.file).join(", ")}.` };
 	}
 	const target = definitions[0]!;
-	const instances = modules.flatMap((m) => m.instances.filter((i) => i.module === target.name).map((i) => ({ parent: m.name, name: i.name, file: m.file })));
+	const allOfTarget = allInstances.filter((i) => i.module === target.name).map((i) => ({ parent: i.parent, name: i.name, file: i.file, ...(i.params ? { params: i.params } : {}) }));
 	const verify = operation === "verify";
-	const editable = verify ? [] : [...new Set([...added.map((a) => a.file), target.file, ...instances.map((i) => i.file)])];
+	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
+	// REL3-B1: an instance change edits only that instance's override; a shared definition change needs the user to say so.
+	const scoped = allOfTarget.filter((i) => namedInstances.some((n) => n.parent === i.parent && n.name === i.name));
+	const every = /\b(?:every|all|each)\s+(?:(?:of\s+the\s+)?[\w.]+\s+)?instances?\b/i.test(request) || /すべての|全ての|全インスタンス|全部の/.test(request);
+	if (!verify && !added.length && !scoped.length && !every && allOfTarget.length > 1) {
+		return { ok: false, reason: "ambiguous-instance", candidates: allOfTarget.map(label), text: `${target.name} has ${allOfTarget.length} instances:\n${allOfTarget.map((i) => `- ${instanceText(i)}`).join("\n")}\nAsk the user which instance to change, or whether the change applies to every instance.` };
+	}
+	const instances = scoped.length && !verify ? scoped : allOfTarget;
+	const editable = verify ? [] : scoped.length && !added.length ? [...new Set(scoped.map((i) => i.file))] : [...new Set([...added.map((a) => a.file), target.file, ...instances.map((i) => i.file)])];
 	designFiles.push(...added.map((a) => a.file));
 
 	const limitations: string[] = [];
+	const others = allOfTarget.filter((i) => !instances.includes(i));
+	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
+	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
 	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; modules?: string[]; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
@@ -305,6 +331,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		`${added.length ? "Integrate into" : "Target"} module ${target.name}, defined in ${target.file}.`,
 		...instances.map((i) => `It is instantiated as ${i.name} in ${i.parent} (${i.file}).`),
 		verify ? "This is a verification-only task. No file may be edited." : `Edit only: ${editable.join(", ")}. Keep ports, reset behavior and anything the request does not change.`,
+		...(!verify && scoped.length && !added.length ? [limitations[0]!] : []),
 	].join("\n");
 	const implement: AgentStep = {
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
@@ -387,11 +414,17 @@ export async function stagedSourcesMatch(workspace: string, plan: Pick<AutoFacto
 }
 
 /** A compact plan for the conversation: target, files that may change, checks and limits. */
+/** An instance with its hierarchy path and parameter overrides, e.g. stream_top.u_fifo (DEPTH=16, WIDTH=8). */
+function instanceText(i: { parent: string; name: string; params?: Record<string, string> }): string {
+	const params = Object.entries(i.params ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${k}=${v}`);
+	return `${i.parent}.${i.name}${params.length ? ` (${params.join(", ")})` : ""}`;
+}
+
 export function describeAutoFactoryPlan(plan: AutoFactoryPlan): string {
 	return [
 		`Project: ${plan.sourceRoot}`,
 		`Vivado project: ${plan.xpr}${plan.part ? ` (part ${plan.part})` : ""}`,
-		`Target: ${plan.target.module} in ${plan.target.file}${plan.target.instances.length ? `; instances ${plan.target.instances.map((i) => `${i.parent}.${i.name}`).join(", ")}` : ""}`,
+		`Target: ${plan.target.module} in ${plan.target.file}${plan.target.instances.length ? `; instances ${plan.target.instances.map(instanceText).join(", ")}` : ""}`,
 		plan.operation === "verify" ? "May change: nothing (verification only)" : `May change: ${plan.editable.join(", ")}`,
 		`Checks: ${plan.checks.map((c) => `${c.id} — ${c.description}`).join(" ")}`,
 		...plan.limitations.map((l) => `Limit: ${l}`),

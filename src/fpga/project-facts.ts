@@ -17,7 +17,8 @@ export interface FactIp { name: string; file: string; vlnv?: string; status?: st
 export interface FactClock { name?: string; periodNs?: number; ports: string[]; file: string; line: number }
 export interface FactGeneratedClock { name?: string; source?: string; divideBy?: number; multiplyBy?: number; file: string; line: number }
 export interface FactPin { port: string; pin?: string; ioStandard?: string; file: string; line: number }
-export interface FactInstance { module: string; name: string; ip: boolean }
+/** params: named parameter overrides at the instance (.NAME(value)), as written. */
+export interface FactInstance { module: string; name: string; ip: boolean; params?: Record<string, string> }
 export interface FactModule { name: string; file: string; ports: string[]; instances: FactInstance[] }
 export interface FactReset { module: string; name: string; via: "port-name" | "driver"; activeLow: boolean; detail: string }
 export interface VivadoFacts {
@@ -40,6 +41,8 @@ export interface ProjectFacts {
 	filesets: FactFileSet[];
 	/** The active design source set: the SrcSet of the current synthesis run, else the only or first one (REL3-G4). */
 	designSet?: string;
+	/** The simulation set the project records as active (ActiveSimSet), if any. */
+	simSet?: string;
 	ips: FactIp[];
 	blockDesigns: string[];
 	clocks: FactClock[];
@@ -214,11 +217,15 @@ function findInstances(mod: RawModule, known: Map<string, boolean>): FactInstanc
 		if (name === mod.name) continue;
 		const e = name.replace(/[$]/g, "\\$&");
 		const re = mod.lang === "verilog"
-			? new RegExp(`(?:^|[\\s;)])${e}\\s*(?:#\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)\\s*)?([A-Za-z_]\\w*)\\s*\\(`, "g")
+			? new RegExp(`(?:^|[\\s;)])${e}\\s*(?:#\\s*\\(((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*)\\)\\s*)?([A-Za-z_]\\w*)\\s*\\(`, "g")
 			: new RegExp(`([A-Za-z_]\\w*)\\s*:\\s*(?:entity\\s+\\w+\\.|component\\s+)?${e}\\b\\s*(?:\\(\\w+\\)\\s*)?(?:generic|port)\\s+map`, "gi");
-		for (const m of mod.body.matchAll(re)) found.push({ module: name, name: m[1]!, ip, at: m.index! });
+		for (const m of mod.body.matchAll(re)) {
+			if (mod.lang !== "verilog") { found.push({ module: name, name: m[1]!, ip, at: m.index! }); continue; }
+			const params = Object.fromEntries([...(m[1] ?? "").matchAll(/\.\s*([A-Za-z_]\w*)\s*\(\s*([^()]*?)\s*\)/g)].map((p) => [p[1]!, p[2]!]));
+			found.push({ module: name, name: m[2]!, ip, at: m.index!, ...(Object.keys(params).length ? { params } : {}) });
+		}
 	}
-	return found.sort((a, b) => a.at - b.at).map(({ module, name, ip }) => ({ module, name, ip }));
+	return found.sort((a, b) => a.at - b.at).map(({ at: _at, ...instance }) => instance);
 }
 
 function findResets(mod: RawModule): FactReset[] {
@@ -349,6 +356,8 @@ async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts
 		const currentSynth = find(tree, "Run").find((r) => /Synth/i.test(r.attrs.Type ?? "") && r.attrs.State === "current")?.attrs.SrcSet;
 		const active = designSets.find((f) => f.attrs.Name === currentSynth) ?? designSets[0];
 		if (active) facts.designSet = active.attrs.Name;
+		const activeSim = option(tree, "ActiveSimSet");
+		if (activeSim) facts.simSet = activeSim;
 		if (designSets.length > 1 && active?.attrs.Name !== currentSynth) unknowns.push(`${designSets.length} design source sets; the active one is not recorded in the .xpr (using ${designSets[0]!.attrs.Name})`);
 		for (const fs of find(tree, "FileSet")) {
 			const set: FactFileSet = { name: fs.attrs.Name ?? "", type: fs.attrs.Type ?? "", files: [], top: undefined };
