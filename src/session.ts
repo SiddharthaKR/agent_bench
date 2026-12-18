@@ -22,7 +22,7 @@ import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedToolCallStream } from "./model.ts";
-import { continuationOf, operationOf } from "./factory/auto.ts";
+import { continuationOf, operationOf, retryOf } from "./factory/auto.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
 import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
@@ -694,7 +694,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				// passes the same owner, preview, approval and once-per-request gates; the model still writes the reply.
 				const owner = activeRequest;
 				if (options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
-					&& (["modify", "debug", "verify"].includes(operationOf(owner.request)) || continuationOf(owner.request))) {
+					&& (["modify", "debug", "verify"].includes(operationOf(owner.request)) || continuationOf(owner.request) || retryOf(owner.request))) {
 					factoryRoutedFor = owner.id;
 					trace.write({ type: "note", text: "Factory request routed to run_workflow by the harness." });
 					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: owner.request } });

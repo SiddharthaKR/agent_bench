@@ -515,6 +515,33 @@ describe("continuing a stopped factory run", () => {
 		expect(after.state.steps.find((s) => s.stepId === "testbench")?.status).not.toBe("waiting");
 	}, 240000);
 
+	// REL3-H3: "retry the failed step" reruns only that step on the same candidate; completed work and repairs do not run.
+	it.each([
+		["English", "Retry the failed step."],
+		["Japanese", "失敗したステップを再試行してください。"],
+	])("retries only the failed step of the same run (%s)", async (_locale, retry) => {
+		const failing = "module acceptance_tb; initial begin $display(\"FAIL: depth\"); $fatal(1, \"FAIL: depth\"); end endmodule";
+		const worker = (messages: Array<{ role: string; content: string }>) => {
+			const last = messages.at(-1)!;
+			if (last.role !== "user" || !/Write one self-checking SystemVerilog bench/.test(messages.map((m) => m.content).join("\n"))) return undefined;
+			return messages.some((m) => m.role === "assistant") ? "Done." : `@tool write_file\npath: factory/tests/acceptance_tb.sv\n---\n${failing}\n@end`;
+		};
+		const f = await openFactory(["Stopped.", "Failed.", "Retried."], { worker });
+		await f.turn(f.session, stopRequest);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		await f.turn(f.session, "Continue through simulation only.");
+		const failed = await savedRun(id!);
+		expect(failed.state.status).toBe("failed");
+		const workersBefore = f.model.workers();
+		await f.turn(f.session, retry);
+		expect(await f.runs()).toBe(1);
+		expect(f.cards.at(-1)?.command).toContain(`Retries run ${id} on the same candidate`);
+		const after = await savedRun(id!);
+		for (const step of failed.state.steps.filter((s) => s.status === "passed")) expect(after.state.steps.find((s) => s.stepId === step.stepId)).toMatchObject({ status: "passed", round: step.round });
+		expect(f.model.workers()).toBe(workersBefore);
+		expect((after as unknown as { state: { log: string[] } }).state.log.join("\n")).toMatch(/Retrying Check the requested change/);
+	}, 240000);
+
 	it("refuses to continue after the project changed", async () => {
 		const f = await openFactory(["Stopped.", "Not continued."]);
 		await f.turn(f.session, stopRequest);
@@ -532,6 +559,16 @@ describe("continuing a stopped factory run", () => {
 		expect(f.calls(f.session).at(-1)?.result).toMatch(/no stopped or paused factory run in this session/i);
 		expect(await f.runs()).toBe(0);
 	});
+
+	it("retries nothing when the last run did not fail", async () => {
+		const f = await openFactory(["Stopped.", "Nothing to retry."]);
+		await f.turn(f.session, stopRequest);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const before = await savedRun(id!);
+		await f.turn(f.session, "Retry the failed step.");
+		expect(f.calls(f.session).at(-1)?.result).toMatch(/did not fail, so there is no failed step to retry/);
+		expect((await savedRun(id!)).state.steps).toEqual(before.state.steps);
+	}, 240000);
 });
 
 // REL3-H3: while a factory run is working, "Status" and "Cancel" act on that run at once instead of waiting for it to end.

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { describeAutoFactoryPlan, prepareAutoFactory, stagedSourcesMatch } from "../src/factory/auto.ts";
+import { continuationOf, describeAutoFactoryPlan, prepareAutoFactory, retryOf, stagedSourcesMatch } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
@@ -994,5 +994,16 @@ describe("target selection", () => {
 		if (!result.ok) return;
 		expect(result.plan.editable.sort()).toEqual(["hw/rtl/stream_top.sv", "hw/rtl/sync_fifo.sv"]);
 		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Limit: Changing sync_fifo affects every instance: stream_top\.u_fifo, stream_top\.u_fifo_b\./);
+	});
+});
+
+// REL3-H3: a retry, a continuation and a new request stay distinct.
+describe("retry and continuation requests", () => {
+	it.each(["Retry", "Retry the failed step.", "try again", "Rerun the failed check", "再試行", "失敗したステップを再試行してください。", "リトライして"])("treats %j as a retry", (text) => {
+		expect(retryOf(text)).toBe(true);
+		expect(continuationOf(text)).toBe(false);
+	});
+	it.each(["Retry with depth 64.", "Why did the retry fail?", "Change the FIFO depth to 32 and retry the checks.", "再試行の回数を3にして", "Continue."])("does not treat %j as a retry", (text) => {
+		expect(retryOf(text)).toBe(false);
 	});
 });

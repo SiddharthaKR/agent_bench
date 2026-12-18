@@ -90,6 +90,13 @@ export function continuationOf(request: string): boolean {
 	return /^\s*(?:please\s+)?(?:continue|resume|carry\s+on|go\s+on)\b/i.test(request) || /続き|再開|続けて|続行/.test(request);
 }
 
+/** REL3-H3: "retry the failed step": run the failed step of the session's last run again, not a fresh task. */
+export function retryOf(request: string): boolean {
+	// The whole message: "retry with depth 64" is a new request, not a retry.
+	return /^\s*(?:please\s+)?(?:retry(?:\s+(?:the\s+)?(?:failed\s+)?(?:step|check|it|that))?|try\s+(?:it\s+|that\s+|the\s+failed\s+(?:step|check)\s+)?again|re-?run\s+the\s+failed\s+(?:step|check))(?:\s+(?:now|please))?\s*[.!]?\s*$/i.test(request)
+		|| /^\s*(?:失敗した(?:ステップ|チェック)を)?(?:再試行|リトライ)(?:して(?:ください)?)?[。！!]?\s*$/.test(request);
+}
+
 /** The generated step a stage ends at: never a fixed position, since debug and modify order the steps differently. */
 export function resolveStop(steps: readonly { id: string; name: string }[], stop: "edit" | "simulation"): { after: string; name: string; notRun: string[] } | undefined {
 	const ids = steps.map((step) => step.id);

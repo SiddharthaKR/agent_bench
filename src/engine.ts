@@ -19,7 +19,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
-import { AUTO_WORKFLOW_ID, autoWorkflowShape, continuationOf, describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory, resolveStop, stagedSourcesMatch, stopOf, type AutoFactoryPlan } from "./factory/auto.ts";
+import { AUTO_WORKFLOW_ID, autoWorkflowShape, continuationOf, describeAutoFactoryPlan, retryOf, fingerprintAutoFactory, prepareAutoFactory, resolveStop, stagedSourcesMatch, stopOf, type AutoFactoryPlan } from "./factory/auto.ts";
 import { applicableChanges, applyFactoryCandidate, changedCandidateInput, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
@@ -174,33 +174,36 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					const run = readSavedWorkflowRun(runsDir, summary.id);
 					if (run?.session === sessionId) { latest = run; break; }
 				}
-				const saved = latest?.state.factory && (latest.state.status === "paused" || (latest.state.status === "stopped" && latest.state.stoppedAtStep !== undefined)) ? latest : null;
+				const retry = retryOf(task);
+				const saved = latest?.state.factory && (retry ? latest.state.status === "failed" : latest.state.status === "paused" || (latest.state.status === "stopped" && latest.state.stoppedAtStep !== undefined)) ? latest : null;
 				if (!saved || !saved.state.factory) {
-					return { ok: false as const, text: "There is no stopped or paused factory run in this session to continue. Nothing ran. Ask for the task again to start a new run." };
+					return { ok: false as const, text: retry
+						? "The last factory run in this session did not fail, so there is no failed step to retry. Nothing ran."
+						: "There is no stopped or paused factory run in this session to continue. Nothing ran. Ask for the task again to start a new run." };
 				}
 				const drifted = await changedCandidateInput(saved.state.factory.workspace);
 				if (drifted) return { ok: false as const, text: `${drifted} changed since the candidate was created, so run ${saved.id} cannot continue on it. Nothing ran. Ask for the task again to start a new run on the current project.` };
 				const steps = saved.workflow.steps;
 				const paused = saved.state.status === "paused";
-				const fromIndex = paused ? steps.findIndex((step) => step.id === saved.state.current) : saved.state.stoppedAtStep!;
+				const fromIndex = retry ? saved.state.steps.findIndex((step) => step.status === "failed") : paused ? steps.findIndex((step) => step.id === saved.state.current) : saved.state.stoppedAtStep!;
 				const from = steps[fromIndex];
 				const stop = stopOf(task);
 				const through = stop ? resolveStop(steps, stop) : undefined;
 				if (stop && !through) return { ok: false as const, text: "This run has no step for that stopping point. Nothing ran." };
-				// A paused run resumes within its approved range; a run stopped at a boundary continues to the end unless told where to stop.
-				const approvedEnd = paused && saved.toStep !== undefined ? steps[typeof saved.toStep === "number" ? saved.toStep - 1 : steps.findIndex((step) => step.id === saved.toStep)]?.id : undefined;
+				// A paused or retried run stays within its approved range; a run stopped at a boundary continues to the end unless told where to stop.
+				const approvedEnd = (paused || retry) && saved.toStep !== undefined ? steps[typeof saved.toStep === "number" ? saved.toStep - 1 : steps.findIndex((step) => step.id === saved.toStep)]?.id : undefined;
 				const end = through?.after ?? approvedEnd ?? steps.at(-1)!.id;
 				if (!from || steps.findIndex((step) => step.id === end) < fromIndex) return { ok: false as const, text: `Run ${saved.id} already ran through that point. Nothing ran.` };
 				const endName = steps.find((step) => step.id === end)!.name;
 				const text = [
-					`Continues run ${saved.id} on the same candidate: ${saved.state.factory.workspace}`,
-					`From: ${from.name} (${from.id}).`,
+					retry ? `Retries run ${saved.id} on the same candidate: ${saved.state.factory.workspace}` : `Continues run ${saved.id} on the same candidate: ${saved.state.factory.workspace}`,
+					retry ? `Failed step: ${from.name} (${from.id}). It runs again; a repair that would go back before it does not run.` : `From: ${from.name} (${from.id}).`,
 					`Through: ${endName} (${end}).`,
 					...(through?.notRun.length ? [`Not run: ${through.notRun.join(", ")}.`, "The result is not verified and is not offered for apply."] : []),
 					"Completed steps are not run again. The open project is not changed.",
 				].join("\n");
-				const fingerprint = JSON.stringify([saved.id, end, saved.state.factory.revision]);
-				return { ok: true as const, text, fingerprint, saved, from: from.id, end, stopInfo: through };
+				const fingerprint = JSON.stringify([saved.id, end, saved.state.factory.revision, retry ? "retry" : "continue"]);
+				return { ok: true as const, text, fingerprint, saved, from: from.id, end, stopInfo: through, retry };
 			};
 			return createSession({
 				id: sessionId,
@@ -259,7 +262,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					};
 				},
 				previewWorkflow: async (req) => {
-					if (continuationOf(req.task)) {
+					if (continuationOf(req.task) || retryOf(req.task)) {
 						const next = await continuation(req.task);
 						return next.ok ? { ok: true, text: next.text, fingerprint: next.fingerprint } : { ok: false };
 					}
@@ -273,16 +276,16 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					let software: string[] = [];
 					let autoPlan: AutoFactoryPlan | undefined;
 					let planText = "";
-					let resumed: { saved: NonNullable<ReturnType<typeof readSavedWorkflowRun>>; from: string; end: string } | undefined;
+					let resumed: { saved: NonNullable<ReturnType<typeof readSavedWorkflowRun>>; from: string; end: string; retry: boolean } | undefined;
 					let stopInfo: { after: string; name: string; notRun: string[] } | undefined;
-					if (!req.workflow.trim() && continuationOf(req.task)) {
+					if (!req.workflow.trim() && (continuationOf(req.task) || retryOf(req.task))) {
 						// REL3-H3: continue the session's stopped run on its own candidate; completed steps are not run again.
 						if (req.fromStep !== undefined || req.toStep !== undefined) return { ok: false, text: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Nothing ran." };
 						const next = await continuation(req.task);
 						if (!next.ok) return { ok: false, text: next.text };
 						if (req.approvedPlan && next.fingerprint !== req.approvedPlan) return { ok: false, text: "The run changed after the plan was approved, so nothing ran. Ask again to see the current plan." };
 						workflow = next.saved.workflow;
-						resumed = { saved: next.saved, from: next.from, end: next.end };
+						resumed = { saved: next.saved, from: next.from, end: next.end, retry: next.retry };
 						stopInfo = next.stopInfo;
 						planText = `${next.text}\n\n`;
 					} else if (!req.workflow.trim()) {
@@ -324,7 +327,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					// REL3-H2: a continuation is strict: it runs only from the step after the stop, never back into completed work.
 					const range = resumed ? { fromStep: resumed.from, toStep: resumed.end } : autoPlan?.stopAfter ? { toStep: autoPlan.stopAfter } : { fromStep: req.fromStep, toStep: req.toStep };
 					const task = resumed?.saved.task ?? req.task;
-					const run = await workflowRun(prepared, task, workspace, request.server, server, servers, commands, undefined, { ...range, ...(resumed ? { restore: { ...resumed.saved.state, status: "stopped" as const }, strict: true } : autoPlan?.stopAfter ? { strict: true } : {}) }, resumed?.saved.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
+					const run = await workflowRun(prepared, task, workspace, request.server, server, servers, commands, undefined, { ...range, ...(resumed ? { restore: { ...resumed.saved.state, status: "stopped" as const, log: [...resumed.saved.state.log, ...(resumed.retry ? [`Retrying ${prepared.steps.find((step) => step.id === resumed!.from)?.name ?? resumed.from}.`] : [])] }, strict: true } : autoPlan?.stopAfter ? { strict: true } : {}) }, resumed?.saved.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
 						task,
