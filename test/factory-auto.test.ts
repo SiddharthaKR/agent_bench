@@ -265,6 +265,18 @@ describe("automatic factory preparation", () => {
 		expect(await stagedSourcesMatch(late.workspace, result.plan)).toBe(false);
 	});
 
+	it("prepares from the active source set of a project Vivado wrote with a non-default one", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-"));
+		dirs.push(dir);
+		const root = path.join(dir, "proj dir");
+		await cp(path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-active-srcset"), root, { recursive: true });
+		const result = await prepareAutoFactory(root, "Change the FIFO depth in stream_top from 16 to 32.");
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.xpr).toBe("hw/vivado/demo_prj/demo_prj.xpr");
+		expect(result.plan.editable).toEqual(["hw/rtl/stream_top.sv"]);
+	});
+
 	it("asks for the module when the request names none it can match", async () => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Make the design faster.");

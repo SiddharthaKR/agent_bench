@@ -95,6 +95,19 @@ describe("project facts: nested GUI-created project (REL3-A2)", () => {
 	});
 });
 
+// REL3-G4: Vivado records the active design source set only as the SrcSet of the current synthesis run.
+describe("project facts: non-default active source set written by Vivado 2025.2", () => {
+	it("uses the current synthesis run's source set, not the first one listed", async () => {
+		const root = await tmp();
+		await cp(path.join(fixtures, "fifo-active-srcset"), root, { recursive: true });
+		const facts = await collectProjectFacts(root);
+		expect(facts.designSet).toBe("rtl_main");
+		expect(facts.top?.name).toBe("stream_top");
+		expect(facts.modules.map((m) => m.name).sort()).toEqual(["stream_top", "sync_fifo", "tb_stream_top"]);
+		expect(facts.unknowns.join("\n")).not.toMatch(/active one is not recorded/);
+	});
+});
+
 describe("project facts: RTL-only folder", () => {
 	it("infers the top as the uninstantiated module and still finds resets", async () => {
 		const facts = await collectProjectFacts(path.join(fixtures, "rtl-only"));

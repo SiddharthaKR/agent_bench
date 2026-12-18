@@ -130,10 +130,13 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (!facts.xpr) return { ok: false, reason: "no-project", text: `Could not read ${selected}.` };
 	const xprDir = path.posix.dirname(facts.xpr);
 	const toRoot = (file: string) => path.posix.normalize(path.posix.join(xprDir, file));
-	const design = facts.filesets.filter((s) => s.type === "DesignSrcs");
-	if (design.length !== 1) {
-		return { ok: false, reason: "unsupported", text: `Automatic preparation needs exactly one design source set; ${facts.xpr} lists ${design.length}.` };
+	// REL3-G4: the active design set (current synthesis run), never an assumed default name.
+	const designSets = facts.filesets.filter((s) => s.type === "DesignSrcs");
+	const activeSet = designSets.length === 1 ? designSets[0] : designSets.find((s) => s.name === facts.designSet && facts.unknowns.every((u) => !/active one is not recorded/.test(u)));
+	if (!activeSet) {
+		return { ok: false, reason: "unsupported", text: `${facts.xpr} lists ${designSets.length} design source sets and no current synthesis run says which is active. Open the project in Vivado and set the active run, then try again.` };
 	}
+	const design = [activeSet];
 	const simulation = facts.filesets.find((s) => s.type === "SimulationSrcs" && s.top) ?? facts.filesets.find((s) => s.type === "SimulationSrcs");
 	const usedInSim = (f: FactFile) => !f.usedIn.length || f.usedIn.includes("simulation");
 	const simInputs = [...design[0]!.files.filter(usedInSim), ...(simulation?.files ?? [])];

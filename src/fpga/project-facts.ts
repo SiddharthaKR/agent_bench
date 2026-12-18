@@ -38,6 +38,8 @@ export interface ProjectFacts {
 	top?: { name: string; source: "xpr" | "inferred" };
 	topCandidates: string[];
 	filesets: FactFileSet[];
+	/** The active design source set: the SrcSet of the current synthesis run, else the only or first one (REL3-G4). */
+	designSet?: string;
 	ips: FactIp[];
 	blockDesigns: string[];
 	clocks: FactClock[];
@@ -343,7 +345,11 @@ async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts
 		facts.part = option(tree, "Part") || find(tree, "Run").find((r) => r.attrs.Part)?.attrs.Part;
 		if (!facts.part) unknowns.push("part not found in the project file");
 		const designSets = find(tree, "FileSet").filter((f) => f.attrs.Type === "DesignSrcs");
-		if (designSets.length > 1) unknowns.push(`${designSets.length} design source sets; the active one is not recorded in the .xpr (using ${designSets[0]!.attrs.Name})`);
+		// Vivado records the active design set only as the SrcSet of the current synthesis run.
+		const currentSynth = find(tree, "Run").find((r) => /Synth/i.test(r.attrs.Type ?? "") && r.attrs.State === "current")?.attrs.SrcSet;
+		const active = designSets.find((f) => f.attrs.Name === currentSynth) ?? designSets[0];
+		if (active) facts.designSet = active.attrs.Name;
+		if (designSets.length > 1 && active?.attrs.Name !== currentSynth) unknowns.push(`${designSets.length} design source sets; the active one is not recorded in the .xpr (using ${designSets[0]!.attrs.Name})`);
 		for (const fs of find(tree, "FileSet")) {
 			const set: FactFileSet = { name: fs.attrs.Name ?? "", type: fs.attrs.Type ?? "", files: [], top: undefined };
 			set.top = option(fs, "TopModule") || undefined;
@@ -356,7 +362,7 @@ async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts
 				set.files.push({ path: relPath, exists, usedIn: attrs.filter((a) => a.attrs.Name === "UsedIn").map((a) => a.attrs.Val ?? ""), library: attrs.find((a) => a.attrs.Name === "Library")?.attrs.Val });
 				if (!exists) unknowns.push(`file missing on disk: ${relPath} (listed in ${set.name})`);
 				else if (/\.xdc$/i.test(relPath) && set.type === "Constrs") xdcFiles.push(resolved.abs);
-				else if (set.type === "DesignSrcs" && set === (facts.filesets.find((s) => s.type === "DesignSrcs") ?? set) && HDL_EXT.test(relPath)) designFiles.push(resolved.abs);
+				else if (set.type === "DesignSrcs" && set.name === facts.designSet && HDL_EXT.test(relPath)) designFiles.push(resolved.abs);
 				else if (set.type === "SimulationSrcs" && HDL_EXT.test(relPath)) simFiles.push(resolved.abs);
 				if (/\.xci$/i.test(relPath) && exists) {
 					const xci = await readText(resolved.abs);
@@ -372,7 +378,7 @@ async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts
 			}
 			facts.filesets.push(set);
 		}
-		xprTop = facts.filesets.find((f) => f.type === "DesignSrcs")?.top;
+		xprTop = facts.filesets.find((f) => f.type === "DesignSrcs" && f.name === facts.designSet)?.top;
 		if (facts.ips.length) unknowns.push(`IP status (up to date or locked) not known offline for ${facts.ips.length} IP; needs the Vivado stage`);
 		if (facts.blockDesigns.length) unknowns.push(`block design contents not parsed offline for: ${facts.blockDesigns.join(", ")}; export the design Tcl and run bd_connectivity`);
 		unknowns.push("compile order is the listing order in the .xpr; Vivado's computed order needs the Vivado stage");
