@@ -23,3 +23,7 @@ Build Japanese Linux AppImage and Debian packages on Linux: `bash scripts/linux/
 Translation is synchronous local dictionary lookup at interface render time. It makes no requests, creates no observers and adds no model translation calls. New Japanese sessions receive one prose-language instruction in their system prompt, persisted with the session's creation request. Existing session prompts are not rewritten. Raw diagnostics, tool/skill names and author-written descriptions retain their original language; Japanese prose quality depends on the configured model.
 
 Ongoing rule: every future fix, change and improvement must account for both Japanese and English. Translate new interface text, check Japanese layout, share runtime behavior, and cover both locales in relevant regressions. Any exception or unavailable check must be explicit.
+
+## User guide
+
+A beginner usage guide for the Japanese edition, written in Japanese: [USAGE-GUIDE-JA.md](USAGE-GUIDE-JA.md). It uses the labels shown in the Japanese app; where the app still shows English (the project setup dialog and some Settings rows), the guide says so.
