@@ -211,6 +211,45 @@ describe("automatic factory preparation", () => {
 		expect(result.ok ? "" : result.text).toMatch(reason);
 	});
 
+	// REL3-G2: one intent decision before any worker; only an affirmative change may write.
+	it.each([
+		["How deep is this FIFO?", "read-only"],
+		["Would adding a counter change latency?", "read-only"],
+		['What does "Change the FIFO depth to 32" do?', "read-only"],
+		["What is the status of the FIFO change?", "read-only"],
+		["sync_fifo", "unclear"],
+		["Why is it dropping packets? Do not edit.", "verify"],
+		["Verify reset behavior of sync_fifo.", "verify"],
+		["Debug packet loss in sync_fifo.", "verify"],
+		["Debug and fix packet loss in sync_fifo.", "debug"],
+		["Change the sync_fifo depth to 32 but do not change ports.", "modify"],
+		["Could you change the sync_fifo depth to 32?", "modify"],
+		["この FIFO の深さはいくつですか？", "read-only"],
+		["カウンタを追加するとレイテンシは変わりますか？", "read-only"],
+		["なぜパケットが落ちるのですか？編集しないでください。", "verify"],
+		["sync_fifo のリセット動作を検証してください。", "verify"],
+		["sync_fifo のパケット欠落をデバッグして修正してください。", "debug"],
+		["sync_fifo の深さを 32 に変更してください。ただしポートは変更しないでください。", "modify"],
+	])("decides the intent of %j before preparing anything (%s)", async (request, expected) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		if (expected === "read-only" || expected === "unclear") {
+			expect(result).toMatchObject({ ok: false, reason: expected });
+			return;
+		}
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe(expected);
+		const writers = result.workflow.steps.filter((step) => step.type === "agent" && (step as AgentStep).outputs?.length);
+		if (expected === "verify") {
+			expect(result.plan.editable).toEqual([]);
+			expect(writers).toEqual([]);
+			expect(result.workflow.factory?.promote).toBe(false);
+		} else {
+			expect(result.plan.editable.length).toBeGreaterThan(0);
+		}
+	});
+
 	it("asks for the module when the request names none it can match", async () => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Make the design faster.");

@@ -45,7 +45,7 @@ export interface AutoFactoryPlan {
 
 export type AutoFactoryResult =
 	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string>; inputs: string[] }
-	| { ok: false; reason: "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "unsupported"; text: string; candidates?: string[] };
+	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "unsupported"; text: string; candidates?: string[] };
 
 const SIM_HDL = /\.(?:sv|v)$/i;
 const HEADER = /\.(?:svh|vh)$/i;
@@ -64,18 +64,30 @@ function matchModules(request: string, names: string[]): string[] {
 }
 
 /**
- * Verification-only when the request says not to edit, or asks to verify/check/test and names no change.
- * Deterministic: a model never widens a verify request into an edit.
+ * REL3-G2: the one intent decision, shared by preview and run. Only an affirmative change may write:
+ * questions and status are read-only, an unclear request gets a question, and a prohibition on all edits
+ * (not a restriction on one interface) makes it verification only. Text in quotes is an example, not the request.
  */
-export function operationOf(request: string): "modify" | "verify" | "debug" {
-	const noEdit = /\b(?:without|no)\s+(?:edit|editing|chang|modif)|\b(?:do not|don't|dont|never)\s+(?:edit|change|modify|touch)\b|read[- ]only/i.test(request)
-		|| /(?:編集|変更|修正)(?:せず|しない|しないで|なし)/.test(request);
+export type AutoIntent = "read-only" | "unclear" | "verify" | "debug" | "modify";
+export function operationOf(request: string): AutoIntent {
+	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").trim();
+	const noEdit = /\b(?:do not|don't|dont|never|without|no)\s+(?:edit|editing|edits|modify|modifying|change|changing|touch|touching|changes)(?:\s+(?:anything|any\s+files?|the\s+(?:code|design|files?|project|rtl|sources?)|files?|it))?\s*(?:[.!?]|$)/im.test(text)
+		|| /\bread[- ]only\b/i.test(text)
+		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)/.test(text);
 	if (noEdit) return "verify";
-	const verifyWord = /\b(?:verify|check|test|validate|simulate)\b/i.test(request) || /検証|確認|テスト/.test(request);
-	const changeWord = /\b(?:change|add|fix|modify|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|debug)\b/i.test(request)
-		|| /変更|追加|修正|実装|削除|置き換|直し/.test(request);
-	if (/\b(?:debug|diagnose|bug|broken|drops?|dropped|loses?|lost|hangs?|stuck|wrong)\b/i.test(request) || /デバッグ|不具合|バグ|失われ|欠落|ハング/.test(request)) return "debug";
-	return verifyWord && !changeWord ? "verify" : "modify";
+	const change = /\b(?:change|add|fix|modify|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize)\b/i.test(text)
+		|| /変更|追加|修正|実装|削除|置き換|直し|作成|増や|減ら/.test(text);
+	const debug = /\b(?:debug|diagnose|bug|broken|drops?|dropped|dropping|loses?|lost|hangs?|stuck|wrong)\b/i.test(text) || /デバッグ|不具合|バグ|失われ|欠落|ハング/.test(text);
+	const repair = /\b(?:fix|repair|correct)\b/i.test(text) || /修正|直し|直して/.test(text);
+	const polite = /^\s*(?:please\b|(?:can|could|would|will)\s+you\b)/i.test(text) || /(?:て|で)(?:ください|もらえ|くれ|いただけ)/.test(text);
+	const question = /[?？]\s*$/.test(text) || /(?:です|ます)か[。]?\s*$/.test(text);
+	if (question && !polite) return "read-only";
+	if (/\bstatus\b|進捗|状況/i.test(text) && !change) return "read-only";
+	if (debug) return repair ? "debug" : "verify";
+	if (change) return "modify";
+	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト/.test(text)) return "verify";
+	if (/\b(?:explain|describe|what|how|why|where|which)\b/i.test(text) || /説明|教えて|なぜ|どう/.test(text)) return "read-only";
+	return "unclear";
 }
 
 export interface AutoFactoryOptions {
@@ -90,6 +102,9 @@ function nameAppears(text: string, name: string): boolean {
 
 export async function prepareAutoFactory(folder: string, request: string, options: AutoFactoryOptions = {}): Promise<AutoFactoryResult> {
 	const root = path.resolve(folder);
+	const intent = operationOf(request);
+	if (intent === "read-only") return { ok: false, reason: "read-only", text: "This is a question or status request, not a task to run, so nothing was started. Answer it by reading the project." };
+	if (intent === "unclear") return { ok: false, reason: "unclear", text: "The request does not say what to change or check, so nothing was started. Ask the user one question: what should change, or what should be verified?" };
 	const present: string[] = [];
 	for (const rel of AUTO_GENERATED_PATHS) if (await stat(path.join(root, rel)).then(() => true, () => false)) present.push(rel);
 	if (present.length) {
@@ -139,7 +154,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const designSet = new Set(designFiles);
 	const modules = facts.modules.map((m) => ({ ...m, file: toRoot(m.file) })).filter((m) => designSet.has(m.file));
 	const names = [...new Set(modules.map((m) => m.name))].sort();
-	let operation: AutoFactoryPlan["operation"] = operationOf(request);
+	let operation: AutoFactoryPlan["operation"] = intent;
 	// REL3-A5: a request that names a new HDL file adds a module there. The file name is the module name.
 	const added: AutoFactoryPlan["added"] = [];
 	if (operation === "modify") {

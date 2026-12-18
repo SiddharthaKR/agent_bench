@@ -121,6 +121,20 @@ it.each([
 	expect(model.workers()).toBe(0);
 });
 
+it.each([
+	["English, approval on", "How deep is this FIFO?", true],
+	["English, approval off", "Would adding a counter change latency?", false],
+	["Japanese, approval off", "カウンタを追加するとレイテンシは変わりますか？", false],
+])("starts nothing when the model wrongly dispatches a question verbatim (%s)", async (_name, question, askFirst) => {
+	const before = await readFile(path.join(folder, "hw", "rtl", "sync_fifo.sv"), "utf8");
+	const { runs, model, steps, cards } = await factoryTurn([`@tool run_workflow\ntask: ${question}\n@end`], question, { askFirst });
+	expect(steps.find((s) => s.tool === "run_workflow")?.result).toMatch(/question|status/);
+	expect(cards.filter((c) => c.label === "Run factory task")).toHaveLength(0);
+	expect(runs).toHaveLength(0);
+	expect(model.workers()).toBe(0);
+	expect(await readFile(path.join(folder, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(before);
+});
+
 it("answers a question without starting anything", async () => {
 	const { runs, model, steps } = await factoryTurn(["The FIFO is 16 words deep."], "How deep is the FIFO?");
 	expect(steps.some((s) => s.tool === "run_workflow")).toBe(false);
