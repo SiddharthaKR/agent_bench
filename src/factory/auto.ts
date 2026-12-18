@@ -84,6 +84,21 @@ export function stopOf(request: string): "edit" | "simulation" | undefined {
 	return undefined;
 }
 
+/** REL3-H3: a request to continue the session's stopped factory run rather than start a new task. */
+export function continuationOf(request: string): boolean {
+	return /^\s*(?:please\s+)?(?:continue|resume|carry\s+on|go\s+on)\b/i.test(request) || /続き|再開|続けて|続行/.test(request);
+}
+
+/** The generated step a stage ends at: never a fixed position, since debug and modify order the steps differently. */
+export function resolveStop(steps: readonly { id: string; name: string }[], stop: "edit" | "simulation"): { after: string; name: string; notRun: string[] } | undefined {
+	const ids = steps.map((step) => step.id);
+	const after = stop === "edit"
+		? (ids.includes("implement") ? "implement" : undefined)
+		: ["regression", "acceptance", "elaboration"].filter((id) => ids.includes(id)).sort((a, b) => ids.indexOf(a) - ids.indexOf(b)).at(-1);
+	if (!after) return undefined;
+	return { after, name: steps[ids.indexOf(after)]!.name, notRun: ids.slice(ids.indexOf(after) + 1) };
+}
+
 export function operationOf(request: string): AutoIntent {
 	// A stopping point is a boundary, not the task: "stop after the edit" does not make a verification a change.
 	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
@@ -333,14 +348,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		steps,
 	};
 	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path))])];
-	if (stop) {
-		// Resolved against the steps generated for this project, never fixed positions: debug and modify order them differently.
-		const ids = steps.map((step) => step.id);
-		const simulation = ["regression", "acceptance", "elaboration"].filter((id) => ids.includes(id));
-		const after = stop === "edit" ? "implement" : simulation.reduce((last, id) => ids.indexOf(id) > ids.indexOf(last) ? id : last, simulation[0]!);
-		plan.stopAfter = after;
-		plan.stopName = steps.find((step) => step.id === after)!.name;
-		plan.notRun = ids.slice(ids.indexOf(after) + 1);
+	const resolved = stop && resolveStop(steps, stop);
+	if (resolved) {
+		plan.stopAfter = resolved.after;
+		plan.stopName = resolved.name;
+		plan.notRun = resolved.notRun;
 	}
 	return { ok: true, plan, workflow, files, inputs };
 }

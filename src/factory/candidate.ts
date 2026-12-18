@@ -271,6 +271,19 @@ export function applicableChanges(changes: FactoryCandidateChange[]): FactoryCan
  * Refuses unless the candidate is still at the verified revision and every affected source file, and every input the
  * checks read, is unchanged since the candidate was created. Originals are kept under the run's applied/ folder first, and a failed write restores them.
  */
+/** The first project input the candidate's checks read that has changed in the open project since the candidate was created. */
+export async function changedCandidateInput(workspace: string, skip: ReadonlySet<string> = new Set()): Promise<string | undefined> {
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(path.dirname(workspace), "candidate.json"), "utf8"));
+	for (const name of (record.required ?? []).filter(name => !skip.has(name))) {
+		const current = await readFile(inside(record.source, name).abs).then(hash, error => {
+			if (error.code === "ENOENT") return undefined;
+			throw error;
+		});
+		if (current !== record.files[name]) return name;
+	}
+	return undefined;
+}
+
 export async function applyFactoryCandidate(workspace: string, verifiedRevision: string): Promise<{ files: string[]; backup: string }> {
 	const runRoot = path.dirname(workspace);
 	const record: CandidateRecord = JSON.parse(await readFile(path.join(runRoot, "candidate.json"), "utf8"));
@@ -287,10 +300,8 @@ export async function applyFactoryCandidate(workspace: string, verifiedRevision:
 	}
 	// The verified result also depends on the inputs its checks read without changing them: the project file, other
 	// design sources and the project's benches. Applying over a newer version would combine unverified pieces.
-	const changed = new Set(changes.map(change => change.path));
-	for (const name of (record.required ?? []).filter(name => !changed.has(name))) {
-		if (await sourceHash(name) !== record.files[name]) throw new Error(`${name} changed since the candidate was created. The checks used the earlier version. Nothing was applied.`);
-	}
+	const drifted = await changedCandidateInput(workspace, new Set(changes.map(change => change.path)));
+	if (drifted) throw new Error(`${drifted} changed since the candidate was created. The checks used the earlier version. Nothing was applied.`);
 	const backup = path.join(runRoot, "applied", verifiedRevision);
 	await rm(backup, { recursive: true, force: true });
 	await mkdir(backup, { recursive: true });

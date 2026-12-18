@@ -22,7 +22,7 @@ import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedToolCallStream } from "./model.ts";
-import { operationOf } from "./factory/auto.ts";
+import { continuationOf, operationOf } from "./factory/auto.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
 import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
@@ -687,12 +687,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
 			},
 			streamFn: (model, context, streamOptions) => {
-				// REL3-G: an explicit change, debug or verify request in a Factory session goes to run_workflow without
+				// REL3-G: an explicit change, debug or verify request (or REL3-H3: continuing a stopped run) in a Factory session goes to run_workflow without
 				// depending on the model choosing it (measured with qwen3:8b). The call carries the user's exact words and
 				// passes the same owner, preview, approval and once-per-request gates; the model still writes the reply.
 				const owner = activeRequest;
 				if (options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
-					&& ["modify", "debug", "verify"].includes(operationOf(owner.request))) {
+					&& (["modify", "debug", "verify"].includes(operationOf(owner.request)) || continuationOf(owner.request))) {
 					factoryRoutedFor = owner.id;
 					trace.write({ type: "note", text: "Factory request routed to run_workflow by the harness." });
 					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: owner.request } });

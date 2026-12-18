@@ -19,11 +19,11 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
-import { AUTO_WORKFLOW_ID, autoWorkflowShape, describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory, stagedSourcesMatch, type AutoFactoryPlan } from "./factory/auto.ts";
-import { applicableChanges, applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
+import { AUTO_WORKFLOW_ID, autoWorkflowShape, continuationOf, describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory, resolveStop, stagedSourcesMatch, stopOf, type AutoFactoryPlan } from "./factory/auto.ts";
+import { applicableChanges, applyFactoryCandidate, changedCandidateInput, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
-import { attachWorkflowRunSaver } from "./run-store.ts";
+import { attachWorkflowRunSaver, readSavedWorkflowRun } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
 import { summarizeSessionTranscript } from "./context.ts";
 import { draftWorkflow, planWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
@@ -165,6 +165,33 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const server = await withLoadedContext(picked, options.fetchFn);
 			const workspace = await checkFolder(request.folder);
 			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
+			// REL3-H3: the prepared factory run this session last stopped at a requested boundary. Its saved state is the truth.
+			let stoppedFactory: string | undefined;
+			const continuation = async (task: string) => {
+				const saved = stoppedFactory && runsDir ? readSavedWorkflowRun(runsDir, stoppedFactory) : null;
+				if (!saved || saved.state.status !== "stopped" || saved.state.stoppedAtStep === undefined || !saved.state.factory) {
+					return { ok: false as const, text: "There is no stopped factory run in this session to continue. Nothing ran. Ask for the task again to start a new run." };
+				}
+				const drifted = await changedCandidateInput(saved.state.factory.workspace);
+				if (drifted) return { ok: false as const, text: `${drifted} changed since the candidate was created, so run ${saved.id} cannot continue on it. Nothing ran. Ask for the task again to start a new run on the current project.` };
+				const steps = saved.workflow.steps;
+				const from = steps[saved.state.stoppedAtStep];
+				const stop = stopOf(task);
+				const through = stop ? resolveStop(steps, stop) : undefined;
+				if (stop && !through) return { ok: false as const, text: "This run has no step for that stopping point. Nothing ran." };
+				const end = through?.after ?? steps.at(-1)!.id;
+				if (!from || steps.findIndex((step) => step.id === end) < saved.state.stoppedAtStep) return { ok: false as const, text: `Run ${saved.id} already ran through that point. Nothing ran.` };
+				const endName = steps.find((step) => step.id === end)!.name;
+				const text = [
+					`Continues run ${saved.id} on the same candidate: ${saved.state.factory.workspace}`,
+					`From: ${from.name} (${from.id}).`,
+					`Through: ${endName} (${end}).`,
+					...(through?.notRun.length ? [`Not run: ${through.notRun.join(", ")}.`, "The result is not verified and is not offered for apply."] : []),
+					"Completed steps are not run again. The open project is not changed.",
+				].join("\n");
+				const fingerprint = JSON.stringify([saved.id, end, saved.state.factory.revision]);
+				return { ok: true as const, text, fingerprint, saved, from: from.id, end, stopInfo: through };
+			};
 			return createSession({
 				id: reqExtra.id ?? randomUUID(),
 				agentDir: await agentDirOf(request.agent),
@@ -222,6 +249,10 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					};
 				},
 				previewWorkflow: async (req) => {
+					if (continuationOf(req.task)) {
+						const next = await continuation(req.task);
+						return next.ok ? { ok: true, text: next.text, fingerprint: next.fingerprint } : { ok: false };
+					}
 					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
 					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false, ...(auto.reason === "ambiguous-project" && auto.candidates ? { candidates: auto.candidates } : {}) };
 				},
@@ -232,7 +263,19 @@ export function createEngine(options: EngineOptions): CoreEngine {
 					let software: string[] = [];
 					let autoPlan: AutoFactoryPlan | undefined;
 					let planText = "";
-					if (!req.workflow.trim()) {
+					let resumed: { saved: NonNullable<ReturnType<typeof readSavedWorkflowRun>>; from: string; end: string } | undefined;
+					let stopInfo: { after: string; name: string; notRun: string[] } | undefined;
+					if (!req.workflow.trim() && continuationOf(req.task)) {
+						// REL3-H3: continue the session's stopped run on its own candidate; completed steps are not run again.
+						if (req.fromStep !== undefined || req.toStep !== undefined) return { ok: false, text: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Nothing ran." };
+						const next = await continuation(req.task);
+						if (!next.ok) return { ok: false, text: next.text };
+						if (req.approvedPlan && next.fingerprint !== req.approvedPlan) return { ok: false, text: "The run changed after the plan was approved, so nothing ran. Ask again to see the current plan." };
+						workflow = next.saved.workflow;
+						resumed = { saved: next.saved, from: next.from, end: next.end };
+						stopInfo = next.stopInfo;
+						planText = `${next.text}\n\n`;
+					} else if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
 						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
 						if (!auto.ok) return { ok: false, text: auto.text };
@@ -246,6 +289,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						required = auto.inputs;
 						software = auto.plan.software;
 						autoPlan = auto.plan;
+						if (auto.plan.stopAfter) stopInfo = { after: auto.plan.stopAfter, name: auto.plan.stopName!, notRun: auto.plan.notRun! };
 						planText = `Prepared factory task:\n${describeAutoFactoryPlan(auto.plan)}\n\n`;
 					} else {
 						if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(req.workflow)) {
@@ -267,15 +311,17 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						}
 					}
 					const prepared = await prepareWorkflowSkills(workflow, undefined, agentDirOf, globalSkillDirs);
-					const range = autoPlan?.stopAfter ? { toStep: autoPlan.stopAfter } : { fromStep: req.fromStep, toStep: req.toStep };
-					const run = await workflowRun(prepared, req.task, workspace, request.server, server, servers, commands, undefined, range, undefined, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
+					const range = resumed ? { toStep: resumed.end } : autoPlan?.stopAfter ? { toStep: autoPlan.stopAfter } : { fromStep: req.fromStep, toStep: req.toStep };
+					const task = resumed?.saved.task ?? req.task;
+					const run = await workflowRun(prepared, task, workspace, request.server, server, servers, commands, undefined, { ...range, ...(resumed ? { restore: { ...resumed.saved.state, status: "stopped" as const } } : {}) }, resumed?.saved.id, { ipPins: request.ipPins, compileAfterEdit: request.compileAfterEdit, vivadoLogDigest: request.vivadoLogDigest, errorLibraryHints: request.errorLibraryHints, collectErrorCandidates: request.collectErrorCandidates, askRemote: request.askRemote, escalate: Boolean(request.escalate), hosts }, generated, required, autoPlan);
 					const saver = attachWorkflowRunSaver(runsDir, {
 						workflow: prepared,
-						task: req.task,
+						task,
 						folder: workspace,
 						server: request.server,
 						model: server.model,
 						...range,
+						...(resumed ? { startedAt: resumed.saved.startedAt } : {}),
 					}, run);
 					const onAbort = () => run.stop();
 					signal?.addEventListener("abort", onAbort, { once: true });
@@ -290,14 +336,16 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							const off = run.subscribe((event) => {
 								if (event.type === "state") check(event.state);
 							});
-							run.start();
+							if (resumed) run.resume(resumed.from);
+							else run.start();
 							check(run.state);
 						});
 						const lines = [`${planText}Status: ${finalState.status} (round ${finalState.round})`];
 						// REL3-H1: a requested stop is reported with what did not run and the run to continue.
-						if (autoPlan?.stopAfter && finalState.status === "stopped" && finalState.stoppedAtStep !== undefined) {
-							lines.push(`Stopped after ${autoPlan.stopName} (${autoPlan.stopAfter}) as requested.`, `Not run yet: ${autoPlan.notRun!.join(", ")}.`, `Run: ${run.id}`);
-						}
+						const stoppedAsAsked = Boolean(stopInfo && finalState.status === "stopped" && finalState.stoppedAtStep !== undefined && finalState.factory);
+						if (stoppedAsAsked) lines.push(`Stopped after ${stopInfo!.name} (${stopInfo!.after}) as requested.`, `Not run yet: ${stopInfo!.notRun.join(", ")}.`, `Run: ${run.id}`);
+						if (stoppedAsAsked) stoppedFactory = run.id;
+						else if (stoppedFactory === run.id) stoppedFactory = undefined;
 						let firstFailure: { name: string; text: string } | undefined;
 						for (const stepRun of finalState.steps) {
 							const step = prepared.steps.find((s) => s.id === stepRun.stepId);

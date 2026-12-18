@@ -449,3 +449,52 @@ it.each([
 	expect(result).toContain(`Run: ${runs[0]}`);
 }, 180000);
 
+
+// REL3-H1/H3: continuing a stopped run reuses its candidate and runs only the next approved stage.
+describe("continuing a stopped factory run", () => {
+	const stopRequest = "Change the FIFO depth to 32. Stop after the RTL edit and show the diff.";
+	const savedRun = async (id: string) => JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id, "run.json"), "utf8")) as { state: { status: string; round: number; steps: { stepId: string; status: string; round: number }[]; factory?: { workspace: string } } };
+	it.each([
+		["English", "Continue through simulation only."],
+		["Japanese", "シミュレーションまで続けて停止してください。"],
+	])("runs the simulation checks on the same candidate and stops before review (%s)", async (_locale, next) => {
+		const f = await openFactory(["Stopped.", "Continued."]);
+		await f.turn(f.session, stopRequest);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const first = await savedRun(id!);
+		const implemented = first.state.steps.find((s) => s.stepId === "implement")!;
+		const workersBefore = f.model.workers();
+		await f.turn(f.session, next);
+		// The same run and candidate: no second run, and the implementer did not run again.
+		expect(await f.runs()).toBe(1);
+		const card = f.cards.at(-1)!;
+		expect(card.label).toBe("Run factory task");
+		expect(card.command).toContain(`Continues run ${id} on the same candidate`);
+		expect(card.command).toContain("Through: Check the requested change (acceptance).");
+		const after = await savedRun(id!);
+		expect(after.state.factory?.workspace).toBe(first.state.factory?.workspace);
+		expect(after.state.steps.find((s) => s.stepId === "implement")).toMatchObject({ status: implemented.status, round: implemented.round });
+		expect(after.state.steps.find((s) => s.stepId === "testbench")?.status).not.toBe("waiting");
+		expect(after.state.steps.find((s) => s.stepId === "review")?.status).toBe("waiting");
+		expect(f.model.workers()).toBeGreaterThan(workersBefore);
+		expect(f.cards.map((c) => c.label)).not.toContain("Apply verified changes");
+	}, 240000);
+
+	it("refuses to continue after the project changed", async () => {
+		const f = await openFactory(["Stopped.", "Not continued."]);
+		await f.turn(f.session, stopRequest);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const fifo = path.join(folder, "hw", "rtl", "sync_fifo.sv");
+		await writeFile(fifo, (await readFile(fifo, "utf8")) + "\n// edited by the user\n");
+		await f.turn(f.session, "Continue through simulation only.");
+		expect(f.calls(f.session).at(-1)?.result).toMatch(/hw\/rtl\/sync_fifo\.sv changed since the candidate was created/);
+		expect((await savedRun(id!)).state.steps.find((s) => s.stepId === "testbench")?.status).toBe("waiting");
+	}, 240000);
+
+	it("says there is nothing to continue when no run stopped", async () => {
+		const f = await openFactory(["Nothing to continue."]);
+		await f.turn(f.session, "Continue through simulation only.");
+		expect(f.calls(f.session).at(-1)?.result).toMatch(/no stopped factory run in this session/i);
+		expect(await f.runs()).toBe(0);
+	});
+});
