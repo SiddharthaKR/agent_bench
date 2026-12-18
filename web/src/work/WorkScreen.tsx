@@ -30,6 +30,9 @@ import { approvePlan, type RestoreTarget, type SessionMode } from "./safety.ts";
 import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { NotesDialog } from "./NotesDialog.tsx";
+import { HandoffDialog } from "./HandoffDialog.tsx";
+import { handoffContext, handoffDraft, handoffFor, type FactoryHandoff } from "./factory-handoff.ts";
+import { FACTORY_CHOICE, workChoices } from "../agent-choice.ts";
 import ContextualTutorial from "../guide/ContextualTutorial.tsx";
 import { freeRtlTutorialFolder, RTL_TUTORIAL_FILES } from "../guide/rtl-example.ts";
 import { buildChatNotesSource } from "./notes.ts";
@@ -211,6 +214,12 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const chatContext = useRef<ChatContext>({});
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
+	// REL3-J: a reviewed plan from an FPGA Agent reply, held in memory for one new Factory chat in the same project.
+	const [handoffReview, setHandoffReview] = useState<{ turnId: string; task: string; findings: string } | null>(null);
+	const [handoff, setHandoff] = useState<FactoryHandoff | null>(null);
+	const handoffRef = useRef(handoff);
+	handoffRef.current = handoff;
+	const pendingHandoff = useRef<FactoryHandoff | null>(null);
 	const messageInput = useRef<HTMLTextAreaElement>(null);
 	const [sending, setSending] = useState(false);
 	const [resolving, setResolving] = useState(false);
@@ -270,6 +279,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		setChangingYolo(false);
 		setMessage("");
 		setSessionChips([]);
+		setHandoff(null);
 		setMetrics(initialFigures());
 		onTraceSession?.("");
 		pinned.current = true;
@@ -473,6 +483,16 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			dispatch({ type: "note", id: `local-${crypto.randomUUID()}`, text: folderNote.current, tone: "bad" });
 			folderNote.current = null;
 		}
+		// REL3-J: a plan sent from an FPGA Agent opens a blank Factory chat in the same project, never an earlier one.
+		const handed = pendingHandoff.current;
+		pendingHandoff.current = null;
+		if (handed && props.factory && handed.folder === props.folder) {
+			setHandoff(handed);
+			setMessage(handed.task);
+			lastSession(props.folder, "");
+			void list().catch(report);
+			return () => { ++generation.current; close.current?.(); };
+		}
 		const version = generation.current;
 		const remembered = changedSettings ? lastSession(props.folder, "") : lastSession(props.folder);
 		setOpening(true);
@@ -591,9 +611,10 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				id = await creating.current;
 			}
 			if (!id || version !== generation.current) return;
+			const handed = handoffRef.current;
 			const payload = await prepareMessageWithSessionChips(
 				text,
-				chatContext.current,
+				handed ? { ...chatContext.current, sessions: [handoffContext(handed)] } : chatContext.current,
 				sessionChipsRef.current,
 				fetchSessionSummary,
 				() => setSessionChips([]),
@@ -601,6 +622,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			if (version !== generation.current) return;
 			await api.sendMessage(id, payload, text.trim());
 			if (version === generation.current) {
+				// Used once: later turns of this chat carry no plan.
+				if (handed) setHandoff(null);
 				setMessage((draft) => draft === text ? "" : draft);
 				const rows = await list();
 				if (version === generation.current) setActive(rows.find((row) => row.id === id) ?? null);
@@ -609,6 +632,8 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		finally { if (factory) factorySending.current = false; if (version === generation.current) setSending(false); }
 	};
 	// File edits wait on their own editor tab. Commands wait in the chat feed, on the step that asked.
+	// REL3-J: offered on an FPGA Agent chat that has a session, when FPGA Factory is available; never inside Factory.
+	const factoryOffered = Boolean(session.current && props.chooseAgent && !(active?.factory ?? props.factory) && workChoices(props.config.agents, props.agent).some((c) => c.value === FACTORY_CHOICE && !c.disabled));
 	const edits = pendingEdits(state.items);
 	const pendingDiffPaths = new Set(edits.map((p) => p.path));
 	const newFileProposals = edits.filter((p) => p.isNew && !file.tabs.some((t) => t.path === p.path));
@@ -1111,6 +1136,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 								onProposeSkill={session.current ? (walkthroughId, t) => proposeSessionSkill(session.current!, walkthroughId, t) : undefined}
 								onSaveLearnedSkill={async (draft) => { await saveSessionLearnedSkill(active?.agent ?? props.agent, draft); }}
 								onAddToNotes={props.settings.chatExtras ? (text) => setNotesSource(text) : undefined}
+								onSendToFactory={factoryOffered ? (itemId) => { const draft = handoffDraft(state.items, itemId); if (draft) setHandoffReview({ turnId: itemId, ...draft }); } : undefined}
 								answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }}
 							/>;
 						});
@@ -1119,6 +1145,10 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				</div>
 				<div className="work-compose" data-contextual-target="network-chat">
 					{!props.model && <p className="tone-bad small" role="status">{t("Load a model in LM Studio, then use Settings → Scan LM Studio models.")}</p>}
+					{handoff && <div className="small muted work-handoff" role="status">
+						<span title={t("Findings are sent as context with your first message. The Factory checks them; only the task you send decides what runs.")}>{t("Plan from FPGA Agent:")} {handoff.sourceTitle || handoff.source}</span>
+						<button type="button" className="btn btn-ghost small" aria-label={t("Remove plan context")} onClick={() => setHandoff(null)}>×</button>
+					</div>}
 					<ContextChips
 					file={chatContext.current.file}
 					selection={chatContext.current.selection}
@@ -1158,6 +1188,18 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				</div>
 			</section>}
 		</div>
+		{handoffReview && <HandoffDialog
+			task={handoffReview.task}
+			findings={handoffReview.findings}
+			onClose={() => setHandoffReview(null)}
+			onOpen={(draft) => {
+				const reviewed = session.current ? handoffFor({ source: session.current, sourceTitle: active?.title ?? "", folder: props.folder, turnId: handoffReview.turnId, ...draft }) : undefined;
+				setHandoffReview(null);
+				if (!reviewed || !props.chooseAgent) return;
+				pendingHandoff.current = reviewed;
+				props.chooseAgent(FACTORY_CHOICE);
+			}}
+		/>}
 		{notesSource !== null && <NotesDialog
 			folder={props.folder}
 			server={active?.server ?? props.server}

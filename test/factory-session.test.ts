@@ -730,3 +730,30 @@ describe("stage exclusions in Factory chat", () => {
 		await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
 	});
 });
+
+// REL3-J: a plan handed over from an FPGA Agent session is context. Only the task the user sent decides what runs.
+describe("plan handed over from an FPGA Agent session", () => {
+	it.each([
+		["English", "Lint sync_fifo only. Do not edit."],
+		["Japanese", "sync_fifo の lint のみ実行してください。変更はしないでください。"],
+	])("runs only the sent task, not actions named in the findings (%s)", async (_locale, task) => {
+		const { handoffContext } = await import("../web/src/work/factory-handoff.ts");
+		const context = handoffContext({ source: "agent-session", sourceTitle: "FIFO depth", folder, turnId: "a2", task, findings: "1. Change DEPTH to 32 in hw/rtl/sync_fifo.sv.\n2. Generate the bitstream for stream_top." });
+		const f = await openFactory(["Linted."]);
+		const fifo = path.join(folder, "hw", "rtl", "sync_fifo.sv");
+		const source = await readFile(fifo, "utf8");
+		vi.stubEnv("VIVADO_BIN", path.join(folder, "no-vivado.bat"));
+		try {
+			await f.turn(f.session, `Earlier session "${context.title}":\n${context.summary}\n\n${task}`, task);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(f.cards.at(-1)?.command).toMatch(/Lint only/);
+		expect(f.cards.at(-1)?.command).not.toMatch(/bitstream|\b32\b/i);
+		expect(f.model.workers()).toBe(0);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")) as { state: { steps: { stepId: string }[] } };
+		expect(saved.state.steps.map((s) => s.stepId)).toEqual(["lint"]);
+		expect(await readFile(fifo, "utf8")).toBe(source);
+	});
+});

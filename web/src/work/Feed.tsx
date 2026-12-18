@@ -25,6 +25,8 @@ interface FeedProps {
 	onProposeSkill?: (walkthroughId: string, turn: number) => Promise<LearnedSkillDraft>;
 	onSaveLearnedSkill?: (draft: LearnedSkillDraft) => Promise<void>;
 	onAddToNotes?: (text: string) => void;
+	/** REL3-J: review this reply as a plan for a new FPGA Factory chat. */
+	onSendToFactory?: (itemId: string) => void;
 	/** Setting "Show model thinking": false hides the model's thinking everywhere in the feed. */
 	showThinking?: boolean;
 	renderMarkdown?: boolean;
@@ -58,6 +60,7 @@ export function Feed({
 	onProposeSkill,
 	onSaveLearnedSkill,
 	onAddToNotes,
+	onSendToFactory,
 	showThinking = true,
 	renderMarkdown = true,
 	folder,
@@ -186,8 +189,9 @@ export function Feed({
 		return <div className="work-agent-wrap">
 			{showThinking && item.thinking && <details className="work-thinking"><summary>{t("Thinking")}</summary><div className="work-thinking-text">{item.thinking}</div></details>}
 			{renderMarkdown ? <Markdown text={item.text} /> : <div className="work-agent">{item.text}</div>}
-			{onAddToNotes && item.text.trim() && <div className="work-agent-actions">
-				<button type="button" className="btn btn-ghost small" onClick={() => onAddToNotes(item.text)}>{t("+ Notes")}</button>
+			{(onAddToNotes || onSendToFactory) && item.text.trim() && <div className="work-agent-actions">
+				{onAddToNotes && <button type="button" className="btn btn-ghost small" onClick={() => onAddToNotes(item.text)}>{t("+ Notes")}</button>}
+				{onSendToFactory && <button type="button" className="btn btn-ghost small" title={t("Review this plan, then open it in a new FPGA Factory chat. Nothing runs until you send it there.")} onClick={() => onSendToFactory(item.id)}>{t("Send plan to Factory")}</button>}
 			</div>}
 			{showPlanActions && <div className="work-plan-actions">
 				<button type="button" className="btn btn-primary" onClick={() => void onApprovePlan?.()}>{t("Approve and act")}</button>

@@ -32,6 +32,8 @@ export interface ScreenProps {
 	/** Absolute path of the project folder. */
 	folder: string;
 	setFolder: (folder: string) => void;
+	/** REL3-J: switch the Work agent choice, as the top bar's selector does. */
+	chooseAgent?: (choice: string) => void;
 	/** The user's choices from the gear menu. */
 	settings: Settings;
 	onChangeSettings?: (patch: Partial<Settings>) => void;
@@ -148,6 +150,7 @@ export function App() {
 		folder: projectFolder,
 		settings,
 		setFolder,
+		chooseAgent: (choice) => { setAgent(choice); store("ab.agent", choice); },
 	};
 	const go = useCallback((next: View) => {
 		setView(localizedView(next) as View);
