@@ -26,4 +26,4 @@ Ongoing rule: every future fix, change and improvement must account for both Jap
 
 ## User guide
 
-A beginner usage guide for the Japanese edition, written in Japanese: [USAGE-GUIDE-JA.md](USAGE-GUIDE-JA.md). It uses the labels shown in the Japanese app; where the app still shows English (the project setup dialog and some Settings rows), the guide says so.
+A beginner usage guide for the Japanese edition, written in Japanese: [USAGE-GUIDE-JA.md](USAGE-GUIDE-JA.md). It uses the labels shown in the Japanese app, including the project setup dialog and every Settings row. `test/starters-ja.test.ts` fails when a new starter, field or option has no Japanese entry.
