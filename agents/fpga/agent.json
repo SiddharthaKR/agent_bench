@@ -15,6 +15,7 @@
 		"tb_checks",
 		"repo_map",
 		"trace_drivers",
+		"rtl_lint",
 		"ip_search",
 		"ip_pins",
 		"ip_params",

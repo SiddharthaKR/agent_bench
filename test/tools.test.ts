@@ -618,6 +618,7 @@ describe("pickTools", () => {
 			"tb_skeleton",
 			"tb_checks",
 			"trace_drivers",
+			"rtl_lint",
 			"calc_fixed",
 			"calc_cordic",
 			"calc_crc",

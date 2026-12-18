@@ -24,11 +24,12 @@ import { regmapTool } from "../regmap/generate.ts";
 import { hostTools } from "./hosts/index.ts";
 import { netTools } from "./net/index.ts";
 import { traceDrivers } from "./trace_drivers.ts";
+import { rtlLint } from "./rtl_lint.ts";
 
 export { realExec } from "./exec.ts";
 export { resolveInWorkspace } from "./paths.ts";
 
-export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, editText, searchCode, runShell, runPython, vivadoBuild, vivadoJob, vivadoReport, compile, runSim, cocotbSim, askUser, tbSkeleton, tbChecks, traceDrivers, ...CALC_TOOLS, csvSummary, csvPlot, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
+export const ALL_TOOLS: ToolSpec[] = [readFile, writeFile, replaceLines, editText, searchCode, runShell, runPython, vivadoBuild, vivadoJob, vivadoReport, compile, runSim, cocotbSim, askUser, tbSkeleton, tbChecks, traceDrivers, rtlLint, ...CALC_TOOLS, csvSummary, csvPlot, ...waveTools, regmapTool, ...ipTools(), ...hostTools, ...netTools];
 
 export function pickTools(names: string[], vivadoRoot?: string): ToolSpec[] {
 	const configured = vivadoRoot ? ipTools(vivadoRoot) : [];

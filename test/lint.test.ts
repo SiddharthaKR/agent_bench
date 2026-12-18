@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { lintVerilog } from "../src/tools/lint.ts";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { rtlLint } from "../src/tools/rtl_lint.ts";
+import type { Exec, ToolContext } from "../src/types.ts";
 
 const undriven = "Hint: output dout is never assigned, so it reads x. Assign dout itself.";
 
@@ -98,4 +103,35 @@ describe("lintVerilog", () => {
 	it("returns at most three hints", () => {
 		expect(lintVerilog("module m(output a, b, c, d); endmodule")).toHaveLength(3);
 	});
+});
+
+// REL3-H lint: the FPGA Agent's lint tool runs only the trusted lint command, never compile, simulation or synthesis.
+describe("rtl_lint tool", () => {
+	const run = async (body: (cwd: string) => Promise<void>) => {
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "rtl-lint-"));
+		try { await body(cwd); } finally { await rm(cwd, { recursive: true, force: true }); }
+	};
+	const ctx = (workspace: string, exec: Exec): ToolContext => ({ workspace, exec, commands: { compile: ["iverilog", "{files}"], simulate: ["vvp"], lint: ["verilator", "--lint-only", "{files}"], synth: ["yosys", "{files}"] } as ToolContext["commands"] });
+	it("launches only the configured linter and keeps raw diagnostics", () => run(async (cwd) => {
+		await writeFile(path.join(cwd, "m.v"), "module m(input a, output reg y); always @* if(a) y=a; endmodule");
+		const calls: string[][] = [];
+		const exec: Exec = async (command, args) => { calls.push([command, ...args]); return { code: 0, stdout: "", stderr: "%Warning-LATCH: m.v:1:33: Latch inferred for signal 'm.y'", timedOut: false, notFound: false }; };
+		const out = await rtlLint.run({ files: "m.v" }, ctx(cwd, exec));
+		expect(calls).toEqual([["verilator", "--lint-only", "m.v"]]);
+		expect(out.ok).toBe(false);
+		expect(out.text).toContain("m.v:1: verilator:LATCH: Latch inferred for signal 'm.y'");
+		expect(out.text).toContain("Lint only: nothing was compiled, simulated, synthesized or changed.");
+	}));
+	it("runs built-in checks alone, refuses paths outside the project and reports a missing linter", () => run(async (cwd) => {
+		await writeFile(path.join(cwd, "ok.v"), "module ok(input a, output y); assign y=a; endmodule");
+		const calls: string[] = [];
+		const exec: Exec = async (command) => { calls.push(command); return { code: null, stdout: "", stderr: "", timedOut: false, notFound: true }; };
+		expect((await rtlLint.run({ files: "ok.v", checks: "builtin" }, ctx(cwd, exec))).ok).toBe(true);
+		expect(calls).toEqual([]);
+		expect((await rtlLint.run({ files: "../x.v" }, ctx(cwd, exec))).text).toMatch(/outside the project folder/);
+		const missing = await rtlLint.run({ files: "ok.v" }, ctx(cwd, exec));
+		expect(missing.ok).toBe(false);
+		expect(missing.text).toContain("Unavailable: verilator");
+		expect(calls).toEqual(["verilator"]);
+	}));
 });
