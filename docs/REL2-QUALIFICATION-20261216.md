@@ -1,5 +1,22 @@
-# REL2 final qualification — Preview.7
+# REL2 qualification — Preview.8 candidate and Preview.7
 
+## Preview.8 candidate — QA10–QA12 reliability fixes (2026-12-18)
+
+Production, test and package source **`eef24aa364e7e5daa555e256db86422858897ec4`** on local master, version **0.2.0-preview.8** (English) and **0.2.0-preview.8-ja.1** (Japanese). The candidate contains QA10 `f6036cc` (reasoning drafts never dispatch), QA11 `fe5f549` (incomplete or negative timing evidence cannot pass), QA12 `95d9f11` (the approved edit is the applied edit; concurrent edits are preserved), the version commit `8a0ff37` and the test-isolation fix `eef24aa`. Details are in the [evidence log](HARNESS-IMPROVEMENT-PLAN.md#evidence-log). Unrelated uncommitted work in the primary checkout is excluded.
+
+| Check | Result | Evidence |
+|---|---|---|
+| QA10–QA12 regressions | PASS | Failing-first tests at the adapter, reader, planner, workflow and session levels; English and Japanese session requests for QA10 |
+| Integrated Linux suite | PASS | 3,043 passed / 47 skipped / 0 failed, 342 + 3 skipped files, 252.30 s, fresh WSL clone of `eef24aa`. The first run at `8a0ff37` found 1 failure from a home-folder leak in a test; fixed in `eef24aa` |
+| Root and web typechecks | PASS | Same run |
+| Linux packages, both editions | PASS | Hashes in `runs/rel2-qa10-12-20261218/package-sha256.txt`, Windows rehashes match; 15,957 entries and zero forbidden in each; versions correct; shipped config identical |
+| Fresh-profile launch | PASS | All four packages: HTTP 200. English lang en with seven views. Japanese lang ja with 作業/トレース/エージェント plus the settings menu (`--no-sandbox` smoke) |
+| Japanese layout screenshots | NOT RUN | No interface text or layout changed; WSL has no CJK fonts |
+| Installed sandbox, `.deb` install | UNAVAILABLE | Server gate |
+| Live Qwen / GPT-OSS behavior | UNAVAILABLE | Not run. Needs a check that reasoning-only replies do not become loops now that drafts are not promoted |
+| Vivado build to bitstream, timing check on real reports | UNAVAILABLE | Not run; a retained Vivado 2025 report fixture was used |
+
+**Server-validation decision: READY FOR SERVER VALIDATION** of the `eef24aa` packages under [server checks](REL2-SERVER-VALIDATION.md). **Release decision: HOLD** until the unavailable checks above pass. Nothing has been published, pushed or deployed. Preview.7 packages remain the rollback.
 ## Preview.7 trace reporting correction and local master alignment
 
 Production/test/package source **`1a9f0e51033122b48bd825f49cabd419d71c8491`**, version **0.2.0-preview.7**. Work began from clean `rel2` at `cb24c9f`; primary `master` was `19b4175ce60a8177cc8ae95a73bc6b5e4c5e4581`, 59 commits behind. Local master integration is explicitly authorized for this task; no push, publication, external deployment or branch deletion is authorized.
