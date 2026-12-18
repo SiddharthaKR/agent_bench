@@ -77,16 +77,22 @@ function simulate(files, top, seconds) {
 		const include = config.include.flatMap((folder) => ["-I", path.resolve(folder)]);
 		const compile = spawnSync("iverilog", ["-g2012", "-s", top, "-o", image, ...include, ...files.map((file) => path.resolve(file))], { encoding: "utf8", timeout: 120000 });
 		const compiled = (compile.stdout ?? "") + (compile.stderr ?? "");
-		if (compile.error) return { ok: false, text: compiled, reason: "could not run iverilog: " + compile.error.message };
-		if (compile.status !== 0) return { ok: false, text: compiled, reason: "compilation failed for " + top };
+		// REL3-C1: every result has a kind. Only "mismatch" is functional evidence against the design; "invalid" and
+		// "unavailable" say nothing about its behavior, and only "pass" is a pass.
+		if (compile.error) return { ok: false, kind: "unavailable", text: compiled, reason: "could not run iverilog: " + compile.error.message };
+		if (compile.status !== 0) return { ok: false, kind: "invalid", text: compiled, reason: "compilation failed for " + top };
 		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: seconds * 1000 });
-		const text = compiled + (sim.stdout ?? "") + (sim.stderr ?? "");
-		if (sim.error) return { ok: false, text, reason: "simulation did not finish: " + sim.error.message };
-		if (sim.status !== 0) return { ok: false, text, reason: "simulation exited with " + sim.status };
-		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(text)) return { ok: false, text, reason: "the bench reported a failure" };
-		// Success is a line that starts with the marker, so "NOT PASS" or "pass count 0" never counts.
-		if (!/^\\s*(?:(?:ALL\\s+)?TESTS?\\s+)?PASS(?:ED)?\\b/im.test(text)) return { ok: false, text, reason: "no success marker; a silent simulation is not evidence" };
-		return { ok: true, text };
+		// The verdict reads the simulator's own output, never compiler messages.
+		const output = (sim.stdout ?? "") + (sim.stderr ?? "");
+		const text = compiled + output;
+		if (sim.error) return { ok: false, kind: "unavailable", text, reason: "simulation did not finish: " + sim.error.message };
+		// Failure evidence wins over any success line.
+		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(output)) return { ok: false, kind: "mismatch", text, reason: "the bench reported a failure" };
+		if (sim.status !== 0) return { ok: false, kind: "invalid", text, reason: "simulation exited with " + sim.status + " without reporting a failure" };
+		// Success is a whole marker line: PASS or PASSED (optionally after ALL or TESTS), then end of line or punctuation.
+		// "NOT PASS", "pass count 0" and "PASSED 0 of 4" never count.
+		if (!/^\\s*(?:ALL\\s+)?(?:TESTS?\\s+)?PASS(?:ED)?(?=\\s*(?:$|[:.!(,-]))/im.test(output)) return { ok: false, kind: "invalid", text, reason: "no success marker; a silent simulation is not evidence" };
+		return { ok: true, kind: "pass", text };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -200,9 +206,14 @@ function run() {
 		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
 		const control = simulate(original, top, check.seconds);
 		if (control.ok) return fail("the bench also passes on the unmodified design, so it does not check the requested change");
+		// REL3-C1: only reported failure evidence proves the bench detects the change. A module the task adds may be
+		// absent from the original, so its own "Unknown module type" diagnostic is the one accepted build failure.
+		const added = (config.added ?? []).map((file) => path.basename(file).replace(/\\.[^.]+$/, ""));
+		const unknown = [...control.text.matchAll(/Unknown module type:\\s*([A-Za-z_]\\w*)/g)].map((m) => m[1]);
+		const absentOnly = control.kind === "invalid" && /^compilation failed/.test(control.reason) && unknown.length > 0 && unknown.every((m) => added.includes(m));
+		if (control.kind !== "mismatch" && !absentOnly) return fail("the control gave no failure evidence on the unmodified design (" + control.kind + ": " + control.reason + "), so the bench is not shown to check the requested change");
 		// Worded without failure words: the workflow reads those in a passing check's output as a failure.
-		const why = /^compilation failed/.test(control.reason) ? "it does not compile without the change" : control.reason === "the bench reported a failure" ? "the bench rejects it" : control.reason;
-		console.log("control: the bench fails on the unmodified design (" + why + ")");
+		console.log("control: the bench fails on the unmodified design (" + (absentOnly ? "the added module is absent there" : "the bench rejects it") + ")");
 	}
 	console.log("BENCH_AUTO " + name + " PASS (" + top + ")");
 }

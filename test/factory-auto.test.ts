@@ -670,6 +670,10 @@ endmodule
 		["NOT PASS", "module neg_tb; initial begin $display(\"NOT PASS\"); $finish; end endmodule\n", true, /no success marker/],
 		["a vacuous bench that also passes on the unmodified design", vacuous, true, /also passes on the unmodified design/],
 		["a known-bad implementation (depth left at 16)", depthBench("PASS: depth 32"), false, /FAIL: depth 16/],
+		// REL3-C1: "pass count 0" starts with the marker word but reports nothing passed.
+		["\"pass count 0\" after the change", depthBench("pass count 0"), true, /no success marker/],
+		// A control that merely stays silent on the original proves nothing: only reported failure evidence does.
+		["a control that is silent on the unmodified design", depthBench("PASS: depth 32").replace('if (n != 32) $fatal(1, "FAIL: depth %0d", n);', "if (n != 32) $finish;"), true, /control gave no failure evidence/],
 	])("rejects %s", async (_name, bench, changeDepth, reason) => {
 		const out = await acceptance(bench, changeDepth);
 		expect(out.code).not.toBe(0);
