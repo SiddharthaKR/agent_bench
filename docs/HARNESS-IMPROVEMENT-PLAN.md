@@ -433,6 +433,25 @@ At `f8362ca` the six English/Japanese turns included questions that should stay 
 3. Treat “only”, “before”, “through” and “ask before” distinctly. Intersect the requested scope with policy and available capabilities. Reject unknown, contradictory, unsupported or ambiguous requests with a focused explanation before starting affected work. Missing limits retain existing defaults. User limits can tighten existing maxima. Do not silently fall back to the full workflow, a different target or an incomplete substitute.
 4. Display the target, ordered allowed steps, exclusions, expected output, approval points, skipped prerequisites and effective limits in the existing Work preview. Include the resolved scope, step identities, input revision and run/request identity in the approved fingerprint. Recompute before dispatch. A changed plan, model-supplied range or target cannot widen approval. Keep permission to run separate from permission to apply.
 
+##### R3 stage exclusions
+
+**P0 · Next safe handoff after current validation.** At R3 `d20df87`, `vivadoStageOf` in `src/factory/auto.ts` checks for bitstream, implementation and synthesis keywords in that order. Preparation scans the raw request again. “Run synthesis, no bitstream” can therefore select the prohibited stage. This is a source-review finding. Reproduce with fake tools before changing code. Do not run a real prohibited stage to demonstrate the bug.
+
+| Request or equivalent | Required outcome |
+|---|---|
+| “Run synthesis, no bitstream.” / “論理合成のみ。ビットストリームは生成しないで。” | Synthesis only. No implementation or bitstream. |
+| “Run through implementation without generating a bitstream.” / “配置配線まで。ビットストリームは不要。” | Allow required synthesis and implementation. Stop before bitstream generation. |
+| “Run synthesis and ask before implementation.” | Stop after synthesis. Require a fresh decision to proceed. |
+| “Edit the RTL. Do not run any simulation.” | No baseline, reproducer or post-edit simulation. If a mandatory prerequisite conflicts, explain and wait before editing. |
+| “Lint only. Do not synthesize.” | Permit the approved lint backend only. Native Vivado lint uses the exact lint invocation described below. No synthesis run. |
+| “Do not generate a bitstream.” / “What does ‘run implementation’ mean?” | No executable request. No worker or build. |
+| “Generate a bitstream but skip implementation.” | If no compatible existing evidence and supported route can satisfy both conditions, block before launch. Never relax an exclusion. |
+
+1. **Resolve once.** Extend existing intent and stopping-point logic. Separate affirmative actions, exclusions, stops and approval boundaries by clause in English and Japanese. Ignore quoted examples when deriving authority. Keep the user text verbatim for evidence. Resolve the highest permitted requested stage only after evaluating exclusions and actual prerequisites. An exclusion alone never authorizes a lower stage. Ask one question if scope is contradictory or unclear.
+2. **Enforce throughout.** Use the same resolution in session dispatch, automatic preparation, preview, fingerprint and execution. Persist exclusions with the run. Revalidate before each command, retry and continuation, including restart. A bare “continue” cannot lift an exclusion. Require a new explicit request and approval for wider scope. Check bundled Tcl effects in `src/factory/auto-driver.ts` as well as H2 step ranges. Never allow a prohibited `write_bitstream` inside an otherwise permitted build.
+3. **Prove actual boundaries.** Extend `test/factory-auto.test.ts`, `test/factory-session.test.ts` and relevant engine or runner tests. Assert the preview, approved stage, recorded driver arguments and executed operations agree. Instrument the Tcl launch path or equivalent fixture to count actual downstream operations. Assert zero forbidden calls even on retries, altered model arguments, resume and permissive approval settings. Keep positive controls for explicitly requested bitstream builds and ordinary workflows. Record focused regressions and both typechecks.
+4. **Before B2.** Complete the shared native lint path below. Record exclusion results and lint results separately in the R3 queue and evidence log. Distinguish mocked coverage from real Vivado validation and identify any unavailable checks. Keep B2 after H and before J.
+
 #### REL3-H2 — Enforce boundaries inside the runner
 
 1. Reuse `resolveStepRange` and existing workflow dependency checks. Add a strict execution policy for scoped Factory requests. Existing `test/workflow.test.ts` permits a failure to jump before the start step in ordinary range mode. Keep that legacy behavior for unscoped workflows. In strict mode validate every dispatch, including retries, failure routing, parallel groups, graph edges, nested commands, takeover and resume. A start/end pair alone cannot express exclusions.
@@ -481,7 +500,7 @@ At `f8362ca` the six English/Japanese turns included questions that should stay 
 
 #### REL3-H4 — Connect only supported Vivado stages
 
-The automatic path reviewed here primarily prepares Icarus checks. A stage name in chat is not proof of a runnable project build. Inspect the existing project adapters, `src/tools/vivado_build.ts`, `src/fpga/signoff.ts`, job recovery and G4 project membership. Reuse a trusted compatible project command or existing build stage only when it preserves the selected design's IP, BD, source sets, device, clocks and constraints. Never substitute a generic RTL-only build for an incompatible XPR flow.
+R3 `3a4e090` added project-mode build stages. Reuse that path and verify the [stage exclusions](#r3-stage-exclusions) against its actual commands. Inspect the existing project adapters, `src/tools/vivado_build.ts`, `src/fpga/signoff.ts`, job recovery and G4 project membership. Reuse a trusted compatible project command or existing build stage only when it preserves the selected design's IP, BD, source sets, device, clocks and constraints. Never substitute a generic RTL-only build for an incompatible XPR flow.
 
 - Map synthesis, implementation and bitstream requests to the minimum compatible stage. Check actual command effects and report bindings. Timing-report-only requests may read current routed evidence. If it is missing, explain the needed stage before launching anything. Never convert a request for a report into an implicit rebuild.
 - Require same-attempt evidence and existing signoff gates. Report missing or stale evidence explicitly. Reuse a synthesis checkpoint only if compatibility and provenance are established. If the backend cannot resume without repeating synthesis, disclose the cost and obtain approval before proceeding.
