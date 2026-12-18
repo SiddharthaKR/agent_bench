@@ -14,6 +14,8 @@ interface CandidateRecord {
 	files: Record<string, string>;
 	/** Inputs the harness generated into the candidate. They never come from or go back to the source. */
 	generated?: string[];
+	/** Inputs the run needs whatever their size. Kept for promotion and resume. */
+	required?: string[];
 }
 
 export class FactoryPromotionError extends Error {
@@ -111,7 +113,7 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 			await writeFile(file.abs, content, { flag: "wx" });
 			snapshot.set(file.rel, hash(Buffer.from(content)));
 		}
-		record = { source, files: Object.fromEntries(snapshot), ...(Object.keys(generated).length ? { generated: Object.keys(generated).map(name => inside(workspace, name).rel) } : {}) };
+		record = { source, files: Object.fromEntries(snapshot), ...(Object.keys(generated).length ? { generated: Object.keys(generated).map(name => inside(workspace, name).rel) } : {}), ...(required.length ? { required: [...required] } : {}) };
 		await writeFile(recordFile, JSON.stringify(record), { flag: "wx" });
 	}
 	const goal = inside(workspace, workflow.factory.goal).rel;
@@ -153,7 +155,7 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 			await mkdir(path.dirname(target), { recursive: true });
 			const staging = await mkdtemp(path.join(path.dirname(target), ".stage-"));
 			try {
-				const { snapshot } = await copyProjectSources(workspace, staging);
+				const { snapshot } = await copyProjectSources(workspace, staging, undefined, new Set([...(record.required ?? []), ...(record.generated ?? [])]));
 				if (await candidateRevision(staging) !== revision) throw new Error("Published sources differ from the verified revision.");
 				for (const name of new Set([...Object.keys(record.files), ...snapshot.keys()])) {
 					if (record.files[name] === snapshot.get(name)) continue;

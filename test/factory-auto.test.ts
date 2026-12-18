@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 import { prepareAutoFactory } from "../src/factory/auto.ts";
+import { candidateRevision } from "../src/factory/supervisor.ts";
 import { describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
 import { realExec } from "../src/tools/exec.ts";
@@ -14,6 +15,8 @@ import { createWorkflowRun } from "../src/workflow.ts";
 const fixture = path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-nested");
 const english = "Run the factory to change FIFO depth from 16 to 32. Preserve width and latency.";
 const japanese = "ファクトリーで FIFO の深さを 16 から 32 に変更してください。幅とレイテンシは維持してください。";
+const env = withIcarusOnPath();
+const hasSimulator = spawnSync("iverilog", ["-V"], { env }).status === 0;
 const dirs: string[] = [];
 async function copyFixture(): Promise<string> {
 	const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-"));
@@ -132,7 +135,7 @@ describe("automatic factory candidate", () => {
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
 		dirs.push(runs);
 		const big = path.join(root, "hw", "rtl", "sync_fifo.sv");
-		await writeFile(big, (await readFile(big, "utf8")) + `// ${"x".repeat(6 * 1024 * 1024)}\n`);
+		await writeFile(big, (await readFile(big, "utf8")) + `// ${"x".repeat(96)}\n`.repeat(64 * 1024));
 		// An unrelated large file outside the project's inputs is still skipped.
 		await writeFile(path.join(root, "capture.bin"), Buffer.alloc(6 * 1024 * 1024));
 		const result = await prepareAutoFactory(root, english);
@@ -141,7 +144,22 @@ describe("automatic factory candidate", () => {
 		const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
 		expect((await readFile(path.join(candidate.workspace, "hw", "rtl", "sync_fifo.sv"))).equals(await readFile(big))).toBe(true);
 		await expect(readFile(path.join(candidate.workspace, "capture.bin"))).rejects.toThrow();
-	});
+		// The required large input survives verification and promotion, and after a restore.
+		if (hasSimulator) {
+			const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+			vi.stubEnv(pathKey, env[pathKey]);
+			try {
+				const { program, args } = await candidate.resolveFactoryCommand("regression");
+				const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 120000 });
+				expect(out.stdout, out.stderr).toMatch(/BENCH_AUTO regression PASS/);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		}
+		const restored = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, true))!;
+		const published = await restored.promoteFactoryCandidate(await candidateRevision(candidate.workspace));
+		expect((await readFile(path.join(published, "hw", "rtl", "sync_fifo.sv"))).equals(await readFile(big))).toBe(true);
+	}, 120000);
 
 	it("stops with the dependency when a required input cannot be staged", async () => {
 		const root = await copyFixture();
@@ -154,8 +172,6 @@ describe("automatic factory candidate", () => {
 	});
 });
 
-const env = withIcarusOnPath();
-const hasSimulator = spawnSync("iverilog", ["-V"], { env }).status === 0;
 
 describe("automatic factory run", () => {
 	it.skipIf(!hasSimulator)("verifies the FIFO change with real simulation, rejects a faulty candidate and leaves the project untouched", async () => {
