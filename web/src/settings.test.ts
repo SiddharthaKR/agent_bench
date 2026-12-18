@@ -67,4 +67,6 @@ it("labels the connectors section and SearXNG URL field in Japanese", async () =
 	expect(open).toContain("SearXNG の URL");
 	expect(open).toContain("web_fetch 用プロキシ");
 	expect(open).toContain("保存");
+	for (const text of ["<summary>ネットワークとリモート</summary>", "<summary>クラウド支援</summary>", "GTKWave ボタン", "Wireshark ボタン", "対応時に投機的デコードを使用", "大きいモデルに切り替え", "リモートコマンドの前に毎回確認", "クラウドの提供元", "伏せ字リストを編集"]) expect(open).toContain(text);
+	for (const text of ["Network and remote", "Cloud helper", "GTKWave button", "Edit redaction list"]) expect(open).not.toContain(`>${text}`);
 });

@@ -174,20 +174,20 @@ export function SettingsMenu({ settings, change, guidesAllowed, onScanModels, mo
 			<details name="settings-category" className="settings-category">
 				<summary>{t("Models")}</summary>
 				<div className="settings-category-items">
-					{onScanModels && <button type="button" className="btn settings-item" disabled={modelsLoading} onClick={onScanModels}>{modelsLoading ? "Scanning LM Studio models…" : "Scan LM Studio models"}</button>}
+					{onScanModels && <button type="button" className="btn settings-item" disabled={modelsLoading} onClick={onScanModels}>{t(modelsLoading ? "Scanning LM Studio models…" : "Scan LM Studio models")}</button>}
 					{toggle("speculativeDecoding", "Speculative decoding when compatible", "Use a configured draft model on compatible LM Studio servers.")}
 					{toggle("escalate", "Escalate to a bigger model", "After 2 failed checks in one run, switch to the next reachable server in the agent or step's escalate list. Off by default.")}
 				</div>
 			</details>
 			<details name="settings-category" className="settings-category">
-				<summary>Network and remote</summary>
+				<summary>{t("Network and remote")}</summary>
 				<div className="settings-category-items">
 					{toggle("wiresharkButton", "Wireshark button", "Show the Open in Wireshark button on capture results when Wireshark is installed.")}
 					{toggle("askRemote", "Ask before every remote command", "Ask for approval before every host_run and host_start command, including measurement commands.")}
 				</div>
 			</details>
 			<details name="settings-category" className="settings-category">
-				<summary>Cloud helper</summary>
+				<summary>{t("Cloud helper")}</summary>
 				<div className="settings-category-items">
 					<CloudSettingsControls />
 				</div>
