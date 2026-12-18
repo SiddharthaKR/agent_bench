@@ -1,0 +1,220 @@
+import { spawnSync } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
+import { prepareAutoFactory } from "../src/factory/auto.ts";
+import { prepareFactoryCandidate } from "../src/factory/candidate.ts";
+import type { AgentStep } from "../src/shared/api.ts";
+import { realExec } from "../src/tools/exec.ts";
+import { createWorkflowRun } from "../src/workflow.ts";
+
+// REL3-A1–A4: a factory task from an ordinary GUI-created Vivado project with no Bench files.
+const fixture = path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-nested");
+const english = "Run the factory to change FIFO depth from 16 to 32. Preserve width and latency.";
+const japanese = "ファクトリーで FIFO の深さを 16 から 32 に変更してください。幅とレイテンシは維持してください。";
+const dirs: string[] = [];
+async function copyFixture(): Promise<string> {
+	const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-"));
+	dirs.push(dir);
+	const root = path.join(dir, "my project");
+	await cp(fixture, root, { recursive: true });
+	return root;
+}
+async function listFiles(root: string): Promise<string[]> {
+	const out: string[] = [];
+	for (const entry of await readdir(root, { withFileTypes: true, recursive: true })) {
+		if (entry.isFile()) out.push(path.relative(root, path.join(entry.parentPath, entry.name)).replace(/\\/g, "/"));
+	}
+	return out.sort();
+}
+afterEach(async () => {
+	while (dirs.length) await rm(dirs.pop()!, { recursive: true, force: true });
+});
+
+describe("automatic factory preparation", () => {
+	it.each([["English", english], ["Japanese", japanese]])("prepares a task from a nested non-default XPR with no setup files (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const before = await listFiles(root);
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		const { plan, workflow, files } = result;
+		expect(plan.xpr).toBe("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+		expect(plan.target).toEqual({ module: "sync_fifo", file: "hw/rtl/sync_fifo.sv", instances: [{ parent: "stream_top", name: "u_fifo", file: "hw/rtl/stream_top.sv" }] });
+		expect(plan.editable).toEqual(["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv"]);
+		expect(plan.checks.map((c) => c.id)).toEqual(["regression", "acceptance"]);
+		expect(plan.request).toBe(request);
+		expect(JSON.parse(files["factory/goal.json"]!).requirements[0].text).toBe(request);
+		expect(Object.keys(files).sort()).toEqual(["checks/bench-auto-sim.mjs", "checks/bench-auto.json", "factory/goal.json", "project.json"]);
+		const config = JSON.parse(files["checks/bench-auto.json"]!);
+		expect(config.design).toEqual(["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv"]);
+		expect(config.checks.regression).toMatchObject({ top: "tb_stream_top", files: ["hw/tb/tb_stream_top.sv"] });
+		// No sample-specific names from the bundled starter.
+		const text = JSON.stringify(workflow);
+		for (const sample of ["stream_counter", "worker_stimulus", "worker_sim", "rtl/stream_counter.sv"]) expect(text).not.toContain(sample);
+		expect(workflow.protect).toEqual(expect.arrayContaining(["hw/tb/tb_stream_top.sv", "project.json", "checks", "factory/goal.json"]));
+		const implement = workflow.steps.find((s) => s.id === "implement") as AgentStep;
+		expect(implement.outputs?.map((o) => o.path)).toEqual(["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv"]);
+		expect(implement.task).toContain(request);
+		// Preparation reads only. Nothing is written into the open project.
+		expect(await listFiles(root)).toEqual(before);
+	});
+
+	it("lists every XPR instead of choosing one when the folder holds several", async () => {
+		const root = await copyFixture();
+		await mkdir(path.join(root, "alt", "other"), { recursive: true });
+		await writeFile(path.join(root, "alt", "other", "other.xpr"), "<Project/>");
+		const result = await prepareAutoFactory(root, english);
+		expect(result).toMatchObject({ ok: false, reason: "ambiguous-project", candidates: ["alt/other/other.xpr", "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"] });
+	});
+
+	it("asks for the module when the request names none it can match", async () => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, "Make the design faster.");
+		expect(result).toMatchObject({ ok: false, reason: "no-target", candidates: ["stream_top", "sync_fifo"] });
+	});
+
+	it("leaves an existing Bench configuration alone", async () => {
+		const root = await copyFixture();
+		await writeFile(path.join(root, "project.json"), JSON.stringify({ commands: { sim: "make sim" } }));
+		const result = await prepareAutoFactory(root, english);
+		expect(result).toMatchObject({ ok: false, reason: "configured" });
+		expect(result.ok ? "" : result.text).toContain("project.json");
+	});
+
+	it("reports a folder without a Vivado project", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-empty-"));
+		dirs.push(dir);
+		await writeFile(path.join(dir, "a.sv"), "module a; endmodule\n");
+		expect(await prepareAutoFactory(dir, english)).toMatchObject({ ok: false, reason: "no-project" });
+	});
+});
+
+describe("automatic factory candidate", () => {
+	it("rejects an unauthorized driver, an altered goal and a modified test input before execution", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const result = await prepareAutoFactory(root, english);
+		if (!result.ok) throw new Error(result.text);
+		const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files))!;
+		// The generated inputs exist only in the candidate, never in the open project.
+		expect(await readFile(path.join(root, "project.json"), "utf8").catch(() => "missing")).toBe("missing");
+		await expect(candidate.resolveFactoryCommand("regression")).resolves.toMatchObject({ args: ["checks/bench-auto-sim.mjs", "regression"] });
+		await expect(candidate.authorizeFactoryCommand(process.execPath, ["checks/other.mjs"], candidate.workspace)).rejects.toThrow(/unapproved/);
+
+		await writeFile(path.join(candidate.workspace, "hw", "tb", "tb_stream_top.sv"), "module tb_stream_top; initial $display(\"PASS\"); endmodule\n");
+		await expect(candidate.resolveFactoryCommand("regression")).rejects.toThrow(/changed since the candidate was created: hw\/tb\/tb_stream_top.sv/);
+		await writeFile(path.join(candidate.workspace, "hw", "tb", "tb_stream_top.sv"), await readFile(path.join(root, "hw", "tb", "tb_stream_top.sv")));
+		await writeFile(path.join(candidate.workspace, "checks", "bench-auto.json"), result.files["checks/bench-auto.json"]!.replace("tb_stream_top\"", "other\""));
+		await expect(candidate.resolveFactoryCommand("regression")).rejects.toThrow(/checks\/bench-auto.json/);
+		await writeFile(path.join(candidate.workspace, "checks", "bench-auto.json"), result.files["checks/bench-auto.json"]!);
+		await writeFile(path.join(candidate.workspace, "factory", "goal.json"), "{}");
+		await expect(candidate.resolveFactoryCommand("regression")).rejects.toThrow(/factory\/goal.json/);
+	});
+
+	it("refuses to overwrite a project file with a generated input", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const result = await prepareAutoFactory(root, english);
+		if (!result.ok) throw new Error(result.text);
+		await mkdir(path.join(root, "checks"));
+		await writeFile(path.join(root, "checks", "bench-auto.json"), "{}");
+		await expect(prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files)).rejects.toThrow(/already has checks\/bench-auto.json/);
+	});
+});
+
+const env = withIcarusOnPath();
+const hasSimulator = spawnSync("iverilog", ["-V"], { env }).status === 0;
+
+describe("automatic factory run", () => {
+	it.skipIf(!hasSimulator)("verifies the FIFO change with real simulation, rejects a faulty candidate and leaves the project untouched", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const before = await listFiles(root);
+		const top = await readFile(path.join(root, "hw", "rtl", "stream_top.sv"), "utf8");
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		try {
+			const result = await prepareAutoFactory(root, english);
+			if (!result.ok) throw new Error(result.text);
+			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files))!;
+			let attempts = 0;
+			const bench = `module accept_depth_tb;
+	logic clk = 0, rst = 1, in_valid = 0, out_ready = 0;
+	logic [7:0] in_data = 0;
+	wire in_ready, out_valid;
+	wire [7:0] out_data;
+	int n = 0;
+	stream_top dut (.*);
+	always #5 clk = ~clk;
+	initial begin
+		repeat (2) @(posedge clk);
+		#1 rst = 0;
+		in_valid = 1;
+		while (in_ready && n < 64) begin in_data = n[7:0]; @(posedge clk); #1 n++; end
+		if (n != 32) $fatal(1, "FAIL: depth %0d", n);
+		$display("PASS: depth 32");
+		$finish;
+	end
+endmodule
+`;
+			const run = createWorkflowRun("auto", result.workflow, english, {
+				...candidate, exec: realExec, knownServers: ["a"], defaultServer: "a",
+				runAgent: async (step) => {
+					const write = async (rel: string, content: string) => {
+						await mkdir(path.dirname(path.join(candidate.workspace, rel)), { recursive: true });
+						await writeFile(path.join(candidate.workspace, rel), content);
+					};
+					if (step.id === "implement") {
+						// The first attempt breaks the preserved behavior; the second makes the requested change.
+						await write("hw/rtl/stream_top.sv", ++attempts === 1 ? top.replace(".rd_en(out_ready)", ".rd_en(1'b0)").replace(".DEPTH(16)", ".DEPTH(32)") : top.replace(".DEPTH(16)", ".DEPTH(32)"));
+					}
+					if (step.id === "testbench") await write("factory/tests/acceptance_tb.sv", bench);
+					return { ok: true, text: "Scripted stage completed", server: step.server, model: "scripted" };
+				},
+			});
+			const finished = new Promise<void>((resolveDone) => run.subscribe((event) => {
+				if (event.type !== "state") return;
+				if (event.state.status === "paused") queueMicrotask(() => run.resume());
+				if (["done", "failed", "stopped"].includes(event.state.status)) resolveDone();
+			}));
+			run.start();
+			await finished;
+			expect(run.state.status, run.state.log.join("\n")).toBe("done");
+			expect(run.state.factory?.checks.filter((c) => c.stepId === "baseline").map((c) => c.passed)).toEqual([true]);
+			expect(run.state.factory?.checks.filter((c) => c.stepId === "regression").map((c) => c.passed)).toEqual([false, true]);
+			expect(run.state.verifiedCandidate?.checkStepIds).toEqual(["regression", "acceptance"]);
+			expect(await readFile(path.join(candidate.workspace, "hw", "rtl", "stream_top.sv"), "utf8")).toContain(".DEPTH(32)");
+			expect(await listFiles(root)).toEqual(before);
+			expect(await readFile(path.join(root, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 120000);
+
+	it.skipIf(!hasSimulator)("does not accept a silent simulation as a pass", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		try {
+			const result = await prepareAutoFactory(root, english);
+			if (!result.ok) throw new Error(result.text);
+			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files))!;
+			await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
+			await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), "module quiet_tb; initial $finish; endmodule\n");
+			const { program, args } = await candidate.resolveFactoryCommand("acceptance");
+			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 60000 });
+			expect(out.code).not.toBe(0);
+			expect(out.stdout + out.stderr).toMatch(/no success marker/);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 60000);
+});

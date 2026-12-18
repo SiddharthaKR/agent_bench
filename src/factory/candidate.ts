@@ -11,6 +11,8 @@ import { candidateRevision } from "./supervisor.ts";
 interface CandidateRecord {
 	source: string;
 	files: Record<string, string>;
+	/** Inputs the harness generated into the candidate. They never come from or go back to the source. */
+	generated?: string[];
 }
 
 export class FactoryPromotionError extends Error {
@@ -71,7 +73,7 @@ function driverCommand(command: string) {
 }
 
 /** Each run owns its candidate and stores trusted metadata outside of model-writable paths. */
-export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false) {
+export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false, generated: Readonly<Record<string, string>> = {}) {
 	if (!workflow.factory) return undefined;
 	if (!/^[\w-]+$/.test(id)) throw new Error("Invalid factory run ID.");
 	const source = await realpath(sourceDir);
@@ -91,7 +93,18 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 		await mkdir(path.dirname(root), { recursive: true });
 		await mkdir(root);
 		const { snapshot } = await copyProjectSources(source, workspace);
-		record = { source, files: Object.fromEntries(snapshot) };
+		// Generated check inputs are sealed with the copy. A project file at the same path is configuration we never overwrite.
+		for (const [name, content] of Object.entries(generated)) {
+			const file = inside(workspace, name);
+			if (snapshot.has(file.rel) || await stat(path.join(source, file.rel)).then(() => true, () => false)) {
+				await rm(root, { recursive: true, force: true });
+				throw new Error(`The project already has ${file.rel}. Automatic preparation never overwrites project files.`);
+			}
+			await mkdir(path.dirname(file.abs), { recursive: true });
+			await writeFile(file.abs, content, { flag: "wx" });
+			snapshot.set(file.rel, hash(Buffer.from(content)));
+		}
+		record = { source, files: Object.fromEntries(snapshot), ...(Object.keys(generated).length ? { generated: Object.keys(generated).map(name => inside(workspace, name).rel) } : {}) };
 		await writeFile(recordFile, JSON.stringify(record), { flag: "wx" });
 	}
 	const goal = inside(workspace, workflow.factory.goal).rel;
@@ -107,8 +120,13 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 			throw new Error(`Factory check input changed since the candidate was created: ${file.rel}`);
 		}
 	}
+	// Protected inputs (the project's own benches, check drivers and the goal) must still match the sealed copy before any check runs.
+	const protectedNames = (workflow.protect ?? []).map(entry => entry.replace(/\{([^{}]+)\}/g, (_, key: string) => workflow.vars[key] ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()).filter(Boolean);
+	const sealed = Object.keys(record.files).filter(name => (record.generated ?? []).includes(name)
+		|| protectedNames.some(entry => name.toLowerCase() === entry || name.toLowerCase().startsWith(entry + "/")));
 	async function commands() {
 		await pinned("project.json");
+		for (const name of sealed) await pinned(name);
 		const loaded = await loadProjectConfig(workspace);
 		if (loaded.error) throw new Error(loaded.error);
 		return loaded.config.commands;

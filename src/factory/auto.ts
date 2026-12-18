@@ -1,0 +1,199 @@
+/**
+ * REL3-A1–A3: prepare a factory task from the Vivado project open in Work, with no hand-written
+ * project.json, factory/goal.json, workflow JSON or Tcl.
+ *
+ * Preparation is deterministic and read-only. It resolves one XPR, the requested module, its instances and the
+ * project's own self-checking bench from project facts, then returns a run-specific workflow plus the generated
+ * inputs that prepareFactoryCandidate writes into the isolated candidate only. Anything ambiguous or
+ * unsupported stops here with the candidates or the precise reason, before any worker or build call.
+ */
+import { stat } from "node:fs/promises";
+import path from "node:path";
+import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
+import type { AgentStep, CommandStep, Workflow } from "../shared/api.ts";
+import { AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE } from "./auto-driver.ts";
+
+export const AUTO_GOAL_PATH = "factory/goal.json";
+export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
+/** Generated inputs. An existing file at any of these paths means the project is already configured. */
+export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH];
+
+export interface AutoFactoryPlan {
+	/** Canonical open folder the plan was prepared from. */
+	sourceRoot: string;
+	xpr: string;
+	part?: string;
+	/** Hash of the project inputs read for this plan. */
+	factsHash: string;
+	/** The user's request, verbatim. */
+	request: string;
+	target: { module: string; file: string; instances: { parent: string; name: string; file: string }[] };
+	/** The only source files a worker may change. */
+	editable: string[];
+	checks: { id: string; description: string }[];
+	limitations: string[];
+}
+
+export type AutoFactoryResult =
+	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string> }
+	| { ok: false; reason: "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "unsupported"; text: string; candidates?: string[] };
+
+const SIM_HDL = /\.(?:sv|v)$/i;
+const HEADER = /\.(?:svh|vh)$/i;
+
+function posix(file: string): string {
+	return file.replace(/\\/g, "/");
+}
+
+/** Match module names to the request: exact names first, then names containing a request word (FIFO → sync_fifo). */
+function matchModules(request: string, names: string[]): string[] {
+	const escape = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const exact = names.filter((name) => new RegExp(`(?:^|[^A-Za-z0-9_])${escape(name)}(?:$|[^A-Za-z0-9_])`, "i").test(request));
+	if (exact.length) return exact;
+	const words = [...new Set((request.match(/[A-Za-z][A-Za-z0-9_]{2,}/g) ?? []).map((w) => w.toLowerCase()))];
+	return names.filter((name) => name.toLowerCase().split("_").some((part) => part.length >= 3 && words.includes(part)));
+}
+
+export async function prepareAutoFactory(folder: string, request: string): Promise<AutoFactoryResult> {
+	const root = path.resolve(folder);
+	const present: string[] = [];
+	for (const rel of AUTO_GENERATED_PATHS) if (await stat(path.join(root, rel)).then(() => true, () => false)) present.push(rel);
+	if (present.length) {
+		return { ok: false, reason: "configured", text: `This project already has Bench configuration (${present.join(", ")}). Automatic preparation never overwrites it. Run the project's saved workflow by its id instead.` };
+	}
+	const facts: ProjectFacts = await collectProjectFacts(root);
+	const xprs = facts.xprCandidates ?? (facts.xpr ? [facts.xpr] : []);
+	if (facts.kind !== "xpr" || !facts.xpr) {
+		return { ok: false, reason: "no-project", text: "No Vivado project (.xpr) was found in the open folder. Open the folder that contains the project." };
+	}
+	if (xprs.length > 1) {
+		return { ok: false, reason: "ambiguous-project", candidates: xprs, text: `The open folder contains ${xprs.length} Vivado projects. Name the one to use:\n${xprs.map((x) => `- ${x}`).join("\n")}` };
+	}
+	const xprDir = path.posix.dirname(facts.xpr);
+	const toRoot = (file: string) => path.posix.normalize(path.posix.join(xprDir, file));
+	const design = facts.filesets.filter((s) => s.type === "DesignSrcs");
+	if (design.length !== 1) {
+		return { ok: false, reason: "unsupported", text: `Automatic preparation needs exactly one design source set; ${facts.xpr} lists ${design.length}.` };
+	}
+	const simulation = facts.filesets.find((s) => s.type === "SimulationSrcs" && s.top) ?? facts.filesets.find((s) => s.type === "SimulationSrcs");
+	const usedInSim = (f: FactFile) => !f.usedIn.length || f.usedIn.includes("simulation");
+	const simInputs = [...design[0]!.files.filter(usedInSim), ...(simulation?.files ?? [])];
+	const outside = simInputs.map((f) => toRoot(f.path)).filter((file) => file.startsWith("../") || path.posix.isAbsolute(file));
+	if (outside.length) {
+		return { ok: false, reason: "unsupported", text: `These project inputs are outside the open folder and cannot be staged in an isolated copy: ${outside.join(", ")}. Open the folder that contains them.` };
+	}
+	const missing = simInputs.filter((f) => !f.exists).map((f) => toRoot(f.path));
+	if (missing.length) return { ok: false, reason: "unsupported", text: `Files listed by ${facts.xpr} are missing: ${missing.join(", ")}.` };
+	const unsupported = simInputs.map((f) => f.path).filter((file) => !SIM_HDL.test(file) && !HEADER.test(file) && !/\.(?:xdc|tcl|wcfg)$/i.test(file));
+	if (unsupported.length) {
+		return { ok: false, reason: "unsupported", text: `Local simulation with Icarus Verilog cannot use these simulation inputs: ${unsupported.map(toRoot).join(", ")}. VHDL, IP and block designs need the Vivado simulator, which automatic preparation does not run yet.` };
+	}
+	const designFiles = design[0]!.files.filter((f) => usedInSim(f) && SIM_HDL.test(f.path)).map((f) => toRoot(f.path));
+	const benchFiles = (simulation?.files ?? []).filter((f) => SIM_HDL.test(f.path)).map((f) => toRoot(f.path));
+	const include = [...new Set(simInputs.filter((f) => HEADER.test(f.path)).map((f) => path.posix.dirname(toRoot(f.path))))];
+
+	const designSet = new Set(designFiles);
+	const modules = facts.modules.map((m) => ({ ...m, file: toRoot(m.file) })).filter((m) => designSet.has(m.file));
+	const names = [...new Set(modules.map((m) => m.name))].sort();
+	const matched = matchModules(request, names);
+	if (!matched.length) {
+		return { ok: false, reason: "no-target", candidates: names, text: `The request does not name a module in ${facts.xpr}. Name the module to change:\n${names.map((n) => `- ${n}`).join("\n")}` };
+	}
+	if (matched.length > 1) {
+		return { ok: false, reason: "ambiguous-target", candidates: matched, text: `The request matches several modules. Name the one to change:\n${matched.map((n) => `- ${n}`).join("\n")}` };
+	}
+	const definitions = modules.filter((m) => m.name === matched[0]);
+	if (definitions.length !== 1) {
+		return { ok: false, reason: "ambiguous-target", candidates: definitions.map((m) => m.file), text: `Module ${matched[0]} is defined in more than one source file: ${definitions.map((m) => m.file).join(", ")}.` };
+	}
+	const target = definitions[0]!;
+	const instances = modules.flatMap((m) => m.instances.filter((i) => i.module === target.name).map((i) => ({ parent: m.name, name: i.name, file: m.file })));
+	const editable = [...new Set([target.file, ...instances.map((i) => i.file)])];
+
+	const limitations: string[] = [];
+	const checks: AutoFactoryPlan["checks"] = [];
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number }> = {};
+	if (simulation?.top && benchFiles.length) {
+		checks.push({ id: "regression", description: `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
+		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
+	} else {
+		limitations.push("The project has no self-checking simulation bench, so preserved behavior is not checked.");
+	}
+	checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
+	checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300 };
+	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
+	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
+
+	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
+	const goal = {
+		goalChecks: checks.map((c) => c.id),
+		requirements: [
+			{ id: "request", text: request, checks: ["acceptance"] },
+			...(checkConfig.regression ? [{ id: "preserve", text: `Preserve the behavior checked by the project's simulation bench ${simulation!.top}.`, checks: ["regression"] }] : []),
+		],
+	};
+	const commands = Object.fromEntries(checks.map((c) => [c.id, `node ${AUTO_DRIVER_PATH} ${c.id}`]));
+	const files: Record<string, string> = {
+		"project.json": JSON.stringify({ commands }, null, "\t") + "\n",
+		[AUTO_GOAL_PATH]: JSON.stringify(goal, null, "\t") + "\n",
+		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, checks: checkConfig }, null, "\t") + "\n",
+		[AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE,
+	};
+
+	const scope = [
+		`Vivado project: ${facts.xpr}${facts.part ? ` (part ${facts.part})` : ""}.`,
+		`Target module ${target.name} is defined in ${target.file}.`,
+		...instances.map((i) => `It is instantiated as ${i.name} in ${i.parent} (${i.file}).`),
+		`Edit only: ${editable.join(", ")}. Keep ports, reset behavior and anything the request does not change.`,
+	].join("\n");
+	const implement: AgentStep = {
+		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
+		tools: ["read_file", "search_code", "replace_lines", "write_file"],
+		task: `Make exactly this change requested by the user:\n${request}\n\n${scope}`,
+		outputs: editable.map((file, i) => ({ name: i ? `rtl${i}` : "rtl", kind: "hdl_source" as const, path: file, required: true })),
+	};
+	const testbench: AgentStep = {
+		id: "testbench", name: "Write an independent acceptance bench", type: "agent", agent: "factory-testbench", takeover: "default",
+		tools: ["read_file", "write_file", "replace_lines", "calc_numbers"],
+		protect: editable,
+		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that checks this requested change:\n${request}\n\n${scope}\nInstantiate the design as the project uses it. Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
+		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
+	};
+	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });
+	const steps: Workflow["steps"] = [
+		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
+		implement,
+		testbench,
+		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
+		command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 }),
+		{
+			id: "review", name: "Review the evidence", type: "agent", agent: "verifier", takeover: "default", tools: ["read_file"],
+			goalChecks: checks.map((c) => c.id),
+			task: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}`,
+		},
+	];
+	const workflow: Workflow = {
+		id: "auto-factory",
+		name: `Factory task • ${target.name}`,
+		description: `Prepared automatically from ${facts.xpr}.`,
+		factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed" },
+		task: request,
+		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH },
+		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
+		steps,
+	};
+	return { ok: true, plan, workflow, files };
+}
+
+/** A compact plan for the conversation: target, files that may change, checks and limits. */
+export function describeAutoFactoryPlan(plan: AutoFactoryPlan): string {
+	return [
+		`Project: ${plan.sourceRoot}`,
+		`Vivado project: ${plan.xpr}${plan.part ? ` (part ${plan.part})` : ""}`,
+		`Target: ${plan.target.module} in ${plan.target.file}${plan.target.instances.length ? `; instances ${plan.target.instances.map((i) => `${i.parent}.${i.name}`).join(", ")}` : ""}`,
+		`May change: ${plan.editable.join(", ")}`,
+		`Checks: ${plan.checks.map((c) => `${c.id} — ${c.description}`).join(" ")}`,
+		...plan.limitations.map((l) => `Limit: ${l}`),
+		"The open project is not changed. Verified results are published as a separate candidate snapshot.",
+	].join("\n");
+}
