@@ -6,6 +6,8 @@ export interface SessionInfo {
 	id: string;
 	title: string;
 	agent: string;
+	/** REL3-F: an FPGA Factory session. */
+	factory?: boolean;
 	server: string;
 	askFirst: boolean;
 	yolo?: boolean;

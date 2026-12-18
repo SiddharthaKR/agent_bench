@@ -146,6 +146,8 @@ export interface CreateSessionRequest {
 	effort?: ReasoningEffort;
 	/** Opt-in prose preference; code, identifiers and tool protocols remain unchanged. */
 	responseLanguage?: "ja";
+	/** REL3-F: FPGA Factory in Work. The agent stays the real agent id; this flag routes tasks through automatic factory preparation. */
+	factory?: boolean;
 	protect?: string[];
 	agent: string;
 	folder: string;

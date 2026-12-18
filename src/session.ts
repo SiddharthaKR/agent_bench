@@ -83,6 +83,8 @@ export interface SessionOptions {
 	branch?: boolean;
 	loadNotes?: boolean;
 	responseLanguage?: "ja";
+	/** REL3-F: an FPGA Factory session. Act mode offers reading tools and run_workflow only, so a task goes through automatic factory preparation. */
+	factory?: boolean;
 	projectContext?: boolean;
 	verifyAfterEdit?: boolean;
 	notesLimit?: number;
@@ -376,8 +378,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (options.continueFrom) {
 			systemPrompt += `\n\n## Earlier session: ${options.continueFrom.title}\n${options.continueFrom.summary}`;
 		}
-		const actSpecs = [...specs];
-		const planSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
+		if (options.factory && (!specs.some((spec) => spec.name === "run_workflow") || !options.previewWorkflow)) {
+			throw new Error("FPGA Factory is not available with this agent: it needs the run_workflow tool and automatic factory preparation.");
+		}
+		const allSpecs = [...specs];
+		// REL3-F: a Factory session never edits project files itself; the factory's own workers do, on an isolated candidate.
+		const actSpecs = options.factory ? allSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name) || spec.name === "run_workflow") : allSpecs;
+		const planSpecs = allSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
+		if (options.factory) {
+			systemPrompt = systemPrompt.replace(renderToolHelp(allSpecs), () => renderToolHelp(actSpecs)).replace(actPromptBody, () => promptFor(new Set(actSpecs.map((spec) => spec.name))))
+				+ "\n\n## FPGA Factory\nThe user chose FPGA Factory. When the user asks to change, add, debug or verify something in the open project, call run_workflow once, with no workflow and with task set to the user's message exactly as they wrote it (do not shorten, translate or reword it). The harness prepares the task from the open Vivado project and shows the plan to the user before anything runs."
+				+ " Answer questions, explanations and status requests yourself without calling run_workflow. If the request is unclear, ask one short question first. If run_workflow lists several Vivado projects, ask the user which one, then call it again with project set to their choice and the same task. You cannot edit files yourself in this session.";
+		}
 		const actSystemPrompt = systemPrompt;
 		const planSystemPrompt = systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(planSpecs)).replace(actPromptBody, () => promptFor(new Set(planSpecs.map((spec) => spec.name))))
 			+ "\n\n## Plan mode (on now)\nThe user wants a plan first, not the change. Writing and command tools are switched off on purpose, so do not try to call them and do not say you cannot do the task."
@@ -411,10 +423,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let currentServer = withEffort(options.server);
 		let currentServerName = options.serverName ?? options.server.baseUrl;
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
-		trace.write({ type: "run_start", sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
+		// REL3-F: Traces name what the session actually is.
+		const traceAgent = options.factory ? "FPGA Factory" : agentFile.name;
+		trace.write({ type: "run_start", sessionId: options.id, agent: traceAgent, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
-		trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: "" });
+		trace.updateSummary?.({ sessionId: options.id, agent: traceAgent, server: currentServerName, model: currentServer.model, task: "" });
 		const events: SessionEvent[] = [];
+		// REL3-F: the count of user messages when a Factory session last started a run, so one message starts at most one.
+		let factoryDispatched = -1;
 		const listeners = new Set<(event: SessionEvent) => void>();
 		let askFirst = options.askFirst;
 		let yolo = options.yolo === true;
@@ -496,7 +512,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const execution = { ...executionMetrics(owner), ...(wt ? { seconds: wt.seconds } : {}) };
 			// Keep cumulative counters at their historical keys. The optional execution
 			// snapshot is the same owner/range as the walkthrough, including no evidence.
-			trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, ...execution,
+			trace.updateSummary?.({ sessionId: options.id, agent: traceAgent, ...execution,
 				modelCalls, outputTokens, ...totals, running, execution, verification: wt?.evidence ?? null });
 		};
 		const emit = (event: SessionEvent) => {
@@ -813,6 +829,17 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
 				// "Ask me before edits" on, wait for the user like an edit does.
+				if (toolCall.name === "run_workflow" && options.factory) {
+					// REL3-F: only the user's own words, prepared from the open project, once per message.
+					const block = (reason: string) => { refused.set(toolCall.id, "blocked"); return { block: true, reason }; };
+					if (String(typed.workflow ?? "").trim()) return block("In FPGA Factory, tasks are prepared from the open project. Call run_workflow without workflow.");
+					const task = String(typed.task ?? "").replace(/\r\n/g, "\n").trim();
+					const said = events.filter((e): e is Extract<SessionEvent, { type: "user" }> => e.type === "user" && !e.cancelled).map((e) => e.text.replace(/\r\n/g, "\n").trim());
+					if (!task || !said.some((text) => text === task || text.endsWith("\n\n" + task))) {
+						return block("Pass the user's request verbatim as task: copy their message exactly as they wrote it.");
+					}
+					if (factoryDispatched === said.length) return block("A factory task already started for this message. Report its result instead of starting it again.");
+				}
 				if (toolCall.name === "run_workflow") workflowCalls.set(planKey(typed), toolCall.id);
 				if (toolCall.name === "run_workflow" && !String(typed.workflow ?? "").trim() && options.previewWorkflow) {
 					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
@@ -827,6 +854,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return { block: true, reason: "The user did not approve the factory plan, so nothing ran. Ask what they want to change." };
 					}
 					approvedPlans.set(planKey(typed), preview.fingerprint);
+					if (options.factory) factoryDispatched = events.filter((e) => e.type === "user" && !(e as { cancelled?: boolean }).cancelled).length;
 					return undefined;
 				}
 				const shell = toolCall.name === "run_shell";

@@ -1,4 +1,5 @@
 import { t, japanese } from "../i18n.ts";
+import { sessionIdentity } from "../agent-choice.ts";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
@@ -459,11 +460,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		} catch (error) { if (version === generation.current) report(error); }
 		finally { if (version === generation.current) setOpening(false); }
 	}, [props.folder, receive, reset, report, onTraceSession]);
-	const previous = useRef({ folder: "", agent: "", server: "", model: "" });
+	const previous = useRef({ folder: "", agent: "", factory: false, server: "", model: "" });
 	useEffect(() => {
 		const changedSettings = previous.current.folder === props.folder &&
-			(previous.current.agent !== props.agent || previous.current.server !== props.server || previous.current.model !== props.model);
-		previous.current = { folder: props.folder, agent: props.agent, server: props.server, model: props.model };
+			(previous.current.agent !== props.agent || previous.current.factory !== Boolean(props.factory) || previous.current.server !== props.server || previous.current.model !== props.model);
+		previous.current = { folder: props.folder, agent: props.agent, factory: Boolean(props.factory), server: props.server, model: props.model };
 		reset();
 		setChoices([]);
 		// Said after the reset, which clears the chat: why the app moved to another folder.
@@ -476,12 +477,12 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		setOpening(true);
 		void list().then((rows) => {
 			if (version !== generation.current) return;
-			const id = rememberedSession(rows, remembered);
+			const id = rememberedSession(rows, remembered, Boolean(props.factory));
 			if (id) void select(id);
 			else setOpening(false);
 		}).catch((error) => { if (version === generation.current) { setOpening(false); report(error); } });
 		return () => { ++generation.current; close.current?.(); };
-	}, [props.agent, props.server, props.model, props.folder, list, reset, select, report]);
+	}, [props.agent, props.factory, props.server, props.model, props.folder, list, reset, select, report]);
 	/** Rename or delete any saved session from its row in the session picker. */
 	const manageRow = async (action: "rename" | "delete", row: { id: string; title: string }) => {
 		const version = generation.current;
@@ -507,6 +508,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		try {
 			const result = await createSessionWithMode({
 				agent: props.agent,
+				...(props.factory ? { factory: true } : {}),
 				folder: props.folder,
 				server: props.server,
 				model: props.model,
@@ -547,6 +549,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					const initialBranch = branchRef.current;
 					const result = await createSessionWithMode({
 						agent: props.agent,
+						...(props.factory ? { factory: true } : {}),
 						folder: props.folder,
 						server: props.server,
 						model: props.model,
@@ -990,7 +993,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 					onDelete={(row) => void manageRow("delete", row)}
 				/>
 				</Closable>}
-				{active && (active.agent !== props.agent || active.server !== props.server || Boolean(state.usage?.model && state.usage.server && state.usage.server !== active.server)) && <div className="small muted">Session uses {active.agent} · {state.usage?.server ?? active.server}{state.usage?.model ? ` (${state.usage.model})` : ""}</div>}
+				{active && (active.agent !== props.agent || Boolean(active.factory) !== Boolean(props.factory) || active.server !== props.server || Boolean(state.usage?.model && state.usage.server && state.usage.server !== active.server)) && <div className="small muted">{t("Session uses")} {sessionIdentity(active)} · {state.usage?.server ?? active.server}{state.usage?.model ? ` (${state.usage.model})` : ""}</div>}
 				{shown.figures && <Closable panel="figures" onClose={() => setShown("figures", false)}>
 				<dl className="live-figures">{cells.map((cell) => <div key={cell.label} title={cell.title}><dt>{t(cell.label)}</dt><dd className={cell.warn ? "tone-warn" : undefined}>{cell.value}</dd></div>)}</dl>
 				{suggestedDraft && !draftAccepted && server && <div className="small muted" style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>

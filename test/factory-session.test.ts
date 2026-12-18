@@ -1,0 +1,233 @@
+// REL3-F: an FPGA Factory session in Work. The user's own words reach automatic factory preparation once,
+// through the existing approval gate, and the session cannot fall back to direct file editing.
+import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { createEngine } from "../src/engine.ts";
+import type { SessionEvent } from "../src/shared/api.ts";
+
+const fifoFixture = path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-nested");
+let root: string;
+let folder: string;
+
+beforeEach(async () => {
+	root = await mkdtemp(path.join(tmpdir(), "factory-session-"));
+	folder = path.join(root, "project");
+	await cp(fifoFixture, folder, { recursive: true });
+	await cp(path.resolve("agents"), path.join(root, "agents"), { recursive: true });
+	await mkdir(path.join(root, "agents", "plain"), { recursive: true });
+	await writeFile(path.join(root, "agents", "plain", "agent.json"), JSON.stringify({ name: "Plain", tools: ["read_file", "write_file"] }));
+	await writeFile(path.join(root, "agents", "plain", "prompt.md"), "You are plain.");
+	await writeFile(path.join(root, "config.json"), JSON.stringify({ servers: { local: { model: "test-model", baseUrl: "http://fake" } } }));
+});
+afterEach(async () => { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
+
+const english = "Change the FIFO depth to 32, preserve latency and verify.";
+const japanese = "FIFO の深さを 32 に変更し、レイテンシを保って検証してください。";
+
+/** The chat model replies in order; workers (their prompts name the factory steps) always answer "Done.". */
+function chatModel(replies: string[]) {
+	const chat: string[] = [];
+	let workers = 0;
+	const fetchFn = async (_url: unknown, init?: RequestInit) => {
+		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
+		const system = body.messages[0]?.content ?? "";
+		if (!system.includes("## FPGA Factory") && !system.includes("You are plain.")) { workers++; return Response.json({ choices: [{ message: { content: "Done." }, finish_reason: "stop" }] }); }
+		chat.push(system);
+		const content = replies.shift() ?? "Done.";
+		return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+	};
+	return { fetchFn, chat, workers: () => workers };
+}
+
+async function factoryTurn(replies: string[], text: string, options: { mode?: "plan"; language?: "ja"; askFirst?: boolean; decide?: boolean } = {}) {
+	const model = chatModel(replies);
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const session = await engine.createSession({ agent: "fpga", factory: true, server: "local", folder, askFirst: options.askFirst ?? true, ...(options.language ? { responseLanguage: options.language } : {}), ...(options.mode ? { mode: options.mode } : {}) } as Parameters<typeof engine.createSession>[0]);
+	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
+	const idle = new Promise<void>((resolve) => {
+		const off = session.subscribe((event) => {
+			if (event.type === "proposal" && event.state === "pending") {
+				cards.push(event);
+				session.resolve(event.id, event.label === "Apply verified changes" ? false : options.decide ?? true);
+			}
+			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+		});
+	});
+	session.send(text);
+	await idle;
+	const steps = session.events.filter((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step");
+	const runs = await readdir(path.join(root, "runs", "workflow-runs")).catch(() => []);
+	return { session, model, cards, steps, runs };
+}
+
+it.each([
+	["English", english, undefined],
+	["Japanese", japanese, "ja" as const],
+])("sends the user's own task to one prepared factory run without the word factory or a workflow id (%s)", async (_locale, request, language) => {
+	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
+	const { model, cards, steps, runs } = await factoryTurn([`@tool run_workflow\ntask: ${request}\n@end`], request, { language });
+	expect(cards[0]).toMatchObject({ label: "Run factory task" });
+	expect(steps.filter((s) => s.tool === "run_workflow")).toHaveLength(1);
+	expect(runs).toHaveLength(1);
+	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", runs[0]!, "run.json"), "utf8")) as { workflow: { id: string }; task: string };
+	expect(saved).toMatchObject({ workflow: { id: "auto-factory" }, task: request });
+	// Act mode offers reading tools and run_workflow only: no direct editing.
+	expect(model.chat[0]).toContain("## FPGA Factory");
+	expect(model.chat[0]).toContain("\n- run_workflow:");
+	expect(model.chat[0]).not.toContain("\n- write_file:");
+	expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+	// Traces name the session FPGA Factory.
+	const traces = (await readdir(path.join(root, "runs"), { recursive: true })).filter((name) => name.endsWith("trace.jsonl") && name.includes("fpga-session"));
+	const texts = await Promise.all(traces.map((name) => readFile(path.join(root, "runs", name), "utf8")));
+	expect(texts.some((text) => text.includes('"agent":"FPGA Factory"'))).toBe(true);
+}, 120000);
+
+it("never edits project files directly, even when the model tries", async () => {
+	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
+	const { steps, runs } = await factoryTurn(["@tool write_file\npath: hw/rtl/stream_top.sv\n---\nmodule stream_top; endmodule\n@end"], english);
+	expect(steps.some((s) => s.tool === "write_file" && s.status === "ok")).toBe(false);
+	expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+	expect(runs).toHaveLength(0);
+});
+
+it.each([
+	["a paraphrased task", "@tool run_workflow\ntask: Make the FIFO bigger.\n@end", /verbatim/],
+	["a saved workflow id", "@tool run_workflow\nworkflow: fpga-factory\ntask: " + english + "\n@end", /prepared from the open project/],
+])("starts no worker for %s", async (_name, reply, reason) => {
+	const { steps, runs, model } = await factoryTurn([reply], english);
+	const step = steps.find((s) => s.tool === "run_workflow");
+	expect(step?.status).toBe("blocked");
+	expect(step?.result).toMatch(reason);
+	expect(runs).toHaveLength(0);
+	expect(model.workers()).toBe(0);
+});
+
+it("starts one run per message even if the model repeats the call", async () => {
+	const call = `@tool run_workflow\ntask: ${english}\n@end`;
+	const { steps, runs } = await factoryTurn([call, call], english);
+	expect(steps.filter((s) => s.tool === "run_workflow")).toHaveLength(2);
+	expect(steps.filter((s) => s.tool === "run_workflow")[1]!.result).toMatch(/already started for this message/);
+	expect(runs).toHaveLength(1);
+}, 120000);
+
+it.each([
+	["a declined plan", { decide: false }],
+	["plan mode", { mode: "plan" as const }],
+])("starts no worker with %s", async (_name, options) => {
+	const { runs, model } = await factoryTurn([`@tool run_workflow\ntask: ${english}\n@end`], english, options);
+	expect(runs).toHaveLength(0);
+	expect(model.workers()).toBe(0);
+});
+
+it("answers a question without starting anything", async () => {
+	const { runs, model, steps } = await factoryTurn(["The FIFO is 16 words deep."], "How deep is the FIFO?");
+	expect(steps.some((s) => s.tool === "run_workflow")).toBe(false);
+	expect(runs).toHaveLength(0);
+	expect(model.workers()).toBe(0);
+});
+
+it("accepts the typed text after the context Work adds to the message", async () => {
+	const { runs } = await factoryTurn([`@tool run_workflow\ntask: ${english}\n@end`], `Current file: hw/rtl/sync_fifo.sv\n\n${english}`);
+	expect(runs).toHaveLength(1);
+}, 120000);
+
+it("refuses a factory session for an agent without automatic factory support", async () => {
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: chatModel([]).fetchFn });
+	await expect(engine.createSession({ agent: "plain", factory: true, server: "local", folder, askFirst: true } as Parameters<typeof engine.createSession>[0]))
+		.rejects.toThrow(/FPGA Factory is not available/);
+});
+
+it("keeps an ordinary FPGA agent session unchanged", async () => {
+	const model = chatModel([]);
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: async (url, init) => {
+		const body = JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> };
+		model.chat.push(body.messages[0]!.content);
+		return Response.json({ choices: [{ message: { content: "Done." }, finish_reason: "stop" }] });
+	} });
+	const session = await engine.createSession({ agent: "fpga", server: "local", folder, askFirst: true });
+	const idle = new Promise<void>((resolve) => { const off = session.subscribe((e) => { if (e.type === "status" && e.state === "idle") { off(); resolve(); } }); });
+	session.send("hello");
+	await idle;
+	expect(model.chat[0]).toContain("\n- write_file:");
+	expect(model.chat[0]).toContain("\n- run_workflow:");
+	expect(model.chat[0]).not.toContain("## FPGA Factory");
+});
+
+it("persists the Factory choice with the session and keeps it after a restart and reopen", async () => {
+	const { createAppServer } = await import("../src/server/http.ts");
+	const systems: string[] = [];
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: async (_url, init) => {
+		systems.push((JSON.parse(String(init?.body)) as { messages: Array<{ content: string }> }).messages[0]!.content);
+		return Response.json({ choices: [{ message: { content: "Answered." }, finish_reason: "stop" }] });
+	} });
+	const serve = async () => {
+		const server = createAppServer(engine, { runsDirs: [path.join(root, "runs")] });
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as { port: number };
+		const base = `http://127.0.0.1:${address.port}/api/sessions`;
+		const call = (route: string, method = "GET", body?: unknown) => fetch(base + route, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+		const close = async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); };
+		return { call, close };
+	};
+	let api = await serve();
+	expect((await api.call("", "POST", { agent: "fpga", factory: "yes", server: "local", folder, askFirst: true })).status).toBe(400);
+	const created = await api.call("", "POST", { agent: "fpga", factory: true, server: "local", folder, askFirst: true });
+	expect(created.status).toBe(200);
+	const { id } = await created.json() as { id: string };
+	const ordinary = await (await api.call("", "POST", { agent: "fpga", server: "local", folder, askFirst: true })).json() as { id: string };
+	const list = await (await api.call("?" + new URLSearchParams({ folder }))).json() as Array<{ id: string; agent: string; factory?: boolean }>;
+	expect(list.find((s) => s.id === id)).toMatchObject({ agent: "fpga", factory: true });
+	expect(list.find((s) => s.id === ordinary.id)?.factory).toBeUndefined();
+	await api.close();
+
+	// A restart reopens the saved session as a Factory session, not an ordinary editing one.
+	api = await serve();
+	try {
+		expect(await (await api.call("/" + id)).json()).toMatchObject({ agent: "fpga", factory: true });
+		const before = systems.length;
+		expect((await api.call(`/${id}/message`, "POST", { text: "How deep is the FIFO?" })).status).toBe(200);
+		await expect.poll(() => systems.length, { timeout: 60000 }).toBeGreaterThan(before);
+		expect(systems.at(-1)).toContain("## FPGA Factory");
+		expect(systems.at(-1)).not.toContain("\n- write_file:");
+		expect(await readdir(path.join(root, "runs", "workflow-runs")).catch(() => [])).toHaveLength(0);
+	} finally {
+		await api.close();
+	}
+}, 120000);
+
+it("goes from the Work choice through the session route to one prepared run on the nested FIFO project", async () => {
+	// The web module is loaded untyped: root tsc has no DOM types for the web code it imports.
+	const webChoice = "../web/src/agent-choice.ts";
+	const { FACTORY_CHOICE, sessionChoice, workChoices } = await import(webChoice) as {
+		FACTORY_CHOICE: string;
+		sessionChoice: (choice: string) => { agent: string; factory?: true };
+		workChoices: (agents: { id: string; name: string; tools: string[] }[], selected: string, language: "en" | "ja") => { value: string }[];
+	};
+	const { createAppServer } = await import("../src/server/http.ts");
+	const { loadAgent } = await import("../src/agent.ts");
+	const fpga = await loadAgent(path.join(root, "agents", "fpga"));
+	expect(workChoices([{ id: "fpga", name: "FPGA agent", tools: fpga.agentFile.tools }], "fpga", "en").map((c) => c.value)).toContain(FACTORY_CHOICE);
+	const model = chatModel([`@tool run_workflow\ntask: ${english}\n@end`]);
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const server = createAppServer(engine, { runsDirs: [path.join(root, "runs")] });
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/sessions`;
+	const post = (route: string, body: unknown) => fetch(base + route, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+	try {
+		const { id } = await (await post("", { ...sessionChoice(FACTORY_CHOICE), server: "local", folder, askFirst: false })).json() as { id: string };
+		const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
+		expect((await post(`/${id}/message`, { text: english })).status).toBe(200);
+		await expect.poll(async () => readdir(path.join(root, "runs", "workflow-runs")).catch(() => []), { timeout: 60000 }).toHaveLength(1);
+		const runDir = path.join(root, "runs", "workflow-runs", (await readdir(path.join(root, "runs", "workflow-runs")))[0]!);
+		await expect.poll(async () => (JSON.parse(await readFile(path.join(runDir, "run.json"), "utf8")) as { status: string }).status, { timeout: 90000 }).not.toBe("running");
+		// Reopening the session does not dispatch again, and the project is untouched before any apply.
+		await new Promise((resolve) => setTimeout(resolve, 500));
+		expect(await readdir(path.join(root, "runs", "workflow-runs"))).toHaveLength(1);
+		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+}, 120000);

@@ -187,6 +187,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				branch: request.branch,
 				loadNotes: request.loadNotes,
 				responseLanguage: request.responseLanguage,
+				...(request.factory ? { factory: true } : {}),
 				projectContext: request.projectContext,
 				verifyAfterEdit: request.verifyAfterEdit,
 				notesLimit: request.notesLimit,
