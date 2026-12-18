@@ -72,3 +72,20 @@ it.each(["en", "ja"] as const)("shows %s display names for the shipped General a
 	expect(agentName({ id: "fpga", name: "My FPGA" }, language)).toBe("My FPGA");
 	expect(agentName({ id: "gpu", name: "GPU agent" }, language)).toBe("GPU agent");
 });
+
+it("translates app messages that carry a path, and leaves other text verbatim", async () => {
+	const { tMessage, t } = await import("./i18n.ts");
+	const { commandStatusLabel } = await import("./work/project-commands.ts");
+	const missing = "The folder C:\\work\\a b does not exist. Choose another folder in the Files panel.";
+	expect(tMessage(missing, "en")).toBe(missing);
+	expect(tMessage(missing, "ja")).toBe("フォルダー C:\\work\\a b が見つかりません。別のフォルダーを選んでください。");
+	expect(tMessage("/old no longer exists, so the app opened /home/me instead.", "ja")).toBe("/old が見つからないため、/home/me を開きました。");
+	expect(tMessage("Restored files to turn 2: 1 file", "ja")).toBe("ターン 2 の時点にファイルを復元しました：1 件");
+	expect(tMessage("Restored files to turn 3: 4 files (kept 1 conflicted)", "ja")).toBe("ターン 3 の時点にファイルを復元しました：4 件（競合した 1 件は保持）");
+	expect(tMessage("Restored chat to turn 2", "ja")).toBe("ターン 2 の時点にチャットを復元しました");
+	expect(tMessage("Stopped by you.", "ja")).toBe("停止しました（ユーザー操作）。");
+	expect(tMessage("Stopped by you.", "en")).toBe("Stopped by you.");
+	expect(tMessage("error: counter.sv:12 does not exist", "ja")).toBe("error: counter.sv:12 does not exist");
+	for (const status of ["pass", "fail", "warnings", "running", "not_run"] as const) expect(t(commandStatusLabel(status), "ja")).not.toBe(commandStatusLabel(status));
+	for (const label of ["waiting…", "(last)", "draft on", "session", "Stopped."]) expect(t(label, "ja")).not.toBe(label);
+});

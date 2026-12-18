@@ -1,4 +1,4 @@
-import { t } from "../i18n.ts";
+import { japanese, t, tMessage } from "../i18n.ts";
 import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
@@ -199,7 +199,7 @@ export function Feed({
 			: undefined;
 		return <div className="work-walkthrough" aria-label={t("Turn walkthrough")}>
 			<div className="small muted">
-				{item.modelCalls} model · {item.toolCalls} tools · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}{item.model ? ` · ${item.model}` : ""}
+				{japanese ? `モデル ${item.modelCalls} 回 · ツール ${item.toolCalls} 回` : `${item.modelCalls} model · ${item.toolCalls} tools`} · {item.seconds} s{item.tokensPerSec !== undefined ? ` · ${item.tokensPerSec.toFixed(1)} ~tok/s` : ""}{item.model ? ` · ${item.model}` : ""}
 				{item.branch && <> · <span className="pill">{item.branch}</span></>}
 			</div>
 			{showCards && !item.evidence && verification !== "not-applicable" && <div className={`small ${tone}`}><strong>{label}</strong></div>}
@@ -245,9 +245,9 @@ export function Feed({
 	}
 	if (item.type === "note") {
 		if (item.details) {
-			return <details className="work-thinking"><summary className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</summary><div className="work-thinking-text">{item.details}</div></details>;
+			return <details className="work-thinking"><summary className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{tMessage(item.text)}</summary><div className="work-thinking-text">{item.details}</div></details>;
 		}
-		return <div className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{item.text}</div>;
+		return <div className={`small ${item.tone === "bad" ? "tone-bad" : "muted"}`}>{tMessage(item.text)}</div>;
 	}
 	const engineering = item.buildEvidence?.status;
 	const status = engineering ? `verification ${engineering}` : item.status === "running" ? "running…" : item.status === "waiting" ? "waiting for you" : item.status;
