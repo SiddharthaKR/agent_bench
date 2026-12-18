@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { isFailureLine } from "./fpga/tool-output.ts";
 import { LoopGuard, type FailureFingerprint } from "./guard.ts";
@@ -101,6 +101,8 @@ export interface AfterSimInput {
 	text: string;
 	turn: number;
 	protectedFiles?: string[];
+	/** When the simulation that produced this failure started. Without it no waveform is attached: its source is unknown. */
+	startedAt?: number;
 	/** Runs the bench against a known-good reference when one exists; true when it passes. */
 	runReference?: () => Promise<boolean>;
 }
@@ -138,7 +140,9 @@ export class FailureDebugger {
 		const diagnosis = fp ? this.guard.noteFailure(fp, hash.digest("hex")) : undefined;
 		if (fp?.time) {
 			const vcd = Object.values(texts).map((t) => /\$dumpfile\s*\(\s*"([^"]+)"/.exec(t)?.[1]).find(Boolean);
-			const wave = vcd ? await waveformFailureContext(input.workspace, vcd, fp.time, input.text).catch(() => undefined) : undefined;
+			// REL3-C1: only a waveform this simulation wrote is evidence for this failure; an earlier dump is withheld.
+			const fresh = vcd && input.startedAt !== undefined && await stat(isAbsolute(vcd) ? vcd : join(input.workspace, vcd)).then((info) => info.mtimeMs >= input.startedAt!, () => false);
+			const wave = fresh ? await waveformFailureContext(input.workspace, vcd, fp.time, input.text).catch(() => undefined) : undefined;
 			if (wave) parts.push(wave.length > MAX_WAVE_CHARS ? `${wave.slice(0, MAX_WAVE_CHARS)}\n(waveform trimmed)` : wave);
 		}
 		const refResult = input.runReference ? await input.runReference().then((p) => (p ? "passes" : "fails") as "passes" | "fails").catch(() => undefined) : undefined;

@@ -757,7 +757,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (toolCall.name === "run_sim") {
 					const sim = (result.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
 					const files = String((args as { files?: unknown } | undefined)?.files ?? "").split(/\s+/).filter(Boolean);
-					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
+					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), ...(sim?.startedAt !== undefined ? { startedAt: sim.startedAt } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
 					if (debug?.text) { text = `${text}\n${debug.text}`; changed = true; }
 					diagnosed = debug?.diagnosed === true;
 				}

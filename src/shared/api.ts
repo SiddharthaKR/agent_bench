@@ -191,6 +191,8 @@ export interface SimOutcome {
 	status: "passed" | "failed" | "compile-error" | "timeout" | "unavailable" | "incomplete";
 	/** Real PASS or assertion lines counted; a summary line is not one. */
 	checks?: number;
+	/** When the simulator started (ms since epoch): a waveform older than this is not this run's evidence. */
+	startedAt?: number;
 }
 
 export type ArtifactKind = "hdl_source" | "hdl_testbench" | "sim_log" | "report" | "csv" | "binary" | "file";
