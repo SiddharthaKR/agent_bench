@@ -20,7 +20,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
 | 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), stage exclusions (`3ae9b1e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Source-bound review and explicit result-back implemented in working tree on `0bbc301`. Running UI: EN/JA forward and return preserve source history and leave a draft unsent; Japanese plan/result dialogs checked at 1280 and 1920 CSS widths. Context remains unconfirmed; no automatic cross-chat post. Return provenance is in memory only. Open: J4.4 paired live savings comparison; no savings claimed. |
-| 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. |
+| 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. R3: two live qwen3:8b attempts failed at regression, with the original unchanged and no build. They exposed modify-instead-of-debug routing (`dccb8ab`) and a false reproducer (`f4a3005`), both fixed. Blocked on local-model repair capability. |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
 | 9 · REL3-E/C2 P1 | [Mixed designs and real repair](#rel3-e-mixed-hardware-and-software-projects) | Exercise applicable Vitis, Python/RTL and DSP checks on synthetic projects. Preserve the existing incomplete-result guard now. |
 | 10 · REL3-D P1 | Clean-start proof | After the daily Work checkpoint, resume existing autonomy gates. |
@@ -1285,6 +1285,29 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-18 · REL3-A6 live attempts, C1 reproducer fix and the H implementation-stage run (`dccb8ab`, `f4a3005`).**
+
+*Implementation stage (Codex's KCU116 script, xcku5p, real Vivado 2025.2):*
+- On the candidate, synthesis completed in 3 min 22 s and implementation was routed by 21:41. Timing and utilization reports were written to `factory/reports/`. No `.bit` was written, and the source was unchanged.
+- The script reported a timeout: its own 900 s wait killed the driver before Vivado finished, and it checked timing before the reports existed. This was a script budget problem, not a harness failure.
+- Open: `checkTimingReport` finds no finite WNS/WHS in the routed report, most likely because the design has no clock constraint. The timing check stays unverified. Bitstream generation was not run.
+
+*A6 attempt 1 (Claude, before the fix):*
+- Disposable fifo-active-srcset copy with an injected defect: `full` asserts one entry early, which the project bench passes. qwen3:8b through Ollama, Icarus, Vivado 2025.2.
+- The FPGA Agent investigation was wrong. The J work order and a separate Factory session followed, with the plan approved once and apply declined.
+- The request was routed as modify, so no reproducer ran. The model's edit broke elaboration, and the run failed at regression after 558 s and 13 Factory model calls.
+- Fixed in `dccb8ab`: a fix request that describes misbehavior routes to debug (EN/JA, controls unchanged).
+
+*A6 attempt 2:*
+- The plan card included the reproduce-before-repair limit, and synthesis was the only Vivado stage.
+- The model's reproducer had no instance of the design, and `$fatal("…")` without a finish number made Icarus print a load-time `ERROR`. The driver accepted this as "reproduced". Fixed in `f4a3005`: a reproducer must instantiate the target, and system-task misuse is an invalid bench everywhere.
+- The harness then ran three repair rounds. A revision that deleted ports was rejected and the run stopped.
+- Every qwen3:8b edit failed elaboration (its last put an `assign` inside `always_ff` and used a nonexistent `count`).
+- Failed at regression after 706 s, with 14 Factory model calls (token counts not captured).
+- Synthesis, implementation and bitstream never started, and the original project was unchanged.
+
+*Result:* A6 is not achieved. The remaining blocker is the local 8B model's repair capability, not routing or isolation. Options: a stronger already-installed local model or server; or a narrower task granularity for local models. Installing a model needs the user's approval. Next run: rerun with the fixed reproducer gate, and record whether qwen writes a valid reproducer.
 
 **2026-12-18 · REL3-H lint/simulation and REL3-J result return, working tree on `0bbc301`.** H failing-first EN/JA plans scheduled only lint for requests authorizing both lint and simulation. The shared stage parser now retains an affirmative simulation request; the lint route schedules lint then the selected existing regression, records both required goals, stages the same protected inputs, and offers no editing worker or apply. Unsupported simulation inputs, missing benches and conflicting exclusions refuse before launch. Combined lint/build requests are explicitly unsupported instead of silently dropping the build. Four EN/JA session controls use instrumented Vivado lint and real Icarus: clean lint precedes a passing 16-word FIFO bench; lint failure starts no simulation. Fixture setup first missed its fake log path and counted waiting steps as executed; corrected without weakening checks. A pre-existing handoff context test also timed out because a missing VIVADO_BIN override fell back to the real installation; its unavailable fixture is now an executable failure, with the same refusal assertions. Final focused Windows run: **260/260**, six files, 891.74 s, including the existing actual-Vivado integration cases. Root/web typechecks and web build pass (existing bundle-size warning).
 
