@@ -832,7 +832,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						const cp = await recordFileBeforeWrite(cpDir, activeTurn, ctx.workspace, rel);
 						if (cp.notRestorable) notRestorableCalls.add(toolCall.id);
 					}
-					plannedBefore.set(toolCall.id, await snapshotFiles(ctx, targets));
+					const snapshot = await snapshotFiles(ctx, targets);
+					// REL2-QA12: the approved diff was computed from this source. If the file changed while the
+					// approval waited (or since the preview), writing now would apply an edit nobody approved.
+					const approved = plannedFiles?.[0];
+					const now = approved ? snapshot.get(approved.path) : undefined;
+					if (approved && (approved.isNew ? now !== null : now == null || now.replace(/\r\n?/g, "\n") !== approved.before)) {
+						refused.set(toolCall.id, "blocked");
+						const card = proposals.get(toolCall.id);
+						if (card) emit({ ...card, state: "rejected" });
+						return { block: true, reason: `${approved.path} changed while this edit waited for approval, so nothing was written. Read the file again and propose the edit against its current text.` };
+					}
+					plannedBefore.set(toolCall.id, snapshot);
 				}
 				return undefined;
 			},

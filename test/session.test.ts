@@ -360,6 +360,48 @@ describe("session", () => {
 		expect(model.requests).toHaveLength(2);
 		expect(await readFile(path.join(workspace, "a.v"), "utf8")).toContain("localparam X = -8192;");
 	});
+	describe("REL2-QA12 the approved edit is the applied edit", () => {
+		const replaceIndented = "@tool replace_lines\npath: a.v\nfrom: 2\nto: 2\n---\nwire y;\n@end";
+		beforeEach(async () => {
+			await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Writer", tools: ["replace_lines"], smallFileLines: 0 }));
+			await writeFile(path.join(workspace, "a.v"), "module a;\n\t\twire x;\nendmodule\n");
+		});
+
+		it("writes exactly the previewed indentation, and the checkpoint restores the exact original", async () => {
+			const model = fakeModel([replaceIndented, "Renamed."]);
+			const session = await open(model, true);
+			const done = idleAfterWork(session);
+			session.send("Rename x to y.");
+			const proposal = (await until(session, (e) => e.type === "proposal" && e.state === "pending")) as Extract<SessionEvent, { type: "proposal" }>;
+			expect(proposal.diff).toContainEqual(expect.objectContaining({ kind: "add", text: "\t\twire y;" }));
+			session.resolve(proposal.id, true);
+			await done;
+			expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe("module a;\n\t\twire y;\nendmodule\n");
+			const restored = await session.restoreCheckpoint!(1, "files");
+			expect(restored.skipped).toEqual([]);
+			expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe("module a;\n\t\twire x;\nendmodule\n");
+		});
+
+		it("does not write when the file changed while approval was pending, and records no successful edit", async () => {
+			const model = fakeModel([replaceIndented, "I will read it again."]);
+			const session = await open(model, true);
+			const done = idleAfterWork(session);
+			session.send("Rename x to y.");
+			const proposal = (await until(session, (e) => e.type === "proposal" && e.state === "pending")) as Extract<SessionEvent, { type: "proposal" }>;
+			const external = "module a;\n\t\twire x; // edited by the user\n\t\twire z;\nendmodule\n";
+			await writeFile(path.join(workspace, "a.v"), external);
+			session.resolve(proposal.id, true);
+			await done;
+			expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe(external);
+			const step = session.events.find((e) => e.type === "step") as Extract<SessionEvent, { type: "step" }>;
+			expect(step.status).not.toBe("ok");
+			expect(session.events.some((e) => e.type === "file")).toBe(false);
+			const card = session.events.find((e) => e.type === "proposal") as Extract<SessionEvent, { type: "proposal" }>;
+			expect(card.state).toBe("rejected");
+			expect(model.requests[1]!.messages.at(-1)!.content).toMatch(/changed while .*approval/i);
+		});
+	});
+
 	it("tells the model which folder is open", async () => {
 		const model = fakeModel(["Hello."]);
 		const session = await open(model, false);

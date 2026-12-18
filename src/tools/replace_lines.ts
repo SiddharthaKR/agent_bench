@@ -63,11 +63,10 @@ export const replaceLines: ToolSpec = {
 		if (ctx.editViews?.get(p.rel) && ctx.editViews.get(p.rel)!.text !== onDisk) ctx.editViews.delete(p.rel);
 		const stale = staleRefusal(ctx.editViews?.get(p.rel), p.rel, from, to, body, count);
 		if (stale) return { ok: false, text: stale };
-		const added = reindent(body === "" ? [] : splitLines(body.endsWith("\n") || body.endsWith("\r") ? body : body + "\n"), lines.slice(from - 1, to));
-		const combined = joinLines([...lines.slice(0, from - 1), ...added, ...lines.slice(to)]);
+		const { added, combined, text: planned, notes } = planReplaceLines(onDisk, from, to, body, p.rel);
 		const malformed = hdlContentRefusal(p.rel, combined, ctx, "replace_lines");
 		if (malformed) return { ok: false, text: malformed };
-		const repaired = /\.(v|sv|vh|svh)$/i.test(p.rel) ? autofixVerilog(combined) : { text: combined, notes: [] };
+		const repaired = { text: planned, notes };
 		const next = splitLines(repaired.text);
 		try {
 			await writeWorkspaceText(ctx.workspace, p.rel, joinLines(next));
@@ -87,6 +86,19 @@ export const replaceLines: ToolSpec = {
 		return { ok: true, text: [head, ...echo, ...repaired.notes].join("\n") };
 	},
 };
+
+/**
+ * The file text replace_lines writes, from the file's current LF text and a range already checked against it.
+ * One planner for the approval preview and the write (REL2-QA12), so the approved diff is what lands on disk:
+ * line assembly, reindentation, one final newline and the HDL constant repair. `combined` is the text before repair.
+ */
+export function planReplaceLines(onDisk: string, from: number, to: number, body: string, rel: string): { added: string[]; combined: string; text: string; notes: string[] } {
+	const lines = splitLines(onDisk);
+	const added = reindent(body === "" ? [] : splitLines(body.endsWith("\n") || body.endsWith("\r") ? body : body + "\n"), lines.slice(from - 1, to));
+	const combined = joinLines([...lines.slice(0, from - 1), ...added, ...lines.slice(to)]);
+	const repaired = /\.(v|sv|vh|svh)$/i.test(rel) ? autofixVerilog(combined) : { text: combined, notes: [] };
+	return { added, combined, text: joinLines(splitLines(repaired.text)), notes: repaired.notes };
+}
 
 /**
  * Small models often send replacement lines with no leading whitespace. When the replaced lines were

@@ -26,9 +26,8 @@ export const writeFile: ToolSpec = {
 		const malformed = hdlContentRefusal(p.rel, args.content, ctx);
 		if (malformed) return { ok: false, text: malformed };
 
-		// Collapse trailing blank lines so the file ends in exactly one newline.
-		const repaired = /\.(v|sv|vh|svh)$/i.test(p.rel) ? autofixVerilog(args.content) : { text: args.content, notes: [] };
-		const lines = splitLines(repaired.text.replace(/\r\n?/g, "\n").replace(/\n+$/, "\n"));
+		const repaired = planWriteFile(p.rel, args.content);
+		const lines = splitLines(repaired.text);
 		let existed = true;
 		try {
 			const st = await fs.stat(p.abs);
@@ -45,3 +44,12 @@ export const writeFile: ToolSpec = {
 		return { ok: true, text: [`${existed ? "Wrote" : "Created"} ${p.rel}, ${lines.length} lines.`, ...repaired.notes].join("\n") };
 	},
 };
+
+/**
+ * The file text write_file writes: the HDL constant repair, LF endings and exactly one final newline
+ * (trailing blank lines collapsed). Shared by the approval preview and the write (REL2-QA12).
+ */
+export function planWriteFile(rel: string, content: string): { text: string; notes: string[] } {
+	const repaired = /\.(v|sv|vh|svh)$/i.test(rel) ? autofixVerilog(content) : { text: content, notes: [] };
+	return { text: joinLines(splitLines(repaired.text.replace(/\r\n?/g, "\n").replace(/\n+$/, "\n"))), notes: repaired.notes };
+}
