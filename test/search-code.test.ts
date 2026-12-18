@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { searchCode } from "../src/tools/search_code.ts";
 import { ALL_TOOLS } from "../src/tools/index.ts";
 import type { ToolContext } from "../src/types.ts";
@@ -15,9 +15,29 @@ const put = async (rel: string, text: string | Buffer) => {
 const search = (args: Record<string, string | number>) => searchCode.run(args, ctx());
 
 beforeEach(async () => { ws = await fs.mkdtemp(path.join(os.tmpdir(), "search-code-")); });
-afterEach(() => fs.rm(ws, { recursive: true, force: true }));
+afterEach(() => { vi.unstubAllEnvs(); return fs.rm(ws, { recursive: true, force: true }); });
 
 describe("search_code", () => {
+	it("keeps native and TypeScript results identical, including fallback and Japanese text", async () => {
+		for (let i = 0; i < 80; i++) await put(`rtl/f${i}.sv`, i === 7 ? "wire 信号; // data[7]\nFOO(x)\n" : "wire other;\n");
+		await put(".hidden.sv", "// data[7]\n");
+		await put(".ignore", "*\n");
+		await put("rtl/large.sv", "// data[7]\n" + "x".repeat(1024 * 1024 + 10));
+		await put("rtl/bin.sv", Buffer.from("data[7]\0binary"));
+		const cases: Record<string, string | number>[] = [
+			{ pattern: "data[7]", literal: "true" }, { pattern: "信号" }, { pattern: "foo(" },
+			{ pattern: "foo(", ignore_case: "true" }, { pattern: "wire\\s+other" }, { pattern: "missing" },
+		];
+		for (const args of cases) {
+			vi.stubEnv("AGENT_BENCH_SEARCH_BACKEND", "typescript");
+			const baseline = await search(args);
+			vi.stubEnv("AGENT_BENCH_SEARCH_BACKEND", "auto");
+			expect(await search(args)).toEqual(baseline);
+			vi.stubEnv("AGENT_BENCH_RG", path.join(ws, "absent-rg"));
+			expect(await search(args)).toEqual(baseline);
+			vi.unstubAllEnvs();
+		}
+	});
 	it("is registered and read-only in name and args", () => {
 		expect(ALL_TOOLS.some((t) => t.name === "search_code")).toBe(true);
 	});
