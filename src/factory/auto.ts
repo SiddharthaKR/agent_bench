@@ -13,12 +13,13 @@ import path from "node:path";
 import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
 import type { AgentStep, CommandStep, Workflow } from "../shared/api.ts";
 import { lintBackendOf } from "../tools/rtl_lint.ts";
+import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 export const AUTO_GOAL_PATH = "factory/goal.json";
 export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
 /** Sealed copies of the original editable sources, used as the acceptance bench's known-bad control. */
-export const AUTO_ORIGINAL_DIR = "checks/original";
+export const AUTO_ORIGINAL_DIR = SEALED_ORIGINAL_DIR;
 /** Generated inputs. An existing file at any of these paths means the project is already configured. */
 export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_INTEGRATE_TCL, AUTO_BUILD_TCL];
 

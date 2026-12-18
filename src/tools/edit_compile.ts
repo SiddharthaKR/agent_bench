@@ -9,6 +9,8 @@ import { resolveInWorkspace } from "./paths.ts";
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text", "tb_skeleton", "tb_checks", "regmap_generate"]);
 const SKIP_DIRS = new Set([".build", ".git", ".agentbench", "node_modules", "runs", "build", "out", "dist"]);
 const MAX_FILES = 200;
+/** The Factory's sealed known-bad copies of the editable files: a control for the acceptance check, never a design source. */
+export const SEALED_ORIGINAL_DIR = "checks/original";
 
 export async function collectHdlFiles(workspace: string, keep: (rel: string) => boolean): Promise<string[]> {
 	const files: string[] = [];
@@ -24,8 +26,9 @@ export async function collectHdlFiles(workspace: string, keep: (rel: string) => 
 		for (const entry of entries) {
 			if (files.length >= MAX_FILES) break;
 			if (entry.isDirectory()) {
-				if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-				await walk(path.join(dir, entry.name), relDir ? `${relDir}/${entry.name}` : entry.name);
+				const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+				if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".") || childRel === SEALED_ORIGINAL_DIR) continue;
+				await walk(path.join(dir, entry.name), childRel);
 			} else if (entry.isFile() && /\.(?:v|sv)$/i.test(entry.name)) {
 				const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
 				if (keep(rel)) files.push(rel);
