@@ -16,14 +16,14 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 2 · REL3-G P0 | [Local model dispatch](#r3-dispatch) | G1–G4 fixes exist. Check latest results before repeating anything. Prove explicit tasks start once and questions start nothing. R3: DONE. Completion with real qwen3:8b workers: verify-only verified in 38 s; the change task ended not verified after a wrong model edit, correctly caught by the independent bench (1/2 completed, 0 false passes). G1–G4 offline fixes plus deterministic routing `455fe06`, vague-request rule `446d21c`, guard and bench fixes `443011c`, `514803f`. Local qwen3:8b: English 15/15 (6/6 explicit tasks started once, 9/9 questions, ambiguous and prohibited requests started nothing). Real Vivado G4 proof passed. |
 | 3 · REL3-A5/C1 P0 | [Trustworthy verification](#r3-verification) | Classify simulation results, then prove the reported failure before RTL repair. R3: DONE offline (`cf32500`, `1135d10`, `a81be94`): classified results, no `pass count 0` or empty-control pass, reported failure proven before the first RTL edit, waveform bound to its run. Open: a debug baseline that already fails is not yet separated from the reported defect. |
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
-| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
+| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), stage exclusions (`3ae9b1e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Preserve standalone Factory New and separate sessions. Transfer a reviewed action plan only on request. |
 | 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
 | 9 · REL3-E/C2 P1 | [Mixed designs and real repair](#rel3-e-mixed-hardware-and-software-projects) | Exercise applicable Vitis, Python/RTL and DSP checks on synthetic projects. Preserve the existing incomplete-result guard now. |
 | 10 · REL3-D P1 | Clean-start proof | After the daily Work checkpoint, resume existing autonomy gates. |
 | Maintain · REL3-F | [Separate Factory choice](#rel3-f-selectable-fpga-factory-in-work) | Preserve the implemented selector, permissions and session isolation. |
-| Conditional · REL3-B2 | [Large-project cost](#rel3-b2-large-project-navigation-and-search) | After the core path works, measure focused RTL navigation and exact search. Extend existing tools only for reproduced gaps. R3: reconciled at `8ee0142`+; not started. Conditional, after the P0 rows. |
+| Conditional · REL3-B2 | [Large-project cost](#rel3-b2-large-project-navigation-and-search) | After the core path works, measure focused RTL navigation and exact search. Extend existing tools only for reproduced gaps. R3: evaluated 2026-12-18. A focused map was not needed, since existing tools answered correctly in one call. `search_code` was fixed for literal text, named large files and generated folders (`282f733`). Ripgrep was not adopted. |
 | REL3-I · Reference only | [Daily FPGA acceptance checklist](#rel3-i-daily-fpga-acceptance-checklist) | Consult the relevant row at an existing R3 handoff. Reuse evidence. No separate assignment, suite, score or release gate. |
 
 Earlier R3 queue rows (REL3-A to REL3-H status as of a12c3ba) are summarized in the rows above. Their evidence remains in the log below.
@@ -1283,6 +1283,53 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-18 · REL3-H1 stage exclusions (`3ae9b1e`) and REL3-B2 evaluation (`282f733`) on r3/daily-fpga-agent.**
+
+*Exclusions, reproduced at plan level with no Vivado run:*
+- "Run synthesis, no bitstream" (EN/JA) and a bare "Do not generate a bitstream." planned a bitstream build.
+- "Implementation without a bitstream" planned a bitstream.
+- "Ask before implementation" planned implementation.
+- "Edit … Do not run any simulation" planned baseline and regression simulation.
+
+*Exclusions, fix:*
+- `stageScopeOf` resolves the request once, by clause, in EN/JA. Quoted text carries no authority, and a coordinated phrase ends a negation.
+- Session routing, preparation, preview and the config all use the resolved stage. The approved config records the excluded stages.
+- An exclusion alone, a stage needing an excluded stage, or both asked for and ruled out: nothing starts, and the user gets one question.
+- An excluded simulation blocks every simulation-checked route before any edit.
+- The driver refuses an excluded stage with zero Vivado calls. After a non-bitstream build it fails on any freshly written `.bit`.
+- Continuation and retry reuse the sealed config, so a bare "continue" cannot widen it. An altered config is already stopped by the candidate seal.
+
+*Exclusions, measured:* 528/528 across 11 files, and both typechecks pass. Mocked only: no real Vivado run, and no prohibited stage run. Still open: whether `launch_runs` for implementation without `-to_step` writes a bitstream on a project whose run settings ask for one. The guard fails such a build either way.
+
+*B2, method:* deterministic tool calls on a synthetic 3,000-file project (a two-instance UART with different parameter overrides, a long line, a 1.6 MB report, `.Xil`/`*.runs`/`obj_dir` noise). Ripgrep was Claude Code's bundled 14.1.1, for measurement only. Tokens are estimated as characters ÷ 4. Latency is wall time on this Windows laptop.
+
+*Focused RTL map (rtl_map-style) versus existing tools:*
+
+| Question | Tool | Correct | Tool calls | ~tokens | Latency |
+|---|---|---|---|---|---|
+| Driver of `uart_core.tx_valid` | `trace_drivers` depth 1 | yes | 1 | 135 | 3.2 s |
+| Same | `search_code` with `\btx_valid\s*=` | yes | 1 | 15–38 | 3.1–3.4 s |
+| Same | `repo_map` with query | no (it is a map, not drivers) | 1 | 1,121 | 3.9 s |
+| `BAUD_DIV` of `u_uart1` | `search_code u_uart1` | yes | 1 | 36 | 3.6 s |
+| Same | `repo_map` with query | yes | 1 | 1,120 | 3.8 s |
+
+*Focused map, decision:* every question was answered correctly in one call by an existing tool. A new map tool would duplicate `trace_drivers` and `repo_map`. Not added.
+
+*search_code versus ripgrep:*
+- Ripgrep answered correctly at about 0.15–0.3 s; `search_code` takes about 3.3 s on 3,000 files.
+- `search_code` had three accuracy gaps:
+  - `data[7]` is a valid regex, so the text was never found.
+  - A named 1.6 MB report was answered "No matches".
+  - `.Xil` and `*.runs` hits were reported as project matches.
+- Fixed in `282f733`:
+  - `literal=true` searches exact text.
+  - A file named as path is searched up to 64 MB, and size-skipped files are always listed.
+  - Generated Vivado folders are left out unless named, matching `trace_drivers`.
+- After the fix, the same questions all pass. Verilator's `obj_dir` is still searched, since no existing skip list names it.
+- Ripgrep was not adopted. It ships with Claude Code, not the app, and the answers now match. The remaining difference is about 3 s at 3,000 files. Tests: 102/102 and 108/108.
+
+*Next:* REL3-J, then A6.
 
 **2026-12-18 · REL3-H remainder on r3/daily-fpga-agent: pause and durable continuation (714c0a3), retry (5ba408e), lint (3202a25, e6e3943, 4549102, fd05125), H4 Vivado stages (3a4e090, 045551d).** Each gap was reproduced with a failing test first.
 
