@@ -1,3 +1,4 @@
+import { EnvHttpProxyAgent, fetch as undiciFetch } from "undici";
 import type { WebFetchConfig } from "../../config.ts";
 import type { ToolSpec } from "../../types.ts";
 import { NOT_SEARCHED, combineSignals, describeFetchError, isTimeoutError } from "./shared.ts";
@@ -38,6 +39,24 @@ function stripHtml(html: string): string {
 		.replace(/&#39;/gi, "'")
 		.replace(/\s+/g, " ")
 		.trim();
+}
+
+/**
+ * The fetch web_fetch uses: plain fetch, or one that goes through HTTPS_PROXY / HTTP_PROXY
+ * (either case) and skips NO_PROXY hosts. Only web_fetch uses it; web_search and model
+ * calls stay direct.
+ */
+export function webFetchFromEnv(env: NodeJS.ProcessEnv = process.env): typeof fetch {
+	const httpsProxy = env.HTTPS_PROXY || env.https_proxy;
+	const httpProxy = env.HTTP_PROXY || env.http_proxy;
+	if (!httpsProxy && !httpProxy) return globalThis.fetch;
+	const dispatcher = new EnvHttpProxyAgent({
+		httpProxy: httpProxy ?? "",
+		httpsProxy: httpsProxy ?? "",
+		noProxy: env.NO_PROXY || env.no_proxy || "",
+	});
+	return ((input: string | URL, init?: RequestInit) =>
+		undiciFetch(input, { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher })) as unknown as typeof fetch;
 }
 
 /** Builds the `web_fetch` tool that fetches one HTTP(S) page as plain text. */
