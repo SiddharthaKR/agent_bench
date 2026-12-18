@@ -1067,7 +1067,9 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 						info.titled = true;
 						touch(info);
 					}
-					session.send(text);
+					if (body.request !== undefined && typeof body.request !== "string") throw new HttpError(400, "Request must be text.");
+					if (typeof body.request === "string") session.send(text, body.request);
+					else session.send(text);
 				}
 				if (action === "resolve" && !session.resolve(stringField(body.proposalId, "Proposal id"), booleanField(body.accept, "Accept"))) {
 					throw new HttpError(409, "This change is no longer waiting for approval, so nothing was changed.");

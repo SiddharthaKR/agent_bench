@@ -3,7 +3,7 @@
 import { cp, mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEngine } from "../src/engine.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
 
@@ -128,10 +128,120 @@ it("answers a question without starting anything", async () => {
 	expect(model.workers()).toBe(0);
 });
 
-it("accepts the typed text after the context Work adds to the message", async () => {
-	const { runs } = await factoryTurn([`@tool run_workflow\ntask: ${english}\n@end`], `Current file: hw/rtl/sync_fifo.sv\n\n${english}`);
-	expect(runs).toHaveLength(1);
+// REL3-G1: a dispatch belongs to the request being executed, never to an earlier or partial one.
+type FactorySession = Awaited<ReturnType<ReturnType<typeof createEngine>["createSession"]>> & {
+	send(text: string, request?: string): void;
+	snapshot(): unknown; restore(snapshot: unknown): void;
+};
+/** A Factory session whose chat model replies from a queue; workers answer "Done.". */
+async function openFactory(replies: string[], options: { askFirst?: boolean; decide?: (label: string) => boolean | Promise<boolean> } = {}) {
+	const model = chatModel(replies);
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const create = async () => await engine.createSession({ agent: "fpga", factory: true, server: "local", folder, askFirst: options.askFirst ?? false } as Parameters<typeof engine.createSession>[0]) as FactorySession;
+	const session = await create();
+	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
+	const watch = (target: FactorySession) => target.subscribe((event) => {
+		if (event.type === "proposal" && event.state === "pending") {
+			cards.push(event);
+			void Promise.resolve(options.decide?.(event.label ?? "") ?? true).then((ok) => target.resolve(event.id, event.label === "Apply verified changes" ? false : ok));
+		}
+	});
+	watch(session);
+	const turn = async (target: FactorySession, text: string, request?: string) => {
+		const idle = new Promise<void>((resolve) => { const off = target.subscribe((e) => { if (e.type === "status" && e.state === "idle") { off(); resolve(); } }); });
+		target.send(text, request);
+		await idle;
+	};
+	const runs = async () => (await readdir(path.join(root, "runs", "workflow-runs")).catch(() => [])).length;
+	const calls = (target: FactorySession) => target.events.filter((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
+	return { session, model, cards, turn, runs, calls, create, watch };
+}
+const callWith = (task: string, project?: string) => `@tool run_workflow\ntask: ${task}\n${project ? `project: ${project}\n` : ""}@end`;
+
+it("accepts the typed request Work sends alongside its context", async () => {
+	const f = await openFactory([callWith(english)]);
+	await f.turn(f.session, `Current file: hw/rtl/sync_fifo.sv\n\n${english}`, english);
+	expect(await f.runs()).toBe(1);
 }, 120000);
+
+it("does not run an earlier task again when the model repeats it during a later question", async () => {
+	const f = await openFactory([callWith(english), "Done.", callWith(english)]);
+	await f.turn(f.session, english);
+	expect(await f.runs()).toBe(1);
+	await f.turn(f.session, "What is the status?");
+	expect(await f.runs()).toBe(1);
+	expect(f.calls(f.session).at(-1)?.status).toBe("blocked");
+}, 120000);
+
+it("does not run an earlier task after a restore either", async () => {
+	const f = await openFactory([callWith(english), "Done.", callWith(english)]);
+	await f.turn(f.session, english);
+	const restored = await f.create();
+	restored.restore(f.session.snapshot());
+	await f.turn(restored, "What is the status?");
+	expect(await f.runs()).toBe(1);
+}, 120000);
+
+it("refuses the last paragraph of a request as if it were the whole request", async () => {
+	const request = `For example, someone once asked:\n\n${english}`;
+	const f = await openFactory([callWith(english)]);
+	await f.turn(f.session, request);
+	expect(await f.runs()).toBe(0);
+	expect(f.model.workers()).toBe(0);
+});
+
+it("runs an intentional repeat of the same words as a new request", async () => {
+	const f = await openFactory([callWith(english), "Done.", callWith(english)]);
+	await f.turn(f.session, english);
+	await f.turn(f.session, english);
+	expect(await f.runs()).toBe(2);
+}, 180000);
+
+it("ties an approval to its own request while a later question waits", async () => {
+	let approve!: (ok: boolean) => void;
+	const gate = new Promise<boolean>((resolve) => { approve = resolve; });
+	const f = await openFactory([callWith(english), "Done.", callWith(english)], { askFirst: true, decide: (label) => label === "Run factory task" && f.cards.length === 1 ? gate : true });
+	const idle = new Promise<void>((resolve) => { let seen = 0; const off = f.session.subscribe((e) => { if (e.type === "status" && e.state === "idle" && ++seen === 1) { off(); resolve(); } }); });
+	f.session.send(english);
+	await expect.poll(() => f.cards.length).toBe(1);
+	f.session.send("How deep is the FIFO?");
+	approve(true);
+	await idle;
+	await expect.poll(() => f.session.events.filter((e) => e.type === "status" && (e as { state?: string }).state === "idle").length, { timeout: 60000 }).toBeGreaterThan(0);
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	expect(await f.runs()).toBe(1);
+}, 180000);
+
+describe("choosing among several Vivado projects", () => {
+	const xpr = "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr";
+	beforeEach(async () => {
+		await mkdir(path.join(folder, "alt", "b"), { recursive: true });
+		await writeFile(path.join(folder, "alt", "b", "b.xpr"), "<Project/>");
+	});
+	it("continues the pending task once with an offered project", async () => {
+		const f = await openFactory([callWith(english), "Which project?", callWith(english, xpr), "Done.", callWith(english, xpr)]);
+		await f.turn(f.session, english);
+		expect(await f.runs()).toBe(0);
+		await f.turn(f.session, "The first one.");
+		expect(await f.runs()).toBe(1);
+		await f.turn(f.session, "Thanks, and the status?");
+		expect(await f.runs()).toBe(1);
+	}, 180000);
+	it("refuses a project that was not offered", async () => {
+		const f = await openFactory([callWith(english), "Which project?", callWith(english, "other/c.xpr")]);
+		await f.turn(f.session, english);
+		await f.turn(f.session, "Use other/c.xpr.");
+		expect(await f.runs()).toBe(0);
+		expect(f.calls(f.session).at(-1)?.result).toMatch(/not one of the Vivado projects offered/);
+	});
+	it("forgets the pending choice after Stop", async () => {
+		const f = await openFactory([callWith(english), "Which project?", callWith(english, xpr)]);
+		await f.turn(f.session, english);
+		f.session.stop();
+		await f.turn(f.session, "The first one.");
+		expect(await f.runs()).toBe(0);
+	});
+});
 
 it("refuses a factory session for an agent without automatic factory support", async () => {
 	const engine = createEngine({ root, defaultFolder: folder, fetchFn: chatModel([]).fetchFn });
@@ -218,7 +328,8 @@ it("goes from the Work choice through the session route to one prepared run on t
 	try {
 		const { id } = await (await post("", { ...sessionChoice(FACTORY_CHOICE), server: "local", folder, askFirst: false })).json() as { id: string };
 		const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
-		expect((await post(`/${id}/message`, { text: english })).status).toBe(200);
+		expect((await post(`/${id}/message`, { text: "x", request: 5 })).status).toBe(400);
+		expect((await post(`/${id}/message`, { text: `Current file: hw/rtl/sync_fifo.sv\n\n${english}`, request: english })).status).toBe(200);
 		await expect.poll(async () => readdir(path.join(root, "runs", "workflow-runs")).catch(() => []), { timeout: 60000 }).toHaveLength(1);
 		const runDir = path.join(root, "runs", "workflow-runs", (await readdir(path.join(root, "runs", "workflow-runs")))[0]!);
 		await expect.poll(async () => (JSON.parse(await readFile(path.join(runDir, "run.json"), "utf8")) as { status: string }).status, { timeout: 90000 }).not.toBe("running");

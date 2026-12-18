@@ -588,7 +588,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				() => setSessionChips([]),
 			);
 			if (version !== generation.current) return;
-			await api.sendMessage(id, payload);
+			await api.sendMessage(id, payload, text.trim());
 			if (version === generation.current) {
 				setMessage((draft) => draft === text ? "" : draft);
 				const rows = await list();

@@ -223,7 +223,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				},
 				previewWorkflow: async (req) => {
 					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
-					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false };
+					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false, ...(auto.reason === "ambiguous-project" && auto.candidates ? { candidates: auto.candidates } : {}) };
 				},
 				runWorkflow: async (req, signal, hooks) => {
 					let workflow: Workflow | undefined;

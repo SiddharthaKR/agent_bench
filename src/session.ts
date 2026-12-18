@@ -105,7 +105,7 @@ export interface SessionOptions {
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
 	/** Prepares an automatic factory task without running it, for the approval card. */
-	previewWorkflow?: (request: { task: string; project?: string }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false }>;
+	previewWorkflow?: (request: { task: string; project?: string }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[] }>;
 	runWorkflow?: (request: { workflow: string; task: string; project?: string; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean> }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
@@ -429,8 +429,6 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		trace.updateSummary?.({ sessionId: options.id, agent: traceAgent, server: currentServerName, model: currentServer.model, task: "" });
 		const events: SessionEvent[] = [];
-		// REL3-F: the count of user messages when a Factory session last started a run, so one message starts at most one.
-		let factoryDispatched = -1;
 		const listeners = new Set<(event: SessionEvent) => void>();
 		let askFirst = options.askFirst;
 		let yolo = options.yolo === true;
@@ -442,7 +440,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let counter = 0;
 		let turn = 0;
 		let activeTurn = 0;
-		const requestOwners = new WeakMap<AgentMessage, { turn: number; text: string; userEventId: string; eventIndex: number; time: string }>();
+		const requestOwners = new WeakMap<AgentMessage, { turn: number; text: string; userEventId: string; eventIndex: number; time: string; request?: string }>();
+		// REL3-G1: the request being executed, with what the user typed apart from Work's context, so a factory dispatch belongs to it.
+		let activeRequest: { id: string; turn: number; request: string } | undefined;
+		let factoryDispatchedFor: string | undefined;
+		// A factory task waiting for the user to pick one of these Vivado projects; only the next request may continue it, once.
+		let pendingProject: { turn: number; task: string; candidates: string[] } | undefined;
 		const cancelledRequests = new WeakSet<AgentMessage>();
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
@@ -829,22 +832,36 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
 				// "Ask me before edits" on, wait for the user like an edit does.
+				let factoryOwner: { id: string; continuing: boolean } | undefined;
 				if (toolCall.name === "run_workflow" && options.factory) {
-					// REL3-F: only the user's own words, prepared from the open project, once per message.
+					// REL3-F/G1: only the request being executed, in the user's own words, prepared from the open project, once.
 					const block = (reason: string) => { refused.set(toolCall.id, "blocked"); return { block: true, reason }; };
 					if (String(typed.workflow ?? "").trim()) return block("In FPGA Factory, tasks are prepared from the open project. Call run_workflow without workflow.");
+					const owner = activeRequest;
+					if (!owner) return block("No user request is running, so no factory task can start.");
 					const task = String(typed.task ?? "").replace(/\r\n/g, "\n").trim();
-					const said = events.filter((e): e is Extract<SessionEvent, { type: "user" }> => e.type === "user" && !e.cancelled).map((e) => e.text.replace(/\r\n/g, "\n").trim());
-					if (!task || !said.some((text) => text === task || text.endsWith("\n\n" + task))) {
-						return block("Pass the user's request verbatim as task: copy their message exactly as they wrote it.");
+					const project = typeof typed.project === "string" ? typed.project.trim() : "";
+					let continuing = false;
+					if (task !== owner.request) {
+						const pending = pendingProject;
+						if (!pending || pending.turn !== owner.turn - 1 || task !== pending.task) {
+							return block("Pass the user's current request verbatim as task: copy their latest message exactly as they wrote it. An earlier request cannot be started again from a later one.");
+						}
+						if (!pending.candidates.includes(project)) return block(`${project || "That"} is not one of the Vivado projects offered: ${pending.candidates.join(", ")}. Ask the user which one to use.`);
+						continuing = true;
 					}
-					if (factoryDispatched === said.length) return block("A factory task already started for this message. Report its result instead of starting it again.");
+					if (factoryDispatchedFor === owner.id) return block("A factory task already started for this message. Report its result instead of starting it again.");
+					factoryOwner = { id: owner.id, continuing };
 				}
 				if (toolCall.name === "run_workflow") workflowCalls.set(planKey(typed), toolCall.id);
 				if (toolCall.name === "run_workflow" && !String(typed.workflow ?? "").trim() && options.previewWorkflow) {
 					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
 					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}) });
-					if (!preview.ok) return undefined;
+					if (!preview.ok) {
+						// The run reports why nothing can start. A list of projects is remembered for the user's answer.
+						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates };
+						return undefined;
+					}
 					const accepted = await requestApproval({
 						type: "proposal", id: toolCall.id, path: "run_workflow: factory task", kind: "command", label: "Run factory task",
 						command: preview.text, isNew: true, diff: lineDiff("", preview.text),
@@ -853,8 +870,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						refused.set(toolCall.id, "rejected");
 						return { block: true, reason: "The user did not approve the factory plan, so nothing ran. Ask what they want to change." };
 					}
+					if (factoryOwner) {
+						// The approval belongs to the request that asked for it; if another request took over meanwhile, nothing starts.
+						if (activeRequest?.id !== factoryOwner.id || factoryDispatchedFor === factoryOwner.id) {
+							refused.set(toolCall.id, "blocked");
+							return { block: true, reason: "This factory plan belongs to a request that is no longer running, so nothing started." };
+						}
+						factoryDispatchedFor = factoryOwner.id;
+						if (factoryOwner.continuing) pendingProject = undefined;
+					}
 					approvedPlans.set(planKey(typed), preview.fingerprint);
-					if (options.factory) factoryDispatched = events.filter((e) => e.type === "user" && !(e as { cancelled?: boolean }).cancelled).length;
 					return undefined;
 				}
 				const shell = toolCall.name === "run_shell";
@@ -935,6 +960,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 					activeTurn = owner.turn;
 					turnPrompt = owner.text;
+					activeRequest = { id: owner.userEventId, turn: owner.turn, request: owner.request ?? owner.text };
 					await pendingCheckpointInit;
 					// The agent has just appended this exact request. Capture its real
 					// history boundary, not the shorter history at acceptance time.
@@ -1148,6 +1174,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (snapshot.mode) applyMode(snapshot.mode);
 				if (snapshot.turn !== undefined) turn = snapshot.turn;
 				activeTurn = turn;
+				activeRequest = undefined;
+				pendingProject = undefined;
 				events.length = 0;
 				replaying = true;
 				for (const event of snapshot.events) {
@@ -1210,6 +1238,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					queued.length = 0;
 					turn = targetTurn - 1;
 					activeTurn = turn;
+					activeRequest = undefined;
+					pendingProject = undefined;
 					currentTurnStart = events.length;
 					await removeCheckpointsFrom(cpDir, targetTurn);
 				}
@@ -1249,9 +1279,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				listeners.add(listener);
 				return () => listeners.delete(listener);
 			},
-			send(text) {
+			send(text, request) {
 				const trimmed = text.trim();
 				if (!trimmed) return;
+				// What the user typed, when Work sends its context block with it. Only an exact ending of the message counts.
+				const typed = request?.replace(/\r\n/g, "\n").trim();
+				const ownRequest = typed && (trimmed.replace(/\r\n/g, "\n") === typed || trimmed.replace(/\r\n/g, "\n").endsWith("\n\n" + typed)) ? typed : undefined;
 				if (!pendingQuestion) {
 					const userEventId = nextId("u");
 					turn += 1;
@@ -1267,7 +1300,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						messageIndex,
 					}));
 					const message: AgentMessage = { role: "user", content: trimmed, timestamp: Date.now() };
-					requestOwners.set(message, { turn: currentTurn, text: trimmed, userEventId, eventIndex, time: new Date().toISOString() });
+					requestOwners.set(message, { turn: currentTurn, text: trimmed, userEventId, eventIndex, time: new Date().toISOString(), ...(ownRequest ? { request: ownRequest } : {}) });
 					queued.push(message);
 					emit({ type: "user", id: userEventId, text: trimmed, turn: currentTurn } as unknown as SessionEvent);
 					if (busy && (finalizing || afterFinalization.length > 0)) afterFinalization.push({ text: trimmed, turn: currentTurn, start: eventIndex });
@@ -1282,6 +1315,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return !!text.trim() && finishAnswer(id, text.trim());
 			},
 			stop() {
+				pendingProject = undefined;
 				afterFinalization.length = 0;
 				agent.clearAllQueues();
 				const undispatched = queued.splice(0);
