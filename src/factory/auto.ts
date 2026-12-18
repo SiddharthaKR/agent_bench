@@ -524,7 +524,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	] : [];
 	const steps: Workflow["steps"] = verify ? (stage ? [...buildSteps] : [command("regression", "Run the project's bench")]) : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
-		...(operation === "debug" ? [testbench, command("reproduce", "Confirm the reported failure on the unmodified design"), implement] : [implement, testbench]),
+		// REL3-A6: a reproducer that cannot show the problem goes back, with the reason, to the independent bench writer only.
+		...(operation === "debug" ? [testbench, command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), implement] : [implement, testbench]),
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
 		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),

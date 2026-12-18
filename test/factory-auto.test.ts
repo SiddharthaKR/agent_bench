@@ -862,10 +862,12 @@ endmodule
 			expect(result.workflow.steps.map((s) => s.id)).toEqual(["baseline", "testbench", "reproduce", "implement", "regression", "acceptance", "review"]);
 			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
 			const called: string[] = [];
+			const tasks: string[] = [];
 			const run = createWorkflowRun("auto", result.workflow, debugRequest, {
 				...candidate, exec: realExec, knownServers: ["a"], defaultServer: "a",
-				runAgent: async (step) => {
+				runAgent: async (step, task) => {
 					called.push(step.id);
+					tasks.push(task);
 					if (step.id === "testbench") {
 						await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
 						await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), bench);
@@ -890,7 +892,10 @@ endmodule
 				expect(run.state.verifiedCandidate?.checkStepIds).toEqual(expect.arrayContaining(["acceptance", "regression"]));
 			} else {
 				expect(run.state.status).toBe("failed");
-				expect(called).toEqual(["testbench"]);
+				// REL3-A6: the independent bench writer gets one more round with the reason; no RTL edit ever starts.
+				expect(called).toEqual(["testbench", "testbench"]);
+				expect(tasks[1]).toContain("Confirm the reported failure on the unmodified design");
+				expect(tasks[1]).toMatch(output);
 				expect(await factoryCandidateChanges(candidate.workspace)).toEqual([expect.objectContaining({ path: "factory/tests/acceptance_tb.sv" })]);
 			}
 		} finally {
