@@ -47,6 +47,8 @@ export interface WorkflowRun {
 	start(): void;
 	/** Continue after a pause, or run again from a given step after a failure or stop. */
 	resume(fromStepId?: string): void;
+	/** REL3-H3: pause at the next step boundary. False when the run is not working. Repeating it changes nothing. */
+	requestPause?(): boolean;
 	stop(): void;
 }
 

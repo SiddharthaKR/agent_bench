@@ -526,6 +526,33 @@ describe("partial workflow runs", () => {
 		expect(run.state.log.join("\n")).toMatch(/would go back to Step 1, outside the approved steps/);
 	});
 
+	// REL3-H3: a pause from chat waits for the working step, is idempotent, and resuming clears an earlier boundary stop.
+	it("pauses after the working step on request and resumes without repeating it", async () => {
+		const ran: string[] = [];
+		let release!: () => void;
+		const d = deps({ exec: vi.fn(async (prog) => { ran.push(prog); if (prog === "cmd1") await new Promise<void>((r) => { release = r; }); return result(); }) });
+		const run = createWorkflowRun("r5", three(), "", d, { toStep: 2 });
+		run.start();
+		await vi.waitFor(() => expect(ran).toEqual(["cmd1"]));
+		expect(run.requestPause!()).toBe(true);
+		expect(run.requestPause!()).toBe(true);
+		expect(run.state.log.filter((l) => l.startsWith("Pause requested"))).toHaveLength(1);
+		release();
+		await vi.waitFor(() => expect(run.state.status).toBe("paused"));
+		expect(run.state.steps.map((s) => s.status)).toEqual(["passed", "waiting", "waiting"]);
+		expect(run.state.log.at(-1)).toBe("Paused after step 1, Step 1, as you asked.");
+		await settle(run, () => run.resume());
+		expect(ran).toEqual(["cmd1", "cmd2"]);
+		expect(run.state.status).toBe("stopped");
+		expect(run.state.stoppedAtStep).toBe(2);
+		expect(run.requestPause!()).toBe(false);
+		// Resumed, then cancelled: the old boundary must not make the cancelled run look continuable.
+		run.resume("s2");
+		run.stop();
+		expect(run.state.status).toBe("stopped");
+		expect(run.state.stoppedAtStep).toBeUndefined();
+	});
+
 	it("rejects invalid fromStep or toStep values", () => {
 		for (const bad of [{ fromStep: "missing" }, { toStep: "missing" }, { fromStep: 0 }, { toStep: 4 }, { fromStep: 3, toStep: 1 }]) {
 			expect(() => createWorkflowRun("r", three(), "", deps(), bad)).toThrow();

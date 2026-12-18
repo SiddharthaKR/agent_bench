@@ -1311,10 +1311,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			send(text, request) {
 				const trimmed = text.trim();
 				if (!trimmed) return;
-				// REL3-H3: a whole-message "Status" or "Cancel" acts on the working factory run now, not after it ends.
+				// REL3-H3: a whole-message "Status", "Pause" or "Cancel" acts on the working factory run now, not after it ends.
 				// "Stop after simulation" and other sentences are ordinary messages.
 				const live = options.factory && busy && liveFactoryRun && ["running", "waiting"].includes(liveFactoryRun.run.state.status) ? liveFactoryRun : undefined;
 				const control = live && (/^\s*(?:status|progress)\s*[?.!]?\s*$/i.test(trimmed) || /^(?:進捗|状況|ステータス)(?:は|を教えて(?:ください)?)?[?？。]?$/.test(trimmed) ? "status"
+					: /^\s*pause(?:\s+(?:the\s+)?(?:run|task|it))?(?:\s+now)?\s*[.!]?\s*$/i.test(trimmed) || /^一時停止(?:して(?:ください)?)?[。！!]?$/.test(trimmed) ? "pause"
 					: /^\s*(?:cancel|abort|stop)(?:\s+(?:the\s+)?(?:run|task|it))?(?:\s+now)?\s*[.!]?\s*$/i.test(trimmed) || /^(?:キャンセル|中止|停止)(?:して(?:ください)?)?[。！!]?$/.test(trimmed) ? "cancel" : undefined);
 				if (live && control) {
 					const ja = options.responseLanguage === "ja";
@@ -1326,6 +1327,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						emit({ type: "note", id: nextId("n"), tone: "info", text: ja
 							? `ファクトリー実行 ${live.run.id}: ${state.status} · ${name(state.current)}。完了: ${done.join(", ") || "なし"}`
 							: `Factory run ${live.run.id}: ${state.status} · ${name(state.current)}. Done: ${done.join(", ") || "none"}.` } as unknown as SessionEvent);
+					} else if (control === "pause") {
+						// Pausing waits for the working step to finish; it never interrupts a step or a process.
+						const accepted = live.run.requestPause?.() ?? false;
+						emit({ type: "note", id: nextId("n"), tone: accepted ? "info" : "bad", text: ja
+							? (accepted ? `一時停止を受け付けました。ファクトリー実行 ${live.run.id} は実行中のステップ（${name(state.current)}）の完了後に一時停止します。再開するには「続けて」と送ってください。` : `ファクトリー実行 ${live.run.id} は一時停止できません。`)
+							: (accepted ? `Pause requested. Factory run ${live.run.id} pauses after the step that is working now (${name(state.current)}). Say "continue" to resume it.` : `Factory run ${live.run.id} cannot pause.`) } as unknown as SessionEvent);
 					} else {
 						live.run.stop();
 						emit({ type: "note", id: nextId("n"), tone: "info", text: ja

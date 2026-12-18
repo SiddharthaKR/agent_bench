@@ -189,10 +189,10 @@ type FactorySession = Awaited<ReturnType<ReturnType<typeof createEngine>["create
 	snapshot(): unknown; restore(snapshot: unknown): void;
 };
 /** A Factory session whose chat model replies from a queue; workers answer "Done.". */
-async function openFactory(replies: string[], options: { askFirst?: boolean; decide?: (label: string) => boolean | Promise<boolean>; worker?: Parameters<typeof chatModel>[1] } = {}) {
+async function openFactory(replies: string[], options: { askFirst?: boolean; decide?: (label: string) => boolean | Promise<boolean>; worker?: Parameters<typeof chatModel>[1]; id?: string } = {}) {
 	const model = chatModel(replies, options.worker);
 	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
-	const create = async () => await engine.createSession({ agent: "fpga", factory: true, server: "local", folder, askFirst: options.askFirst ?? false } as Parameters<typeof engine.createSession>[0]) as FactorySession;
+	const create = async () => await engine.createSession({ agent: "fpga", factory: true, server: "local", folder, askFirst: options.askFirst ?? false, ...(options.id ? { id: options.id } : {}) } as Parameters<typeof engine.createSession>[0]) as FactorySession;
 	const session = await create();
 	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
 	const watch = (target: FactorySession) => target.subscribe((event) => {
@@ -500,6 +500,21 @@ describe("continuing a stopped factory run", () => {
 		expect((after as unknown as { state: { log: string[] } }).state.log.join("\n")).toMatch(/outside the approved steps/);
 	}, 240000);
 
+	// REL3-H3: the stopped run belongs to the session, not to the app process: reopening the session can continue it.
+	it("continues the same run after the app restarts", async () => {
+		const f = await openFactory(["Stopped."]);
+		await f.turn(f.session, stopRequest);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const implemented = (await savedRun(id!)).state.steps.find((s) => s.stepId === "implement")!;
+		const g = await openFactory(["Continued."], { id: f.session.id });
+		await g.turn(g.session, "Continue through simulation only.");
+		expect(await g.runs()).toBe(1);
+		expect(g.cards.at(-1)?.command).toContain(`Continues run ${id} on the same candidate`);
+		const after = await savedRun(id!);
+		expect(after.state.steps.find((s) => s.stepId === "implement")).toMatchObject({ status: implemented.status, round: implemented.round });
+		expect(after.state.steps.find((s) => s.stepId === "testbench")?.status).not.toBe("waiting");
+	}, 240000);
+
 	it("refuses to continue after the project changed", async () => {
 		const f = await openFactory(["Stopped.", "Not continued."]);
 		await f.turn(f.session, stopRequest);
@@ -514,13 +529,43 @@ describe("continuing a stopped factory run", () => {
 	it("says there is nothing to continue when no run stopped", async () => {
 		const f = await openFactory(["Nothing to continue."]);
 		await f.turn(f.session, "Continue through simulation only.");
-		expect(f.calls(f.session).at(-1)?.result).toMatch(/no stopped factory run in this session/i);
+		expect(f.calls(f.session).at(-1)?.result).toMatch(/no stopped or paused factory run in this session/i);
 		expect(await f.runs()).toBe(0);
 	});
 });
 
 // REL3-H3: while a factory run is working, "Status" and "Cancel" act on that run at once instead of waiting for it to end.
 describe("controlling a running factory task from chat", () => {
+	it.each([
+		["English", "Pause", "Continue."],
+		["Japanese", "一時停止", "続けてください。"],
+	])("pauses after the working step and continues the same run (%s)", async (_locale, pause, resume) => {
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => { release = resolve; });
+		let started!: () => void;
+		const working = new Promise<void>((resolve) => { started = resolve; });
+		const worker = async () => { started(); await blocked; return "Done."; };
+		const f = await openFactory(["Paused.", "Continued."], { worker });
+		const idle = f.turn(f.session, english);
+		await working;
+		f.session.send(pause);
+		const note = f.session.events.filter((e) => e.type === "note").at(-1) as { text: string } | undefined;
+		expect(note?.text).toMatch(/pause|一時停止/i);
+		release();
+		await idle;
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		const paused = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")) as { state: { status: string; current: string; steps: { stepId: string; status: string; round: number }[] } };
+		expect(paused.state.status).toBe("paused");
+		const done = paused.state.steps.filter((s) => s.status === "passed");
+		expect(done.length).toBeGreaterThan(0);
+		await f.turn(f.session, resume);
+		expect(await f.runs()).toBe(1);
+		expect(f.cards.at(-1)?.command).toContain(`Continues run ${id} on the same candidate`);
+		const after = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")) as typeof paused;
+		for (const step of done) expect(after.state.steps.find((s) => s.stepId === step.stepId)).toMatchObject({ status: "passed", round: step.round });
+		expect(after.state.steps.find((s) => s.stepId === paused.state.current)?.status).not.toBe("waiting");
+	}, 240000);
+
 	it.each([
 		["English", "Status", "Cancel"],
 		["Japanese", "進捗", "キャンセル"],

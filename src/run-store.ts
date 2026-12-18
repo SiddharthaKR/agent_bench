@@ -16,6 +16,8 @@ export interface SavedWorkflowRun {
 	model?: string;
 	fromStep?: string | number;
 	toStep?: string | number;
+	/** REL3-H3: the session that started the run, so the session can continue it after the app restarts. */
+	session?: string;
 	state: Omit<WorkflowRunState, "status"> & { status: SavedRunStatus };
 	stepAttempts?: SavedStepAttempts;
 	startedAt: string;
@@ -175,6 +177,7 @@ export function attachWorkflowRunSaver(
 		model?: string;
 		fromStep?: string | number;
 		toStep?: string | number;
+		session?: string;
 		startedAt?: string;
 	},
 	run: WorkflowRun,
@@ -195,6 +198,7 @@ export function attachWorkflowRunSaver(
 			...(meta.model !== undefined ? { model: meta.model } : {}),
 			...(meta.fromStep !== undefined ? { fromStep: meta.fromStep } : {}),
 			...(meta.toStep !== undefined ? { toStep: meta.toStep } : {}),
+			...(meta.session !== undefined ? { session: meta.session } : {}),
 			state: run.state,
 			...(evidence.size ? { stepAttempts: saveStepAttempts(evidence) } : {}),
 			startedAt,

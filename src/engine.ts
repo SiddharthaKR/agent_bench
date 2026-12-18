@@ -23,7 +23,7 @@ import { AUTO_WORKFLOW_ID, autoWorkflowShape, continuationOf, describeAutoFactor
 import { applicableChanges, applyFactoryCandidate, changedCandidateInput, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
-import { attachWorkflowRunSaver, readSavedWorkflowRun } from "./run-store.ts";
+import { attachWorkflowRunSaver, listSavedWorkflowRuns, readSavedWorkflowRun } from "./run-store.ts";
 import { draftNotes } from "./notes.ts";
 import { summarizeSessionTranscript } from "./context.ts";
 import { draftWorkflow, planWorkflow, type DraftAgentSummary } from "./workflow-draft.ts";
@@ -165,22 +165,32 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const server = await withLoadedContext(picked, options.fetchFn);
 			const workspace = await checkFolder(request.folder);
 			const reqExtra = request as { id?: string; mode?: "act" | "plan"; continueFromContext?: { title: string; summary: string } };
-			// REL3-H3: the prepared factory run this session last stopped at a requested boundary. Its saved state is the truth.
-			let stoppedFactory: string | undefined;
+			const sessionId = reqExtra.id ?? randomUUID();
+			// REL3-H3: only this session's latest run can be continued, and only when it stopped at a requested boundary or
+			// paused as asked. Its saved state is the truth, so a reopened session continues it after the app restarts.
 			const continuation = async (task: string) => {
-				const saved = stoppedFactory && runsDir ? readSavedWorkflowRun(runsDir, stoppedFactory) : null;
-				if (!saved || saved.state.status !== "stopped" || saved.state.stoppedAtStep === undefined || !saved.state.factory) {
-					return { ok: false as const, text: "There is no stopped factory run in this session to continue. Nothing ran. Ask for the task again to start a new run." };
+				let latest: ReturnType<typeof readSavedWorkflowRun> = null;
+				for (const summary of runsDir ? listSavedWorkflowRuns(runsDir) : []) {
+					const run = readSavedWorkflowRun(runsDir, summary.id);
+					if (run?.session === sessionId) { latest = run; break; }
+				}
+				const saved = latest?.state.factory && (latest.state.status === "paused" || (latest.state.status === "stopped" && latest.state.stoppedAtStep !== undefined)) ? latest : null;
+				if (!saved || !saved.state.factory) {
+					return { ok: false as const, text: "There is no stopped or paused factory run in this session to continue. Nothing ran. Ask for the task again to start a new run." };
 				}
 				const drifted = await changedCandidateInput(saved.state.factory.workspace);
 				if (drifted) return { ok: false as const, text: `${drifted} changed since the candidate was created, so run ${saved.id} cannot continue on it. Nothing ran. Ask for the task again to start a new run on the current project.` };
 				const steps = saved.workflow.steps;
-				const from = steps[saved.state.stoppedAtStep];
+				const paused = saved.state.status === "paused";
+				const fromIndex = paused ? steps.findIndex((step) => step.id === saved.state.current) : saved.state.stoppedAtStep!;
+				const from = steps[fromIndex];
 				const stop = stopOf(task);
 				const through = stop ? resolveStop(steps, stop) : undefined;
 				if (stop && !through) return { ok: false as const, text: "This run has no step for that stopping point. Nothing ran." };
-				const end = through?.after ?? steps.at(-1)!.id;
-				if (!from || steps.findIndex((step) => step.id === end) < saved.state.stoppedAtStep) return { ok: false as const, text: `Run ${saved.id} already ran through that point. Nothing ran.` };
+				// A paused run resumes within its approved range; a run stopped at a boundary continues to the end unless told where to stop.
+				const approvedEnd = paused && saved.toStep !== undefined ? steps[typeof saved.toStep === "number" ? saved.toStep - 1 : steps.findIndex((step) => step.id === saved.toStep)]?.id : undefined;
+				const end = through?.after ?? approvedEnd ?? steps.at(-1)!.id;
+				if (!from || steps.findIndex((step) => step.id === end) < fromIndex) return { ok: false as const, text: `Run ${saved.id} already ran through that point. Nothing ran.` };
 				const endName = steps.find((step) => step.id === end)!.name;
 				const text = [
 					`Continues run ${saved.id} on the same candidate: ${saved.state.factory.workspace}`,
@@ -193,7 +203,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				return { ok: true as const, text, fingerprint, saved, from: from.id, end, stopInfo: through };
 			};
 			return createSession({
-				id: reqExtra.id ?? randomUUID(),
+				id: sessionId,
 				agentDir: await agentDirOf(request.agent),
 				workspace,
 				server,
@@ -322,6 +332,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						server: request.server,
 						model: server.model,
 						...range,
+						session: sessionId,
 						...(resumed ? { startedAt: resumed.saved.startedAt } : {}),
 					}, run);
 					hooks?.onRun?.(run, prepared.steps.map((step) => ({ id: step.id, name: step.name })));
@@ -346,8 +357,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						// REL3-H1: a requested stop is reported with what did not run and the run to continue.
 						const stoppedAsAsked = Boolean(stopInfo && finalState.status === "stopped" && finalState.stoppedAtStep !== undefined && finalState.factory);
 						if (stoppedAsAsked) lines.push(`Stopped after ${stopInfo!.name} (${stopInfo!.after}) as requested.`, `Not run yet: ${stopInfo!.notRun.join(", ")}.`, `Run: ${run.id}`);
-						if (stoppedAsAsked) stoppedFactory = run.id;
-						else if (stoppedFactory === run.id) stoppedFactory = undefined;
+						if (finalState.status === "paused" && finalState.factory) lines.push(`Paused before ${prepared.steps.find((step) => step.id === finalState.current)?.name ?? finalState.current} as you asked. Ask to continue to resume run ${run.id} on the same candidate.`);
 						let firstFailure: { name: string; text: string } | undefined;
 						for (const stepRun of finalState.steps) {
 							const step = prepared.steps.find((s) => s.id === stepRun.stepId);

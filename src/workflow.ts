@@ -478,6 +478,9 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const disabledResult = (stepId: string, round: number) => ({ stepId, status: "skipped" as const, round, text: "Skipped (disabled)", ms: 0 });
 	const vars = { ...workflow.vars, task };
 	const goalChecks = [...new Set(workflow.steps.filter(step => step.enabled !== false).flatMap(step => step.goalChecks ?? []))];
+	// REL3-H3: the user asked from chat to pause; the run pauses at the next step boundary, never inside a step.
+	let pauseRequested = false;
+	const pausedText = (stepNumber: number, name: string, configured: boolean) => configured ? `Paused after step ${stepNumber}, ${name}.` : `Paused after step ${stepNumber}, ${name}, as you asked.`;
 	const state: WorkflowRunState = options?.restore
 		? {
 			...structuredClone(options.restore),
@@ -1112,7 +1115,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					continue;
 				}
 				unhandledFailure = { idx: settled.idx, text: settled.text };
-			} else if (settledStep.pause && workflow.factory?.mode !== "yolo" && !settled.kept) {
+			} else if ((settledStep.pause && workflow.factory?.mode !== "yolo" && !settled.kept) || pauseRequested) {
 				// "Pause for me after this step": let running lanes finish, then pause before the next waiting step.
 				await Promise.allSettled(inFlight.values());
 				inFlight.clear();
@@ -1121,7 +1124,8 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				if (nextIdx >= 0) {
 					state.status = "paused";
 					state.current = workflow.steps[nextIdx]!.id;
-					state.log.push(`Paused after step ${settled.idx + 1}, ${settledStep.name}.`);
+					state.log.push(pausedText(settled.idx + 1, settledStep.name, !pauseRequested));
+					pauseRequested = false;
 					emitState();
 					return;
 				}
@@ -1209,10 +1213,11 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				}
 				if (res.outcome.ok || res.special) {
 					const next = nextEnabled(index + 1);
-					if (step.pause && workflow.factory?.mode !== "yolo" && next <= range.toIndex) {
+					if (((step.pause && workflow.factory?.mode !== "yolo") || pauseRequested) && next <= range.toIndex) {
 						state.status = "paused";
 						state.current = workflow.steps[next]!.id;
-						state.log.push(`Paused after step ${index + 1}, ${step.name}.`);
+						state.log.push(pausedText(index + 1, step.name, !pauseRequested));
+						pauseRequested = false;
 						emitState();
 						return;
 					}
@@ -1304,10 +1309,12 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			} else {
 				const pauseIdx = indices.find((i, pos) => workflow.steps[i]!.pause && workflow.factory?.mode !== "yolo" && !results[pos]!.kept);
 				const next = nextEnabled(groupEnd + 1);
-				if (pauseIdx !== undefined && next <= range.toIndex) {
+				if ((pauseIdx !== undefined || pauseRequested) && next <= range.toIndex) {
+					const after = pauseIdx ?? indices.at(-1)!;
 					state.status = "paused";
 					state.current = workflow.steps[next]!.id;
-					state.log.push(`Paused after step ${pauseIdx + 1}, ${workflow.steps[pauseIdx]!.name}.`);
+					state.log.push(pausedText(after + 1, workflow.steps[after]!.name, !pauseRequested));
+					pauseRequested = false;
 					emitState();
 					return;
 				}
@@ -1453,8 +1460,20 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			emitState();
 			if (!problems.length) void launch(range.fromIndex, owner);
 		},
+		requestPause() {
+			if (state.status !== "running" && state.status !== "waiting") return false;
+			if (!pauseRequested) {
+				pauseRequested = true;
+				state.log.push("Pause requested. The run pauses after the step that is working now.");
+				emitState();
+			}
+			return true;
+		},
 		resume(fromStepId) {
 			if (!["paused", "failed", "stopped"].includes(state.status)) return;
+			pauseRequested = false;
+			// A stop at a requested boundary belongs to the run that stopped there; the resumed run sets its own.
+			delete state.stoppedAtStep;
 			let index = workflow.steps.findIndex((step) => step.id === fromStepId);
 			if (index < 0 && state.pendingQuestions?.length) {
 				index = workflow.steps.findIndex(step => state.pendingQuestions?.some(question => question.stepId === step.id));
