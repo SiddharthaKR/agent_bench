@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { continuationOf, describeAutoFactoryPlan, operationOf, prepareAutoFactory, retryOf, stagedSourcesMatch } from "../src/factory/auto.ts";
+import { continuationOf, describeAutoFactoryPlan, operationOf, prepareAutoFactory, retryOf, stagedSourcesMatch, vivadoStageOf } from "../src/factory/auto.ts";
 import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
@@ -1037,4 +1037,86 @@ describe("lint-only factory tasks", () => {
 		const result = await prepareAutoFactory(root, "Lint sync_fifo only and stop after simulation.");
 		expect(result).toMatchObject({ ok: false, reason: "contradictory-stop" });
 	});
+});
+
+// REL3-H4: a Vivado stage in the request runs the project's own runs on the candidate copy, and nothing beyond it.
+describe("Vivado stages in factory tasks", () => {
+	const ids = (steps: { id: string }[]) => steps.map((s) => s.id);
+	it.each([
+		["English", "Change the FIFO depth to 32 and run synthesis."],
+		["Japanese", "sync_fifo の深さを 32 に変更して、論理合成まで実行してください。"],
+	])("builds the changed design after its checks pass (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe("modify");
+		expect(ids(result.workflow.steps).slice(-3)).toEqual(["acceptance", "build", "review"]);
+		expect(result.files["checks/bench-auto-build.tcl"]).toContain("current_run -synthesis");
+		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.build.build).toMatchObject({ stage: "synth", xpr: result.plan.xpr });
+		expect(JSON.parse(result.files["project.json"]!).commands.build).toBe("node checks/bench-auto-sim.mjs build");
+		expect(result.plan.limitations.join("\n")).toMatch(/Implementation and timing are not run/);
+	});
+	it.each([
+		["Run synthesis on sync_fifo only. Do not edit.", "synth", ["build", "review"]],
+		["sync_fifo の論理合成だけ実行してください。変更はしないでください。", "synth", ["build", "review"]],
+		["Generate the bitstream for stream_top. Do not edit.", "bitstream", ["build", "timing", "review"]],
+	] as const)("runs only the requested stage for %j", async (request, stage, steps) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe("verify");
+		expect(ids(result.workflow.steps)).toEqual(steps);
+		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.build.build.stage).toBe(stage);
+		expect(result.workflow.steps.find((s) => s.id === "timing")).toEqual(stage === "synth" ? undefined : expect.objectContaining({ command: ["factory-timing-check"] }));
+	});
+	it("recognizes stages without mistaking an implement request for implementation", () => {
+		expect(vivadoStageOf("Implement a counter in stream_top.")).toBeUndefined();
+		expect(vivadoStageOf("Run place and route.")).toBe("impl");
+		expect(vivadoStageOf("ビットストリームを生成してください。")).toBe("bitstream");
+		expect(operationOf("Why does synthesis fail?")).toBe("read-only");
+	});
+
+	// Instrumented fake Vivado: the request decides the only stage argument it receives.
+	it.each([
+		["Vivado is not installed", false],
+		["a fake Vivado records its arguments", true],
+	])("runs the build check only as requested when %s, and restores the project folder", async (_name, fakeInstalled) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, "Run synthesis on sync_fifo only. Do not edit.");
+		if (!result.ok) throw new Error(result.text);
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-build-runs-"));
+		dirs.push(runs);
+		const candidate = (await prepareFactoryCandidate(root, runs, "build", result.workflow, false, result.files, result.inputs))!;
+		const tools = await mkdtemp(path.join(tmpdir(), "fake-vivado-"));
+		dirs.push(tools);
+		const log = path.join(tools, "calls.txt");
+		const fake = path.join(tools, process.platform === "win32" ? "fake-vivado.cmd" : "fake-vivado");
+		if (fakeInstalled) await writeFile(fake, process.platform === "win32"
+			? `@echo %*>>"${log}"\r\n@echo AB_RUN synth synth_1\r\n@echo AB_STAGE synth ok\r\n@echo AB_DONE\r\n@exit /b 0\r\n`
+			: `#!/bin/sh\necho "$*" >> "${log}"\necho AB_RUN synth synth_1\necho AB_STAGE synth ok\necho AB_DONE\n`, { mode: 0o755 });
+		const projectDir = path.join(candidate.workspace, path.dirname(result.plan.xpr));
+		const before = await readdir(projectDir);
+		vi.stubEnv("VIVADO_BIN", fakeInstalled ? fake : path.join(tools, "no-vivado.bat"));
+		try {
+			const { program, args } = await candidate.resolveFactoryCommand("build");
+			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 60000 });
+			const text = out.stdout + out.stderr;
+			if (fakeInstalled) {
+				expect(out.code, text).toBe(0);
+				expect(text).toMatch(/BENCH_AUTO build PASS \(synth completed by Vivado/);
+				const calls = (await readFile(log, "utf8")).trim().split(/\r?\n/);
+				expect(calls).toHaveLength(1);
+				expect(calls[0]).toMatch(/-tclargs synth\b/);
+				expect(calls[0]).not.toMatch(/\b(?:impl|bitstream)\b/);
+			} else {
+				expect(out.code).toBe(1);
+				expect(text).toMatch(/UNAVAILABLE: Vivado was not found, so synth did not run/);
+			}
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(await readdir(projectDir)).toEqual(before);
+	}, 60000);
 });

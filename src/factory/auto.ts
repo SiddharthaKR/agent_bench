@@ -12,14 +12,14 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
 import type { AgentStep, CommandStep, Workflow } from "../shared/api.ts";
-import { AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, integrationTcl } from "./auto-driver.ts";
+import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 export const AUTO_GOAL_PATH = "factory/goal.json";
 export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
 /** Sealed copies of the original editable sources, used as the acceptance bench's known-bad control. */
 export const AUTO_ORIGINAL_DIR = "checks/original";
 /** Generated inputs. An existing file at any of these paths means the project is already configured. */
-export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_INTEGRATE_TCL];
+export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_INTEGRATE_TCL, AUTO_BUILD_TCL];
 
 export interface AutoFactoryPlan {
 	/** Canonical open folder the plan was prepared from. */
@@ -112,6 +112,14 @@ export function lintOf(request: string): boolean {
 	return /\blint(?:ing)?\b/i.test(request) || /リント/.test(request);
 }
 
+/** REL3-H4: the furthest Vivado stage the request asks for. Bitstream implies implementation, which implies synthesis. */
+export function vivadoStageOf(request: string): "synth" | "impl" | "bitstream" | undefined {
+	if (/\bbit\s*-?stream\b|\bbit\s*file\b/i.test(request) || /ビットストリーム/.test(request)) return "bitstream";
+	if (/\b(?:implementation|place[\s-]+and[\s-]+route|run\s+impl)\b/i.test(request) || /インプリメンテーション|インプリ|配置配線/.test(request)) return "impl";
+	if (/\bsynth(?:esis|esize|esise|esized|esised)?\b/i.test(request) || /合成/.test(request)) return "synth";
+	return undefined;
+}
+
 export function operationOf(request: string): AutoIntent {
 	// A stopping point is a boundary, not the task: "stop after the edit" does not make a verification a change.
 	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
@@ -131,6 +139,8 @@ export function operationOf(request: string): AutoIntent {
 	if (/\bstatus\b|進捗|状況/i.test(text) && !change) return "read-only";
 	// REL3-H lint: asking to lint, with nothing to change, is a check. "Fix the lint errors" stays a change.
 	if (lintOf(text) && !change) return "verify";
+	// REL3-H4: asking for a Vivado stage with nothing to change is a check of the current design.
+	if (vivadoStageOf(text) && !change) return "verify";
 	if (debug) return repair ? "debug" : "verify";
 	if (change) return vague ? "unclear" : "modify";
 	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト(?!ベンチ)/.test(text)) return "verify";
@@ -303,19 +313,39 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const editable = verify ? [] : scoped.length && !added.length ? [...new Set(scoped.map((i) => i.file))] : [...new Set([...added.map((a) => a.file), target.file, ...instances.map((i) => i.file)])];
 	designFiles.push(...added.map((a) => a.file));
 
+	// REL3-H4: a Vivado stage runs the project's own runs on the candidate copy. IP and block designs need output
+	// products this copy does not reproduce, so the stage is refused rather than replaced by an RTL-only build.
+	const stage = vivadoStageOf(request);
+	// A build needs every design source and the active constraints, not only what simulation reads.
+	const buildInputs = stage ? [...design[0]!.files, ...facts.filesets.filter((s) => s.type === "Constrs").flatMap((s) => s.files)] : [];
+	const buildOutside = buildInputs.map((f) => toRoot(f.path)).filter((file) => file.startsWith("../") || path.posix.isAbsolute(file));
+	if (buildOutside.length) return { ok: false, reason: "unsupported", text: `These project inputs are outside the open folder and cannot be staged in an isolated copy: ${buildOutside.join(", ")}. Open the folder that contains them.` };
+	const buildMissing = buildInputs.filter((f) => !f.exists).map((f) => toRoot(f.path));
+	if (buildMissing.length) return { ok: false, reason: "unsupported", text: `Files listed by ${facts.xpr} are missing: ${buildMissing.join(", ")}.` };
+	if (stage && (facts.ips.length || facts.blockDesigns.length)) {
+		return { ok: false, reason: "unsupported", text: `${facts.xpr} uses IP or block designs. Running Vivado ${stage === "synth" ? "synthesis" : stage === "impl" ? "implementation" : "the bitstream build"} on an isolated copy is not supported for them yet, and an RTL-only build would not be the same design. Nothing was started. Run it in Vivado, or ask for the change without the Vivado stage.` };
+	}
 	const limitations: string[] = [];
 	const others = allOfTarget.filter((i) => !instances.includes(i));
 	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
 	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; modules?: string[]; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; modules?: string[]; build?: { script: string; xpr: string; stage: "synth" | "impl" | "bitstream"; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
-	} else if (verify) {
+	} else if (verify && !stage) {
 		return { ok: false, reason: "unsupported", text: `${facts.xpr} has no self-checking simulation bench, so there is no check to run without editing. Add a simulation bench to the project, or ask for a change task that writes an independent bench.` };
 	} else {
 		limitations.push("The project has no self-checking simulation bench, so preserved behavior is not checked.");
+	}
+	// A stage-only check builds the current design; it runs no simulation.
+	if (verify && stage) { checks.length = 0; delete checkConfig.regression; }
+	if (stage) {
+		const stageNames = { synth: "synthesis", impl: "synthesis and implementation", bitstream: "synthesis, implementation and the bitstream" } as const;
+		checks.push({ id: "build", description: `Vivado ${stageNames[stage]} with the project's own active runs on the candidate copy of ${facts.xpr}.` });
+		checkConfig.build = { files: [], seconds: 7200, build: { script: AUTO_BUILD_TCL, xpr: facts.xpr, stage, seconds: 7200 } };
+		if (stage !== "synth") checks.push({ id: "timing", description: "Setup and hold slack from the routed design's timing summary of this build." });
 	}
 	if (!verify) {
 		checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
@@ -343,7 +373,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const softwareWords = [...new Set([...(request.match(/\b(?:python|driver|firmware|software|vitis)\b/gi) ?? []), ...(request.match(/ソフトウェア|ドライバ|ファームウェア/g) ?? [])])];
 	const software = softwarePaths.length ? softwarePaths : softwareWords;
 	if (software.length) limitations.push(`The request also mentions software (${software.join(", ")}). This route edits HDL only, so the software half is not changed or tested, and the task is not complete without it.`);
-	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
+	limitations.push(stage
+		? `${verify ? "No simulation runs." : "Simulation uses Icarus Verilog."} Vivado runs the project's own ${stage === "synth" ? "synthesis run" : "synthesis and implementation runs"} on the candidate copy; without Vivado the build check reports unavailable and the task is not verified.${stage === "synth" ? " Implementation and timing are not run." : ""}`
+		: "Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
 
 	const stop = stopOf(request);
@@ -351,7 +383,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
 	const goal = {
 		goalChecks: checks.map((c) => c.id),
-		requirements: verify ? [{ id: "request", text: request, checks: ["regression"] }] : [
+		requirements: verify ? [{ id: "request", text: request, checks: checks.map((c) => c.id) }] : [
+			...(stage ? [{ id: "build", text: `Build the changed design through Vivado ${stage}.`, checks: checks.filter((c) => c.id === "build" || c.id === "timing").map((c) => c.id) }] : []),
 			{ id: "request", text: request, checks: ["acceptance"] },
 			...(checkConfig.regression ? [{ id: "preserve", text: `Preserve the behavior checked by the project's simulation bench ${simulation!.top}.`, checks: ["regression"] }] : []),
 			...(checkConfig.elaboration ? [{ id: "integrate", text: `Instantiate ${added.map((a) => a.module).join(", ")} under the design top ${facts.top!.name} and add it to the Vivado project.`, checks: ["elaboration", "integration"] }] : []),
@@ -359,7 +392,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	};
 	// New files have no original: the control drops them.
 	const original = Object.fromEntries(editable.map((file) => [file, added.some((a) => a.file === file) ? "" : `${AUTO_ORIGINAL_DIR}/${file}`]));
-	const commands: Record<string, string | { run: string; exitCodeOnly: true }> = Object.fromEntries([...checks.map((c) => c.id), ...(checkConfig.integrate ? ["integrate"] : [])].map((id) => [id, `node ${AUTO_DRIVER_PATH} ${id}`]));
+	// "timing" is a harness check on the build's reports, not a driver command.
+	const commands: Record<string, string | { run: string; exitCodeOnly: true }> = Object.fromEntries([...checks.map((c) => c.id).filter((id) => id !== "timing"), ...(checkConfig.integrate ? ["integrate"] : [])].map((id) => [id, `node ${AUTO_DRIVER_PATH} ${id}`]));
 	// The reproducer's own failure lines are the expected evidence; the driver's exit code carries the verdict.
 	if (checkConfig.reproduce) commands.reproduce = { run: `node ${AUTO_DRIVER_PATH} reproduce`, exitCodeOnly: true };
 	const files: Record<string, string> = {
@@ -367,6 +401,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		[AUTO_GOAL_PATH]: JSON.stringify(goal, null, "\t") + "\n",
 		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, ...(added.length ? { added: added.map((a) => a.file) } : {}), include, original, checks: checkConfig }, null, "\t") + "\n",
 		[AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE,
+		...(checkConfig.build ? { [AUTO_BUILD_TCL]: buildTcl(facts.xpr) } : {}),
 		...(checkConfig.integration ? { [AUTO_INTEGRATE_TCL]: integrationTcl(facts.xpr, added.map((a) => a.file), facts.top!.name, added.map((a) => a.module)) } : {}),
 		// Sealed copies of the editable files: the known-bad control for the acceptance bench.
 		...Object.fromEntries(await Promise.all(editable.filter((file) => original[file]).map(async (file) => [original[file]!, await readFile(path.join(root, file), "utf8")]))),
@@ -399,7 +434,13 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });
-	const steps: Workflow["steps"] = verify ? [command("regression", "Run the project's bench")] : [
+	// REL3-H4: the build runs last, on the revision every other check passed. No repair loop: a missing Vivado or
+	// licence is not something the implementer can fix.
+	const buildSteps: Workflow["steps"] = stage ? [
+		command("build", stage === "synth" ? "Run Vivado synthesis" : stage === "impl" ? "Run Vivado synthesis and implementation" : "Build the bitstream in Vivado"),
+		...(stage !== "synth" ? [{ id: "timing", name: "Check routed timing", type: "command" as const, command: ["factory-timing-check"] }] : []),
+	] : [];
+	const steps: Workflow["steps"] = verify ? (stage ? [...buildSteps] : [command("regression", "Run the project's bench")]) : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
 		...(operation === "debug" ? [testbench, command("reproduce", "Confirm the reported failure on the unmodified design"), implement] : [implement, testbench]),
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
@@ -409,6 +450,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		...(checkConfig.elaboration ? [command("elaboration", "Check the added module is in the design", { goTo: "implement", maxRounds: 3 })] : []),
 		// No repair loop: a missing or failing Vivado is not something the implementer can fix.
 		...(checkConfig.integration ? [command("integration", "Check the new file in the Vivado project")] : []),
+		...buildSteps,
 	];
 	steps.push(
 		{
@@ -429,7 +471,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
 		steps,
 	};
-	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path))])];
+	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path)), ...buildInputs.map((f) => toRoot(f.path))])];
 	const resolved = stop && resolveStop(steps, stop);
 	if (resolved) {
 		plan.stopAfter = resolved.after;

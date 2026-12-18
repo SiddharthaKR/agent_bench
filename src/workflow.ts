@@ -318,6 +318,10 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			const { runRtlLint } = await import("./tools/rtl_lint.ts");
 			return runRtlLint(deps.workspace, deps.exec, { lint: deps.lintCommand ?? [] }, vars.lintFiles ?? "", vars.lintChecks === "builtin" ? "builtin" : "verilator");
 		}
+		if (step.command[0] === "factory-timing-check") {
+			// REL3-H4: the routed timing of the factory's own build, from the reports it wrote under factory/reports/.
+			return checkTimingReport(join(deps.workspace, "factory"));
+		}
 		if (step.command[0] === "fpga-timing-check") {
 			return checkTimingReport(deps.workspace);
 		}

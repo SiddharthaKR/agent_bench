@@ -954,6 +954,24 @@ describe("check-design shipped workflows", () => {
 	});
 });
 
+// REL3-H4: the factory's build writes its reports under factory/reports/; its timing step reads only those.
+describe("factory-timing-check", () => {
+	const steps: WorkflowStep[] = [{ id: "timing", name: "Check routed timing", type: "command", command: ["factory-timing-check"] }];
+	it.each([
+		["the build's own report", "factory/reports/timing_paths.json", "passed"],
+		["a report outside factory/reports", "reports/timing_paths.json", "failed"],
+	])("judges %s", async (_name, file, status) => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-h4-"));
+		try {
+			await mkdir(join(ws, file, ".."), { recursive: true });
+			await writeFile(join(ws, file), JSON.stringify({ setup: [{ slack: 0.4, start: "a", end: "b" }], hold: [{ slack: 0.1, start: "c", end: "d" }] }), "utf8");
+			const run = createWorkflowRun("r-h4", workflow(steps), "", deps({ workspace: ws }));
+			await settle(run, () => run.start());
+			expect(run.state.steps[0]!.status).toBe(status);
+		} finally { await rm(ws, { recursive: true, force: true }); }
+	});
+});
+
 describe("REL2-QA11 fpga-timing-check in a workflow", () => {
 	const steps: WorkflowStep[] = [
 		{ id: "rtl", name: "Write RTL", type: "agent", agent: "fpga", task: "{task}" },

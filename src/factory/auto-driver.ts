@@ -9,6 +9,62 @@
 export const AUTO_DRIVER_PATH = "checks/bench-auto-sim.mjs";
 export const AUTO_CONFIG_PATH = "checks/bench-auto.json";
 export const AUTO_INTEGRATE_TCL = "checks/bench-auto-integrate.tcl";
+export const AUTO_BUILD_TCL = "checks/bench-auto-build.tcl";
+
+/**
+ * REL3-H4: Tcl that runs the candidate project's own active synthesis run and, for impl or bitstream, its active
+ * implementation run, in project mode, so the project's sources, constraints, part and run settings all apply.
+ * Never a generic RTL-only build. Reports go to factory/reports/, which is evidence for the harness checks and never applied.
+ */
+export function buildTcl(xpr: string): string {
+	if (/[{}\\]/.test(xpr)) throw new Error(`${xpr} cannot be passed to Vivado safely.`);
+	return [
+		"# Agent Bench automatic factory: run this candidate project's own Vivado runs. Arguments: synth, impl or bitstream.",
+		"set root [file normalize [file join [file dirname [file normalize [info script]]] ..]]",
+		`set xpr [file join $root {${xpr}}]`,
+		"set stage [lindex $argv 0]",
+		'if {[lsearch -exact {synth impl bitstream} $stage] < 0} { error "stage must be synth, impl or bitstream" }',
+		"set out [file join $root factory reports]",
+		"file mkdir $out",
+		"proc ab_log {run} { set f [file join [get_property DIRECTORY $run] runme.log]; if {[file exists $f]} { set h [open $f]; foreach l [split [read $h] \"\\n\"] { if {[string match {ERROR:*} $l] || [string match {CRITICAL WARNING:*} $l]} { puts $l } }; close $h } }",
+		"open_project $xpr",
+		"set synth [current_run -synthesis]",
+		'puts "AB_RUN synth [get_property NAME $synth] [get_property PART $synth]"',
+		"reset_run $synth",
+		"launch_runs $synth -jobs 4",
+		"wait_on_run $synth",
+		'if {[get_property PROGRESS $synth] ne "100%"} { ab_log $synth; puts "AB_STAGE synth failed"; close_project; exit 1 }',
+		"open_run $synth -name ab_synth",
+		"report_utilization -file [file join $out post_synth_utilization.rpt]",
+		"report_timing_summary -file [file join $out post_synth_timing_summary.rpt]",
+		"close_design",
+		'puts "AB_STAGE synth ok"',
+		'if {$stage ne "synth"} {',
+		"\tset impl [current_run -implementation]",
+		'\tputs "AB_RUN impl [get_property NAME $impl]"',
+		'\tif {$stage eq "bitstream"} { launch_runs $impl -to_step write_bitstream -jobs 4 } else { launch_runs $impl -jobs 4 }',
+		"\twait_on_run $impl",
+		'\tif {[get_property PROGRESS $impl] ne "100%"} { ab_log $impl; puts "AB_STAGE impl failed"; close_project; exit 1 }',
+		"\topen_run $impl -name ab_impl",
+		"\treport_timing_summary -max_paths 10 -report_unconstrained -file [file join $out timing_summary.rpt]",
+		"\treport_route_status -file [file join $out route_status.rpt]",
+		"\treport_drc -file [file join $out drc.rpt]",
+		"\treport_utilization -file [file join $out utilization.rpt]",
+		"\tclose_design",
+		'\tputs "AB_STAGE impl ok"',
+		'\tif {$stage eq "bitstream"} {',
+		"\t\tset bits [glob -nocomplain -directory [get_property DIRECTORY $impl] *.bit]",
+		'\t\tif {[llength $bits] != 1} { puts "AB_STAGE bitstream failed"; close_project; exit 1 }',
+		"\t\tfile copy -force [lindex $bits 0] $out",
+		'\t\tputs "AB_BITSTREAM [file tail [lindex $bits 0]]"',
+		'\t\tputs "AB_STAGE bitstream ok"',
+		"\t}",
+		"}",
+		"close_project",
+		'puts "AB_DONE"',
+		"",
+	].join("\n");
+}
 
 /**
  * REL3-G4: Tcl with two modes. "add" puts new HDL files in the active design source set of the candidate's own
@@ -54,7 +110,7 @@ export function integrationTcl(xpr: string, add: string[], top: string, modules:
 }
 
 export const AUTO_DRIVER_SOURCE = `import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -186,8 +242,44 @@ function integrate(spec) {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
+// REL3-H4: Vivado's own synthesis and implementation runs of the candidate's project copy, through the sealed Tcl.
+// The project folder is restored afterwards, so only the reports under factory/reports/ remain for the harness checks.
+function build(spec) {
+	const vivado = findVivado();
+	const stages = ["synth", ...(spec.stage !== "synth" ? ["impl"] : []), ...(spec.stage === "bitstream" ? ["bitstream"] : [])];
+	if (!vivado) return fail("UNAVAILABLE: Vivado was not found, so " + stages.join(", ") + " did not run on " + spec.xpr + ". Nothing was built.");
+	const xprDir = path.dirname(path.resolve(spec.xpr));
+	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-viv-"));
+	const backup = path.join(dir, "before");
+	const keep = (entry) => path.resolve(xprDir, entry) === path.resolve("factory");
+	for (const entry of readdirSync(xprDir)) if (!keep(entry)) cpSync(path.join(xprDir, entry), path.join(backup, entry), { recursive: true });
+	const started = Date.now();
+	try {
+		const quote = (s) => process.platform === "win32" && /\\s/.test(s) ? '"' + s + '"' : s;
+		const args = ["-mode", "batch", "-source", path.resolve(spec.script), "-tclargs", spec.stage, "-nojournal", "-log", path.join(dir, "vivado.log"), "-notrace"];
+		const result = spawnSync(quote(vivado), args.map(quote), { cwd: dir, encoding: "utf8", timeout: spec.seconds * 1000, shell: process.platform === "win32", windowsHide: true });
+		const lines = ((result.stdout ?? "") + (result.stderr ?? "")).split(/\\r?\\n/);
+		for (const line of lines) if (/^AB_(?:RUN|STAGE|BITSTREAM) /.test(line) && !/ failed$/.test(line)) console.log(line);
+		const problems = () => { for (const line of lines) if (/^(?:ERROR|CRITICAL WARNING):|^AB_STAGE .* failed$/.test(line)) console.log(line); };
+		if (result.error) return fail("could not run Vivado: " + result.error.message);
+		for (const stage of stages) if (!lines.includes("AB_STAGE " + stage + " ok")) { problems(); return fail("Vivado " + stage + " did not complete on " + spec.xpr + (result.status !== 0 ? " (exit " + result.status + ")" : "")); }
+		if (result.status !== 0 || !lines.includes("AB_DONE")) { problems(); return fail("Vivado did not finish (exit " + result.status + ")"); }
+		if (spec.stage === "bitstream") {
+			const name = lines.find((line) => line.startsWith("AB_BITSTREAM "))?.slice(13);
+			const bit = name ? path.resolve("factory", "reports", name) : undefined;
+			const fresh = bit && existsSync(bit) && statSync(bit).size > 0 && statSync(bit).mtimeMs >= started;
+			if (!fresh) return fail("no fresh bitstream from this build in factory/reports/");
+		}
+		console.log("BENCH_AUTO build PASS (" + stages.join(", ") + " completed by Vivado on " + spec.xpr + "; reports in factory/reports/)");
+	} finally {
+		for (const entry of readdirSync(xprDir)) if (!keep(entry)) rmSync(path.join(xprDir, entry), { recursive: true, force: true });
+		if (existsSync(backup)) cpSync(backup, xprDir, { recursive: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
 function run() {
 	if (!check) return fail("unknown check " + name);
+	if (check.build) return build(check.build);
 	if (check.integration) return integrate(check.integration);
 	// A file the task adds does not exist before the implementer writes it, so the baseline runs without it.
 	const design = config.design.filter((file) => existsSync(file) || !(config.added ?? []).includes(file));
