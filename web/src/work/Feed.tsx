@@ -1,4 +1,4 @@
-import { t } from "../i18n.ts";
+import { t, type UiLanguage } from "../i18n.ts";
 import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
@@ -35,6 +35,11 @@ interface FeedProps {
 	commandProposal?: ProposalEvent;
 	resolvingCommand?: boolean;
 	onResolveCommand?: (proposal: ProposalEvent, accept: boolean) => void | Promise<void>;
+}
+
+/** Label of a command approval card. Known labels are translated; host names and other text pass through. */
+export function approvalLabel(label: string | undefined, language?: UiLanguage): string {
+	return t(label || "Run command", language);
 }
 
 export function Feed({
@@ -258,7 +263,7 @@ export function Feed({
 			<span className="mono work-tool">{item.tool}</span><span className="work-target" title={item.target}>{item.target}</span>
 		</button>
 		{commandProposal && <div className="work-approval" role="group" aria-label={t("Approve command")}>
-			<span className="work-approval-label">{commandProposal.label || "Run command"}</span>
+			<span className="work-approval-label">{approvalLabel(commandProposal.label)}</span>
 			<code className="mono work-approval-command">{commandProposal.command ?? commandProposal.path}</code>
 			<div className="work-actions">
 				<button type="button" className="btn btn-primary small" disabled={resolvingCommand} onClick={() => void onResolveCommand?.(commandProposal, true)}>{t("Run")}</button>

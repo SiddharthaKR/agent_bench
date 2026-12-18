@@ -19,7 +19,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
-import { describeAutoFactoryPlan, prepareAutoFactory } from "./factory/auto.ts";
+import { describeAutoFactoryPlan, fingerprintAutoFactory, prepareAutoFactory } from "./factory/auto.ts";
 import { describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
@@ -220,6 +220,10 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						text: `Could not draft a valid workflow:\n${res.errors.map((e) => `- ${e}`).join("\n")}`,
 					};
 				},
+				previewWorkflow: async (req) => {
+					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
+					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false };
+				},
 				runWorkflow: async (req, signal) => {
 					let workflow: Workflow | undefined;
 					let generated: Record<string, string> | undefined;
@@ -229,6 +233,9 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
 						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
 						if (!auto.ok) return { ok: false, text: auto.text };
+						if (req.approvedPlan && fingerprintAutoFactory(auto) !== req.approvedPlan) {
+							return { ok: false, text: "The project changed after the plan was approved, so nothing ran. Prepare the task again and show the new plan." };
+						}
 						workflow = auto.workflow;
 						generated = auto.files;
 						required = auto.inputs;

@@ -7,6 +7,7 @@
  * inputs that prepareFactoryCandidate writes into the isolated candidate only. Anything ambiguous or
  * unsupported stops here with the candidates or the precise reason, before any worker or build call.
  */
+import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
@@ -237,6 +238,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	};
 	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path))])];
 	return { ok: true, plan, workflow, files, inputs };
+}
+
+/** Identity of a prepared task: an approved plan runs only if preparing again gives the same workflow and inputs. */
+export function fingerprintAutoFactory(result: Extract<AutoFactoryResult, { ok: true }>): string {
+	return createHash("sha256").update(JSON.stringify([result.workflow, result.files, result.inputs, result.plan.factsHash])).digest("hex");
 }
 
 /** A compact plan for the conversation: target, files that may change, checks and limits. */

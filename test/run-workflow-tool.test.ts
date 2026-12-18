@@ -305,3 +305,49 @@ it.each([
 	// No worker prompt asks for an edit.
 	expect(prompts.some((p) => p.includes("Make exactly this change"))).toBe(false);
 }, 60000);
+
+// REL3-A3: the prepared plan is shown for approval before any worker starts, and the approved plan is the one that runs.
+async function withApproval(project: string, request: string, decide: (proposal: Extract<SessionEvent, { type: "proposal" }>) => Promise<boolean>, language?: "ja") {
+	const model = scripted(`@tool run_workflow\ntask: ${request}\n@end`);
+	const engine = createEngine({ root, defaultFolder: project, fetchFn: model.fetchFn });
+	const session = await engine.createSession({ agent: "helper", server: "local", folder: project, askFirst: true, ...(language ? { responseLanguage: language } : {}) });
+	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
+	const idle = new Promise<void>((resolve) => {
+		const off = session.subscribe((event) => {
+			if (event.type === "proposal" && event.state === "pending") {
+				cards.push(event);
+				void decide(event).then((ok) => session.resolve(event.id, ok));
+			}
+			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+		});
+	});
+	session.send(request);
+	await idle;
+	const step = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
+	return { step, cards, calls: model.count() };
+}
+
+it.each([
+	["English", "Run the factory to change FIFO depth from 16 to 32.", undefined],
+	["Japanese", "ファクトリーで FIFO の深さを 16 から 32 に変更してください。", "ja" as const],
+])("shows the factory plan for approval and runs nothing when the user declines (%s)", async (_locale, request, language) => {
+	await cp(fifoFixture, folder, { recursive: true });
+	const { step, cards, calls } = await withApproval(folder, request, async () => false, language);
+	expect(cards).toHaveLength(1);
+	expect(cards[0]).toMatchObject({ kind: "command", label: "Run factory task" });
+	expect(cards[0]!.command).toContain("Target: sync_fifo in hw/rtl/sync_fifo.sv");
+	expect(cards[0]!.command).toContain("May change: hw/rtl/sync_fifo.sv, hw/rtl/stream_top.sv");
+	expect(step?.status).toBe("rejected");
+	expect(calls).toBe(2);
+	await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
+});
+
+it("runs nothing when the project changes after the plan was approved", async () => {
+	await cp(fifoFixture, folder, { recursive: true });
+	const { step } = await withApproval(folder, "Run the factory to change FIFO depth from 16 to 32.", async () => {
+		await writeFile(path.join(folder, "hw", "rtl", "stream_top.sv"), (await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")) + "\n// edited\n");
+		return true;
+	});
+	expect(step?.result).toContain("changed after the plan was approved");
+	await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
+});
