@@ -56,6 +56,20 @@ function settle(run: { state: WorkflowRunState; subscribe(fn: (event: { type: st
 	});
 }
 
+it("stops at the first check without any worker call when the simulator is unavailable", async () => {
+	const key = Object.keys(process.env).find((k) => k.toLowerCase() === "path")!;
+	vi.stubEnv(key, path.dirname(process.execPath));
+	const model = hangingModel();
+	const engine = createEngine({ root, defaultFolder: folder, fetchFn: model.fetchFn });
+	const run = await engine.createWorkflowRun({ workflow: await prepared(), task: request, folder, server: "local" });
+	run.start();
+	await settle(run, ["failed", "done", "stopped"]);
+	expect(run.state.status).toBe("failed");
+	expect(run.state.steps.find((s) => s.stepId === "baseline")?.text).toMatch(/could not run iverilog/);
+	expect(model.requests()).toBe(0);
+	expect(run.state.verifiedCandidate).toBeUndefined();
+}, 60000);
+
 describe.skipIf(!hasIcarus)("automatic factory runs in the engine", () => {
 	it("re-runs a saved automatic task by preparing its inputs again", async () => {
 		const model = hangingModel();

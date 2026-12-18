@@ -193,6 +193,24 @@ describe("automatic factory preparation", () => {
 		expect(result.plan.editable.every((f) => /\.s?v$/.test(f))).toBe(true);
 	});
 
+	// REL3-A6: early, precise refusals before any copy, worker or build.
+	it.each([
+		["a block design in the simulation set", (xml: string) => xml.replace("</FileSet>", '<File Path="$PSRCDIR/sources_1/bd/design_1/design_1.bd"><FileInfo><Attr Name="UsedIn" Val="simulation"/></FileInfo></File></FileSet>'), "bd", /design_1.bd. VHDL, IP and block designs need the Vivado simulator/],
+		["a listed file missing on disk", (xml: string) => xml.replace("</FileSet>", '<File Path="$PPRDIR/../../rtl/missing_mod.sv"/></FileSet>'), "", /missing: hw\/rtl\/missing_mod.sv/],
+	])("refuses with %s", async (_name, edit, bd, reason) => {
+		const root = await copyFixture();
+		const xpr = path.join(root, "hw", "vivado", "fifo_demo_prj", "fifo_demo_prj.xpr");
+		await writeFile(xpr, edit(await readFile(xpr, "utf8")));
+		if (bd) {
+			const dir = path.join(root, "hw", "vivado", "fifo_demo_prj", "fifo_demo_prj.srcs", "sources_1", "bd", "design_1");
+			await mkdir(dir, { recursive: true });
+			await writeFile(path.join(dir, "design_1.bd"), "{}");
+		}
+		const result = await prepareAutoFactory(root, english);
+		expect(result).toMatchObject({ ok: false, reason: "unsupported" });
+		expect(result.ok ? "" : result.text).toMatch(reason);
+	});
+
 	it("asks for the module when the request names none it can match", async () => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Make the design faster.");
