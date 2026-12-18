@@ -30,6 +30,8 @@ export interface AutoFactoryPlan {
 	/** The user's request, verbatim. */
 	request: string;
 	target: { module: string; file: string; instances: { parent: string; name: string; file: string }[] };
+	/** verify runs checks only: no editing worker, no promotion. */
+	operation: "modify" | "verify";
 	/** The only source files a worker may change. */
 	editable: string[];
 	checks: { id: string; description: string }[];
@@ -54,6 +56,20 @@ function matchModules(request: string, names: string[]): string[] {
 	if (exact.length) return exact;
 	const words = [...new Set((request.match(/[A-Za-z][A-Za-z0-9_]{2,}/g) ?? []).map((w) => w.toLowerCase()))];
 	return names.filter((name) => name.toLowerCase().split("_").some((part) => part.length >= 3 && words.includes(part)));
+}
+
+/**
+ * Verification-only when the request says not to edit, or asks to verify/check/test and names no change.
+ * Deterministic: a model never widens a verify request into an edit.
+ */
+export function operationOf(request: string): "modify" | "verify" {
+	const noEdit = /\b(?:without|no)\s+(?:edit|editing|chang|modif)|\b(?:do not|don't|dont|never)\s+(?:edit|change|modify|touch)\b|read[- ]only/i.test(request)
+		|| /(?:編集|変更|修正)(?:せず|しない|しないで|なし)/.test(request);
+	if (noEdit) return "verify";
+	const verifyWord = /\b(?:verify|check|test|validate|simulate)\b/i.test(request) || /検証|確認|テスト/.test(request);
+	const changeWord = /\b(?:change|add|fix|modify|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|debug)\b/i.test(request)
+		|| /変更|追加|修正|実装|削除|置き換|直し/.test(request);
+	return verifyWord && !changeWord ? "verify" : "modify";
 }
 
 export interface AutoFactoryOptions {
@@ -117,7 +133,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const designSet = new Set(designFiles);
 	const modules = facts.modules.map((m) => ({ ...m, file: toRoot(m.file) })).filter((m) => designSet.has(m.file));
 	const names = [...new Set(modules.map((m) => m.name))].sort();
-	const matched = matchModules(request, names);
+	const operation = operationOf(request);
+	let matched = matchModules(request, names);
+	// Verifying the whole design needs no module name: use the project's top.
+	if (operation === "verify" && !matched.length && facts.top && names.includes(facts.top.name)) matched = [facts.top.name];
 	if (!matched.length) {
 		return { ok: false, reason: "no-target", candidates: names, text: `The request does not name a module in ${facts.xpr}. Name the module to change:\n${names.map((n) => `- ${n}`).join("\n")}` };
 	}
@@ -130,26 +149,31 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	}
 	const target = definitions[0]!;
 	const instances = modules.flatMap((m) => m.instances.filter((i) => i.module === target.name).map((i) => ({ parent: m.name, name: i.name, file: m.file })));
-	const editable = [...new Set([target.file, ...instances.map((i) => i.file)])];
+	const verify = operation === "verify";
+	const editable = verify ? [] : [...new Set([target.file, ...instances.map((i) => i.file)])];
 
 	const limitations: string[] = [];
 	const checks: AutoFactoryPlan["checks"] = [];
 	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean }> = {};
 	if (simulation?.top && benchFiles.length) {
-		checks.push({ id: "regression", description: `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
+		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
+	} else if (verify) {
+		return { ok: false, reason: "unsupported", text: `${facts.xpr} has no self-checking simulation bench, so there is no check to run without editing. Add a simulation bench to the project, or ask for a change task that writes an independent bench.` };
 	} else {
 		limitations.push("The project has no self-checking simulation bench, so preserved behavior is not checked.");
 	}
-	checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
-	checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, control: true };
+	if (!verify) {
+		checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
+		checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, control: true };
+	}
 	limitations.push("Simulation uses Icarus Verilog. Synthesis, implementation and timing are not run by this task.");
 	if (facts.ips.length || facts.blockDesigns.length) limitations.push("IP and block designs are not simulated locally.");
 
-	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
+	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, target: { module: target.name, file: target.file, instances }, editable, checks, limitations };
 	const goal = {
 		goalChecks: checks.map((c) => c.id),
-		requirements: [
+		requirements: verify ? [{ id: "request", text: request, checks: ["regression"] }] : [
 			{ id: "request", text: request, checks: ["acceptance"] },
 			...(checkConfig.regression ? [{ id: "preserve", text: `Preserve the behavior checked by the project's simulation bench ${simulation!.top}.`, checks: ["regression"] }] : []),
 		],
@@ -169,7 +193,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		`Vivado project: ${facts.xpr}${facts.part ? ` (part ${facts.part})` : ""}.`,
 		`Target module ${target.name} is defined in ${target.file}.`,
 		...instances.map((i) => `It is instantiated as ${i.name} in ${i.parent} (${i.file}).`),
-		`Edit only: ${editable.join(", ")}. Keep ports, reset behavior and anything the request does not change.`,
+		verify ? "This is a verification-only task. No file may be edited." : `Edit only: ${editable.join(", ")}. Keep ports, reset behavior and anything the request does not change.`,
 	].join("\n");
 	const implement: AgentStep = {
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
@@ -185,23 +209,27 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });
-	const steps: Workflow["steps"] = [
+	const steps: Workflow["steps"] = verify ? [command("regression", "Run the project's bench")] : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
 		implement,
 		testbench,
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
 		command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 }),
+	];
+	steps.push(
 		{
 			id: "review", name: "Review the evidence", type: "agent", agent: "verifier", takeover: "default", tools: ["read_file"],
 			goalChecks: checks.map((c) => c.id),
-			task: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}`,
+			task: verify
+				? `Report what the project's checks establish for this request and what they do not cover. Do not propose edits.\nRequest:\n${request}\n\n${scope}`
+				: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}`,
 		},
-	];
+	);
 	const workflow: Workflow = {
 		id: "auto-factory",
-		name: `Factory task • ${target.name}`,
+		name: `${verify ? "Verify" : "Factory task"} • ${target.name}`,
 		description: `Prepared automatically from ${facts.xpr}.`,
-		factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed" },
+		factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", ...(verify ? { promote: false } : {}) },
 		task: request,
 		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH },
 		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
@@ -217,9 +245,11 @@ export function describeAutoFactoryPlan(plan: AutoFactoryPlan): string {
 		`Project: ${plan.sourceRoot}`,
 		`Vivado project: ${plan.xpr}${plan.part ? ` (part ${plan.part})` : ""}`,
 		`Target: ${plan.target.module} in ${plan.target.file}${plan.target.instances.length ? `; instances ${plan.target.instances.map((i) => `${i.parent}.${i.name}`).join(", ")}` : ""}`,
-		`May change: ${plan.editable.join(", ")}`,
+		plan.operation === "verify" ? "May change: nothing (verification only)" : `May change: ${plan.editable.join(", ")}`,
 		`Checks: ${plan.checks.map((c) => `${c.id} — ${c.description}`).join(" ")}`,
 		...plan.limitations.map((l) => `Limit: ${l}`),
-		"The open project is not changed. Verified results are published as a separate candidate snapshot.",
+		plan.operation === "verify"
+			? "The checks run on an isolated copy. Nothing is edited, published or applied."
+			: "The open project is not changed. Verified results are published as a separate candidate snapshot.",
 	].join("\n");
 }

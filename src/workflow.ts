@@ -119,7 +119,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 	if (workflow.factory) {
 		if (workflow.factory.version !== 1 || !workflow.factory.goal?.trim() || !["checkpointed", "yolo"].includes(workflow.factory.mode ?? "checkpointed")) problems.push("Invalid factory version, goal path, or mode.");
 		const factory = workflow.factory;
-		for (const key of ["errorHints", "think"] as const) {
+		for (const key of ["errorHints", "think", "promote"] as const) {
 			if (factory[key] !== undefined && typeof factory[key] !== "boolean") problems.push(`Factory ${key} must be true or false.`);
 		}
 		if (factory.timeScale !== undefined && (typeof factory.timeScale !== "number" || !Number.isFinite(factory.timeScale) || factory.timeScale < 0.25)) problems.push("Factory time scale must be a number of at least 0.25.");
@@ -1379,7 +1379,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 		}
 		if (!missing.length) {
 			try {
-				if (deps.promoteFactoryCandidate) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
+				if (deps.promoteFactoryCandidate && workflow.factory.promote !== false) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
 			} catch (error) {
 				if (error instanceof FactoryPromotionError && active(owner)) final.promotionFailure = error.message;
 				throw error;

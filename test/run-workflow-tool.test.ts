@@ -280,3 +280,28 @@ it.each([
 	expect(step?.result).toContain("Vivado project: hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
 	expect(step?.result).not.toContain("alt/b/b.xpr");
 }, 60000);
+
+it.each([
+	["English", "Verify sync_fifo without editing it.", undefined],
+	["Japanese", "sync_fifo を編集せずに検証してください。", "ja" as const],
+])("runs a verification-only request with no editing worker (%s)", async (_locale, request, language) => {
+	await cp(fifoFixture, folder, { recursive: true });
+	const prompts: string[] = [];
+	let calls = 0;
+	const engine = createEngine({
+		root, defaultFolder: folder,
+		fetchFn: async (_url, init) => {
+			calls++;
+			const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
+			prompts.push(body.messages.map((m) => m.content).join("\n"));
+			const content = calls === 1 ? `@tool run_workflow\ntask: ${request}\n@end` : "Done.";
+			return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+		},
+	});
+	const step = await sendOnce(engine, folder, request, language);
+	expect(step?.result).toContain("May change: nothing (verification only)");
+	expect(step?.result).toContain("Changed files: none");
+	expect(step?.result).not.toContain("Published snapshot");
+	// No worker prompt asks for an edit.
+	expect(prompts.some((p) => p.includes("Make exactly this change"))).toBe(false);
+}, 60000);

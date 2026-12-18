@@ -103,6 +103,34 @@ describe("automatic factory preparation", () => {
 		expect(result.ok ? "" : result.text).toContain("call run_workflow again with project set to the chosen path");
 	});
 
+	it.each([
+		["English", "Verify sync_fifo without editing it."],
+		["Japanese", "sync_fifo を編集せずに検証してください。"],
+		["English, whole design", "Check that the design still passes its bench. Do not change anything."],
+	])("prepares a verification-only task with no editing step (%s)", async (_locale, request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).toBe("verify");
+		expect(result.plan.editable).toEqual([]);
+		expect(result.plan.checks.map((c) => c.id)).toEqual(["regression"]);
+		for (const step of result.workflow.steps) {
+			if (step.type === "agent") expect(step.outputs ?? [], step.id).toEqual([]);
+			if (step.type === "agent") expect(step.tools, step.id).toEqual(["read_file"]);
+		}
+		expect(result.workflow.steps.map((s) => s.id)).toEqual(["regression", "review"]);
+	});
+
+	it("refuses a verification-only task when the project has no bench to run", async () => {
+		const root = await copyFixture();
+		const xpr = path.join(root, "hw", "vivado", "fifo_demo_prj", "fifo_demo_prj.xpr");
+		await writeFile(xpr, (await readFile(xpr, "utf8")).replace(/<File Path="\$PPRDIR\/..\/..\/tb\/tb_stream_top.sv">[\s\S]*?<\/File>/, ""));
+		const result = await prepareAutoFactory(root, "Verify sync_fifo without editing it.");
+		expect(result).toMatchObject({ ok: false, reason: "unsupported" });
+		expect(result.ok ? "" : result.text).toContain("no self-checking simulation bench");
+	});
+
 	it("asks for the module when the request names none it can match", async () => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, "Make the design faster.");
@@ -313,6 +341,41 @@ endmodule
 		const out = await acceptance(bench, changeDepth);
 		expect(out.code).not.toBe(0);
 		expect(out.text).toMatch(reason);
+	}, 60000);
+
+	it.skipIf(!hasSimulator)("runs a verification-only task without any editing worker or promotion", async () => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const before = await listFiles(root);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		try {
+			const result = await prepareAutoFactory(root, "Verify sync_fifo without editing it.");
+			if (!result.ok) throw new Error(result.text);
+			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
+			const called: string[] = [];
+			const run = createWorkflowRun("auto", result.workflow, "Verify sync_fifo without editing it.", {
+				...candidate, exec: realExec, knownServers: ["a"], defaultServer: "a",
+				runAgent: async (step) => {
+					called.push(step.id);
+					return { ok: true, text: "Reviewed", server: step.server, model: "scripted" };
+				},
+			});
+			const finished = new Promise<void>((resolveDone) => run.subscribe((event) => {
+				if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) resolveDone();
+			}));
+			run.start();
+			await finished;
+			expect(run.state.status, run.state.log.join("\n")).toBe("done");
+			expect(called).toEqual(["review"]);
+			expect(run.state.verifiedCandidate?.checkStepIds).toEqual(["regression"]);
+			expect(run.state.factory?.promotedWorkspace).toBeUndefined();
+			expect(await factoryCandidateChanges(candidate.workspace)).toEqual([]);
+			expect(await listFiles(root)).toEqual(before);
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	}, 60000);
 
 	it.skipIf(!hasSimulator)("accepts a bench that checks the change and fails on the unmodified design", async () => {
