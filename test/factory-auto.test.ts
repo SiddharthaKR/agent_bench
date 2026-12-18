@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 import { prepareAutoFactory } from "../src/factory/auto.ts";
-import { prepareFactoryCandidate } from "../src/factory/candidate.ts";
+import { describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
 import { realExec } from "../src/tools/exec.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
@@ -218,6 +218,20 @@ endmodule
 			expect(await readFile(path.join(candidate.workspace, "hw", "rtl", "stream_top.sv"), "utf8")).toContain(".DEPTH(32)");
 			expect(await listFiles(root)).toEqual(before);
 			expect(await readFile(path.join(root, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+			// A4: a reviewable result that names the changes and says nothing was applied. Generated inputs are not changes.
+			const changes = await factoryCandidateChanges(candidate.workspace);
+			expect(changes).toEqual([
+				{ path: "factory/tests/acceptance_tb.sv", status: "added", added: bench.split("\n").length - 1, removed: 0 },
+				{ path: "hw/rtl/stream_top.sv", status: "modified", added: 1, removed: 1 },
+			]);
+			const text = describeFactoryResult(run.state, changes, await factoryCandidateDiffs(candidate.workspace, changes));
+			expect(text).toContain("Verified candidate: regression, acceptance passed on the final revision.");
+			expect(text).toContain(`Candidate: ${candidate.workspace}`);
+			expect(text).toContain(`Published snapshot: ${run.state.factory!.promotedWorkspace}`);
+			expect(text).toContain("- modified hw/rtl/stream_top.sv (+1 -1)");
+			expect(text).toContain("-\tsync_fifo #(.WIDTH(8), .DEPTH(16)) u_fifo (");
+			expect(text).toContain("+\tsync_fifo #(.WIDTH(8), .DEPTH(32)) u_fifo (");
+			expect(text).toContain("Not applied to the open project.");
 		} finally {
 			vi.unstubAllEnvs();
 		}

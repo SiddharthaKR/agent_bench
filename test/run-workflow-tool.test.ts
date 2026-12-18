@@ -229,6 +229,8 @@ it.each([
 	expect(step?.result).toContain("Vivado project: hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
 	expect(step?.result).toContain("Target: sync_fifo in hw/rtl/sync_fifo.sv; instances stream_top.u_fifo");
 	expect(step?.result).not.toContain("Unknown workflow");
+	expect(step?.result).toMatch(/^Candidate: .+candidate$/m);
+	expect(step?.result).toContain("Not applied to the open project.");
 	const savedDirs = await readdir(path.join(root, "runs", "workflow-runs"));
 	expect(savedDirs).toHaveLength(1);
 	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", savedDirs[0]!, "run.json"), "utf8")) as { workflow: { id: string }; task: string };

@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { loadProjectConfig } from "../project.ts";
-import type { AgentStep, Workflow } from "../shared/api.ts";
+import { lineDiff } from "../diff.ts";
+import type { AgentStep, Workflow, WorkflowRunState } from "../shared/api.ts";
 import { copyProjectSources } from "../try-both.ts";
 import { resolveInWorkspace } from "../tools/paths.ts";
 import { candidateRevision } from "./supervisor.ts";
@@ -196,4 +197,62 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 
 export function factoryToolSelection(profile: string[], selected?: string[]) {
 	return (selected ?? profile).filter(tool => safeTools.has(tool));
+}
+
+export interface FactoryCandidateChange { path: string; status: "added" | "modified" | "deleted"; added: number; removed: number }
+
+const changeSkip = new Set([".git", ".build", ".Xil", "node_modules", "runs", "dist"]);
+
+/** REL3-A4: what a factory candidate changed relative to its sealed copy of the source. Generated check inputs are not changes. */
+export async function factoryCandidateChanges(workspace: string): Promise<FactoryCandidateChange[]> {
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(path.dirname(workspace), "candidate.json"), "utf8"));
+	const generated = new Set(record.generated ?? []);
+	const current = new Map<string, string>();
+	for (const entry of await readdir(workspace, { withFileTypes: true, recursive: true })) {
+		if (!entry.isFile()) continue;
+		const rel = path.relative(workspace, path.join(entry.parentPath, entry.name)).replace(/\\/g, "/");
+		if (rel.split("/").slice(0, -1).some(part => changeSkip.has(part) || /\.(?:runs|cache|sim)$/.test(part))) continue;
+		current.set(rel, hash(await readFile(path.join(workspace, rel))));
+	}
+	const changes: FactoryCandidateChange[] = [];
+	for (const name of [...new Set([...Object.keys(record.files), ...current.keys()])].sort()) {
+		if (generated.has(name) || record.files[name] === current.get(name)) continue;
+		const status = !Object.hasOwn(record.files, name) ? "added" : current.has(name) ? "modified" : "deleted";
+		const after = status === "deleted" ? "" : await readFile(path.join(workspace, name), "utf8");
+		const before = status === "added" ? "" : await readFile(path.join(record.source, name), "utf8").catch(() => "");
+		const diff = lineDiff(before, after, 0);
+		changes.push({ path: name, status, added: diff.filter(l => l.kind === "add").length, removed: diff.filter(l => l.kind === "del").length });
+	}
+	return changes;
+}
+
+/** A reviewable result for the conversation: verification, where the candidate is, what changed, and that nothing was applied. */
+export function describeFactoryResult(state: WorkflowRunState, changes: FactoryCandidateChange[], diffs: Record<string, string> = {}): string {
+	const factory = state.factory;
+	if (!factory) return "";
+	const lines = [state.verifiedCandidate
+		? `Verified candidate: ${state.verifiedCandidate.checkStepIds.join(", ")} passed on the final revision.`
+		: "Not verified: the required checks did not all pass on the final revision."];
+	lines.push(`Candidate: ${factory.workspace}`);
+	if (factory.promotedWorkspace) lines.push(`Published snapshot: ${factory.promotedWorkspace}`);
+	lines.push(changes.length ? "Changed files:" : "Changed files: none");
+	for (const change of changes) {
+		lines.push(`- ${change.status} ${change.path} (+${change.added} -${change.removed})`);
+		if (diffs[change.path]) lines.push(diffs[change.path]!);
+	}
+	lines.push("Not applied to the open project. Applying the change needs the user's approval.");
+	return lines.join("\n");
+}
+
+/** Up to `maxLines` changed lines per modified file, for a concise review. */
+export async function factoryCandidateDiffs(workspace: string, changes: FactoryCandidateChange[], maxLines = 20): Promise<Record<string, string>> {
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(path.dirname(workspace), "candidate.json"), "utf8"));
+	const out: Record<string, string> = {};
+	for (const change of changes.filter(c => c.status === "modified")) {
+		const diff = lineDiff(await readFile(path.join(record.source, change.path), "utf8").catch(() => ""), await readFile(path.join(workspace, change.path), "utf8"), 0);
+		const shown = diff.slice(0, maxLines).map(l => (l.kind === "add" ? "+" : "-") + l.text);
+		if (diff.length > maxLines) shown.push(`… ${diff.length - maxLines} more changed lines`);
+		out[change.path] = shown.join("\n");
+	}
+	return out;
 }

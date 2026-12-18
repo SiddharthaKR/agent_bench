@@ -20,7 +20,7 @@ import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
 import { describeAutoFactoryPlan, prepareAutoFactory } from "./factory/auto.ts";
-import { prepareFactoryCandidate } from "./factory/candidate.ts";
+import { describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
 import { attachWorkflowRunSaver } from "./run-store.ts";
@@ -296,6 +296,11 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						if (firstFailure) {
 							const capped = firstFailure.text.split(/\r?\n/).slice(0, 40).join("\n");
 							lines.push("", `First failure (${firstFailure.name}):`, capped);
+						}
+						if (finalState.factory) {
+							// REL3-A4: say what changed, where the candidate is and that nothing was applied.
+							const changes = await factoryCandidateChanges(finalState.factory.workspace).catch(() => []);
+							lines.push("", describeFactoryResult(finalState, changes, await factoryCandidateDiffs(finalState.factory.workspace, changes).catch(() => ({}))));
 						}
 						const ok = finalState.status === "done" || (finalState.status === "stopped" && finalState.stoppedAtStep !== undefined);
 						return { ok, text: lines.join("\n") };
