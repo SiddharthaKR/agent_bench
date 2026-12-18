@@ -198,6 +198,17 @@ function run() {
 	if (!top) top = /^\\s*module\\s+([A-Za-z_]\\w*)/m.exec(readFileSync(check.files[0], "utf8"))?.[1];
 	if (!top) return fail("no module found in " + check.files[0]);
 	if (check.modules) return elaborate(files, top, check.modules);
+	if (check.reproduce) {
+		// REL3-C1: the reproducer runs on the sealed original design and must report a mismatch there. A pass, a broken
+		// bench or an unavailable simulator proves nothing about the reported problem, so no repair may start.
+		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
+		const shown = simulate(original, top, check.seconds);
+		show({ stdout: shown.text });
+		if (shown.ok) return fail("the reproducer passes on the unmodified design, so the reported problem is not shown. No RTL was changed.");
+		if (shown.kind !== "mismatch") return fail("the reproducer could not show the reported problem (" + shown.kind + ": " + shown.reason + "). No RTL was changed.");
+		console.log("reproduced: the bench fails on the unmodified design (" + shown.reason + ")");
+		return;
+	}
 	const result = simulate(files, top, check.seconds);
 	show({ stdout: result.text });
 	if (!result.ok) return fail(result.reason);

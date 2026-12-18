@@ -235,7 +235,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 
 	const limitations: string[] = [];
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; modules?: string[]; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; modules?: string[]; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
@@ -247,6 +247,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (!verify) {
 		checks.push({ id: "acceptance", description: `An independent bench at ${AUTO_ACCEPTANCE_PATH}, written by a separate test worker for the requested change.` });
 		checkConfig.acceptance = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, control: true };
+	}
+	if (operation === "debug") {
+		// REL3-C1: the reported failure must be shown on the unmodified design before any repair. Not a goal check.
+		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true };
+		limitations.push("Before any repair, the reproducer must fail on the unmodified design with a reported mismatch. If it passes, does not compile or cannot run, no RTL is edited.");
 	}
 	if (added.length) {
 		if (!facts.top) return { ok: false, reason: "unsupported", text: `${facts.xpr} names no design top, so the added module cannot be checked for reachability.` };
@@ -281,7 +286,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	};
 	// New files have no original: the control drops them.
 	const original = Object.fromEntries(editable.map((file) => [file, added.some((a) => a.file === file) ? "" : `${AUTO_ORIGINAL_DIR}/${file}`]));
-	const commands = Object.fromEntries([...checks.map((c) => c.id), ...(checkConfig.integrate ? ["integrate"] : [])].map((id) => [id, `node ${AUTO_DRIVER_PATH} ${id}`]));
+	const commands: Record<string, string | { run: string; exitCodeOnly: true }> = Object.fromEntries([...checks.map((c) => c.id), ...(checkConfig.integrate ? ["integrate"] : [])].map((id) => [id, `node ${AUTO_DRIVER_PATH} ${id}`]));
+	// The reproducer's own failure lines are the expected evidence; the driver's exit code carries the verdict.
+	if (checkConfig.reproduce) commands.reproduce = { run: `node ${AUTO_DRIVER_PATH} reproduce`, exitCodeOnly: true };
 	const files: Record<string, string> = {
 		"project.json": JSON.stringify({ commands }, null, "\t") + "\n",
 		[AUTO_GOAL_PATH]: JSON.stringify(goal, null, "\t") + "\n",
@@ -303,7 +310,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
 		tools: ["read_file", "search_code", "replace_lines", "write_file"],
 		// REL3-G4: workers never write the project file; only the harness's integrate step changes it.
-		protect: [facts.xpr],
+		// REL3-C1: a debug repair never changes the reproducer that proved the problem.
+		protect: [facts.xpr, ...(operation === "debug" ? [AUTO_ACCEPTANCE_PATH] : [])],
 		task: operation === "debug"
 			? `Fix this problem reported by the user:\n${request}\n\nA separate worker wrote the reproducer ${AUTO_ACCEPTANCE_PATH}; it fails on the current design. Read it and the failing output, find the cause in the design (not the bench), and make the smallest repair.\n\n${scope}`
 			: `Make exactly this change requested by the user:\n${request}\n\n${scope}`,
@@ -319,7 +327,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });
 	const steps: Workflow["steps"] = verify ? [command("regression", "Run the project's bench")] : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
-		...(operation === "debug" ? [testbench, implement] : [implement, testbench]),
+		...(operation === "debug" ? [testbench, command("reproduce", "Confirm the reported failure on the unmodified design"), implement] : [implement, testbench]),
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
 		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),

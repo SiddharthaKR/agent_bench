@@ -180,7 +180,9 @@ describe("automatic factory preparation", () => {
 		expect(result.ok, result.ok ? "" : result.text).toBe(true);
 		if (!result.ok) return;
 		expect(result.plan.operation).toBe("debug");
-		expect(result.workflow.steps.map((s) => s.id)).toEqual(["baseline", "testbench", "implement", "regression", "acceptance", "review"]);
+		// The behavior (reproduced before the first write) is checked with a real simulator below.
+		expect(result.workflow.steps.map((s) => s.id)).toEqual(["baseline", "testbench", "reproduce", "implement", "regression", "acceptance", "review"]);
+		expect((result.workflow.steps.find((s) => s.id === "implement") as AgentStep).protect).toContain("factory/tests/acceptance_tb.sv");
 		const bench = result.workflow.steps.find((s) => s.id === "testbench") as AgentStep;
 		expect(bench.task).toContain("must fail on the current design");
 		const implement = result.workflow.steps.find((s) => s.id === "implement") as AgentStep;
@@ -837,6 +839,60 @@ endmodule
 		expect(out.text).toMatch(/control: the bench fails on the unmodified design/);
 		expect(out.code).toBe(0);
 	}, 60000);
+
+	// REL3-C1: the debug route proves the reported failure on the unmodified design before any RTL edit.
+	const debugRequest = "Debug stream_top: it accepts only 16 words before in_ready drops, but it must accept 32. Fix it.";
+	it.skipIf(!hasSimulator).each([
+		["a reproducer that passes on the unmodified design", depthBench("PASS: depth 32").replace("n != 32", "n != 16"), false, /reproducer passes on the unmodified design/],
+		["a broken reproducer", "module broken_tb; initial begin undefined_task(); end endmodule\n", false, /could not show the reported problem \(invalid/],
+		["a reproducer that shows the reported failure", depthBench("PASS: depth 32"), true, /reproduced: the bench fails on the unmodified design/],
+	])("checks %s before the first RTL edit", async (_name, bench, repairs, output) => {
+		const root = await copyFixture();
+		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
+		dirs.push(runs);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		try {
+			const result = await prepareAutoFactory(root, debugRequest);
+			if (!result.ok) throw new Error(result.text);
+			expect(result.workflow.steps.map((s) => s.id)).toEqual(["baseline", "testbench", "reproduce", "implement", "regression", "acceptance", "review"]);
+			const candidate = (await prepareFactoryCandidate(root, runs, "auto", result.workflow, false, result.files, result.inputs))!;
+			const called: string[] = [];
+			const run = createWorkflowRun("auto", result.workflow, debugRequest, {
+				...candidate, exec: realExec, knownServers: ["a"], defaultServer: "a",
+				runAgent: async (step) => {
+					called.push(step.id);
+					if (step.id === "testbench") {
+						await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
+						await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), bench);
+					}
+					if (step.id === "implement") {
+						const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
+						await writeFile(top, (await readFile(top, "utf8")).replace(".DEPTH(16)", ".DEPTH(32)"));
+					}
+					return { ok: true, text: "Done", server: step.server, model: "scripted" };
+				},
+			});
+			const finished = new Promise<void>((resolveDone) => run.subscribe((event) => {
+				if (event.type === "state" && ["done", "failed", "stopped"].includes(event.state.status)) resolveDone();
+			}));
+			run.start();
+			await finished;
+			const reproduce = run.state.steps.find((step) => step.stepId === "reproduce")!;
+			expect(reproduce.text).toMatch(output);
+			if (repairs) {
+				expect(run.state.status, run.state.log.join("\n")).toBe("done");
+				expect(called.slice(0, 2)).toEqual(["testbench", "implement"]);
+				expect(run.state.verifiedCandidate?.checkStepIds).toEqual(expect.arrayContaining(["acceptance", "regression"]));
+			} else {
+				expect(run.state.status).toBe("failed");
+				expect(called).toEqual(["testbench"]);
+				expect(await factoryCandidateChanges(candidate.workspace)).toEqual([expect.objectContaining({ path: "factory/tests/acceptance_tb.sv" })]);
+			}
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 120000);
 
 	async function acceptance(bench: string, changeDepth: boolean) {
 		const root = await copyFixture();
