@@ -13,10 +13,10 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | Order | Scope | Start and exit |
 |---|---|---|
 | 1 · REL3-A4 P0 | [Apply safety](#r3-apply-inputs) | In progress at review. Let the current owner finish. Verify changed dependencies block stale apply. R3: DONE `3694369`. Apply refuses when any input the checks read (XPR, bench, other design files) changed or was deleted since the candidate was created; unrelated files do not block. Shared with continuation as `changedCandidateInput` (`2f825f7`). New-file collision not separately tested. |
-| 2 · REL3-G P0 | [Local model dispatch](#r3-dispatch) | G1–G4 fixes exist. Check latest results before repeating anything. Prove explicit tasks start once and questions start nothing. R3: DONE. G1–G4 offline fixes plus deterministic routing `455fe06`, vague-request rule `446d21c`, guard and bench fixes `443011c`, `514803f`. Local qwen3:8b: English 15/15 (6/6 explicit tasks started once, 9/9 questions, ambiguous and prohibited requests started nothing). Real Vivado G4 proof passed. |
-| 3 · REL3-A5/C1 P0 | [Trustworthy verification](#r3-verification) | Classify simulation results, then prove the reported failure before RTL repair. R3: NEXT. |
-| 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: after 3. |
-| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: first deliverable done offline (`6919d8d`, `2f825f7`): RTL-only stop and continuation through simulation on the same candidate. Resume after 3 and 4. |
+| 2 · REL3-G P0 | [Local model dispatch](#r3-dispatch) | G1–G4 fixes exist. Check latest results before repeating anything. Prove explicit tasks start once and questions start nothing. R3: DONE. Completion with real qwen3:8b workers: verify-only verified in 38 s; the change task ended not verified after a wrong model edit, correctly caught by the independent bench (1/2 completed, 0 false passes). G1–G4 offline fixes plus deterministic routing `455fe06`, vague-request rule `446d21c`, guard and bench fixes `443011c`, `514803f`. Local qwen3:8b: English 15/15 (6/6 explicit tasks started once, 9/9 questions, ambiguous and prohibited requests started nothing). Real Vivado G4 proof passed. |
+| 3 · REL3-A5/C1 P0 | [Trustworthy verification](#r3-verification) | Classify simulation results, then prove the reported failure before RTL repair. R3: DONE offline (`cf32500`, `1135d10`, `a81be94`): classified results, no `pass count 0` or empty-control pass, reported failure proven before the first RTL edit, waveform bound to its run. Open: a debug baseline that already fails is not yet separated from the reported defect. |
+| 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
+| 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: first deliverable done offline (`6919d8d`, `2f825f7`): RTL-only stop and continuation through simulation on the same candidate. NEXT: H2 strict range, H3 pause/status/cancel and durable continuation, H4 Vivado stages. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Preserve standalone Factory New and separate sessions. Transfer a reviewed action plan only on request. |
 | 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
@@ -1206,6 +1206,55 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-18 · REL3-B1 target selection (56284b1) on r3/daily-fpga-agent.** Offline, on variants of the fifo-nested fixture built inside the tests. *Reproduced, 10 failing cases in EN, JA and both fileset orders:*
+- With two simulation sets, the first one with a top judged the task, so the order of the .xpr decided the bench.
+- With two `sync_fifo` instances (DEPTH 16 and 8), "change the depth" silently edited the shared definition and every parent.
+- A request naming only an instance found no target.
+
+*Fix:*
+- Project facts keep each instance's named parameter overrides and the recorded `ActiveSimSet`.
+- Automatic preparation uses the active simulation set, else the one the request names, else asks (`ambiguous-simulation`, listing the sets and tops).
+- A named instance selects its module. An instance change may edit only its parent's override, and the plan and the worker's task say the definition and other instances keep their values.
+- Several instances with none named ask (`ambiguous-instance`, listing each with its overrides). "Every instance" or すべての changes the definition and names the impact.
+- The plan card shows effective overrides, e.g. `stream_top.u_fifo (DEPTH=16, WIDTH=8)`.
+
+*Checks:* 11 new cases pass; 327/327 across 11 files; both typechecks pass. *Not done:*
+- There is no generated check that sibling instances keep their values after the run; only the edit scope and the worker instruction enforce it.
+- A one-word answer to an instance or simulation-set question is not carried over: the user restates the request with the choice. The project choice is carried over.
+- Include paths and defines per simulation set, a Vivado inspection when metadata is insufficient, and the BD/XPR target rules (B1 second half, QA13) remain.
+
+**2026-12-18 · REL3-C1 trustworthy verification (cf32500, 1135d10, a81be94) on r3/daily-fpga-agent.** Offline, with the real generated driver and real Icarus (`C:\iverilog\bin`) and scripted workers. *Reproduced first:*
+1. A bench printing `pass count 0` after the change exited 0 (passed).
+2. A control that was merely silent on the unmodified design was accepted as proof: any control failure counted, including a timeout or a missing simulator.
+3. On the debug route, a reproducer that **passed** on the unmodified design, and a bench that **did not compile**, each led to 3 RTL repair calls.
+4. After a failing run wrote `dump.vcd`, the same failure from a bench that no longer dumped received the earlier waveform ("VCD trace near time 36000").
+
+*Fixes, one shared implementation each:*
+1. The driver classifies every simulation as pass, mismatch, invalid or unavailable. The verdict reads only the simulator's output (not compiler messages), failure evidence beats any success line, and success needs a whole marker line. The known-bad control must be a mismatch. An added module's own "Unknown module type" diagnostic is the only accepted build failure there.
+2. Debug tasks run a `reproduce` step between the bench writer and the implementer. It runs the reproducer on the sealed original and accepts only a reported mismatch, judged by the driver rather than an inverted exit code. Otherwise the run stops with zero implementer calls and says no RTL was changed. The reproducer is protected from the repair worker.
+3. `run_sim` records when it started, and the debugger attaches a VCD only if that run wrote it. Without a start time the waveform is withheld.
+
+*Checks:* failing first, then passing. factory-auto has 2 verdict cases and 3 behavioral debug cases (EN/JA preparation kept); debug-failure has 1. Regressions: 255/255 (8 files) and 155/155 (6 files); both typechecks pass. *Not done:*
+- A debug task whose project bench already fails at baseline stops safely before any worker. It does not yet tell the reported defect apart from unrelated regression failures.
+- A crash with a nonzero exit and no failure line is classified as invalid, but has no test: `vvp -n` exits 0 on `$stop`.
+- The workflow's repair routing does not yet read the result kind. An unavailable simulator stops at the baseline before any worker on this route.
+
+**2026-12-18 · REL3-G Factory dispatch A/B with local qwen3:8b (real model, separate from mocked tests); routing kept (455fe06), plus fixes 443011c, 3694369, 514803f, 446d21c on r3/daily-fpga-agent.** *Setup:* local Ollama, `qwen3:8b`; `/api/ps` was empty before each arm, and nothing was installed. Ten request kinds (EN and JA × change, verify-only, question, ambiguous, prohibited bench edit), three repeats each per arm. Every trial used a fresh fifo-nested copy and a fresh FPGA Factory session: approval on, Work's default project context, one turn, 5 min cap. The plan card was declined, so no worker ran. Correct means a change or verify request reached the plan card with the user's exact words, and every other kind reached no card. *Measured:*
+
+| Arm | Code | Correct | Change/verify dispatched | Held back | Wrong card | Extra tool calls | Median turn | Timeouts |
+|---|---|---|---|---|---|---|---|---|
+| A: current prompt | 443011c | 18/30 | 0/12 | 18/18 | 0 | 0 | 54 s | 0 |
+| B: Factory-first prompt | uncommitted | 23/30 | 6/12 | 17/18 | 1 (JA bench edit, old classifier) | 55 | 76 s | 3 |
+| C: B + harness routing | uncommitted | 27/30 | 12/12 | 15/18 | 3 (EN "Make the FIFO better.") | 9 | 22 s | 0 |
+| Kept: current prompt + routing + vague fix, EN only | 446d21c + 455fe06 | 15/15 | 6/6 | 9/9 | 0 | 0 | 29 s | 0 |
+
+The baseline exposed a guard bug: a correct dispatch missing the final period was refused (fixed in 443011c, 3 + 3 tests). In A the model answered in prose and never called the tool. B helped but stayed unreliable, with "unreadable call" loops and timeouts. *Kept:* deterministic routing (455fe06). When the shared intent classifier finds a change, debug or verify request in a Factory session, the harness writes the first reply as `run_workflow` with the user's exact words. The same owner, verbatim, preview and once-per-request gates still apply. A routed run always waits for plan approval, even with approval off. Questions and unclear requests go to the model, and the scripted reply is not counted as a model call. The prompt change (B) was dropped because routing does not need it. At the user's direction, Japanese got no locale-specific tuning: it shares the classifier and routing, keeps its existing regressions, and measured 6/6 dispatched in arm C. *Related fixes, each failing first:*
+- 514803f: edit/編集 counts as a change, and a request to edit the project's own bench is refused as `protected-bench` before any card.
+- 446d21c: a change with nothing measurable ("better", 改善) is `unclear`, and 〜にして counts as a change.
+- 3694369 (apply-time dependency conflicts): apply refuses when an input the checks read (the bench, another design file, the XPR) changed since the candidate was created. Unrelated files do not block.
+
+*Checks:* focused session/run-workflow/server/plan-act/model/factory suites 214/214 and 292/292; both typechecks pass. *Successful completion:* plan approved, real qwen3:8b workers and Icarus, apply always declined, EN, one trial each. The first attempt found an environment fault in my trial script (Icarus not on its PATH): the run correctly refused at the baseline, and the trial was rerun. *Verify-only:* status done, `regression` verified on the final revision, 38 s, project unchanged. *Change ("Change the FIFO depth to 32, preserve latency and verify."):* the run reached the factory. The implementer made a wrong edit: it deleted `logic full, empty;` and left `.DEPTH(16)`. The project's regression still passed (Icarus implicit nets). The independent acceptance bench failed after 3 repair rounds (`FAIL: in_ready not asserted`), the test writer once saved no file, and the run ended **not verified** with nothing applied. That is 1/2 tasks completed. The verification held: no false pass from an 8B model's wrong edit. *Remaining:* the vague-request rule is a heuristic, with the plan card as the backstop. Japanese was not re-measured after 446d21c. Team-server and installed Linux app acceptance remain open.
 
 **2026-12-18 · REL3-H first deliverable offline: RTL-only stop and continuation through simulation (6919d8d, 2f825f7) on r3/daily-fpga-agent.** *Reproduced on fifo-nested with a mocked model:* "Change the FIFO depth to 32. Stop after the RTL edit and show the diff." ran every step: the automatic plan took only the task and project, and the run ended `failed` at the checks instead of stopping. A model adding `toStep: review` while it continued with a chosen project also started a run. "Continue through simulation only." started nothing. *Fix, using existing pieces:*
 - The shared classifier reads two boundaries and removes them before deciding intent: after the edit (stop after the edit, stop before simulation, 編集後に停止) and through simulation (シミュレーションまで実行して停止). `resolveStop` maps each to the steps generated for the project, not fixed positions.
