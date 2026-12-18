@@ -107,7 +107,7 @@ export interface SessionOptions {
 	mcpServers?: McpLibraryServer[];
 	/** Prepares an automatic factory task without running it, for the approval card. */
 	previewWorkflow?: (request: { task: string; project?: string }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[] }>;
-	runWorkflow?: (request: { workflow: string; task: string; project?: string; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean> }) => Promise<import("./types.ts").ToolOutput>;
+	runWorkflow?: (request: { workflow: string; task: string; project?: string; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
@@ -306,7 +306,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					...takeApprovedPlan(args),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
 					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
-				}, toolCtx.signal, applyHooks(args)),
+				}, toolCtx.signal, { ...applyHooks(args), onRun: (run, steps) => { liveFactoryRun = { run, steps }; } }),
 			};
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
@@ -319,6 +319,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			approvedPlans.delete(planKey(args));
 			return fingerprint ? { approvedPlan: fingerprint } : {};
 		};
+		// REL3-H3: the factory run a run_workflow call is executing, so chat can ask its status or cancel it while it works.
+		let liveFactoryRun: { run: import("./shared/engine.ts").WorkflowRun; steps: { id: string; name: string }[] } | undefined;
 		// Applying a verified factory change to the open project always asks (unless the user chose yolo), on the call's own card.
 		const workflowCalls = new Map<string, string>();
 		const applyHooks = (args: Record<string, unknown>) => {
@@ -1309,6 +1311,29 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			send(text, request) {
 				const trimmed = text.trim();
 				if (!trimmed) return;
+				// REL3-H3: a whole-message "Status" or "Cancel" acts on the working factory run now, not after it ends.
+				// "Stop after simulation" and other sentences are ordinary messages.
+				const live = options.factory && busy && liveFactoryRun && ["running", "waiting"].includes(liveFactoryRun.run.state.status) ? liveFactoryRun : undefined;
+				const control = live && (/^\s*(?:status|progress)\s*[?.!]?\s*$/i.test(trimmed) || /^(?:進捗|状況|ステータス)(?:は|を教えて(?:ください)?)?[?？。]?$/.test(trimmed) ? "status"
+					: /^\s*(?:cancel|abort|stop)(?:\s+(?:the\s+)?(?:run|task|it))?(?:\s+now)?\s*[.!]?\s*$/i.test(trimmed) || /^(?:キャンセル|中止|停止)(?:して(?:ください)?)?[。！!]?$/.test(trimmed) ? "cancel" : undefined);
+				if (live && control) {
+					const ja = options.responseLanguage === "ja";
+					const state = live.run.state;
+					const name = (id: string | null) => live.steps.find((s) => s.id === id)?.name ?? id ?? "";
+					emit({ type: "user", id: nextId("u"), text: trimmed } as unknown as SessionEvent);
+					if (control === "status") {
+						const done = state.steps.filter((s) => s.status === "passed" || s.status === "kept").map((s) => name(s.stepId));
+						emit({ type: "note", id: nextId("n"), tone: "info", text: ja
+							? `ファクトリー実行 ${live.run.id}: ${state.status} · ${name(state.current)}。完了: ${done.join(", ") || "なし"}`
+							: `Factory run ${live.run.id}: ${state.status} · ${name(state.current)}. Done: ${done.join(", ") || "none"}.` } as unknown as SessionEvent);
+					} else {
+						live.run.stop();
+						emit({ type: "note", id: nextId("n"), tone: "info", text: ja
+							? `ファクトリー実行 ${live.run.id} を停止しました。以降のステップは実行されません。開いているプロジェクトは変更されていません。`
+							: `Factory run ${live.run.id} cancelled. No further steps will run. The open project is unchanged.` } as unknown as SessionEvent);
+					}
+					return;
+				}
 				// What the user typed, when Work sends its context block with it. Only an exact ending of the message counts.
 				const typed = request?.replace(/\r\n/g, "\n").trim();
 				const ownRequest = typed && (trimmed.replace(/\r\n/g, "\n") === typed || trimmed.replace(/\r\n/g, "\n").endsWith("\n\n" + typed)) ? typed : undefined;

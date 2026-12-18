@@ -324,6 +324,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						...range,
 						...(resumed ? { startedAt: resumed.saved.startedAt } : {}),
 					}, run);
+					hooks?.onRun?.(run, prepared.steps.map((step) => ({ id: step.id, name: step.name })));
 					const onAbort = () => run.stop();
 					signal?.addEventListener("abort", onAbort, { once: true });
 					try {

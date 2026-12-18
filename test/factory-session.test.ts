@@ -27,13 +27,13 @@ const english = "Change the FIFO depth to 32, preserve latency and verify.";
 const japanese = "FIFO の深さを 32 に変更し、レイテンシを保って検証してください。";
 
 /** The chat model replies in order; workers (their prompts name the factory steps) answer "Done." unless `worker` scripts them. */
-function chatModel(replies: string[], worker?: (messages: Array<{ role: string; content: string }>) => string | undefined) {
+function chatModel(replies: string[], worker?: (messages: Array<{ role: string; content: string }>) => string | undefined | Promise<string | undefined>) {
 	const chat: string[] = [];
 	let workers = 0;
 	const fetchFn = async (_url: unknown, init?: RequestInit) => {
 		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
 		const system = body.messages[0]?.content ?? "";
-		if (!system.includes("## FPGA Factory") && !system.includes("You are plain.")) { workers++; return Response.json({ choices: [{ message: { content: worker?.(body.messages) ?? "Done." }, finish_reason: "stop" }] }); }
+		if (!system.includes("## FPGA Factory") && !system.includes("You are plain.")) { workers++; return Response.json({ choices: [{ message: { content: (await worker?.(body.messages)) ?? "Done." }, finish_reason: "stop" }] }); }
 		chat.push(system);
 		const content = replies.shift() ?? "Done.";
 		return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
@@ -517,4 +517,32 @@ describe("continuing a stopped factory run", () => {
 		expect(f.calls(f.session).at(-1)?.result).toMatch(/no stopped factory run in this session/i);
 		expect(await f.runs()).toBe(0);
 	});
+});
+
+// REL3-H3: while a factory run is working, "Status" and "Cancel" act on that run at once instead of waiting for it to end.
+describe("controlling a running factory task from chat", () => {
+	it.each([
+		["English", "Status", "Cancel"],
+		["Japanese", "進捗", "キャンセル"],
+	])("reports status read-only and cancels the same run (%s)", async (_locale, status, cancel) => {
+		let release!: () => void;
+		const blocked = new Promise<void>((resolve) => { release = resolve; });
+		let started!: () => void;
+		const working = new Promise<void>((resolve) => { started = resolve; });
+		const worker = async () => { started(); await blocked; return "Done."; };
+		const f = await openFactory(["Started.", "Cancelled as asked."], { worker });
+		const idle = f.turn(f.session, english);
+		await working;
+		const before = f.model.workers();
+		f.session.send(status);
+		const note = f.session.events.filter((e) => e.type === "note").at(-1) as { text: string } | undefined;
+		expect(note?.text).toMatch(/Factory run .+: running · Change sync_fifo/);
+		const [id] = await readdir(path.join(root, "runs", "workflow-runs"));
+		f.session.send(cancel);
+		await expect.poll(async () => JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", id!, "run.json"), "utf8")).state.status, { timeout: 10000 }).toBe("stopped");
+		release();
+		await idle;
+		expect(f.model.workers()).toBe(before);
+		expect(await f.runs()).toBe(1);
+	}, 120000);
 });
