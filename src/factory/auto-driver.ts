@@ -11,9 +11,10 @@ export const AUTO_CONFIG_PATH = "checks/bench-auto.json";
 export const AUTO_INTEGRATE_TCL = "checks/bench-auto-integrate.tcl";
 
 /**
- * REL3-G4: Tcl that adds new HDL files to the active design source set of the candidate's own project, then
- * reopens it read-only and reports membership, compile order and the elaborated instances. It finds the
- * candidate from its own location, so it holds no absolute path. Every path is a braced Tcl list element.
+ * REL3-G4: Tcl with two modes. "add" puts new HDL files in the active design source set of the candidate's own
+ * project and saves it. "check" opens it read-only and reports membership, compile order and the elaborated
+ * instances, so the check verifies a fixed revision. It finds the candidate from its own location, so it holds
+ * no absolute path. Every path is a braced Tcl list element.
  */
 export function integrationTcl(xpr: string, add: string[], top: string, modules: string[]): string {
 	const q = (p: string) => {
@@ -25,6 +26,9 @@ export function integrationTcl(xpr: string, add: string[], top: string, modules:
 		"set root [file normalize [file join [file dirname [file normalize [info script]]] ..]]",
 		`set xpr [file join $root ${q(xpr)}]`,
 		`set files [list ${add.map((f) => `[file normalize [file join $root ${q(f)}]]`).join(" ")}]`,
+		"set mode [lindex $argv 0]",
+		'if {$mode ne "add" && $mode ne "check"} { error "mode must be add or check" }',
+		'if {$mode eq "add"} {',
 		"open_project $xpr",
 		"set fs [current_fileset]",
 		'puts "AB_FILESET [get_property NAME $fs]"',
@@ -33,7 +37,12 @@ export function integrationTcl(xpr: string, add: string[], top: string, modules:
 		"}",
 		"update_compile_order -fileset $fs",
 		"close_project",
+		'puts "AB_DONE"',
+		"exit 0",
+		"}",
 		"open_project -read_only $xpr",
+		"set fs [current_fileset]",
+		'puts "AB_FILESET [get_property NAME $fs]"',
 		"set fs [current_fileset]",
 		'foreach f $files { set n [llength [get_files -quiet -of_objects $fs $f]]; puts "AB_MEMBER $n $f" }',
 		'foreach f [get_files -compile_order sources -used_in synthesis -of_objects $fs] { puts "AB_ORDER $f" }',
@@ -120,7 +129,12 @@ function findVivado() {
 }
 function integrate(spec) {
 	const vivado = findVivado();
-	if (!vivado) return fail("UNAVAILABLE: Vivado was not found, so " + spec.add.join(", ") + " was not added to " + spec.xpr + " and Vivado did not elaborate it. The simulation checks above are Icarus only.");
+	if (!vivado && spec.mode === "add") {
+		// Not a check: the simulation checks still run and report, and the required integration check says what is missing.
+		console.log("Vivado was not found, so " + spec.xpr + " is unchanged. The integration check reports this.");
+		return;
+	}
+	if (!vivado) return fail("UNAVAILABLE: Vivado was not found, so " + spec.add.join(", ") + " was not added to " + spec.xpr + " and Vivado did not elaborate it. The simulation checks are Icarus only.");
 	const xprDir = path.dirname(path.resolve(spec.xpr));
 	const xprName = path.basename(spec.xpr);
 	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-viv-"));
@@ -132,14 +146,18 @@ function integrate(spec) {
 	const originalPath = pathAttr.exec(readFileSync(path.resolve(spec.xpr), "utf8"))?.[2];
 	try {
 		const quote = (s) => process.platform === "win32" && /\\s/.test(s) ? '"' + s + '"' : s;
-		const args = ["-mode", "batch", "-source", path.resolve(spec.script), "-nojournal", "-log", path.join(dir, "vivado.log"), "-notrace"];
+		const args = ["-mode", "batch", "-source", path.resolve(spec.script), "-tclargs", spec.mode, "-nojournal", "-log", path.join(dir, "vivado.log"), "-notrace"];
 		const result = spawnSync(quote(vivado), args.map(quote), { cwd: dir, encoding: "utf8", timeout: spec.seconds * 1000, shell: process.platform === "win32", windowsHide: true });
 		const text = (result.stdout ?? "") + (result.stderr ?? "");
 		const lines = text.split(/\\r?\\n/);
 		for (const line of lines) if (/^AB_|^(?:ERROR|CRITICAL WARNING):/.test(line)) console.log(line);
 		if (result.error) return fail("could not run Vivado: " + result.error.message);
 		const error = lines.find((line) => /^ERROR:/.test(line));
-		if (result.status !== 0 || error || !lines.includes("AB_DONE")) return fail("Vivado did not finish the integration check" + (error ? ": " + error : " (exit " + result.status + ")"));
+		if (result.status !== 0 || error || !lines.includes("AB_DONE")) return fail("Vivado did not finish " + (spec.mode === "add" ? "adding the file" : "the integration check") + (error ? ": " + error : " (exit " + result.status + ")"));
+		if (spec.mode === "add") {
+			console.log("Added to the active design source set of " + spec.xpr + "; the integration check verifies it after reopening.");
+			return;
+		}
 		const norm = (p) => path.resolve(p).replace(/\\\\/g, "/").toLowerCase();
 		const order = lines.filter((line) => line.startsWith("AB_ORDER ")).map((line) => norm(line.slice(9)));
 		for (const file of spec.add) {
@@ -166,7 +184,9 @@ function integrate(spec) {
 function run() {
 	if (!check) return fail("unknown check " + name);
 	if (check.integration) return integrate(check.integration);
-	const files = [...config.design, ...check.files];
+	// A file the task adds does not exist before the implementer writes it, so the baseline runs without it.
+	const design = config.design.filter((file) => existsSync(file) || !(config.added ?? []).includes(file));
+	const files = [...design, ...check.files];
 	const missing = files.filter((file) => !existsSync(file));
 	if (missing.length) return fail("missing input " + missing.join(", "));
 	let top = check.top;
@@ -178,10 +198,12 @@ function run() {
 	if (!result.ok) return fail(result.reason);
 	if (check.control) {
 		// Known-bad control: the same bench on the sealed original design must fail, or it does not check the change.
-		const original = [...config.design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
+		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
 		const control = simulate(original, top, check.seconds);
 		if (control.ok) return fail("the bench also passes on the unmodified design, so it does not check the requested change");
-		console.log("control: the bench fails on the unmodified design (" + control.reason + ")");
+		// Worded without failure words: the workflow reads those in a passing check's output as a failure.
+		const why = /^compilation failed/.test(control.reason) ? "it does not compile without the change" : control.reason === "the bench reported a failure" ? "the bench rejects it" : control.reason;
+		console.log("control: the bench fails on the unmodified design (" + why + ")");
 	}
 	console.log("BENCH_AUTO " + name + " PASS (" + top + ")");
 }

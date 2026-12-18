@@ -148,6 +148,12 @@ describe("automatic factory preparation", () => {
 		expect(result.plan.checks.find((c) => c.id === "integration")?.description).toContain("active design source set sources_1 of hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
 		expect(result.files["checks/bench-auto-integrate.tcl"]).toContain("add_files -norecurse -fileset $fs [list $f]");
 		expect(result.workflow.steps.find((step) => step.id === "integration")).toMatchObject({ type: "command", projectCommand: "integration" });
+		// The .xpr change is a harness step before the checks, so every check passes on the final revision; workers cannot write the .xpr.
+		const order = result.workflow.steps.map((step) => step.id);
+		expect(order.indexOf("integrate")).toBeGreaterThan(order.indexOf("testbench"));
+		expect(order.indexOf("integrate")).toBeLessThan(order.indexOf("acceptance"));
+		expect(result.plan.checks.map((c) => c.id)).not.toContain("integrate");
+		for (const id of ["implement", "testbench"]) expect((result.workflow.steps.find((step) => step.id === id) as { protect?: string[] }).protect).toContain("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
 		expect((result.workflow.steps.find((step) => step.id === "integration") as { onFail?: unknown }).onFail).toBeUndefined();
 		const config = JSON.parse(result.files["checks/bench-auto.json"]!);
 		expect(config.design).toContain("hw/rtl/pkt_counter.sv");
@@ -478,6 +484,88 @@ endmodule
 		}
 	}, 120000);
 
+	// REL3-G4: an add task is verified only when Vivado has the file in the active set of the project it came from.
+	const liveVivado = Boolean(findVivado());
+	it.skipIf(!hasSimulator).each([
+		["Vivado is not available", false],
+		...(liveVivado ? [["the installed Vivado integrates it", true] as const] : []),
+	] as const)("runs an add task end to end on a non-default active set when %s", async (_name, live) => {
+		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-"));
+		dirs.push(dir);
+		const root = path.join(dir, "proj dir");
+		await cp(path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-active-srcset"), root, { recursive: true });
+		const xprRel = "hw/vivado/demo_prj/demo_prj.xpr";
+		const xprBefore = await readFile(path.join(root, xprRel), "utf8");
+		const before = await listFiles(root);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		if (!live) vi.stubEnv("VIVADO_BIN", path.join(dir, "no-vivado.bat"));
+		try {
+			const result = await prepareAutoFactory(root, addEnglish);
+			if (!result.ok) throw new Error(result.text);
+			expect((result.workflow.steps.find((step) => step.id === "implement") as { protect?: string[] }).protect).toContain(xprRel);
+			const candidate = (await prepareFactoryCandidate(root, path.join(dir, "runs"), "auto", result.workflow, false, result.files, result.inputs))!;
+			const top = await readFile(path.join(root, "hw", "rtl", "stream_top.sv"), "utf8");
+			const run = createWorkflowRun("auto", result.workflow, addEnglish, {
+				...candidate, exec: (program, args, options) => realExec(program, args, { ...options, timeoutMs: 900000 }), knownServers: ["a"], defaultServer: "a",
+				runAgent: async (step) => {
+					const write = (rel: string, content: string) => writeFile(path.join(candidate.workspace, rel), content);
+					if (step.id === "implement") {
+						await write("hw/rtl/pkt_counter.sv", "module pkt_counter (input logic clk, rst, inc, output logic [15:0] count);\n\talways_ff @(posedge clk) count <= rst ? '0 : count + inc;\nendmodule\n");
+						await write("hw/rtl/stream_top.sv", top.replace(/endmodule\s*$/, "\tlogic [15:0] words;\n\tpkt_counter u_count (.clk(clk), .rst(rst), .inc(out_valid && out_ready), .count(words));\nendmodule\n"));
+					}
+					if (step.id === "testbench") {
+						await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
+						await write("factory/tests/acceptance_tb.sv", "module accept_count_tb;\n\tlogic clk = 0, rst = 1, inc = 0;\n\twire [15:0] count;\n\tpkt_counter dut (.*);\n\talways #5 clk = ~clk;\n\tinitial begin\n\t\trepeat (2) @(posedge clk);\n\t\t#1 rst = 0; inc = 1;\n\t\trepeat (3) @(posedge clk);\n\t\t#1 if (count != 3) $fatal(1, \"FAIL: count %0d\", count);\n\t\t$display(\"PASS: count 3\");\n\t\t$finish;\n\tend\nendmodule\n");
+					}
+					return { ok: true, text: "Scripted stage completed", server: step.server, model: "scripted" };
+				},
+			});
+			const finished = new Promise<void>((resolveDone) => run.subscribe((event) => {
+				if (event.type !== "state") return;
+				if (event.state.status === "paused") queueMicrotask(() => run.resume());
+				if (["done", "failed", "stopped"].includes(event.state.status)) resolveDone();
+			}));
+			run.start();
+			await finished;
+			const log = run.state.log.join("\n");
+			const passed = (id: string) => run.state.factory?.checks.filter((c) => c.stepId === id).map((c) => c.passed);
+			expect(passed("elaboration"), log).toEqual([true]);
+			const changes = await factoryCandidateChanges(candidate.workspace);
+			const text = describeFactoryResult(run.state, changes, await factoryCandidateDiffs(candidate.workspace, changes));
+			if (!live) {
+				// Simulation passed and is reported, but the task is not verified, so no apply is offered.
+				expect(run.state.status, log).toBe("failed");
+				expect(passed("acceptance")).toEqual([true]);
+				expect(passed("integration")).toEqual([false]);
+				expect(run.state.verifiedCandidate).toBeUndefined();
+				expect(text).toContain("Not verified: the required checks did not all pass on the final revision.");
+				expect(changes.map((c) => c.path)).not.toContain(xprRel);
+				expect(await readFile(path.join(candidate.workspace, xprRel), "utf8")).toBe(xprBefore);
+				expect(run.state.steps.find((step) => step.stepId === "integration")?.text).toMatch(/UNAVAILABLE: Vivado was not found/);
+				expect(run.state.steps.find((step) => step.stepId === "integrate")?.text).toMatch(/is unchanged/);
+			} else {
+				expect(run.state.status, log).toBe("done");
+				expect(run.state.verifiedCandidate?.checkStepIds).toEqual(["regression", "acceptance", "elaboration", "integration"]);
+				expect(changes.map((c) => c.path).sort()).toEqual(["factory/tests/acceptance_tb.sv", "hw/rtl/pkt_counter.sv", "hw/rtl/stream_top.sv", xprRel]);
+				expect(text).toContain(`- modified ${xprRel}`);
+				// Apply writes the HDL and the membership change together, with a backup of the original .xpr.
+				const applied = await applyFactoryCandidate(candidate.workspace, run.state.factory!.revision);
+				expect(applied.files.sort()).toEqual(["hw/rtl/pkt_counter.sv", "hw/rtl/stream_top.sv", xprRel]);
+				expect(await readFile(path.join(applied.backup, xprRel), "utf8")).toBe(xprBefore);
+				const xprAfter = await readFile(path.join(root, xprRel), "utf8");
+				expect(xprAfter.slice(xprAfter.indexOf('<FileSet Name="rtl_main"'))).toMatch(/^[\s\S]*?pkt_counter\.sv[\s\S]*?<\/FileSet>/);
+				expect(xprAfter).not.toContain(candidate.workspace.replace(/\\/g, "/"));
+				expect((await listFiles(root)).filter((f) => !before.includes(f))).toEqual(["hw/rtl/pkt_counter.sv"]);
+			}
+			if (!live) expect(await listFiles(root)).toEqual(before);
+			const integrateStep = run.state.steps.find((step) => step.stepId === "integrate");
+			expect(integrateStep?.status).toBe("passed");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 900000);
+
 	// REL3-A4.1: success needs a line-anchored marker, no failure marker, and a bench that fails on the unmodified design.
 	const depthBench = (marker: string) => `module accept_depth_tb;
 	logic clk = 0, rst = 1, in_valid = 0, out_ready = 0;
@@ -586,12 +674,14 @@ endmodule
 			const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
 			await writeFile(top, (await readFile(top, "utf8")).replace(/endmodule\s*$/, "\tlogic [15:0] words;\n\tpkt_counter u_count (.clk(clk), .rst(rst), .inc(out_valid && out_ready), .count(words));\nendmodule\n"));
 		}
-		const integrate = async () => {
-			const { program, args } = await candidate.resolveFactoryCommand("integration");
+		const exec = async (name: string) => {
+			const { program, args } = await candidate.resolveFactoryCommand(name);
 			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 900000 });
 			return { code: out.code, text: out.stdout + out.stderr };
 		};
-		return { result, candidate, integrate };
+		const integrate = () => exec("integration");
+		const add = () => exec("integrate");
+		return { result, candidate, integrate, add };
 	}
 
 	it.each([
@@ -625,9 +715,23 @@ endmodule
 			["instantiated", true, 0, /BENCH_AUTO integration PASS \(hw\/rtl\/pkt_counter.sv in the active design source set of hw\/vivado\/demo_prj\/demo_prj.xpr; pkt_counter under stream_top in Vivado\)/],
 			["added but never instantiated", false, 1, /pkt_counter is not instantiated under stream_top in Vivado's elaborated design/],
 		])("adds the file to the active set and checks it after reopening (%s)", async (_name, instantiate, code, output) => {
-			const { candidate, integrate } = await integrationCandidate("fifo-active-srcset", instantiate);
+			const { candidate, integrate, add } = await integrationCandidate("fifo-active-srcset", instantiate);
 			const projectDir = path.join(candidate.workspace, "hw", "vivado", "demo_prj");
+			const xprFile = path.join(projectDir, "demo_prj.xpr");
+			const omitted = await readFile(xprFile, "utf8");
+			const first = await add();
+			expect(first.code, first.text).toBe(0);
+			expect(first.text).toMatch(/^AB_ADDED .*pkt_counter\.sv$/m);
+			const added = await readFile(xprFile, "utf8");
+			expect(added).not.toBe(omitted);
+			// A repair round runs the step again: the file is already a member and the .xpr does not change.
+			const again = await add();
+			expect(again.code, again.text).toBe(0);
+			expect(again.text).toMatch(/^AB_PRESENT .*pkt_counter\.sv$/m);
+			expect(await readFile(xprFile, "utf8")).toBe(added);
 			const out = await integrate();
+			// The read-only check leaves the .xpr as the add step wrote it.
+			expect(await readFile(xprFile, "utf8")).toBe(added);
 			expect(out.text).toMatch(output);
 			expect(out.code).toBe(code);
 			expect(out.text).toMatch(/^AB_FILESET rtl_main$/m);

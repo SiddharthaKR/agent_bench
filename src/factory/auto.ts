@@ -19,7 +19,7 @@ export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
 /** Sealed copies of the original editable sources, used as the acceptance bench's known-bad control. */
 export const AUTO_ORIGINAL_DIR = "checks/original";
 /** Generated inputs. An existing file at any of these paths means the project is already configured. */
-export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH];
+export const AUTO_GENERATED_PATHS = ["project.json", AUTO_GOAL_PATH, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_INTEGRATE_TCL];
 
 export interface AutoFactoryPlan {
 	/** Canonical open folder the plan was prepared from. */
@@ -196,7 +196,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 
 	const limitations: string[] = [];
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; modules?: string[]; integration?: { script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; modules?: string[]; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
@@ -215,7 +215,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		checkConfig.elaboration = { top: facts.top.name, files: [], seconds: 120, modules: added.map((a) => a.module) };
 		// REL3-G4: Icarus reachability is not Vivado integration. Vivado adds the file on the candidate's own project and checks it there.
 		checks.push({ id: "integration", description: `Vivado adds ${added.map((a) => a.file).join(", ")} to the active design source set ${design[0]!.name} of ${facts.xpr} on the candidate copy, reopens it and checks membership, compile order and ${added.map((a) => a.module).join(", ")} under ${facts.top.name}. The .xpr change is part of the reviewed diff.` });
-		checkConfig.integration = { files: [], seconds: 900, integration: { script: AUTO_INTEGRATE_TCL, xpr: facts.xpr, add: added.map((a) => a.file), top: facts.top.name, modules: added.map((a) => a.module), seconds: 900 } };
+		const spec = { script: AUTO_INTEGRATE_TCL, xpr: facts.xpr, add: added.map((a) => a.file), top: facts.top.name, modules: added.map((a) => a.module), seconds: 900 };
+		// "integrate" is a harness step that changes the .xpr; "integration" is the read-only check on the resulting revision.
+		checkConfig.integrate = { files: [], seconds: 900, integration: { mode: "add", ...spec } };
+		checkConfig.integration = { files: [], seconds: 900, integration: { mode: "check", ...spec } };
 		limitations.push("Adding a module needs Vivado. Without it the task stops after simulation, keeps the candidate for review and offers no apply.");
 	}
 	// REL3-E4: a mixed request is never presented as complete by an HDL-only route.
@@ -237,11 +240,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	};
 	// New files have no original: the control drops them.
 	const original = Object.fromEntries(editable.map((file) => [file, added.some((a) => a.file === file) ? "" : `${AUTO_ORIGINAL_DIR}/${file}`]));
-	const commands = Object.fromEntries(checks.map((c) => [c.id, `node ${AUTO_DRIVER_PATH} ${c.id}`]));
+	const commands = Object.fromEntries([...checks.map((c) => c.id), ...(checkConfig.integrate ? ["integrate"] : [])].map((id) => [id, `node ${AUTO_DRIVER_PATH} ${id}`]));
 	const files: Record<string, string> = {
 		"project.json": JSON.stringify({ commands }, null, "\t") + "\n",
 		[AUTO_GOAL_PATH]: JSON.stringify(goal, null, "\t") + "\n",
-		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original, checks: checkConfig }, null, "\t") + "\n",
+		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, ...(added.length ? { added: added.map((a) => a.file) } : {}), include, original, checks: checkConfig }, null, "\t") + "\n",
 		[AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE,
 		...(checkConfig.integration ? { [AUTO_INTEGRATE_TCL]: integrationTcl(facts.xpr, added.map((a) => a.file), facts.top!.name, added.map((a) => a.module)) } : {}),
 		// Sealed copies of the editable files: the known-bad control for the acceptance bench.
@@ -258,6 +261,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const implement: AgentStep = {
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
 		tools: ["read_file", "search_code", "replace_lines", "write_file"],
+		// REL3-G4: workers never write the project file; only the harness's integrate step changes it.
+		protect: [facts.xpr],
 		task: operation === "debug"
 			? `Fix this problem reported by the user:\n${request}\n\nA separate worker wrote the reproducer ${AUTO_ACCEPTANCE_PATH}; it fails on the current design. Read it and the failing output, find the cause in the design (not the bench), and make the smallest repair.\n\n${scope}`
 			: `Make exactly this change requested by the user:\n${request}\n\n${scope}`,
@@ -266,7 +271,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const testbench: AgentStep = {
 		id: "testbench", name: "Write an independent acceptance bench", type: "agent", agent: "factory-testbench", takeover: "default",
 		tools: ["read_file", "write_file", "replace_lines", "calc_numbers"],
-		protect: editable,
+		protect: [...editable, facts.xpr],
 		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\nInstantiate the design as the project uses it. Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
@@ -274,11 +279,13 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const steps: Workflow["steps"] = verify ? [command("regression", "Run the project's bench")] : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
 		...(operation === "debug" ? [testbench, implement] : [implement, testbench]),
+		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
+		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
 		command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 }),
 		...(checkConfig.elaboration ? [command("elaboration", "Check the added module is in the design", { goTo: "implement", maxRounds: 3 })] : []),
 		// No repair loop: a missing or failing Vivado is not something the implementer can fix.
-		...(checkConfig.integration ? [command("integration", "Add the new file to the Vivado project and check it there")] : []),
+		...(checkConfig.integration ? [command("integration", "Check the new file in the Vivado project")] : []),
 	];
 	steps.push(
 		{
