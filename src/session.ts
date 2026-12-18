@@ -21,7 +21,8 @@ import type { ProtectedContext } from "./tools/edit_policy.ts";
 import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
-import { createStreamFn, makeModel } from "./model.ts";
+import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedToolCallStream } from "./model.ts";
+import { operationOf } from "./factory/auto.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
 import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
@@ -444,6 +445,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		// REL3-G1: the request being executed, with what the user typed apart from Work's context, so a factory dispatch belongs to it.
 		let activeRequest: { id: string; turn: number; request: string } | undefined;
 		let factoryDispatchedFor: string | undefined;
+		/** The request whose first reply the harness wrote as a run_workflow call; once per request. */
+		let factoryRoutedFor: string | undefined;
 		// A factory task waiting for the user to pick one of these Vivado projects; only the next request may continue it, once.
 		let pendingProject: { turn: number; task: string; candidates: string[] } | undefined;
 		const cancelledRequests = new WeakSet<AgentMessage>();
@@ -684,6 +687,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
 			},
 			streamFn: (model, context, streamOptions) => {
+				// REL3-G: an explicit change, debug or verify request in a Factory session goes to run_workflow without
+				// depending on the model choosing it (measured with qwen3:8b). The call carries the user's exact words and
+				// passes the same owner, preview, approval and once-per-request gates; the model still writes the reply.
+				const owner = activeRequest;
+				if (options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
+					&& ["modify", "debug", "verify"].includes(operationOf(owner.request))) {
+					factoryRoutedFor = owner.id;
+					trace.write({ type: "note", text: "Factory request routed to run_workflow by the harness." });
+					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: owner.request } });
+				}
 				const messages = context.messages.map((m) =>
 					m.role === "system" ? { ...m, content: activePrompt() } : m
 				);
@@ -871,7 +884,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const accepted = await requestApproval({
 						type: "proposal", id: toolCall.id, path: "run_workflow: factory task", kind: "command", label: "Run factory task",
 						command: preview.text, isNew: true, diff: lineDiff("", preview.text),
-					}, askFirst);
+					// A run the harness routed (not chosen by the model) always waits for the user's approval of its plan.
+					}, askFirst || toolCall.id.startsWith("factory-route-"));
 					if (!accepted) {
 						refused.set(toolCall.id, "rejected");
 						return { block: true, reason: "The user did not approve the factory plan, so nothing ran. Ask what they want to change." };
@@ -984,10 +998,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const message = event.message as AssistantMessage;
-				modelCalls++;
-				outputTokens += message.usage.output;
-				lastContextTokens = message.usage.input;
-				emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
+				// A reply the harness wrote itself is not a model call.
+				if (message.provider !== HARNESS_PROVIDER) {
+					modelCalls++;
+					outputTokens += message.usage.output;
+					lastContextTokens = message.usage.input;
+					emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
+				}
 				const reasoning = message.content.filter((b) => b.type === "thinking").map((b) => (b as { thinking: string }).thinking);
 				const text = message.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text);
 				const hasCall = message.content.some((b) => b.type === "toolCall");

@@ -409,6 +409,25 @@ export function nativeToolList(server: ServerConfig, tools: ToolHelp[]): unknown
 	}));
 }
 
+/** Provider of a reply the harness wrote itself (REL3-G routing): not a model call, so it is not counted as one. */
+export const HARNESS_PROVIDER = "harness";
+
+/** A reply that is exactly one tool call chosen by the harness, streamed like a model reply so every tool gate applies. */
+export function scriptedToolCallStream(model: Parameters<StreamFn>[0], call: { id: string; name: string; arguments: Record<string, string> }) {
+	const stream = createAssistantMessageEventStream();
+	const block = { type: "toolCall" as const, ...call };
+	const message: AssistantMessage = {
+		role: "assistant", content: [block], api: model.api, provider: HARNESS_PROVIDER, model: model.id,
+		usage: usageOf(undefined), stopReason: "toolUse", timestamp: Date.now(),
+	};
+	stream.push({ type: "start", partial: { ...message, content: [] } });
+	stream.push({ type: "toolcall_start", contentIndex: 0, partial: message });
+	stream.push({ type: "toolcall_end", contentIndex: 0, toolCall: block, partial: message });
+	stream.push({ type: "done", reason: "toolUse", message });
+	stream.end();
+	return stream;
+}
+
 export function createStreamFn(options: StreamFnOptions): StreamFn {
 	// longFetch: a queued request on a busy server must not fail at Node fetch's 300 s header timeout.
 	const doFetch = options.fetchFn ?? longFetch;

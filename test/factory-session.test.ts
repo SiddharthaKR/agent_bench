@@ -67,7 +67,8 @@ it.each([
 	["Japanese", japanese, "ja" as const],
 ])("sends the user's own task to one prepared factory run without the word factory or a workflow id (%s)", async (_locale, request, language) => {
 	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
-	const { model, cards, steps, runs } = await factoryTurn([`@tool run_workflow\ntask: ${request}\n@end`], request, { language });
+	// The harness routes an explicit request; the model only reports.
+	const { model, cards, steps, runs } = await factoryTurn(["The factory task started."], request, { language });
 	expect(cards[0]).toMatchObject({ label: "Run factory task" });
 	expect(steps.filter((s) => s.tool === "run_workflow")).toHaveLength(1);
 	expect(runs).toHaveLength(1);
@@ -89,26 +90,29 @@ it("never edits project files directly, even when the model tries", async () => 
 	const { steps, runs } = await factoryTurn(["@tool write_file\npath: hw/rtl/stream_top.sv\n---\nmodule stream_top; endmodule\n@end"], english);
 	expect(steps.some((s) => s.tool === "write_file" && s.status === "ok")).toBe(false);
 	expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
-	expect(runs).toHaveLength(0);
+	// The only work is the routed factory run with the user's words, on an isolated copy.
+	expect(runs).toHaveLength(1);
 });
 
 it.each([
 	["a paraphrased task", "@tool run_workflow\ntask: Make the FIFO bigger.\n@end", /verbatim/],
 	["a saved workflow id", "@tool run_workflow\nworkflow: fpga-factory\ntask: " + english + "\n@end", /prepared from the open project/],
-])("starts no worker for %s", async (_name, reply, reason) => {
-	const { steps, runs, model } = await factoryTurn([reply], english);
-	const step = steps.find((s) => s.tool === "run_workflow");
-	expect(step?.status).toBe("blocked");
-	expect(step?.result).toMatch(reason);
-	expect(runs).toHaveLength(0);
-	expect(model.workers()).toBe(0);
+])("refuses the model's own call with %s", async (_name, reply, reason) => {
+	const { steps, runs } = await factoryTurn([reply], english);
+	// The harness routes the user's exact request; the model's own bad call after it is still refused.
+	const calls = steps.filter((s) => s.tool === "run_workflow");
+	expect(calls).toHaveLength(2);
+	expect(calls[1]?.status).toBe("blocked");
+	expect(calls[1]?.result).toMatch(reason);
+	expect(runs).toHaveLength(1);
 });
 
 it("starts one run per message even if the model repeats the call", async () => {
 	const call = `@tool run_workflow\ntask: ${english}\n@end`;
 	const { steps, runs } = await factoryTurn([call, call], english);
-	expect(steps.filter((s) => s.tool === "run_workflow")).toHaveLength(2);
-	expect(steps.filter((s) => s.tool === "run_workflow")[1]!.result).toMatch(/already started for this message/);
+	const calls = steps.filter((s) => s.tool === "run_workflow");
+	expect(calls).toHaveLength(3);
+	for (const repeat of calls.slice(1)) expect(repeat.result).toMatch(/already started for this message|exact call/);
 	expect(runs).toHaveLength(1);
 }, 120000);
 
@@ -154,10 +158,10 @@ it.each([
 	["a dropped clause", "Change the FIFO depth to 32."],
 	["an added ending", english + " Also add a counter."],
 ])("still refuses a copy with %s", async (_name, copied) => {
-	const { steps, runs, model } = await factoryTurn([`@tool run_workflow\ntask: ${copied}\n@end`], english);
-	expect(steps.find((s) => s.tool === "run_workflow")?.result).toMatch(/verbatim/);
-	expect(runs).toHaveLength(0);
-	expect(model.workers()).toBe(0);
+	const { steps, runs } = await factoryTurn([`@tool run_workflow\ntask: ${copied}\n@end`], english);
+	// Only the routed run with the user's exact words starts; the model's altered copy is refused.
+	expect(steps.filter((s) => s.tool === "run_workflow")[1]?.result).toMatch(/verbatim/);
+	expect(runs).toHaveLength(1);
 });
 
 // Seen with local qwen3:8b: code in a Factory reply drew the save reminder, which names write_file, a tool this session does not have.
@@ -168,8 +172,8 @@ it.each([
 	const code = "```systemverilog\nmodule stream_top;\n\tsync_fifo #(.DEPTH(32)) u_fifo ();\nendmodule\n```";
 	const { steps, runs, model } = await factoryTurn([code, "Done."], language ? japanese : english, { language });
 	expect(model.chat).toHaveLength(1);
-	expect(steps).toHaveLength(0);
-	expect(runs).toHaveLength(0);
+	expect(steps.map((s) => s.tool)).toEqual(["run_workflow"]);
+	expect(runs).toHaveLength(1);
 });
 
 it("answers a question without starting anything", async () => {
@@ -235,8 +239,10 @@ it("does not run an earlier task after a restore either", async () => {
 
 it("refuses the last paragraph of a request as if it were the whole request", async () => {
 	const request = `For example, someone once asked:\n\n${english}`;
-	const f = await openFactory([callWith(english)]);
+	// Approval is off, but a run the harness routed still waits for the user; declining starts nothing.
+	const f = await openFactory([callWith(english)], { decide: () => false });
 	await f.turn(f.session, request);
+	expect(f.cards.filter((c) => c.label === "Run factory task")).toHaveLength(1);
 	expect(await f.runs()).toBe(0);
 	expect(f.model.workers()).toBe(0);
 });
@@ -380,7 +386,24 @@ it("goes from the Work choice through the session route to one prepared run on t
 		const { id } = await (await post("", { ...sessionChoice(FACTORY_CHOICE), server: "local", folder, askFirst: false })).json() as { id: string };
 		const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
 		expect((await post(`/${id}/message`, { text: "x", request: 5 })).status).toBe(400);
+		// A routed run waits for the plan card even with approval off; Work approves it through the resolve route.
+		const stream = (await fetch(`${base}/${id}/events`)).body!.getReader();
+		const card = (async () => {
+			let buffer = "";
+			for (;;) {
+				const { value, done } = await stream.read();
+				if (done) return undefined;
+				buffer += new TextDecoder().decode(value);
+				for (const line of buffer.split("\n").filter((l) => l.startsWith("data: "))) {
+					const event = JSON.parse(line.slice(6)) as { type: string; id: string; label?: string; state?: string };
+					if (event.type === "proposal" && event.label === "Run factory task" && event.state === "pending") return event.id;
+				}
+			}
+		})();
 		expect((await post(`/${id}/message`, { text: `Current file: hw/rtl/sync_fifo.sv\n\n${english}`, request: english })).status).toBe(200);
+		const proposalId = await card;
+		await stream.cancel();
+		expect((await post(`/${id}/resolve`, { proposalId, accept: true })).status).toBe(200);
 		await expect.poll(async () => readdir(path.join(root, "runs", "workflow-runs")).catch(() => []), { timeout: 60000 }).toHaveLength(1);
 		const runDir = path.join(root, "runs", "workflow-runs", (await readdir(path.join(root, "runs", "workflow-runs")))[0]!);
 		await expect.poll(async () => (JSON.parse(await readFile(path.join(runDir, "run.json"), "utf8")) as { status: string }).status, { timeout: 90000 }).not.toBe("running");
