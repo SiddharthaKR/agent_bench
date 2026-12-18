@@ -31,7 +31,7 @@ import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { NotesDialog } from "./NotesDialog.tsx";
 import { HandoffDialog } from "./HandoffDialog.tsx";
-import { handoffContext, handoffDraft, handoffFor, type FactoryHandoff } from "./factory-handoff.ts";
+import { factoryResultDraft, handoffContext, handoffDraft, handoffFor, type FactoryHandoff } from "./factory-handoff.ts";
 import { FACTORY_CHOICE, workChoices } from "../agent-choice.ts";
 import ContextualTutorial from "../guide/ContextualTutorial.tsx";
 import { freeRtlTutorialFolder, RTL_TUTORIAL_FILES } from "../guide/rtl-example.ts";
@@ -215,11 +215,13 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const [tryBusy, setTryBusy] = useState(false);
 	const [message, setMessage] = useState("");
 	// REL3-J: a reviewed plan from an FPGA Agent reply, held in memory for one new Factory chat in the same project.
-	const [handoffReview, setHandoffReview] = useState<{ turnId: string; task: string; findings: string } | null>(null);
+	const [handoffReview, setHandoffReview] = useState<FactoryHandoff | null>(null);
 	const [handoff, setHandoff] = useState<FactoryHandoff | null>(null);
 	const handoffRef = useRef(handoff);
 	handoffRef.current = handoff;
 	const pendingHandoff = useRef<FactoryHandoff | null>(null);
+	// Provenance only, keyed by the actual destination session. No findings, permissions or draft survive reset.
+	const handoffOrigins = useRef(new Map<string, { session: string; title: string; folder: string }>());
 	const messageInput = useRef<HTMLTextAreaElement>(null);
 	const [sending, setSending] = useState(false);
 	const [resolving, setResolving] = useState(false);
@@ -279,6 +281,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		setChangingYolo(false);
 		setMessage("");
 		setSessionChips([]);
+		setHandoffReview(null);
 		setHandoff(null);
 		setMetrics(initialFigures());
 		onTraceSession?.("");
@@ -468,6 +471,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			lastSession(props.folder, id);
 			onTraceSession?.(id);
 			close.current = listen<SessionEvent>(sessionEventsUrl(id), (event) => { if (version === generation.current) receive(event); });
+			return info;
 		} catch (error) { if (version === generation.current) report(error); }
 		finally { if (version === generation.current) setOpening(false); }
 	}, [props.folder, receive, reset, report, onTraceSession]);
@@ -486,7 +490,17 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 		// REL3-J: a plan sent from an FPGA Agent opens a blank Factory chat in the same project, never an earlier one.
 		const handed = pendingHandoff.current;
 		pendingHandoff.current = null;
-		if (handed && props.factory && handed.folder === props.folder) {
+		if (handed?.destination && !props.factory && props.agent === "fpga" && handed.folder === props.folder) {
+			const destination = handed.destination.session;
+			void select(destination).then((info) => {
+				if (info && !info.factory && info.agent === "fpga" && session.current === destination && currentFolder.current === handed.folder) {
+					setHandoff(handed);
+					setMessage(handed.task);
+				}
+			});
+			return () => { ++generation.current; close.current?.(); };
+		}
+		if (handed && !handed.destination && props.factory && handed.folder === props.folder) {
 			setHandoff(handed);
 			setMessage(handed.task);
 			lastSession(props.folder, "");
@@ -623,7 +637,10 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			await api.sendMessage(id, payload, text.trim());
 			if (version === generation.current) {
 				// Used once: later turns of this chat carry no plan.
-				if (handed) setHandoff(null);
+				if (handed) {
+					if (!handed.destination) handoffOrigins.current.set(id, { session: handed.source, title: handed.sourceTitle, folder: handed.folder });
+					setHandoff(null);
+				}
 				setMessage((draft) => draft === text ? "" : draft);
 				const rows = await list();
 				if (version === generation.current) setActive(rows.find((row) => row.id === id) ?? null);
@@ -633,7 +650,9 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	};
 	// File edits wait on their own editor tab. Commands wait in the chat feed, on the step that asked.
 	// REL3-J: offered on an FPGA Agent chat that has a session, when FPGA Factory is available; never inside Factory.
-	const factoryOffered = Boolean(session.current && props.chooseAgent && !(active?.factory ?? props.factory) && workChoices(props.config.agents, props.agent).some((c) => c.value === FACTORY_CHOICE && !c.disabled));
+	const factoryOffered = Boolean(session.current && props.chooseAgent && (active?.agent ?? props.agent) === "fpga" && !(active?.factory ?? props.factory) && workChoices(props.config.agents, props.agent).some((c) => c.value === FACTORY_CHOICE && !c.disabled));
+	const origin = session.current ? handoffOrigins.current.get(session.current) : undefined;
+	const returnOffered = Boolean(origin && origin.folder === props.folder && (active?.factory ?? props.factory) && props.chooseAgent);
 	const edits = pendingEdits(state.items);
 	const pendingDiffPaths = new Set(edits.map((p) => p.path));
 	const newFileProposals = edits.filter((p) => p.isNew && !file.tabs.some((t) => t.path === p.path));
@@ -1136,7 +1155,14 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 								onProposeSkill={session.current ? (walkthroughId, t) => proposeSessionSkill(session.current!, walkthroughId, t) : undefined}
 								onSaveLearnedSkill={async (draft) => { await saveSessionLearnedSkill(active?.agent ?? props.agent, draft); }}
 								onAddToNotes={props.settings.chatExtras ? (text) => setNotesSource(text) : undefined}
-								onSendToFactory={factoryOffered ? (itemId) => { const draft = handoffDraft(state.items, itemId); if (draft) setHandoffReview({ turnId: itemId, ...draft }); } : undefined}
+								onSendToFactory={factoryOffered ? (itemId) => {
+									const draft = handoffDraft(state.items, itemId);
+									if (draft && session.current) setHandoffReview({ source: session.current, sourceTitle: active?.title ?? "", folder: props.folder, turnId: itemId, ...draft });
+								} : undefined}
+								onSendToAgent={returnOffered ? (itemId) => {
+									const draft = factoryResultDraft(state.items, itemId, t("Review the Factory result and explain any remaining checks."));
+									if (draft && origin && session.current) setHandoffReview({ source: session.current, sourceTitle: active?.title ?? "", folder: props.folder, turnId: itemId, destination: { session: origin.session, title: origin.title }, ...draft });
+								} : undefined}
 								answer={async (id, text) => { if (session.current) await api.answerSession(session.current, id, text); }}
 							/>;
 						});
@@ -1146,7 +1172,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				<div className="work-compose" data-contextual-target="network-chat">
 					{!props.model && <p className="tone-bad small" role="status">{t("Load a model in LM Studio, then use Settings → Scan LM Studio models.")}</p>}
 					{handoff && <div className="small muted work-handoff" role="status">
-						<span title={t("Findings are sent as context with your first message. The Factory checks them; only the task you send decides what runs.")}>{t("Plan from FPGA Agent:")} {handoff.sourceTitle || handoff.source}</span>
+						<span title={t("Findings are sent as context with your first message. The Factory checks them; only the task you send decides what runs.")}>{t(handoff.destination ? "Result from FPGA Factory:" : "Plan from FPGA Agent:")} {handoff.sourceTitle || handoff.source}</span>
 						<button type="button" className="btn btn-ghost small" aria-label={t("Remove plan context")} onClick={() => setHandoff(null)}>×</button>
 					</div>}
 					<ContextChips
@@ -1189,15 +1215,16 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 			</section>}
 		</div>
 		{handoffReview && <HandoffDialog
+			returning={Boolean(handoffReview.destination)}
 			task={handoffReview.task}
 			findings={handoffReview.findings}
 			onClose={() => setHandoffReview(null)}
 			onOpen={(draft) => {
-				const reviewed = session.current ? handoffFor({ source: session.current, sourceTitle: active?.title ?? "", folder: props.folder, turnId: handoffReview.turnId, ...draft }) : undefined;
+				const reviewed = handoffFor({ ...handoffReview, ...draft }, { source: session.current, folder: currentFolder.current, factory: active?.factory ?? Boolean(props.factory) });
 				setHandoffReview(null);
 				if (!reviewed || !props.chooseAgent) return;
 				pendingHandoff.current = reviewed;
-				props.chooseAgent(FACTORY_CHOICE);
+				props.chooseAgent(reviewed.destination ? "fpga" : FACTORY_CHOICE);
 			}}
 		/>}
 		{notesSource !== null && <NotesDialog

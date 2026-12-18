@@ -44,4 +44,11 @@ export const ja: Readonly<Record<string, string>> = {
 	"Plan from FPGA Agent:": "FPGA エージェントからのプラン:",
 	"Findings are sent as context with your first message. The Factory checks them; only the task you send decides what runs.": "調査結果は最初のメッセージと一緒にコンテキストとして送信されます。ファクトリーはそれを確認します。実行内容は送信したタスクだけで決まります。",
 	"Remove plan context": "プランのコンテキストを削除",
+	"Bring result back to Agent": "結果をエージェントに戻す",
+	"Reopens the originating Agent chat with this draft. Nothing is sent until you send it there.": "元のエージェントのチャットに下書きを入れて開きます。そこで送信するまで何も送られません。",
+	"Request for FPGA Agent": "FPGA エージェントへの依頼",
+	"Result (sent as unconfirmed context)": "結果（未確認のコンテキストとして送信）",
+	"Open in originating Agent chat": "元のエージェントのチャットで開く",
+	"Review the Factory result and explain any remaining checks.": "ファクトリーの結果を確認し、残っている検証を説明してください。",
+	"Result from FPGA Factory:": "FPGA ファクトリーからの結果:",
 };
