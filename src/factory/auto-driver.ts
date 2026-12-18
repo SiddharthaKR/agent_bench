@@ -8,9 +8,45 @@
  */
 export const AUTO_DRIVER_PATH = "checks/bench-auto-sim.mjs";
 export const AUTO_CONFIG_PATH = "checks/bench-auto.json";
+export const AUTO_INTEGRATE_TCL = "checks/bench-auto-integrate.tcl";
+
+/**
+ * REL3-G4: Tcl that adds new HDL files to the active design source set of the candidate's own project, then
+ * reopens it read-only and reports membership, compile order and the elaborated instances. It finds the
+ * candidate from its own location, so it holds no absolute path. Every path is a braced Tcl list element.
+ */
+export function integrationTcl(xpr: string, add: string[], top: string, modules: string[]): string {
+	const q = (p: string) => {
+		if (/[{}\\]/.test(p)) throw new Error(`${p} cannot be passed to Vivado safely.`);
+		return `{${p}}`;
+	};
+	return [
+		"# Agent Bench automatic factory: add new HDL files to this candidate's own Vivado project and check them there.",
+		"set root [file normalize [file join [file dirname [file normalize [info script]]] ..]]",
+		`set xpr [file join $root ${q(xpr)}]`,
+		`set files [list ${add.map((f) => `[file normalize [file join $root ${q(f)}]]`).join(" ")}]`,
+		"open_project $xpr",
+		"set fs [current_fileset]",
+		'puts "AB_FILESET [get_property NAME $fs]"',
+		"foreach f $files {",
+		'  if {[llength [get_files -quiet -of_objects $fs $f]] == 0} { add_files -norecurse -fileset $fs [list $f]; puts "AB_ADDED $f" } else { puts "AB_PRESENT $f" }',
+		"}",
+		"update_compile_order -fileset $fs",
+		"close_project",
+		"open_project -read_only $xpr",
+		"set fs [current_fileset]",
+		'foreach f $files { set n [llength [get_files -quiet -of_objects $fs $f]]; puts "AB_MEMBER $n $f" }',
+		'foreach f [get_files -compile_order sources -used_in synthesis -of_objects $fs] { puts "AB_ORDER $f" }',
+		`synth_design -rtl -rtl_skip_mlo -top ${q(top)} -name ab_rtl`,
+		`foreach m [list ${modules.map(q).join(" ")}] { set n [llength [get_cells -quiet -hierarchical -filter "REF_NAME == $m || ORIG_REF_NAME == $m"]]; puts "AB_INSTANCES $m $n" }`,
+		"close_project",
+		'puts "AB_DONE"',
+		"",
+	].join("\n");
+}
 
 export const AUTO_DRIVER_SOURCE = `import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -67,8 +103,69 @@ function elaborate(files, top, modules) {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
+// Only the harness's sealed Tcl runs, on the candidate's own project; the request never supplies a command.
+function findVivado() {
+	const exe = process.platform === "win32" ? "vivado.bat" : "vivado";
+	if (process.env.VIVADO_BIN !== undefined) return existsSync(process.env.VIVADO_BIN) ? process.env.VIVADO_BIN : undefined;
+	for (const dir of (process.env.PATH ?? "").split(path.delimiter)) if (dir && existsSync(path.join(dir, exe))) return path.join(dir, exe);
+	const roots = process.platform === "win32" ? ["C:/AMDDesignTools", "C:/Xilinx", "D:/Xilinx"] : ["/opt/Xilinx", "/tools/Xilinx"];
+	for (const root of roots) {
+		const versions = existsSync(root) ? readdirSync(root).sort().reverse() : [];
+		for (const version of versions) for (const sub of ["Vivado/bin", "Vivado/" + version + "/bin"]) {
+			const candidate = path.join(root, version, sub, exe);
+			if (existsSync(candidate)) return candidate;
+		}
+	}
+	return undefined;
+}
+function integrate(spec) {
+	const vivado = findVivado();
+	if (!vivado) return fail("UNAVAILABLE: Vivado was not found, so " + spec.add.join(", ") + " was not added to " + spec.xpr + " and Vivado did not elaborate it. The simulation checks above are Icarus only.");
+	const xprDir = path.dirname(path.resolve(spec.xpr));
+	const xprName = path.basename(spec.xpr);
+	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-viv-"));
+	const backup = path.join(dir, "before");
+	// Vivado also writes caches and state next to the project; only the .xpr change is kept for review.
+	for (const entry of readdirSync(xprDir)) if (entry !== xprName) cpSync(path.join(xprDir, entry), path.join(backup, entry), { recursive: true });
+	// Vivado rewrites the project's own absolute Path to this candidate copy; the reviewed change keeps the original.
+	const pathAttr = /(<Project\\b[^>]*?\\sPath=")([^"]*)(")/;
+	const originalPath = pathAttr.exec(readFileSync(path.resolve(spec.xpr), "utf8"))?.[2];
+	try {
+		const quote = (s) => process.platform === "win32" && /\\s/.test(s) ? '"' + s + '"' : s;
+		const args = ["-mode", "batch", "-source", path.resolve(spec.script), "-nojournal", "-log", path.join(dir, "vivado.log"), "-notrace"];
+		const result = spawnSync(quote(vivado), args.map(quote), { cwd: dir, encoding: "utf8", timeout: spec.seconds * 1000, shell: process.platform === "win32", windowsHide: true });
+		const text = (result.stdout ?? "") + (result.stderr ?? "");
+		const lines = text.split(/\\r?\\n/);
+		for (const line of lines) if (/^AB_|^(?:ERROR|CRITICAL WARNING):/.test(line)) console.log(line);
+		if (result.error) return fail("could not run Vivado: " + result.error.message);
+		const error = lines.find((line) => /^ERROR:/.test(line));
+		if (result.status !== 0 || error || !lines.includes("AB_DONE")) return fail("Vivado did not finish the integration check" + (error ? ": " + error : " (exit " + result.status + ")"));
+		const norm = (p) => path.resolve(p).replace(/\\\\/g, "/").toLowerCase();
+		const order = lines.filter((line) => line.startsWith("AB_ORDER ")).map((line) => norm(line.slice(9)));
+		for (const file of spec.add) {
+			const member = lines.find((line) => line.startsWith("AB_MEMBER ") && norm(line.replace(/^AB_MEMBER \\d+ /, "")) === norm(file));
+			if (!member || member.startsWith("AB_MEMBER 0 ")) return fail(file + " is not in the active design source set after reopening " + spec.xpr);
+		}
+		// Vivado leaves an unused module out of the compile order, so the instance check names the cause first.
+		for (const module of spec.modules) {
+			const count = Number(lines.find((line) => line.startsWith("AB_INSTANCES " + module + " "))?.split(" ")[2] ?? 0);
+			if (!(count > 0)) return fail(module + " is not instantiated under " + spec.top + " in Vivado's elaborated design");
+		}
+		for (const file of spec.add) if (!order.includes(norm(file))) return fail(file + " is not in the synthesis compile order of " + spec.xpr);
+		console.log("BENCH_AUTO " + name + " PASS (" + spec.add.join(", ") + " in the active design source set of " + spec.xpr + "; " + spec.modules.join(", ") + " under " + spec.top + " in Vivado)");
+	} finally {
+		if (originalPath !== undefined && existsSync(path.resolve(spec.xpr))) {
+			const xml = readFileSync(path.resolve(spec.xpr), "utf8");
+			writeFileSync(path.resolve(spec.xpr), xml.replace(pathAttr, (_m, a, _b, c) => a + originalPath + c));
+		}
+		for (const entry of readdirSync(xprDir)) if (entry !== xprName) rmSync(path.join(xprDir, entry), { recursive: true, force: true });
+		if (existsSync(backup)) cpSync(backup, xprDir, { recursive: true });
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
 function run() {
 	if (!check) return fail("unknown check " + name);
+	if (check.integration) return integrate(check.integration);
 	const files = [...config.design, ...check.files];
 	const missing = files.filter((file) => !existsSync(file));
 	if (missing.length) return fail("missing input " + missing.join(", "));

@@ -9,6 +9,7 @@ import { candidateRevision } from "../src/factory/supervisor.ts";
 import { applyFactoryCandidate, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import type { AgentStep } from "../src/shared/api.ts";
 import { realExec } from "../src/tools/exec.ts";
+import { findVivado } from "../src/fpga/vivado-loop.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
 
 // REL3-A1–A4: a factory task from an ordinary GUI-created Vivado project with no Bench files.
@@ -143,8 +144,11 @@ describe("automatic factory preparation", () => {
 		expect(result.plan.added).toEqual([{ module: "pkt_counter", file: "hw/rtl/pkt_counter.sv" }]);
 		expect(result.plan.target.module).toBe("stream_top");
 		expect(result.plan.editable).toEqual(["hw/rtl/pkt_counter.sv", "hw/rtl/stream_top.sv"]);
-		expect(result.plan.checks.map((c) => c.id)).toEqual(["regression", "acceptance", "elaboration"]);
-		expect(result.plan.limitations.join("\n")).toContain("Add hw/rtl/pkt_counter.sv to sources_1 in hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+		expect(result.plan.checks.map((c) => c.id)).toEqual(["regression", "acceptance", "elaboration", "integration"]);
+		expect(result.plan.checks.find((c) => c.id === "integration")?.description).toContain("active design source set sources_1 of hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+		expect(result.files["checks/bench-auto-integrate.tcl"]).toContain("add_files -norecurse -fileset $fs [list $f]");
+		expect(result.workflow.steps.find((step) => step.id === "integration")).toMatchObject({ type: "command", projectCommand: "integration" });
+		expect((result.workflow.steps.find((step) => step.id === "integration") as { onFail?: unknown }).onFail).toBeUndefined();
 		const config = JSON.parse(result.files["checks/bench-auto.json"]!);
 		expect(config.design).toContain("hw/rtl/pkt_counter.sv");
 		expect(config.checks.elaboration).toMatchObject({ top: "stream_top", modules: ["pkt_counter"] });
@@ -567,6 +571,79 @@ endmodule
 			vi.unstubAllEnvs();
 		}
 	}, 60000);
+
+	// REL3-G4: Icarus reachability is not Vivado integration.
+	async function integrationCandidate(fixtureName: string, instantiate: boolean) {
+		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-"));
+		dirs.push(dir);
+		const root = path.join(dir, "proj dir");
+		await cp(path.resolve(import.meta.dirname, "fixtures", "projects", fixtureName), root, { recursive: true });
+		const result = await prepareAutoFactory(root, addEnglish);
+		if (!result.ok) throw new Error(result.text);
+		const candidate = (await prepareFactoryCandidate(root, path.join(dir, "runs"), "auto", result.workflow, false, result.files, result.inputs))!;
+		await writeFile(path.join(candidate.workspace, "hw", "rtl", "pkt_counter.sv"), "module pkt_counter (input logic clk, rst, inc, output logic [15:0] count);\n\talways_ff @(posedge clk) count <= rst ? '0 : count + inc;\nendmodule\n");
+		if (instantiate) {
+			const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
+			await writeFile(top, (await readFile(top, "utf8")).replace(/endmodule\s*$/, "\tlogic [15:0] words;\n\tpkt_counter u_count (.clk(clk), .rst(rst), .inc(out_valid && out_ready), .count(words));\nendmodule\n"));
+		}
+		const integrate = async () => {
+			const { program, args } = await candidate.resolveFactoryCommand("integration");
+			const out = await realExec(program, args, { cwd: candidate.workspace, timeoutMs: 900000 });
+			return { code: out.code, text: out.stdout + out.stderr };
+		};
+		return { result, candidate, integrate };
+	}
+
+	it.each([
+		["Vivado is not installed", (dir: string) => path.join(dir, "no-vivado.bat"), /UNAVAILABLE: Vivado was not found, so hw\/rtl\/pkt_counter.sv was not added/],
+		["Vivado fails", (dir: string) => { const fake = path.join(dir, "fake-vivado.cmd"); return fake; }, /Vivado did not finish the integration check: ERROR: \[Common 17-69\] fake failure/],
+	])("reports the add as not integrated when %s, and leaves the .xpr unchanged", async (name, bin) => {
+		const { candidate, integrate } = await integrationCandidate("fifo-nested", true);
+		const tools = await mkdtemp(path.join(tmpdir(), "fake-vivado-"));
+		dirs.push(tools);
+		const fake = bin(tools);
+		if (name === "Vivado fails") await writeFile(fake, process.platform === "win32" ? "@echo ERROR: [Common 17-69] fake failure\r\n@exit /b 1\r\n" : "#!/bin/sh\necho 'ERROR: [Common 17-69] fake failure'\nexit 1\n", { mode: 0o755 });
+		const xpr = path.join(candidate.workspace, "hw", "vivado", "fifo_demo_prj", "fifo_demo_prj.xpr");
+		const before = await readFile(xpr, "utf8");
+		vi.stubEnv("VIVADO_BIN", fake);
+		try {
+			const out = await integrate();
+			expect(out.code).toBe(1);
+			expect(out.text).toMatch(/^FAIL: /m);
+			expect(out.text).toMatch(/UNAVAILABLE|did not finish/);
+			expect(out.text).not.toMatch(/BENCH_AUTO integration PASS/);
+			expect(out.text).toMatch(name === "Vivado fails" ? /fake failure/ : /UNAVAILABLE/);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+		expect(await readFile(xpr, "utf8")).toBe(before);
+	}, 60000);
+
+	// Live Vivado 2025.2 on a disposable copy of a project Vivado itself wrote (non-default active set, path with a space).
+	describe.skipIf(!findVivado())("with the installed Vivado", () => {
+		it.each([
+			["instantiated", true, 0, /BENCH_AUTO integration PASS \(hw\/rtl\/pkt_counter.sv in the active design source set of hw\/vivado\/demo_prj\/demo_prj.xpr; pkt_counter under stream_top in Vivado\)/],
+			["added but never instantiated", false, 1, /pkt_counter is not instantiated under stream_top in Vivado's elaborated design/],
+		])("adds the file to the active set and checks it after reopening (%s)", async (_name, instantiate, code, output) => {
+			const { candidate, integrate } = await integrationCandidate("fifo-active-srcset", instantiate);
+			const projectDir = path.join(candidate.workspace, "hw", "vivado", "demo_prj");
+			const out = await integrate();
+			expect(out.text).toMatch(output);
+			expect(out.code).toBe(code);
+			expect(out.text).toMatch(/^AB_FILESET rtl_main$/m);
+			// Only the .xpr changes next to the project; Vivado's caches and state are removed again.
+			expect(await readdir(projectDir)).toEqual(["demo_prj.xpr"]);
+			const xpr = await readFile(path.join(projectDir, "demo_prj.xpr"), "utf8");
+			const rtlMain = xpr.slice(xpr.indexOf('<FileSet Name="rtl_main"'), xpr.indexOf("</FileSet>", xpr.indexOf('<FileSet Name="rtl_main"')));
+			expect(rtlMain).toContain("pkt_counter.sv");
+			const sources1 = xpr.slice(xpr.indexOf('<FileSet Name="sources_1"'), xpr.indexOf("</FileSet>", xpr.indexOf('<FileSet Name="sources_1"')));
+			expect(sources1).not.toContain("pkt_counter.sv");
+			// The project's own absolute path is kept as it was, not rewritten to the candidate copy.
+			expect(xpr).toContain('Path="C:/work/demo/hw/vivado/demo_prj/demo_prj.xpr"');
+			expect(xpr).not.toContain(candidate.workspace.replace(/\\/g, "/"));
+			await expect(factoryCandidateChanges(candidate.workspace).then((changes) => changes.map((c) => c.path).sort())).resolves.toEqual(expect.arrayContaining(["hw/rtl/pkt_counter.sv", "hw/vivado/demo_prj/demo_prj.xpr"]));
+		}, 900000);
+	});
 
 	it.skipIf(!hasSimulator)("accepts a bench that checks the change and fails on the unmodified design", async () => {
 		const out = await acceptance(depthBench("PASS: depth 32"), true);

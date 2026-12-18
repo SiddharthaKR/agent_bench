@@ -12,7 +12,7 @@ import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { collectProjectFacts, type FactFile, type ProjectFacts } from "../fpga/project-facts.ts";
 import type { AgentStep, CommandStep, Workflow } from "../shared/api.ts";
-import { AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE } from "./auto-driver.ts";
+import { AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, integrationTcl } from "./auto-driver.ts";
 
 export const AUTO_GOAL_PATH = "factory/goal.json";
 export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
@@ -196,7 +196,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 
 	const limitations: string[] = [];
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; modules?: string[] }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; modules?: string[]; integration?: { script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
 		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
@@ -213,8 +213,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		if (!facts.top) return { ok: false, reason: "unsupported", text: `${facts.xpr} names no design top, so the added module cannot be checked for reachability.` };
 		checks.push({ id: "elaboration", description: `${added.map((a) => a.module).join(", ")} must be instantiated under ${facts.top.name}.` });
 		checkConfig.elaboration = { top: facts.top.name, files: [], seconds: 120, modules: added.map((a) => a.module) };
-		const sourceSet = design[0]!.name;
-		for (const a of added) limitations.push(`Add ${a.file} to ${sourceSet} in ${facts.xpr} before building in Vivado. This task does not edit the .xpr.`);
+		// REL3-G4: Icarus reachability is not Vivado integration. Vivado adds the file on the candidate's own project and checks it there.
+		checks.push({ id: "integration", description: `Vivado adds ${added.map((a) => a.file).join(", ")} to the active design source set ${design[0]!.name} of ${facts.xpr} on the candidate copy, reopens it and checks membership, compile order and ${added.map((a) => a.module).join(", ")} under ${facts.top.name}. The .xpr change is part of the reviewed diff.` });
+		checkConfig.integration = { files: [], seconds: 900, integration: { script: AUTO_INTEGRATE_TCL, xpr: facts.xpr, add: added.map((a) => a.file), top: facts.top.name, modules: added.map((a) => a.module), seconds: 900 } };
+		limitations.push("Adding a module needs Vivado. Without it the task stops after simulation, keeps the candidate for review and offers no apply.");
 	}
 	// REL3-E4: a mixed request is never presented as complete by an HDL-only route.
 	const softwarePaths = [...new Set(request.match(/[\w./-]+\.(?:py|c|cc|cpp|h|hpp|rs|js|ts)(?![\w])/g) ?? [])];
@@ -230,7 +232,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		requirements: verify ? [{ id: "request", text: request, checks: ["regression"] }] : [
 			{ id: "request", text: request, checks: ["acceptance"] },
 			...(checkConfig.regression ? [{ id: "preserve", text: `Preserve the behavior checked by the project's simulation bench ${simulation!.top}.`, checks: ["regression"] }] : []),
-			...(checkConfig.elaboration ? [{ id: "integrate", text: `Instantiate ${added.map((a) => a.module).join(", ")} under the design top ${facts.top!.name}.`, checks: ["elaboration"] }] : []),
+			...(checkConfig.elaboration ? [{ id: "integrate", text: `Instantiate ${added.map((a) => a.module).join(", ")} under the design top ${facts.top!.name} and add it to the Vivado project.`, checks: ["elaboration", "integration"] }] : []),
 		],
 	};
 	// New files have no original: the control drops them.
@@ -241,6 +243,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		[AUTO_GOAL_PATH]: JSON.stringify(goal, null, "\t") + "\n",
 		[AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original, checks: checkConfig }, null, "\t") + "\n",
 		[AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE,
+		...(checkConfig.integration ? { [AUTO_INTEGRATE_TCL]: integrationTcl(facts.xpr, added.map((a) => a.file), facts.top!.name, added.map((a) => a.module)) } : {}),
 		// Sealed copies of the editable files: the known-bad control for the acceptance bench.
 		...Object.fromEntries(await Promise.all(editable.filter((file) => original[file]).map(async (file) => [original[file]!, await readFile(path.join(root, file), "utf8")]))),
 	};
@@ -274,6 +277,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
 		command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 }),
 		...(checkConfig.elaboration ? [command("elaboration", "Check the added module is in the design", { goTo: "implement", maxRounds: 3 })] : []),
+		// No repair loop: a missing or failing Vivado is not something the implementer can fix.
+		...(checkConfig.integration ? [command("integration", "Add the new file to the Vivado project and check it there")] : []),
 	];
 	steps.push(
 		{
