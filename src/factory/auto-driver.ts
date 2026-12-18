@@ -43,7 +43,6 @@ export function integrationTcl(xpr: string, add: string[], top: string, modules:
 		"open_project -read_only $xpr",
 		"set fs [current_fileset]",
 		'puts "AB_FILESET [get_property NAME $fs]"',
-		"set fs [current_fileset]",
 		'foreach f $files { set n [llength [get_files -quiet -of_objects $fs $f]]; puts "AB_MEMBER $n $f" }',
 		'foreach f [get_files -compile_order sources -used_in synthesis -of_objects $fs] { puts "AB_ORDER $f" }',
 		`synth_design -rtl -rtl_skip_mlo -top ${q(top)} -name ab_rtl`,
