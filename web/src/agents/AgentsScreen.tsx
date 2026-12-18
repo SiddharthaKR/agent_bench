@@ -1,4 +1,4 @@
-import { t, japanese, agentName, agentText } from "../i18n.ts";
+import { t, tMessage, japanese, agentName, agentText } from "../i18n.ts";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { AgentDetail, McpLibraryInfo, McpServerInfo, SkillInfo, ToolInfo } from "../../../src/shared/agents.ts";
@@ -343,6 +343,8 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 		void api.agents(props.folder).then((items) => {
 			if (cancelled) return;
 			replace(items);
+			// A folder that failed to load earlier must not leave its error behind.
+			setErrors((old) => ({ ...old, "": "" }));
 			setSaved(Object.fromEntries(items.map((item) => [item.id, snapshot(item)])));
 			setSelected((id) => items.some((item) => item.id === id) ? id : items[0]?.id ?? "");
 		}, (error: unknown) => { if (!cancelled) report("", error); }).finally(() => { if (!cancelled) setLoading(false); });
@@ -404,9 +406,9 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 		<div className="agents-main">
 			{agent ? <>
 				<header className="agents-row agents-header"><h1>{t("Setup:")} {agentName(agent)}</h1><span className="mono muted">agents/{agent.id}/</span><span className={`pill ${saved[agent.id] === snapshot(agent) && !errors[agent.id] ? "" : "warn"}`} role="status">{saved[agent.id] === snapshot(agent) && !errors[agent.id] ? t("Saved") : t("Unsaved")}</span><span className="small muted">{t("System prompt:")} {agent.promptChars} {t("characters")}</span></header>
-				{errors[agent.id] && <div className="tone-bad" role="alert">{errors[agent.id]}</div>}
+				{errors[agent.id] && <div className="tone-bad" role="alert">{tMessage(errors[agent.id] ?? "")}</div>}
 			</> : !loading && <p className="muted">{t("No agents yet.")}</p>}
-			{errors[""] && <div className="tone-bad" role="alert">{errors[""]}</div>}
+			{errors[""] && <div className="tone-bad" role="alert">{tMessage(errors[""] ?? "")}</div>}
 			{agent && <>
 				<fieldset className="agents-grid" disabled={busy} aria-label={`Setup ${agent.name}`}>
 					<section className="card agents-card agents-prompt"><h2>{t("System prompt")}</h2><label className="field">prompt.md<textarea className="input mono" rows={10} value={agent.prompt} onChange={(event) => edit({ ...agent, prompt: event.target.value })} /></label></section>
