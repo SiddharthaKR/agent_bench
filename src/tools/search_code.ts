@@ -5,10 +5,14 @@ import { resolveInWorkspace } from "./paths.ts";
 
 const MAX_MATCHES = 50;
 const MAX_FILE_BYTES = 1024 * 1024;
+/** A file named as path (a timing report, a run log) may be larger. */
+const MAX_NAMED_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 5000;
 const MAX_MS = 10_000;
 const MAX_LINE = 200;
-const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".build"]);
+const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".build", ".xil"]);
+/** Vivado's generated run, cache and simulation folders, as trace_drivers leaves them out. Searched when named as path. */
+const GENERATED_DIR = /\.(runs|cache|sim)$/i;
 
 /** Turns a simple glob (`*.ts`, `src/**\/*.v`, `*.{v,sv}`) into a regex. */
 function globRegex(glob: string): RegExp {
@@ -26,7 +30,8 @@ function globRegex(glob: string): RegExp {
 	return new RegExp(`^${out}$`, "i");
 }
 
-function patternRegex(pattern: string, ignoreCase: boolean): RegExp {
+function patternRegex(pattern: string, ignoreCase: boolean, literal: boolean): RegExp {
+	if (literal) return new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "i" : "");
 	try { return new RegExp(pattern, ignoreCase ? "i" : ""); } catch { return new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), ignoreCase ? "i" : ""); }
 }
 
@@ -34,12 +39,13 @@ const truthy = (value: unknown) => value === true || /^(true|yes|1)$/i.test(Stri
 
 export const searchCode: ToolSpec = {
 	name: "search_code",
-	summary: "Search the project's text files for a regex (or literal text). Prints path:line: text.",
+	summary: "Search the project's text files for a regex, or exact text with literal=true. Prints path:line: text. Generated Vivado folders (.Xil, *.runs, *.cache, *.sim) are searched only when named as path.",
 	args: [
 		{ name: "pattern", type: "string", required: true, help: "regular expression; plain text if it is not a valid regex" },
 		{ name: "path", type: "string", required: false, help: "folder or file to search, default the whole project" },
 		{ name: "glob", type: "string", required: false, help: "only files matching this, for example *.sv or src/**/*.ts" },
 		{ name: "ignore_case", type: "string", required: false, help: "true to ignore upper/lower case" },
+		{ name: "literal", type: "string", required: false, help: "true to search the pattern as exact text, for example data[7]" },
 	],
 	async run(args, ctx) {
 		const pattern = String(args.pattern ?? "");
@@ -48,7 +54,7 @@ export const searchCode: ToolSpec = {
 		if (start && !start.ok) return { ok: false, text: start.text };
 		const root = start ? start.abs : path.resolve(ctx.workspace);
 		const base = start ? start.rel : "";
-		const re = patternRegex(pattern, truthy(args.ignore_case));
+		const re = patternRegex(pattern, truthy(args.ignore_case), truthy(args.literal));
 		const glob = String(args.glob ?? "").trim();
 		const globRe = glob ? globRegex(glob) : undefined;
 		const wholePath = glob.includes("/");
@@ -60,14 +66,15 @@ export const searchCode: ToolSpec = {
 		let total = 0;
 		let files = 0;
 		let stopped = "";
+		const large: string[] = [];
 		const deadline = Date.now() + MAX_MS;
 
-		async function scan(abs: string, rel: string): Promise<void> {
+		async function scan(abs: string, rel: string, named = false): Promise<void> {
 			if (globRe && !globRe.test(wholePath ? rel : path.basename(rel))) return;
 			files++;
 			let buf: Buffer;
 			try {
-				if ((await fs.stat(abs)).size > MAX_FILE_BYTES) return;
+				if ((await fs.stat(abs)).size > (named ? MAX_NAMED_FILE_BYTES : MAX_FILE_BYTES)) { large.push(rel); return; }
 				buf = await fs.readFile(abs);
 			} catch { return; }
 			if (buf.subarray(0, 8000).includes(0)) return;
@@ -93,19 +100,23 @@ export const searchCode: ToolSpec = {
 				if (Date.now() > deadline) { stopped = `stopped after ${MAX_MS / 1000} s`; return; }
 				const childRel = rel ? `${rel}/${entry.name}` : entry.name;
 				if (entry.isDirectory()) {
-					if (!SKIP_DIRS.has(entry.name)) await walk(path.join(abs, entry.name), childRel);
+					if (!SKIP_DIRS.has(entry.name.toLowerCase()) && !GENERATED_DIR.test(entry.name)) await walk(path.join(abs, entry.name), childRel);
 				} else if (entry.isFile()) await scan(path.join(abs, entry.name), childRel);
 			}
 		}
 
 		if (rootStat.isDirectory()) await walk(root, base);
-		else await scan(root, base);
+		else await scan(root, base, true);
 
 		const note = stopped ? ` (search ${stopped}; narrow the path)` : "";
-		if (total === 0) return { ok: true, text: `No matches for ${pattern} in ${files} files searched${note}.` };
+		// A skipped file is never reported as having no match.
+		const limit = rootStat.isDirectory() ? "1 MB" : "64 MB";
+		const skipped = large.length ? `${large.length} file${large.length === 1 ? "" : "s"} over ${limit} ${large.length === 1 ? "was" : "were"} not searched (${large.slice(0, 5).join(", ")}${large.length > 5 ? ", ..." : ""})${rootStat.isDirectory() ? "; name it as path to search it" : ""}` : "";
+		if (total === 0) return { ok: true, text: `No matches for ${pattern} in ${files} files searched${note}${skipped ? `; ${skipped}` : ""}.` };
 		const out = [...hits];
 		if (total > hits.length) out.push(`${total - hits.length}${stopped ? "+" : ""} more matches not shown; narrow the pattern or path${note}`);
 		else if (stopped) out.push(note.trim());
+		if (skipped) out.push(`${skipped}.`);
 		return { ok: true, text: out.join("\n") };
 	},
 };

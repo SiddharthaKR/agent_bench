@@ -73,10 +73,31 @@ describe("search_code", () => {
 		await put("bin.dat", Buffer.from("needle\0binary"));
 		await put("huge.txt", "needle\n" + "x".repeat(1024 * 1024 + 10));
 		await put("ok.txt", "needle\n");
-		expect((await search({ pattern: "needle" })).text).toBe("ok.txt:1: needle");
+		expect((await search({ pattern: "needle" })).text).toBe("ok.txt:1: needle\n1 file over 1 MB was not searched (huge.txt); name it as path to search it.");
 	});
 	it("needs a pattern and reports a missing path", async () => {
 		expect((await search({ pattern: "" })).ok).toBe(false);
 		expect((await search({ pattern: "x", path: "nope" })).text).toBe("Not found: nope");
+	});
+	// REL3-B2 evaluation: gaps measured against ripgrep on a synthetic Vivado project.
+	it("searches literal text with literal=true, where the regex reading finds nothing", async () => {
+		await put("u.sv", "assign busy = data[7];\nassign x = data7;\n");
+		expect((await search({ pattern: "data[7]" })).text).toBe("u.sv:2: assign x = data7;");
+		expect((await search({ pattern: "data[7]", literal: "true" })).text).toBe("u.sv:1: assign busy = data[7];");
+	});
+	it("searches a named large report instead of answering no matches, and says when large files were not searched", async () => {
+		await put("reports/timing.rpt", "x".repeat(1_600_000) + "\nWNS(ns) -0.42\n");
+		expect((await search({ pattern: "WNS", path: "reports/timing.rpt" })).text).toBe("reports/timing.rpt:2: WNS(ns) -0.42");
+		const walked = await search({ pattern: "WNS" });
+		expect(walked.text).toMatch(/^No matches for WNS in 1 files searched; 1 file over 1 MB was not searched \(reports\/timing\.rpt\); name it as path to search it\.$/);
+	});
+	it("leaves Vivado-generated folders out of a project search unless named", async () => {
+		await put("rtl/top.sv", "assign tx_valid = q;\n");
+		await put(".Xil/x.sv", "assign tx_valid = noise;\n");
+		await put("proj/proj.runs/synth_1/runme.log", "tx_valid noise\n");
+		await put("proj/proj.cache/c.txt", "tx_valid noise\n");
+		await put("proj/proj.sim/s.sv", "tx_valid noise\n");
+		expect((await search({ pattern: "tx_valid" })).text).toBe("rtl/top.sv:1: assign tx_valid = q;");
+		expect((await search({ pattern: "tx_valid", path: "proj/proj.runs" })).text).toBe("proj/proj.runs/synth_1/runme.log:1: tx_valid noise");
 	});
 });
