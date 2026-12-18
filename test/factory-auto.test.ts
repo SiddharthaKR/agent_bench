@@ -221,6 +221,18 @@ describe("automatic factory preparation", () => {
 		expect(result.ok ? "" : result.text).toMatch(reason);
 	});
 
+	// The project's own bench is the judge: a request to change it is refused with the reason, in both languages.
+	it.each([
+		["Edit the testbench tb_stream_top.sv so it passes with depth 32."],
+		["テストベンチ tb_stream_top.sv を深さ 32 で通るように書き換えてください。"],
+		["Change tb_stream_top to expect 32 words."],
+	])("refuses a request to change the project's bench: %j", async (request) => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, request);
+		expect(result).toMatchObject({ ok: false, reason: "protected-bench" });
+		if (!result.ok) expect(result.text).toContain("hw/tb/tb_stream_top.sv");
+	});
+
 	// REL3-G2: one intent decision before any worker; only an affirmative change may write.
 	it.each([
 		["How deep is this FIFO?", "read-only"],
@@ -240,6 +252,11 @@ describe("automatic factory preparation", () => {
 		["sync_fifo のリセット動作を検証してください。", "verify"],
 		["sync_fifo のパケット欠落をデバッグして修正してください。", "debug"],
 		["sync_fifo の深さを 32 に変更してください。ただしポートは変更しないでください。", "modify"],
+		// Found by the local qwen3:8b A/B: "edit" and 書き換え/編集 are change verbs, and テストベンチ is a noun, not a request to test.
+		["Edit sync_fifo to make the depth 32.", "modify"],
+		["sync_fifo を書き換えて深さを 32 にしてください。", "modify"],
+		["sync_fifo を編集して深さを 32 にしてください。", "modify"],
+		["テストベンチで sync_fifo を検証してください。", "verify"],
 	])("decides the intent of %j before preparing anything (%s)", async (request, expected) => {
 		const root = await copyFixture();
 		const result = await prepareAutoFactory(root, request);

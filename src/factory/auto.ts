@@ -45,7 +45,7 @@ export interface AutoFactoryPlan {
 
 export type AutoFactoryResult =
 	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string>; inputs: string[] }
-	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "unsupported"; text: string; candidates?: string[] };
+	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "unsupported"; text: string; candidates?: string[] };
 
 const SIM_HDL = /\.(?:sv|v)$/i;
 const HEADER = /\.(?:svh|vh)$/i;
@@ -75,8 +75,8 @@ export function operationOf(request: string): AutoIntent {
 		|| /\bread[- ]only\b/i.test(text)
 		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)/.test(text);
 	if (noEdit) return "verify";
-	const change = /\b(?:change|add|fix|modify|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize)\b/i.test(text)
-		|| /変更|追加|修正|実装|削除|置き換|直し|作成|増や|減ら/.test(text);
+	const change = /\b(?:change|add|fix|modify|edit|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize)\b/i.test(text)
+		|| /変更|追加|修正|編集|書き換|実装|削除|置き換|直し|作成|増や|減ら/.test(text);
 	const debug = /\b(?:debug|diagnose|bug|broken|drops?|dropped|dropping|loses?|lost|hangs?|stuck|wrong)\b/i.test(text) || /デバッグ|不具合|バグ|失われ|欠落|ハング/.test(text);
 	const repair = /\b(?:fix|repair|correct)\b/i.test(text) || /修正|直し|直して/.test(text);
 	const polite = /^\s*(?:please\b|(?:can|could|would|will)\s+you\b)/i.test(text) || /(?:て|で)(?:ください|もらえ|くれ|いただけ)/.test(text);
@@ -85,7 +85,7 @@ export function operationOf(request: string): AutoIntent {
 	if (/\bstatus\b|進捗|状況/i.test(text) && !change) return "read-only";
 	if (debug) return repair ? "debug" : "verify";
 	if (change) return "modify";
-	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト/.test(text)) return "verify";
+	if (/\b(?:verify|check|test|validate|simulate)\b/i.test(text) || /検証|確認|テスト(?!ベンチ)/.test(text)) return "verify";
 	if (/\b(?:explain|describe|what|how|why|where|which)\b/i.test(text) || /説明|教えて|なぜ|どう/.test(text)) return "read-only";
 	return "unclear";
 }
@@ -178,6 +178,12 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	let matched = matchModules(request, names);
 	// Verifying the whole design needs no module name: use the project's top.
 	if (operation === "verify" && !matched.length && facts.top && names.includes(facts.top.name)) matched = [facts.top.name];
+	// The project's own bench is the judge of every change, so a request to change it is refused, not redirected.
+	const benchNamed = [...benchFiles.filter((file) => nameAppears(request, file) || nameAppears(request, path.posix.basename(file))),
+		...facts.modules.filter((m) => benchFiles.includes(toRoot(m.file)) && nameAppears(request, m.name)).map((m) => toRoot(m.file))];
+	if (operation !== "verify" && !matched.length && benchNamed.length) {
+		return { ok: false, reason: "protected-bench", text: `${[...new Set(benchNamed)].join(", ")} is the project's own testbench. The factory uses it to judge every change and never edits it. Ask for a design change instead, or edit the bench yourself.` };
+	}
 	if (!matched.length) {
 		return { ok: false, reason: "no-target", candidates: names, text: `The request does not name a module in ${facts.xpr}. Name the module to change:\n${names.map((n) => `- ${n}`).join("\n")}` };
 	}
