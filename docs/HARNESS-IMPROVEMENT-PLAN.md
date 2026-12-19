@@ -1850,6 +1850,12 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 S2 Japanese live, and reproducer soundness · s2-4-ja and writer replay (01:20–02:00 IST, R3 `7819e98`, GPT-OSS 20B).**
+- **s2-4-ja.** The Japanese port-free request (「stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ…」) followed the same route as English: harness bench, `tb_checks` writer, reproducer accepted by V1 ("out_valid cycle 21: out_valid expected 1 observed 0"), then three repairs limited to `stream_top.sv` failed regression on the `sync_fifo` scoreboard. Truthful stop; original unchanged. 65 calls, 14,800 output tokens, 1,029 s. A tool-drop audit over ten EN/JA requests (change, debug, verify, lint, add module, bitstream) found all 21 agent steps keep their declared tools.
+- **Unsound reproducers.** Both live reproducers (s2-3 EN, s2-4-ja) fail identically on the correct RTL: the writer kept `out_ready = 1` while filling, so the FIFO drains and never fills.
+- **Writer replay, base arm** (`writerreplay.mts`). The recorded S2 writer task through the real worker path (factory-testbench, `read_file` + `tb_checks`, Factory outputs), N=4 each for EN and JA. Judged outside the harness: *sound* means it fails on the defective RTL **and** passes on the correct RTL. Result: **0/8 sound**, 8/8 filled; 182 s and 2,924 output tokens per writer. Every bench failed both designs, most on drained or overlapping read/write stimulus.
+- **Reading.** V1 cannot detect this, and with no reference design in real use the harness cannot either. Soundness depends on the writer. A guidance arm is measured next against this baseline.
+
 **Broad regression · R3 `bddf007` (01:20 IST).** 110 files (the earlier set plus `trace-drivers` and `wave`): **1519/1522**.
 - `edit-policy-arms` full-profile hash: the known pre-existing failure, unchanged and not refreshed.
 - `factory-example` "simulates the factory example…" timed out at 60 s under parallel load. Alone it passes in 2.8 s.
