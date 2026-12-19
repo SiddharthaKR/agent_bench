@@ -12,7 +12,7 @@ import { AUTO_DRIVER_SOURCE } from "../src/factory/auto-driver.ts";
 import { benchHeaders, clockEdgeSource, renderReproducerBench } from "../src/tbgen.ts";
 import { planTbChecks } from "../src/tools/tb_checks.ts";
 import type { ToolContext } from "../src/types.ts";
-import { factoryCandidateChanges, prepareFactoryCandidate } from "../src/factory/candidate.ts";
+import { factoryCandidateChanges, factoryToolSelection, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import { realExec } from "../src/tools/exec.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
 
@@ -520,6 +520,27 @@ describe("clock edges through a wrapper (REL3-A6 s2-1)", () => {
 			expect(result.files["factory/tests/acceptance_tb.sv"]).toMatch(/stream_top\b[\s\S]*\.clk\(clk\)/);
 		}
 	});
+});
+
+// REL3-A6 s2-2: the S2 checks writer was told to fill the bench "with tb_checks", but the Factory's tool selection
+// dropped tb_checks, so the worker ran with read_file only and saved nothing in both rounds. Every tool a prepared step
+// names must reach its worker.
+it("keeps every tool a prepared Factory step names, in English and Japanese", async () => {
+	const root = await a6Project(true);
+	for (const request of [
+		"The FIFO in stream_top holds only 15 words instead of 16. Fix it, then run synthesis only. Do not generate a bitstream.",
+		"stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ実行してください。ビットストリームは生成しないでください。",
+	]) {
+		const result = await prepareAutoFactory(root, request);
+		if (!result.ok) throw new Error(result.text);
+		const writer = result.workflow.steps.find((step) => step.id === "testbench");
+		expect(writer && "tools" in writer ? writer.tools : []).toContain("tb_checks");
+		for (const step of result.workflow.steps) {
+			if (step.type !== "agent" || !step.tools) continue;
+			const profile = JSON.parse(await readFile(path.join(import.meta.dirname, "..", "agents", step.agent, "agent.json"), "utf8")) as { tools: string[] };
+			expect(factoryToolSelection(profile.tools, step.tools), `${step.id} (${step.agent})`).toEqual(step.tools);
+		}
+	}
 });
 
 // REL3-A6 R2/R3: the request's own policy and the reported signal decide the route; preview and launches agree.

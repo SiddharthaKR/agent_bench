@@ -54,7 +54,8 @@ async function publish(staging: string, target: string, revision: string) {
 	}
 }
 
-const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "edit_text", "search_code", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
+// tb_checks fills only the marked CHECKS section and is held to the step's declared outputs like write_file (REL3-A6 s2-2).
+const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "edit_text", "tb_checks", "search_code", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
 
 function inside(root: string, relative: string) {
 	const result = resolveInWorkspace(root, relative);
