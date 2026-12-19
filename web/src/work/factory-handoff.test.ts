@@ -1,6 +1,10 @@
 // REL3-J: an optional, reviewed handoff of an FPGA Agent plan to a new FPGA Factory chat.
 import { describe, expect, it } from "vitest";
 import { factoryResultDraft, handoffContext, handoffDraft, handoffFor } from "./factory-handoff.ts";
+import { createHash } from "node:crypto";
+import { withContext } from "./context-chips.tsx";
+import { handoffFindingsOf } from "../../../src/shared/handoff.ts";
+import { observeHandoff } from "./factory-handoff.ts";
 
 const items = [
 	{ type: "user", id: "u1", text: "Why is the FIFO full early?" },
@@ -61,5 +65,23 @@ describe("FPGA Agent to Factory handoff", () => {
 			const draft = { source: "s-agent", sourceTitle: "FIFO depth", folder: "/p", turnId: "a2", task, findings };
 			expect(handoffFor(draft, { source: "s-agent", folder: "/p", factory: false })).toEqual(draft);
 		});
+	});
+});
+
+// REL3-J: what the Work composer sends after a reviewed handoff is exactly what the Factory session reads back.
+describe("REL3-J handoff findings round trip", () => {
+	it.each([
+		["English", "sync_fifo accepts only 15 words. Fix it, then run synthesis only."],
+		["Japanese", "sync_fifo が 15 ワードしか受け付けません。修正して、合成だけ実行してください。"],
+	])("records the named files' revisions and the session reads the same findings back (%s)", async (_locale, task) => {
+		const files = ["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv", "hw/tb/tb.sv"];
+		const text = "module sync_fifo; // 同期 FIFO\nendmodule\n";
+		const handoff = { source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", task, findings: "In `sync_fifo.sv` line 19, full uses DEPTH - 1." };
+		const observed = await observeHandoff(handoff, files, async (file) => { if (file !== "hw/rtl/sync_fifo.sv") throw new Error("unread"); return text; });
+		expect(observed.observed).toEqual({ "hw/rtl/sync_fifo.sv": createHash("sha256").update(text).digest("hex") });
+		const message = withContext(task, { sessions: [handoffContext(observed)] });
+		expect(handoffFindingsOf(message, task)).toEqual({ title: "FPGA Agent: FIFO", text: handoff.findings, observed: observed.observed });
+		// A result returned to the Agent is not a handoff for a repair worker.
+		expect(handoffFindingsOf(withContext(task, { sessions: [handoffContext({ ...observed, destination: { session: "d", title: "t" } })] }), task)).toBeUndefined();
 	});
 });

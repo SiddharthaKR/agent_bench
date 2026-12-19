@@ -31,7 +31,7 @@ import { hasFolderBridge, pickFolder } from "./folder-bridge.ts";
 import { StarterDialog } from "../starters/StarterDialog.tsx";
 import { NotesDialog } from "./NotesDialog.tsx";
 import { HandoffDialog } from "./HandoffDialog.tsx";
-import { factoryResultDraft, handoffContext, handoffDraft, handoffFor, type FactoryHandoff } from "./factory-handoff.ts";
+import { factoryResultDraft, handoffContext, handoffDraft, handoffFor, observeHandoff, type FactoryHandoff } from "./factory-handoff.ts";
 import { FACTORY_CHOICE, workChoices } from "../agent-choice.ts";
 import ContextualTutorial from "../guide/ContextualTutorial.tsx";
 import { freeRtlTutorialFolder, RTL_TUTORIAL_FILES } from "../guide/rtl-example.ts";
@@ -1223,8 +1223,15 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				const reviewed = handoffFor({ ...handoffReview, ...draft }, { source: session.current, folder: currentFolder.current, factory: active?.factory ?? Boolean(props.factory) });
 				setHandoffReview(null);
 				if (!reviewed || !props.chooseAgent) return;
-				pendingHandoff.current = reviewed;
-				props.chooseAgent(reviewed.destination ? "fpga" : FACTORY_CHOICE);
+				const choose = props.chooseAgent;
+				// REL3-J: record the named files' revisions now; the Factory uses the findings only if they are unchanged.
+				const flat = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => node.children ? flat(node.children) : [node.path]);
+				void observeHandoff(reviewed, flat(tree), async (file) => (await api.readFile(reviewed.folder, file)).text)
+					.catch(() => reviewed)
+					.then((observed) => {
+						pendingHandoff.current = observed;
+						choose(observed.destination ? "fpga" : FACTORY_CHOICE);
+					});
 			}}
 		/>}
 		{notesSource !== null && <NotesDialog

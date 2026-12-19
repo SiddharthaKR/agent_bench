@@ -3,6 +3,7 @@
  * and workflows/ folders, and creates sessions and workflow runs.
  */
 import { randomUUID } from "node:crypto";
+import { checkHandoffFindings } from "./factory/handoff-findings.ts";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { runAgent } from "./agent.ts";
@@ -19,7 +20,7 @@ import { realExec } from "./tools/index.ts";
 import type { CommandConfig, Exec } from "./types.ts";
 import { createWorkflowRun, prepareWorkflowSkills, type WorkflowRunOptions } from "./workflow.ts";
 import { resolveWorkflowServer } from "./workflow-server.ts";
-import { AUTO_WORKFLOW_ID, autoWorkflowShape, continuationOf, describeAutoFactoryPlan, retryOf, fingerprintAutoFactory, prepareAutoFactory, resolveStop, stagedSourcesMatch, stopOf, type AutoFactoryPlan } from "./factory/auto.ts";
+import { AUTO_WORKFLOW_ID, autoWorkflowShape, continuationOf, describeAutoFactoryPlan, retryOf, fingerprintAutoFactory, prepareAutoFactory, resolveStop, stagedSourcesMatch, stopOf, withoutFindings, type AutoFactoryPlan } from "./factory/auto.ts";
 import { applicableChanges, applyFactoryCandidate, changedCandidateInput, describeFactoryResult, factoryCandidateChanges, factoryCandidateDiffs, prepareFactoryCandidate } from "./factory/candidate.ts";
 import { filterResearchTools, runWorkflowResearch, selectResearchAgent } from "./research/workflow-research.ts";
 import type { WorkflowDeps } from "./workflow.ts";
@@ -266,7 +267,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						const next = await continuation(req.task);
 						return next.ok ? { ok: true, text: next.text, fingerprint: next.fingerprint } : { ok: false };
 					}
-					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
+					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project, ...(req.findings ? { findings: await checkHandoffFindings(workspace, req.findings) } : {}) });
 					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false, ...(auto.reason === "ambiguous-project" && auto.candidates ? { candidates: auto.candidates } : {}) };
 				},
 				runWorkflow: async (req, signal, hooks) => {
@@ -290,7 +291,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						planText = `${next.text}\n\n`;
 					} else if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
-						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project });
+						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project, ...(req.findings ? { findings: await checkHandoffFindings(workspace, req.findings) } : {}) });
 						if (!auto.ok) return { ok: false, text: auto.text };
 						// REL3-H1: the range is the approved plan's, from the user's words; a different one is never run.
 						if (req.fromStep !== undefined || req.toStep !== undefined) return { ok: false, text: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Nothing ran." };
@@ -524,6 +525,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			if (workflow.id === AUTO_WORKFLOW_ID && workflow.factory && !generated && !runOptions?.restore) {
 				// A saved automatic task (Past runs, Workflows) re-runs by preparing its inputs again from the same request and project.
 				const again = await prepareAutoFactory(workspace, task, { xpr: workflow.vars.xpr });
+				// REL3-J: findings belong to the handoff that sent them, never to a later re-run.
+				workflow = withoutFindings(workflow);
 				if (!again.ok || autoWorkflowShape(again.workflow) !== autoWorkflowShape(workflow)) {
 					throw new Error(`The project changed since this automatic task was prepared${again.ok ? "" : ` (${again.text})`}. Ask for the task again in Work to review the new plan.`);
 				}

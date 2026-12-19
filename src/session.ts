@@ -4,6 +4,7 @@
  * the screen can show, and edits can wait for the user's yes or no.
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
+import { handoffFindingsOf } from "./shared/handoff.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync } from "node:fs";
@@ -106,8 +107,8 @@ export interface SessionOptions {
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
 	/** Prepares an automatic factory task without running it, for the approval card. */
-	previewWorkflow?: (request: { task: string; project?: string }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[] }>;
-	runWorkflow?: (request: { workflow: string; task: string; project?: string; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
+	previewWorkflow?: (request: { task: string; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[] }>;
+	runWorkflow?: (request: { workflow: string; task: string; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
@@ -305,6 +306,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					workflow: String(args.workflow ?? ""),
 					task: String(args.task ?? ""),
 					...(typeof args.project === "string" && args.project.trim() ? { project: args.project } : {}),
+					...requestFindings(args),
 					...takeApprovedPlan(args),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
 					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
@@ -313,6 +315,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
 		}
+		// REL3-J: Agent findings sent before the user's request reach the factory task only for that same request, never
+		// from a model argument. The engine checks them against the current files; they never change scope or approval.
+		const requestFindings = (args: Record<string, unknown>) => {
+			if (!activeRequest || String(args.task ?? "").replace(/\r\n/g, "\n").trim() !== activeRequest.request.replace(/\r\n/g, "\n").trim()) return {};
+			const findings = handoffFindingsOf(turnPrompt, activeRequest.request);
+			return findings ? { findings } : {};
+		};
 		// The fingerprint of each approved factory plan, keyed by the call's task and project.
 		const approvedPlans = new Map<string, string>();
 		const planKey = (args: Record<string, unknown>) => JSON.stringify([String(args.task ?? ""), String(args.project ?? "").trim()]);
@@ -883,7 +892,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return { block: true, reason: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Call run_workflow without fromStep or toStep." };
 					}
 					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
-					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}) });
+					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}), ...requestFindings(typed) });
 					if (!preview.ok) {
 						// The run reports why nothing can start. A list of projects is remembered for the user's answer.
 						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates };
