@@ -1334,6 +1334,16 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**2026-12-19 · REL3-A6 · Qwen read/edit probe failures came from the probe wording, not the models.** Inspection of the failed read probe showed it received the FPGA agent system prompt ("Read the spec or the file before you change it", the `@tool` format, "When you are finished, reply with a short summary and no @tool block") followed by a task beginning "Reply with only the name…". The edit task ended "…then reply Done." Both instructions can be satisfied without a tool. The rerun used neutral wording that names the tool and asks for the answer only after the result, with the same harness, profiles and `think: false` (through `fec2caf`), 2 repetitions each:
+
+| Profile | read2 (read before answering) | edit2 (exact line, Compile PASS) | Output tokens per reply |
+|---|---|---|---|
+| qwen3-8b-ctx16k | 2/2 pass, read_file called | 2/2 pass | 18–59 |
+| qwen2.5-coder-7b-ctx16k | 2/2 pass | 2/2 pass | 7–52 |
+| gemma4-12b-ctx16k | 2/2 pass | 2/2 pass | 19–66 |
+
+No reasoning, no invalid replies and no reply-limit stops occurred. The earlier Qwen "model limitation" entry is withdrawn: the probe's response-format wording caused it. The literal-format sensitivity is real (smaller models obey "reply with only X" over "read first"), so probe and task wording must not instruct an immediate answer. All three profiles pass the probe gate. The original Qwen A6 objective stays open until a live repair is demonstrated.
+
 **2026-12-19 · REL3-A6 Step 3 · Bounded recovery from replies cut at the output limit (`ebb33ac`).** A reply that ran out of output tokens, either empty at the limit or a tool call cut by it, gets one targeted retry: "reached the output limit … reply now with one complete tool call". A second such reply in a row ends the worker with the new end reason `reply_limit` and a diagnostic naming long reasoning (`think: false`), the reply cap (`maxTokens`) or task size. The engine passes `stop: "reply_limit"` to the supervisor. The supervisor then goes straight to a configured alternate model as a separate attempt, or stops with the diagnostic, instead of starting the identical "focused retry" and "fresh replica" workers that produced 3×5 empty replies in p-q16f and p-q4k.
 - **Defect found while testing, fixed in the same commit.** The parser accepts a text `@tool` block without `@end`. A reply that stopped at the limit inside such a block ran with truncated arguments, for example a partial `write_file`. Such a call is now treated as cut off and never runs. Reasoning is still never read for calls (QA10 preserved).
 - **Tests, failing first.** Streaming and non-streaming cases: two capped replies stop with no write; a cut text call followed by a capped reply stops and writes nothing; a capped reply followed by a valid call runs it exactly once. Supervisor: no fresh worker on the same model after `reply_limit`; a configured alternate model runs as its own attempt. `replyFailures` gains `cutOff`. Nearby agent, model, protocol, native-call, Harmony, session, walkthrough, workflow, supervisor, factory template/example/promotion, CLI and try-both tests: 398/398. Root and web typechecks are clean.
