@@ -1850,6 +1850,12 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 Japanese live check of `3a805b1` · b2-ja, R3 `bc45daa`, real Vivado.** Request: 「stream_top のビットストリームを生成して。ファイルは変更しないで。」, which was planned as a change before the fix.
+- **Plan.** "May change: nothing (verification only)", with checks build and timing.
+- **Result.** Independent Icarus PASS on both benches. Build passed, timing met (WNS 3.830 ns, WHS 0.039 ns), DRC 0 checks, bitstream written. "verified, not applied"; original unchanged; 1 model call; 316 s.
+- **Review.** It now describes `build` as synthesis, implementation and the bitstream (the b1 review had claimed none of these ran).
+- **Not covered.** The driver does not set the session locale, so the Japanese UI wording of this final was not checked here; run_workflow-tool covers it offline.
+
 **REL3-A6 S2 live public case · s2-1, R3 `fd19762`, GPT-OSS 20B (LM Studio).** A port-free report, so the scoreboard is not reused: "The FIFO in stream_top holds only 15 words instead of 16. Fix it, then run synthesis only. Do not generate a bitstream." Same fixture and constraints, scoreboard kept in sim_1, apply declined.
 - **Route.** The baseline recorded the scoreboard as failing before the repair and declined it as the reproduction ("the request names no port of stream_top"): correct. S2 then could not render the harness bench: "The harness cannot generate the reproducer bench for stream_top (no process runs on the rising edge of clk)". `stream_top` is a wrapper whose clocked logic is in `u_fifo`. The limitation was shown on the plan card, and the whole-bench worker fallback ran.
 - **Result.** The worker's bench left its counters `wcnt` and `rcnt` uninitialised (X), so it never reached `$finish`. Reproduce timed out twice; no RTL was changed and no build ran. Truthful final: "failed, not verified". Original unchanged. 6 model calls, 2,333 output tokens, 474 s.
