@@ -1376,6 +1376,16 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**2026-12-19 · REL3-A6 LM Studio · Local inventory, LM1 offline checks and LM2 request bodies (local only; no server evidence).**
+- **Inventory.** LM Studio CLI present. Only an embedding model was installed and no model was loaded. Machine: 15.6 GB RAM, RTX 5060 Laptop 8 GB VRAM, about 54 GB free disk. No other session was using LM Studio.
+- **Qwen4 cannot run locally.** The LM Studio catalog lists only `qwen/qwen4-35b-a3b`: 21.5 GB download, "at least 22 GB of system memory". The smallest lmstudio-community GGUF on Hugging Face (Q4_K_M) is 36.1 GB. It does not fit this machine, and nothing was downloaded. **Local Qwen4 rows: UNAVAILABLE (does not fit).** Its live LM4 rows move to the authorized server. Offline request-body checks still apply.
+- **GPT-OSS.** Downloading `openai/gpt-oss-20b` (lmstudio-community GGUF, MXFP4), one model at a time.
+- **LM1 fixes.**
+  - Per-worker context (`560c35d`).
+  - An explicit `lmStudio: true` profile never receives the Ollama-only `reasoning_effort: "none"`, even behind an Ollama-looking URL (`ef205f5`).
+  - Detection order is unchanged: explicit hint, then URL. A proxy prefix keeps its path for `/api/v0/models`.
+- **LM2 mock bodies (fake endpoint, real worker path).** GPT-OSS on LM Studio sends native tools by default. `default` sends `model, stream, stream_options, temperature`. `effort-low` adds `reasoning_effort: "low"`. `think: false` passes through unchanged (no "none"). No `max_tokens` is sent to LM Studio, so the reply cap is the server's. Whether `think: false` or `low` changes generation is unverified until the live probe compares reasoning tokens.
+
 **2026-12-19 · REL3-A6 Steps 4–5 and LM1 · Implemented fixes, offline checks only; no live improvement measured yet.**
 - **Timeout verdict (`af9fcc6`).** p-g16 showed "implement: passed" after a time limit with no edit: a later command made the step pass. The checks now decide only when the worker saved a change to its declared outputs. Otherwise the step fails. The step text starts "Timed out; checks pending" or "Timed out with no change saved". The failing-first test covers no edit (fails, 0 checks run), a useful partial edit (checks run and pass) and a broken edit (checks run and fail).
 - **Adaptive regression bound (`ac72e0f`).** p-q16 waited the full 300 s on a hang whose baseline took 0.74 s. The driver records the first passing regression time for the same bench, top and folder, outside the candidate. Later runs are bounded at 20× that time, at least 30 s, and never more than the configured 300 s. A changed bench has no comparable baseline, so the fixed bound applies, as it does for reproducer, acceptance and Vivado checks. The test covers baseline, slower healthy run, stall stopped at the floor (2 s vs configured 40 s) and an unmeasured bench. Immediate bench validation was not added: no run since `$fatal` detection lost a round to it.
