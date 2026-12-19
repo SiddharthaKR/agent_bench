@@ -1310,7 +1310,9 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 | f-q16 | 16K, thinking on, all fixes | round 1 bench timed out (thinking); round 2 `$fatal` misuse; failed with no RTL edit | 7 | 12,345 | 932 s |
 | n-q16 | 16K, thinking off, all fixes, direct | round 2 genuine reproduction (`full asserted too early at word 14`); the driver process died during implement, when the previous session ended | 5 | unknown | ≈240 s |
 
-*Result:* A6 is not achieved. Every original project stayed unchanged. Open: the matrix rerun (p-q16, p-q16f, p-g16, p-q4k); the full 300 s regression timeout spent on a hang whose baseline takes ≈1 s; and detecting the served Ollama context when `contextTokens` is unset.
+*Context detection (`56d95df`):* when `contextTokens` is unset, the harness now reads the context Ollama serves: `/api/ps` `context_length` while the model is loaded, else the model's `num_ctx` parameter, never the trained maximum. 4 new tests, failing first; speculative, model, engine and session regressions 101/101; typecheck clean. Live on Ollama 0.40.24: `qwen3-8b-ctx16k` 16384, `gemma4-12b-ctx16k` 16384, `qwen3:8b` unknown (not loaded and no `num_ctx`, so it still falls back to the default). This fix only prevents silent truncation; it does not improve any measured result.
+
+*Result:* A6 is not achieved. Every original project stayed unchanged. Open: the matrix rerun (p-q16, p-q16f, p-g16, p-q4k), and the full 300 s regression timeout spent on a hang whose baseline takes ≈1 s.
 
 **2026-12-18 · REL3-A6 live attempts, C1 reproducer fix and the H implementation-stage run (`dccb8ab`, `f4a3005`).**
 
