@@ -197,6 +197,19 @@ describe("automatic factory preparation", () => {
 		expect(implement.task).toContain("smallest repair");
 		expect(implement.task).toContain("factory/tests/acceptance_tb.sv");
 		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.acceptance.control).toBe(true);
+		// REL3-A6 l-oss14: under a bare "Request:" the reviewer took the reported symptom ("accepts only 15 words") as the
+		// requirement and called the verified repair wrong. The review is told, as the repair worker is, that it is a problem to fix.
+		const review = result.workflow.steps.find((s) => s.id === "review") as AgentStep;
+		expect(review.task).toContain(`The user reported this problem; the candidate is meant to fix it, not to keep it:\n${request}`);
+		expect(review.task).not.toMatch(/\nRequest:\n/);
+	});
+	it("keeps the plain request label for a change, which is not a reported problem", async () => {
+		const root = await copyFixture();
+		const result = await prepareAutoFactory(root, "Change the FIFO depth in stream_top from 16 to 32.");
+		expect(result.ok, result.ok ? "" : result.text).toBe(true);
+		if (!result.ok) return;
+		expect(result.plan.operation).not.toBe("debug");
+		expect((result.workflow.steps.find((s) => s.id === "review") as AgentStep).task).toContain("Compare the candidate with the request and report residual risks.\nRequest:\nChange the FIFO depth");
 	});
 
 	// REL3-E4: an HDL-only route never presents a mixed hardware/software request as complete.

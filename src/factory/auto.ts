@@ -682,7 +682,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 			goalChecks: checks.map((c) => c.id),
 			task: verify
 				? `Report what the project's checks establish for this request and what they do not cover. Do not propose edits.\nRequest:\n${request}\n\n${scope}`
-				: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}`,
+				// REL3-A6 l-oss14: a reported problem is not the requirement; under a bare "Request:" the reviewer judged the fix by the symptom.
+				: operation === "debug"
+					? `Compare the candidate with the user's request and report residual risks. The user reported this problem; the candidate is meant to fix it, not to keep it:\n${request}\n\n${scope}`
+					: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}`,
 		},
 	);
 	const workflow: Workflow = {
