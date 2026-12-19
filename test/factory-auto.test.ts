@@ -307,6 +307,10 @@ describe("automatic factory preparation", () => {
 		["sync_fifo を書き換えて深さを 32 にしてください。", "modify"],
 		["sync_fifo を編集して深さを 32 にしてください。", "modify"],
 		["テストベンチで sync_fifo を検証してください。", "verify"],
+		// REL3-A6: the topic marker は forbids an edit just as を does; both phrasings were seen planned as changes.
+		["stream_top のビットストリームを生成して。ファイルは変更しないで。", "verify"],
+		["stream_top のビットストリームを生成して。コードは修正しないでください。", "verify"],
+		["設計は編集せずに論理合成して。", "verify"],
 		// A change with nothing measurable is unclear: the factory asks what should change instead of guessing a goal.
 		["Make the FIFO better.", "unclear"],
 		["Improve sync_fifo.", "unclear"],
@@ -1301,6 +1305,18 @@ describe("stage exclusions", () => {
 		expect(ids(result.workflow.steps)).toEqual(steps);
 		expect(JSON.parse(result.files["checks/bench-auto.json"]!).checks.build.build).toMatchObject({ stage, excluded });
 		expect(describeAutoFactoryPlan(result.plan)).toMatch(/Ruled out by the request: /);
+	});
+	// REL3-A6 bitstream milestone: given only "build: PASS", the reviewer wrote that the build check "does not run synthesis
+	// or place-and-route". The review is told what each check does, as the plan card shows it.
+	it.each([
+		["Run synthesis and implementation and generate the bitstream for stream_top. Do not modify any files."],
+		["stream_top のビットストリームを生成して。ファイルは変更しないで。"],
+	])("tells the review what each check does for %j", async (request) => {
+		const result = await prepareAutoFactory(await copyFixture(), request);
+		if (!result.ok) throw new Error(result.text);
+		const review = result.workflow.steps.find((s) => s.id === "review") as AgentStep;
+		expect(review.task).toContain("What each check does:\n- build: Vivado synthesis, implementation and the bitstream with the project's own active runs");
+		expect(review.task).toContain("- timing: Setup and hold slack from the routed design's timing summary of this build.");
 	});
 	it.each([
 		["Do not generate a bitstream.", "unclear", /only rules out bitstream generation/],

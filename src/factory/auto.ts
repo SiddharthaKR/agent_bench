@@ -180,7 +180,7 @@ export function operationOf(request: string): AutoIntent {
 	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
 	const noEdit = /\b(?:do not|don't|dont|never|without|no)\s+(?:edit|editing|edits|modify|modifying|change|changing|touch|touching|changes)(?:\s+(?:anything|any\s+files?|the\s+(?:code|design|files?|project|rtl|sources?)|files?|it))?\s*(?:[.!?]|$)/im.test(text)
 		|| /\bread[- ]only\b/i.test(text)
-		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)を(?:変更|修正)(?:せず|しない)|(?:^|[。．、！!\s])(?:変更|修正|編集)(?:は|を)?(?:しない|せず)/.test(text);
+		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)(?:を|は)(?:変更|修正)(?:せず|しない)|(?:^|[。．、！!\s])(?:変更|修正|編集)(?:は|を)?(?:しない|せず)/.test(text);
 	if (noEdit) return "verify";
 	const change = /\b(?:change|add|fix|modify|edit|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize|improve|optimi[sz]e)\b/i.test(text)
 		|| /変更|追加|修正|編集|書き換|実装|削除|置き換|直し|作成|増や|減ら|改善|最適化|を[^。、？?]{1,40}に(?:して|する|設定)/.test(text);
@@ -676,16 +676,18 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		...(checkConfig.integration ? [command("integration", "Check the new file in the Vivado project")] : []),
 		...buildSteps,
 	];
+	// REL3-A6: a bare "build: PASS" let the reviewer guess what a check covers; it is told, as the plan card shows it.
+	const checkScope = checks.length ? `\n\nWhat each check does:\n${checks.map((c) => `- ${c.id}: ${c.description}`).join("\n")}` : "";
 	steps.push(
 		{
 			id: "review", name: "Review the evidence", type: "agent", agent: "verifier", takeover: "default", tools: ["read_file"],
 			goalChecks: checks.map((c) => c.id),
 			task: verify
-				? `Report what the project's checks establish for this request and what they do not cover. Do not propose edits.\nRequest:\n${request}\n\n${scope}`
+				? `Report what the project's checks establish for this request and what they do not cover. Do not propose edits.\nRequest:\n${request}\n\n${scope}${checkScope}`
 				// REL3-A6 l-oss14: a reported problem is not the requirement; under a bare "Request:" the reviewer judged the fix by the symptom.
 				: operation === "debug"
-					? `Compare the candidate with the user's request and report residual risks. The user reported this problem; the candidate is meant to fix it, not to keep it:\n${request}\n\n${scope}`
-					: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}`,
+					? `Compare the candidate with the user's request and report residual risks. The user reported this problem; the candidate is meant to fix it, not to keep it:\n${request}\n\n${scope}${checkScope}`
+					: `Compare the candidate with the request and report residual risks.\nRequest:\n${request}\n\n${scope}${checkScope}`,
 		},
 	);
 	const workflow: Workflow = {
