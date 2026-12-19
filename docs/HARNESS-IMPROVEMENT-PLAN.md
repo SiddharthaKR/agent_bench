@@ -1850,6 +1850,12 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**Broad regression · R3 `bddf007` (01:20 IST).** 110 files (the earlier set plus `trace-drivers` and `wave`): **1519/1522**.
+- `edit-policy-arms` full-profile hash: the known pre-existing failure, unchanged and not refreshed.
+- `factory-example` "simulates the factory example…" timed out at 60 s under parallel load. Alone it passes in 2.8 s.
+- `omitted-content` LED case timed out at 10 s, followed by a Windows `EBUSY` rmdir. Rerun alone, both files pass 37/37.
+These two are load timeouts, not regressions: neither touches the changed code paths' results, and both pass in isolation. Web typecheck clean.
+
 **REL3-A6 S2 live end to end · s2-3, R3 `a113079`, GPT-OSS 20B.** Same port-free request and project.
 - **S2 worked live for the first time.** The writer ran with `["read_file","tb_checks"]` and filled the harness bench in one round. Reproduce passed V1 ("reproduced… first failure: in_ready cycle 21: in_ready expected 0 observed 1") before any RTL edit.
 - **Repair.** Scope was `stream_top.sv` only (finding 2 of s2-1). The worker added an occupancy counter in `stream_top` around the unchanged `sync_fifo`. Regression failed in all three rounds on the protected `sync_fifo` scoreboard (fill cycle 15). Truthful stop; nothing applied; original unchanged. 21 calls, 6,423 output tokens, 461 s.
