@@ -1850,6 +1850,20 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 Qwen3 8B LM4 re-probe at R3 `18fc69f`, and Japanese guard notes `e564ea7` (02:30–03:00 IST).** `lm4probe.mts`, unchanged, run after the overnight fixes. GPT-OSS was idle and unloaded first; both models remain installed.
+- **Agent, EN/JA.**
+  - Short answer: pass, with no tools.
+  - Read: pass, reading the fresh seed (EN 4250). JA tried `edit_text` three times on a read question; ask-first blocked it, and nothing changed on disk.
+  - Approved one-line edit: pass. Only line 1 changed, and an independent Icarus `-g2012` compile passes. The probe's own `pass:false` means only that session compile-after-edit is off by default, as at `7f3bef2`.
+  - Follow-up ports: pass, after the read reminder. The correct ports `rd_data`, `full`, `empty` came from the file.
+- **Factory, EN/JA.**
+  - Reject: pass; nothing ran.
+  - Verify-only: verified, not applied.
+  - Bounded comment edit: failed truthfully on acceptance, as at `7f3bef2`. Nothing was applied; original unchanged. EN 22 requests, 219 s; JA 13 requests, 78 s.
+- **Gap found and fixed.** The JA feed showed the model-directed read reminder in English ("You answered without reading the project files…"). The save and verify-after-edit guards shared that path. `e564ea7`: the model still gets the instruction verbatim, and a Japanese session's feed shows a short Japanese note; English is unchanged. Failing first: EN/JA read reminder and the JA save reminder (66→67 in `session.test.ts`).
+- **Checks.** 516/516 across 64 files (session, agent, factory-session, r94a-session, session-omitted-content, hint-delivery, web/src/work); root and web typecheck clean.
+- **Not checked.** Japanese layout of the new note in the Linux app; the text uses the existing note style.
+
 **REL3-B1 one-word clarification, reproduced, not implemented (02:20 IST, R3 `65e6c61`).** When a project has several simulation sets and none is active, `prepareAutoFactory` answers `ambiguous-simulation` and lists the sets. A bare reply ("sim_1", "sim_1 を使って", "Use sim_1.") is then prepared as a new task and returns `unclear`, so nothing starts. That is safe, but the user must restate the whole request.
 - **Why not continued like a project choice.** `previewWorkflow` returns `candidates` only for `ambiguous-project`, and there is no simulation-set selection input to carry a choice back. A proper fix would reuse the multi-XPR route: candidates on the plan card, a selection bound to the pending request, EN/JA strings, and a layout check in the Linux app. That is interface work, left for a session with the user rather than done overnight.
 - **Nothing changed.**
