@@ -186,11 +186,13 @@ describe("automatic factory preparation", () => {
 		const bench = result.workflow.steps.find((s) => s.id === "testbench") as AgentStep;
 		expect(bench.task).toContain("must fail on the current design");
 		// REL3-A6: told only to "instantiate the design as the project uses it", GPT-OSS wired the FIFO ports onto
-		// stream_top in 2 of 3 live runs. A submodule target names the module to instantiate and its project parameters.
-		expect(bench.task).toContain("Instantiate sync_fifo itself, not stream_top, with the parameters the project gives it: DEPTH=16, WIDTH=8.");
+		// stream_top in 2 of 3 live runs. REL3-A6 S2: the harness now instantiates sync_fifo itself, with its project
+		// parameters, and the writer only fills the checks through tb_checks.
+		expect(result.files["factory/tests/acceptance_tb.sv"]).toContain("sync_fifo #(.WIDTH(8), .DEPTH(16)) dut (");
+		expect(bench.tools).toEqual(["read_file", "tb_checks"]);
 		expect(bench.task).not.toContain("as the project uses it");
 		// Every GPT-OSS bench writer in l-oss2, l-oss4 and l-oss5 spent calls trying to edit the RTL the quoted request asks to fix.
-		expect(bench.task).toContain("You write only the bench. Do not change the design: a separate worker repairs it after your bench fails.");
+		expect(bench.task).toContain("You write only the bench's checks. Do not change the design: a separate worker repairs it after your bench fails.");
 		const implement = result.workflow.steps.find((s) => s.id === "implement") as AgentStep;
 		expect(implement.task).toContain("smallest repair");
 		expect(implement.task).toContain("factory/tests/acceptance_tb.sv");

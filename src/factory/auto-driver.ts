@@ -484,7 +484,7 @@ function run() {
 		if (shown.kind !== "mismatch") return fail("the reproducer could not show the reported problem (" + shown.kind + ": " + shown.reason + "). No RTL was changed.");
 		const judged = judgeReproduction(shown.text);
 		if (judged.kind !== "shown") return fail("the reproducer could not show the reported problem (" + judged.kind + ": " + judged.reason + "). No RTL was changed.");
-		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(/^FATAL: .*?:\\d+: /, "").replace(FAILURE, "failure").slice(0, 160) + ")");
+		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(/^FATAL: .*?:\\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "failure").slice(0, 160) + ")");
 		return;
 	}
 	// REL3-A6 V2: every self-checking bench of the project's active simulation set, not only its recorded top.

@@ -9,6 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 import { existingEvidenceOnly, prepareAutoFactory, reportsUnknowns } from "../src/factory/auto.ts";
 import { AUTO_DRIVER_SOURCE } from "../src/factory/auto-driver.ts";
+import { benchHeaders, renderReproducerBench } from "../src/tbgen.ts";
+import { planTbChecks } from "../src/tools/tb_checks.ts";
+import type { ToolContext } from "../src/types.ts";
 import { factoryCandidateChanges, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import { realExec } from "../src/tools/exec.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
@@ -87,6 +90,31 @@ const earlyFullReproducer = `module early_full_tb;
 endmodule
 `;
 
+/** A scripted bench writer's tb_checks section, rather than a whole bench. */
+const CHECKS = "@@checks\n";
+/** Checks that show the early full flag and, after the pointers wrap, a full flag with partial occupancy. */
+const wrapChecks = `${CHECKS}wr_en = 1;
+for (i = 0; i < 15; i = i + 1) begin
+	wr_data = i;
+	tick;
+end
+check_full(0);
+wr_data = 15; tick; wr_en = 0;
+check_full(1);
+rd_en = 1;
+for (i = 0; i < 16; i = i + 1) tick;
+rd_en = 0;
+check_empty(1);
+wr_en = 1;
+for (i = 0; i < 16; i = i + 1) begin
+	wr_data = i;
+	tick;
+end
+wr_en = 0;
+check_full(1);
+rd_en = 1; tick; rd_en = 0;
+check_full(0);`;
+
 interface Replay {
 	status: string;
 	called: string[];
@@ -100,10 +128,16 @@ interface Replay {
 }
 
 /** Runs the prepared A6 debug task with scripted workers. Each worker list is consumed in order; the last entry repeats. */
-async function runReplay(root: string, request: string, workers: { testbench: string[]; implement: string[] }, build: { touch?: "reports" | "source" } = {}): Promise<Replay> {
+async function runReplay(root: string, request: string, workers: { testbench: string[]; implement: string[] }, build: { touch?: "reports" | "source"; freeForm?: boolean } = {}): Promise<Replay> {
 	const before = await treeHash(root);
 	const result = await prepareAutoFactory(root, request);
 	if (!result.ok) throw new Error(result.text);
+	// The recorded whole benches replay on the free-form route, which S2 keeps for designs the harness cannot scaffold:
+	// no harness bench, and the writer's whole-file tools.
+	if (build.freeForm) {
+		delete result.files["factory/tests/acceptance_tb.sv"];
+		result.workflow = { ...result.workflow, steps: result.workflow.steps.map((step) => step.id === "testbench" && step.type === "agent" ? { ...step, tools: ["read_file", "write_file", "replace_lines", "calc_numbers"] } : step) };
+	}
 	expect(result.plan.operation).toBe("debug");
 	const runs = await mkdtemp(path.join(tmpdir(), "a6-replay-runs-"));
 	dirs.push(runs);
@@ -132,7 +166,12 @@ async function runReplay(root: string, request: string, workers: { testbench: st
 			if (step.id === "testbench") {
 				const bench = workers.testbench[Math.min(used.testbench++, workers.testbench.length - 1)]!;
 				await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
-				await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), bench);
+				// REL3-A6 S2: a checks-only entry goes through tb_checks, the one write the scaffold route allows.
+				if (bench.startsWith(CHECKS)) {
+					const plan = await planTbChecks({ path: "factory/tests/acceptance_tb.sv", content: bench.slice(CHECKS.length) }, { workspace: candidate.workspace } as unknown as ToolContext);
+					if (!plan.ok) return { ok: false, text: plan.text, server: step.server, model: "scripted" };
+					await writeFile(plan.abs, plan.after);
+				} else await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), bench);
 			}
 			if (step.id === "implement") {
 				const rtl = workers.implement[Math.min(used.implement++, workers.implement.length - 1)]!;
@@ -167,7 +206,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V1 · the reproducer must show the repor
 	it.each(requests)("rejects l-oss6's unknown-only reproducer before any RTL edit or build (%s)", async (_locale, request) => {
 		const root = await a6Project(false);
 		const bench = await readFile(path.join(replay, "l-oss6-reproducer.sv"), "utf8");
-		const r = await runReplay(root, request, { testbench: [bench], implement: [await fixtureFifo()] });
+		const r = await runReplay(root, request, { testbench: [bench], implement: [await fixtureFifo()] }, { freeForm: true });
 		expect(r.status, r.log).toBe("failed");
 		// Only the bench writer retries, within its bound; no repair worker, RTL edit or build.
 		expect(r.called).toEqual(["testbench", "testbench"]);
@@ -190,7 +229,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V1 · the reproducer must show the repor
 			.replace("wr_en = 1; wr_data = i[7:0];\n\t\t\t@(posedge clk);", "wr_en = 1; wr_data = i[7:0]; #1 wr_en = 0;\n\t\t\t@(posedge clk);")
 			.replace(`if (full !== 1'b0) $fatal(1, "FAIL: full check cycle %0d: full expected 0 observed %b after %0d accepted writes", i, full, accepted);`, "")
 			.replace(`if (full !== 1'b1) $fatal(1, "FAIL: full check after 16 writes: full expected 1 observed %b", full);`, `rd_en = 1; #1 if (rd_data !== 8'h00) $fatal(1, "FAIL: full check read: rd_data expected 00 observed %h", rd_data);`);
-		const r = await runReplay(root, requests[0][1], { testbench: [noTransfer], implement: [await fixtureFifo()] });
+		const r = await runReplay(root, requests[0][1], { testbench: [noTransfer], implement: [await fixtureFifo()] }, { freeForm: true });
 		expect(r.status, r.log).toBe("failed");
 		expect(r.called).toEqual(["testbench", "testbench"]);
 		expect(r.stepText("reproduce")).toMatch(/unknown \(x\/z\)/);
@@ -209,7 +248,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 		["a project source", "source", "failed", false],
 	] as const)("a build that writes %s (%s)", async (_name, touch, status, verified) => {
 		const root = await a6Project(true, unreusable);
-		const r = await runReplay(root, requests[0][1], { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] }, { touch });
+		const r = await runReplay(root, requests[0][1], { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] }, { touch, freeForm: true });
 		expect(r.status, r.log).toBe(status);
 		expect(r.buildCalls).toHaveLength(1);
 		expect(r.verified).toBe(verified);
@@ -222,7 +261,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 	it.each(requests)("rejects l-oss3's wrong wrap repair before synthesis, with no verified result (%s)", async (_locale, request) => {
 		const root = await a6Project(true, unreusable);
 		const wrong = await readFile(path.join(replay, "l-oss3-sync_fifo.sv"), "utf8");
-		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [wrong] });
+		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [wrong] }, { freeForm: true });
 		expect(r.status, r.log).toBe("failed");
 		// The project's reference scoreboard fails on the unmodified copy without stopping the debug task.
 		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard fails on the unmodified design/);
@@ -242,7 +281,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 	// repair worker back (previously 3 repair rounds).
 	it.each(requests)("stops at the first incomplete-coverage result instead of retrying the repair (%s)", async (_locale, request) => {
 		const root = await a6Project(true, (bench) => unreusable(bench).replace("&& wraps >= 2))", "&& wraps >= 1000))"));
-		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
+		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] }, { freeForm: true });
 		expect(r.status, r.log).toBe("failed");
 		expect(r.called).toEqual(["testbench", "implement"]);
 		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard fails on the unmodified design/);
@@ -254,7 +293,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 
 	it.each(requests)("verifies a correct repair with the unchanged reproducer and the scoreboard, then synthesizes once (%s)", async (_locale, request) => {
 		const root = await a6Project(true, unreusable);
-		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
+		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] }, { freeForm: true });
 		expect(r.status, r.log).toBe("done");
 		expect(r.called).toEqual(["testbench", "implement", "review"]);
 		expect(r.stepText("regression")).toMatch(/tb_sync_fifo_scoreboard/);
@@ -327,6 +366,122 @@ describe.skipIf(!hasSimulator)("REL3-A6 S1 · reuse a project bench that already
 		expect(r.changes).toEqual([]);
 		expect(r.original.after).toBe(r.original.before);
 	}, 300000);
+});
+
+
+// REL3-A6 S2: with no project bench showing the problem, the harness writes the reproducer bench and the writer fills only
+// its CHECKS section through tb_checks. The A6 project without the scoreboard takes this route.
+describe.skipIf(!hasSimulator)("REL3-A6 S2 · the harness writes the bench and the writer supplies only checks", () => {
+	it.each(requests)("reproduces the defect from checks alone; the correct repair passes and synthesizes once (%s)", async (_locale, request) => {
+		const root = await a6Project(false);
+		const prepared = await prepareAutoFactory(root, request);
+		if (!prepared.ok) throw new Error(prepared.text);
+		const step = prepared.workflow.steps.find((s) => s.id === "testbench");
+		expect(step?.type === "agent" && step.tools).toEqual(["read_file", "tb_checks"]);
+		const scaffold = prepared.files["factory/tests/acceptance_tb.sv"]!;
+		expect(scaffold).toContain("sync_fifo #(.WIDTH(8), .DEPTH(16)) dut (");
+		expect(scaffold).toContain("// harness subset: drive wr_en wr_data rd_en; check rd_data full empty; counters i j k; harness clk rst; limit 4096");
+		const r = await runReplay(root, request, { testbench: [wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["testbench", "implement", "review"]);
+		expect(r.tasks[0]).toContain("Fill its CHECKS section with tb_checks");
+		expect(r.stepText("reproduce")).toMatch(/reproduced: the bench fails on the unmodified design \(first failure: full cycle \d+: full expected 0 observed 1\)/);
+		expect(r.stepText("acceptance")).toMatch(/control: the bench fails on the unmodified design/);
+		expect(r.buildCalls).toHaveLength(1);
+		expect(r.verified).toBe(true);
+		// The harness bench is a generated file: never part of the reviewed or applied changes.
+		expect(r.changes).toEqual(["hw/rtl/sync_fifo.sv"]);
+		expect(r.original.after).toBe(r.original.before);
+	}, 300000);
+
+	it("keeps l-oss3's wrong wrap repair blocked before synthesis with the same checks", async () => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, requests[0][1], { testbench: [wrapChecks], implement: [await readFile(path.join(replay, "l-oss3-sync_fifo.sv"), "utf8")] });
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual(["testbench", "implement", "implement", "implement"]);
+		expect(r.stepText("acceptance")).toMatch(/full expected 0 observed 1/);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.verified).toBe(false);
+	}, 300000);
+
+	// Reconstructed l-oss5/l-oss8 class: a submission the compiler rejects goes back to the writer with the compiler's own
+	// message before any repair call.
+	it("returns a submission that does not compile to the writer, then reproduces with the corrected one", async () => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, requests[0][1], { testbench: [`${CHECKS}wr_en = ;\ncheck_full(0);`, wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["testbench", "testbench", "implement", "review"]);
+		expect(r.tasks[1]).toMatch(/compilation failed/);
+		expect(r.tasks[1]).toMatch(/acceptance_tb\.sv:\d+: syntax error/);
+	}, 300000);
+
+	// Reconstructed l-oss6 class: reading the empty FIFO's unwritten memory gives x; V1 still rejects it.
+	it("still rejects checks whose first failure reads only unknown values", async () => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, requests[0][1], { testbench: [`${CHECKS}check_rd_data(0);`], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual(["testbench", "testbench"]);
+		expect(r.stepText("reproduce")).toMatch(/unknown \(x\/z\)/);
+		expect(r.buildCalls).toEqual([]);
+	}, 300000);
+
+	// A separate public control: a parameterized counter with an active-low reset and a one-early wrap flag.
+	it("generates a correct bench for a second, non-FIFO module and the driver judges it", async () => {
+		const counter = (bug: boolean) => `module up_counter #(parameter int WIDTH = 8) (
+	input logic clk,
+	input logic rst_n,
+	input logic en,
+	output logic [WIDTH-1:0] count,
+	output logic wrap
+);
+	always_ff @(posedge clk or negedge rst_n)
+		if (!rst_n) count <= '0;
+		else if (en) count <= count + 1'b1;
+	assign wrap = count == ${bug ? "{WIDTH{1'b1}} - 1'b1" : "{WIDTH{1'b1}}"};
+endmodule
+`;
+		const header = benchHeaders(counter(true))!.find((h) => h.name === "up_counter")!;
+		const bench = renderReproducerBench(header, counter(true), { WIDTH: "4" });
+		if (!bench.ok) throw new Error(bench.reason);
+		expect(bench.text).toContain("up_counter #(.WIDTH(4)) dut (");
+		expect(bench.text).toMatch(/localparam int WIDTH\s*=\s*4;/);
+		expect(bench.text).toContain("\t\tinput [WIDTH-1:0] expected;");
+		expect(bench.text).toContain("\t\trst_n = 0;\n\t\trepeat (3) tick;\n\t\trst_n = 1;");
+		expect(bench.text).toContain("\t\t\t@(negedge clk);");
+		expect(bench.subset).toMatchObject({ drive: ["en"], outputs: ["count", "wrap"], harness: ["clk", "rst_n"] });
+		const dir = await mkdtemp(path.join(tmpdir(), "a6-counter-"));
+		dirs.push(dir);
+		await writeFile(path.join(dir, "tb.sv"), bench.text);
+		const plan = await planTbChecks({ path: "tb.sv", content: "en = 1;\nrepeat (14) tick;\ncheck_count(14);\ncheck_wrap(0);\ntick;\ncheck_count(15);\ncheck_wrap(1);" }, { workspace: dir } as unknown as ToolContext);
+		if (!plan.ok) throw new Error(plan.text);
+		await mkdir(path.join(dir, "checks"), { recursive: true });
+		await writeFile(path.join(dir, "driver.mjs"), AUTO_DRIVER_SOURCE);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		const judge = async (bug: boolean) => {
+			await writeFile(path.join(dir, "up_counter.sv"), counter(bug));
+			await writeFile(path.join(dir, "tb.sv"), plan.after);
+			await writeFile(path.join(dir, "checks", "bench-auto.json"), JSON.stringify({ simulator: "icarus", design: ["up_counter.sv"], include: [], original: {},
+				checks: { reproduce: { files: ["tb.sv"], seconds: 60, reproduce: true, target: "up_counter", inputs: ["rst_n", "en"], ports: ["clk", "rst_n", "en", "count", "wrap"], reset: { name: "rst_n", activeLow: true }, reported: ["wrap"], unknowns: false } } }));
+			const out = await realExec(process.execPath, ["driver.mjs", "reproduce"], { cwd: dir, timeoutMs: 60000 });
+			return out.stdout + out.stderr;
+		};
+		expect(await judge(true)).toMatch(/reproduced: the bench fails on the unmodified design \(first failure: wrap cycle \d+: wrap expected 0 observed 1\)/);
+		expect(await judge(false)).toMatch(/the reproducer passes on the unmodified design/);
+	}, 120000);
+
+	it.each([
+		["a falling-edge design", "module m(input clk, input d, output reg q); always @(negedge clk) q <= d; endmodule", /uses the falling edge of clk/],
+		["two clocks", "module m(input clk_a, input clk_b, input d, output reg q); always @(posedge clk_a) q <= d; endmodule", /several clock inputs \(clk_a, clk_b\)/],
+		["no clock", "module m(input a, output y); assign y = a; endmodule", /no clock input/],
+		["an inout port", "module m(input clk, inout d, output reg q); always @(posedge clk) q <= d; endmodule", /inout ports/],
+		["an unresolved width", "module m(input clk, input [W-1:0] d, output reg q); always @(posedge clk) q <= d[0]; endmodule", /widths use W, which its header does not define/],
+	])("reports why it cannot generate a bench for %s", (_name, source, reason) => {
+		const header = benchHeaders(source)!.find((h) => h.name === "m")!;
+		const result = renderReproducerBench(header, source);
+		expect(result.ok).toBe(false);
+		expect(!result.ok && result.reason).toMatch(reason);
+	});
 });
 
 describe("REL3-A6 S1 · existing evidence only", () => {

@@ -131,7 +131,10 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 	}
 	// Protected inputs (the project's own benches, check drivers and the goal) must still match the sealed copy before any check runs.
 	const protectedNames = (workflow.protect ?? []).map(entry => entry.replace(/\{([^{}]+)\}/g, (_, key: string) => workflow.vars[key] ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()).filter(Boolean);
-	const sealed = Object.keys(record.files).filter(name => (record.generated ?? []).includes(name)
+	// REL3-A6 S2: a generated file that a step declares as its own output (the harness's reproducer bench) is that step's
+	// starting point, not a sealed check input. Other steps still protect it through their own protect lists.
+	const seeds = new Set(workflow.steps.flatMap(step => (step.outputs ?? []).flatMap(port => port.path ? [port.path.replace(/\\/g, "/").toLowerCase()] : [])));
+	const sealed = Object.keys(record.files).filter(name => ((record.generated ?? []).includes(name) && !seeds.has(name.toLowerCase()))
 		|| protectedNames.some(entry => name.toLowerCase() === entry || name.toLowerCase().startsWith(entry + "/")));
 	async function commands() {
 		await pinned("project.json");
@@ -158,7 +161,8 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 				const { snapshot } = await copyProjectSources(workspace, staging, undefined, new Set([...(record.required ?? []), ...(record.generated ?? [])]));
 				if (await candidateRevision(staging) !== revision) throw new Error("Published sources differ from the verified revision.");
 				for (const name of new Set([...Object.keys(record.files), ...snapshot.keys()])) {
-					if (record.files[name] === snapshot.get(name)) continue;
+					// Generated files are never published, so the open project has nothing of theirs to compare.
+					if (record.files[name] === snapshot.get(name) || (record.generated ?? []).includes(name)) continue;
 					const original = inside(source, name);
 					const current = await readFile(original.abs).then(hash).catch(error => {
 						if (error.code !== "ENOENT") throw error;

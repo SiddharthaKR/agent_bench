@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolContext, ToolSpec } from "../types.ts";
-import { benchHeaders, DUMP_SCRIPT_BODY, DUMP_SCRIPT_NAME, resetPortOf } from "../tbgen.ts";
+import { benchFrame, benchHeaders, DUMP_SCRIPT_BODY, DUMP_SCRIPT_NAME } from "../tbgen.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 
@@ -25,29 +25,16 @@ export async function planTbSkeleton(args: Record<string, unknown>, ctx: ToolCon
 		const header = args.module ? modules?.find(module => module.name === args.module) : modules?.length === 1 ? modules[0] : undefined;
 		if (!header) return { ok: false as const, text: "Could not select a readable module header. Give module when the design has several modules." };
 		if (!named && header.name === "tb") return { ok: false as const, text: "The design module is named tb; use a different design module name." };
-		const inputs = header.ports.filter(port => port.direction === "input");
-		const clock = inputs.find(port => /^(?:clk|clock)|(?:clk|clock)$|^(?:clk|clock)_i$/i.test(port.name));
-		const resetPort = resetPortOf(inputs.map(port => port.name));
-		const reset = resetPort && inputs.find(port => port.name === resetPort.name);
-		const low = resetPort?.activeLow;
+		const frame = benchFrame(header);
+		const { inputs, clock, reset } = frame;
+		const low = frame.activeLow;
 		const bench = named ? "tb_" + header.name : "tb";
 		const lines = ["`timescale 1ns/1ps", "module " + bench + ";", "\tinitial begin", '\t\t$dumpfile("dump.vcd");', "\t\t$dumpvars(0, " + bench + ");", "\tend", "\t// TODO: add stimulus and checks below."];
-		const needed = new Set(header.ports.flatMap(port => port.range.match(/[a-zA-Z_][\w$]*/g) ?? []));
-		const parameters = header.parameters.map(value => ({ value, name: /([a-zA-Z_][\w$]*)\s*=/.exec(value)?.[1] ?? "" }));
-		let previous = -1;
-		while (previous !== needed.size) {
-			previous = needed.size;
-			for (const parameter of parameters) if (needed.has(parameter.name)) {
-				for (const name of parameter.value.match(/[a-zA-Z_][\w$]*/g) ?? []) needed.add(name);
-			}
-		}
-		for (const parameter of parameters) if (needed.has(parameter.name)) lines.push(`\tlocalparam ${parameter.value};`);
-		for (const port of header.ports) lines.push(`\t${[port.direction === "input" ? "reg" : "wire", port.signed ? "signed" : "", port.range, port.name].filter(Boolean).join(" ")};`);
+		for (const line of [...frame.localparams, ...frame.declarations]) lines.push(`\t${line}`);
 		lines.push("\tinteger errs, checks;", "");
 		if (clock) lines.push(`\tinitial ${clock.name} = 0;`, `\talways #5 ${clock.name} = ~${clock.name};`, "");
-		lines.push(`\t${header.name} dut (`);
-		header.ports.forEach((port, index) => lines.push(`\t\t.${port.name}(${port.name})${index < header.ports.length - 1 ? "," : ""}`));
-		lines.push("\t);", "", "\ttask tick;", "\t\tbegin", clock ? `\t\t\t@(negedge ${clock.name});` : "\t\t\t#10;", "\t\tend", "\tendtask", "");
+		for (const line of frame.instance) lines.push(`\t${line}`);
+		lines.push("", "\ttask tick;", "\t\tbegin", clock ? `\t\t\t@(negedge ${clock.name});` : "\t\t\t#10;", "\t\tend", "\tendtask", "");
 		for (const [name, signed, format] of [["check", " signed", "d"], ["check_hex", "", "h"]]) {
 			lines.push(`\ttask ${name};`, "\t\tinput [255:0] name;", `\t\tinput${signed} [63:0] got, wanted;`, "\t\tbegin", "\t\t\tchecks = checks + 1;", "\t\t\tif (got === wanted) $display(\"PASS %0s\", name);", "\t\t\telse begin", "\t\t\t\terrs = errs + 1;", `\t\t\t\t$display("FAIL %0s got %0${format} wanted %0${format}", name, got, wanted);`, "\t\t\tend", "\t\tend", "\tendtask", "");
 		}

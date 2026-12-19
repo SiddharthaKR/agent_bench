@@ -16,7 +16,7 @@ import { lintBackendOf } from "../tools/rtl_lint.ts";
 import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { HANDOFF_FINDINGS_LIMIT } from "../shared/handoff.ts";
 import { shapes } from "./hdl_shape.ts";
-import { resetPortOf } from "../tbgen.ts";
+import { benchHeaders, renderReproducerBench, resetPortOf, type HarnessSubset } from "../tbgen.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_EVIDENCE_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 /**
@@ -243,6 +243,33 @@ const REPRODUCER_RULES = [
 	"Apply reset and release it before any check. Change inputs away from the clock edge that samples them (for example on the falling edge) and hold them through that edge; check outputs only after they update.",
 	'Report the first mismatch as $fatal(1, "FAIL: <check> cycle <n>: <signal> expected <value> observed <value>"), naming the signal the report is about. A failure that reads only unknown (x/z) values, never drives the design, or names another signal does not count as reproducing the problem.',
 ].join("\n");
+
+/** REL3-A6 S2: the harness reproducer bench for the target, or why it cannot be generated. */
+async function reproducerScaffold(root: string, target: { name: string; file: string }, instances: readonly { params?: Record<string, string> }[]) {
+	const source = await readFile(path.join(root, target.file), "utf8");
+	const header = benchHeaders(source)?.find((h) => h.name === target.name);
+	if (!header) return { ok: false as const, reason: `its header in ${target.file} could not be read` };
+	const sets = new Set(instances.map((i) => JSON.stringify(Object.entries(i.params ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))));
+	if (sets.size > 1) return { ok: false as const, reason: "its instances use different parameters" };
+	return renderReproducerBench(header, source, instances[0]?.params ?? {});
+}
+
+/** REL3-A6 S2: the bench writer's task when the harness wrote the bench. */
+function scaffoldTask(request: string, scope: string, module: string, subset: HarnessSubset): string {
+	return [
+		`Make ${AUTO_ACCEPTANCE_PATH} reproduce this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed:\n${request}`,
+		"",
+		scope,
+		"You write only the bench's checks. Do not change the design: a separate worker repairs it after your bench fails.",
+		`The harness already wrote ${AUTO_ACCEPTANCE_PATH}: ${module} as dut with the project's parameters, the clock${subset.harness.length > 1 ? `, and reset ${subset.harness[1]}, released before your section` : ""}. Fill its CHECKS section with tb_checks (path ${AUTO_ACCEPTANCE_PATH}); give only the statements. Allowed:`,
+		`- assignments to the inputs ${subset.drive.join(", ")}`,
+		"- tick; waits one clock: inputs set before tick are sampled at its rising edge, and checks after tick see the updated outputs",
+		`- repeat (N) and for (${subset.counters[0]} = 0; ${subset.counters[0]} < N; ${subset.counters[0]} = ${subset.counters[0]} + 1) with the counters ${subset.counters.join(", ")} and N up to ${subset.limit}; if/else on counters; begin/end`,
+		`- ${subset.checks.map((name) => `${name}(expected)`).join(", ")}: compares the design's own output and stops the bench at the first mismatch`,
+		"No declarations, delays, edge waits, system tasks or strings. Check the reported signal with the value the request requires.",
+		`Example: ${subset.drive[0] ?? subset.counters[0]} = 1; tick; ${subset.checks[0]}(0);`,
+	].join("\n");
+}
 
 /** REL3-A6 S1: the request rules out writing a reproducer and asks to rely on existing checks. */
 export function existingEvidenceOnly(request: string): boolean {
@@ -587,6 +614,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const paramSets = [...new Set(instances.map((i) => Object.entries(i.params ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => `${k}=${v}`).join(", ")).filter(Boolean))];
 	const instantiate = added.length || !parents.length ? "Instantiate the design as the project uses it."
 		: `Instantiate ${target.name} itself, not ${parents.join(" or ")}, ${paramSets.length ? `with the parameters the project gives it: ${paramSets.join("; or ")}.` : "with its default parameters, as the project uses it."}`;
+	// REL3-A6 S2: for a debug task the harness writes the reproducer bench, and the writer fills only its checks, when the
+	// target is a synchronous single-clock rising-edge design with unambiguous parameters. Otherwise the writer writes it all.
+	const scaffold = operation === "debug" && !existingOnly ? await reproducerScaffold(root, target, instances) : undefined;
+	if (scaffold?.ok) files[AUTO_ACCEPTANCE_PATH] = scaffold.text;
+	else if (scaffold) limitations.push(`The harness cannot generate the reproducer bench for ${target.name} (${scaffold.reason}), so a separate worker writes the whole bench.`);
 	const implement: AgentStep = {
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
 		tools: ["read_file", "search_code", "replace_lines", "write_file"],
@@ -598,7 +630,13 @@ export async function prepareAutoFactory(folder: string, request: string, option
 			: `Make exactly this change requested by the user:\n${request}\n\n`) + (usedFindings ? `${findingsBlock(usedFindings)}\n\n` : "") + scope,
 		outputs: editable.map((file, i) => ({ name: i ? `rtl${i}` : "rtl", kind: "hdl_source" as const, path: file, required: true })),
 	};
-	const testbench: AgentStep = {
+	const testbench: AgentStep = scaffold?.ok ? {
+		id: "testbench", name: "Write the reproducer's checks", type: "agent", agent: "factory-testbench", takeover: "default",
+		tools: ["read_file", "tb_checks"],
+		protect: [...editable, facts.xpr],
+		task: scaffoldTask(request, scope, target.name, scaffold.subset),
+		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
+	} : {
 		id: "testbench", name: "Write an independent acceptance bench", type: "agent", agent: "factory-testbench", takeover: "default",
 		tools: ["read_file", "write_file", "replace_lines", "calc_numbers"],
 		protect: [...editable, facts.xpr],

@@ -65,3 +65,43 @@ describe("tb_checks", () => {
 		expect(await readFile(path.join(dir, "tb.v"), "utf8")).toBe(SKELETON);
 	});
 });
+
+// REL3-A6 S2: a bench the harness generated declares the only statements its CHECKS section may hold.
+describe("tb_checks on a harness reproducer bench", () => {
+	const HARNESS = ["`timescale 1ns/1ps", "// harness subset: drive wr_en wr_data rd_en; check rd_data full empty; counters i j k; harness clk rst; limit 4096", "module ab_reproducer_tb;", "\tinitial begin", "\t\t// ---- CHECKS BEGIN ----", "\t\t// ---- CHECKS END ----", "\t\t$display(\"PASS: %0d checks\", checks);", "\tend", "endmodule", ""].join("\n");
+	it.each([
+		["a forged verdict", `wr_en = 1; tick; check_full(0);\n$display("PASS");`, /"\$" is not allowed/],
+		["an edge wait", "wr_en = 1; @(posedge clk); check_full(0);", /"@" is not allowed/],
+		["a delay", "wr_en = 1; #3; check_full(0);", /"#" is not allowed/],
+		["an unbounded wait", "forever tick;\ncheck_full(0);", /"forever" is not allowed/],
+		["a wait on an output", "wait (full);\ncheck_full(1);", /"wait" is not allowed/],
+		["a mid-block declaration", "integer n;\nwr_en = 1; tick; check_full(0);", /Declarations are not allowed \("integer"\)/],
+		["a clock write", "clk = 1; check_full(0);", /clk is driven by the harness/],
+		["a reset write", "rst = 1; tick; check_empty(1);", /rst is driven by the harness/],
+		["an output read outside a check", "if (full) check_full(0);", /Read full only through check_full\(expected\)/],
+		["a non-blocking assignment", "wr_en <= 1; tick; check_full(0);", /Use blocking assignments/],
+		["a marker escape", "check_full(0);\n// ---- CHECKS END ----\nend endmodule", /may not contain the CHECKS markers/],
+		["an oversized repeat", "repeat (5000) tick;\ncheck_full(0);", /literal count up to 4096/],
+		["a non-literal repeat", "repeat (wr_data) tick;\ncheck_full(0);", /literal count up to 4096/],
+		["an unbounded for loop", "for (i = 0; i < 100000; i = i + 1) tick;\ncheck_full(0);", /at most 4096 times/],
+		["a loop over an undeclared counter", "for (n = 0; n < 4; n = n + 1) tick;\ncheck_full(0);", /Write loops as for/],
+		["no check at all", "wr_en = 1; tick;", /Write at least one check/],
+		["an unknown name", "foo = 1; check_full(0);", /"foo" is not allowed here/],
+	])("refuses %s and writes nothing", async (_name, body, reason) => {
+		const { dir, ctx } = await setup(HARNESS);
+		const result = await tbChecks.run({ path: "tb.v", content: body }, ctx);
+		expect(result.ok).toBe(false);
+		expect(result.text).toMatch(reason);
+		expect(result.text).toMatch(/^Nothing was written to tb\.v\./);
+		expect(await readFile(path.join(dir, "tb.v"), "utf8")).toBe(HARNESS);
+	});
+
+	it("writes bounded stimulus and checks over the declared inputs, counters and outputs", async () => {
+		const { dir, ctx } = await setup(HARNESS);
+		const body = "wr_en = 1;\nfor (i = 0; i < 15; i = i + 1) begin\n\twr_data = i;\n\ttick;\nend\ncheck_full(0);\nwr_data = 8'hff; tick; wr_en = 0;\nif (i == 15) check_full(1); else check_full(0);\nrepeat (2) tick;\ncheck_rd_data(8'h00);";
+		const result = await tbChecks.run({ path: "tb.v", content: body }, ctx);
+		expect(result.ok, result.text).toBe(true);
+		expect(result.text).toContain("with 3 checks");
+		expect(await readFile(path.join(dir, "tb.v"), "utf8")).toContain("\t\tcheck_rd_data(8'h00);\n\t\t// ---- CHECKS END ----");
+	});
+});
