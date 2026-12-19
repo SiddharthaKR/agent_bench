@@ -1850,6 +1850,8 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**Checkpoint 5 (04:05 IST, R3 `ec5fca8`).** No job running, no model loaded, nothing stalled. No new Codex feedback: master plan unchanged since 21:03, no new handoff files. The tree is clean apart from the other session's `test/factory-session.test.ts` hunk and its two untracked handoffs. No new long trial started: every remaining A6 trial would repeat a measured condition, and the open items (S2 scope, reproducer soundness, findings in repairs, simulation-set picker) need user decisions.
+
 **Checkpoint 4 and broad regression · R3 `8c67af0` (03:05–03:10 IST).**
 - **Broad regression.** 110 files: **1524/1525**. The only failure is the known pre-existing `edit-policy-arms` full-profile hash (received `56413deb…`), not refreshed. The two parallel-load timeouts seen at `bddf007` did not recur.
 - **Review.** No job running, no model loaded, nothing stalled. There was no new Codex feedback: the master plan was last edited 21:03, and there are no new handoff files. All work is committed; the other session's `test/factory-session.test.ts` hunk is untouched.
