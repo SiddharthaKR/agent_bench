@@ -1850,7 +1850,7 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
-**REL3-A6 Qwen3 8B LM4 re-probe at R3 `18fc69f`, and Japanese guard notes `e564ea7` (02:30–03:00 IST).** `lm4probe.mts`, unchanged, run after the overnight fixes. GPT-OSS was idle and unloaded first; both models remain installed.
+**REL3-A6 Qwen3 8B LM4 re-probe at R3 `18fc69f`, and Japanese guard notes `e564ea7` (02:20–02:30 IST).** `lm4probe.mts`, unchanged, run after the overnight fixes. GPT-OSS was idle and unloaded first; both models remain installed.
 - **Agent, EN/JA.**
   - Short answer: pass, with no tools.
   - Read: pass, reading the fresh seed (EN 4250). JA tried `edit_text` three times on a read question; ask-first blocked it, and nothing changed on disk.
