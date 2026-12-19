@@ -1850,6 +1850,12 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 S2 writer guidance arm · checkpoint 3 (02:05 IST, R3 `08e8dde`).** Same replay, with one design-neutral sentence added to the writer task, before "No declarations, delays": each expected value must be what a correct design gives for exactly the stimulus applied; inputs keep their last value and start at 0; an input left asserted (a ready or enable) acts on every tick.
+- **Result.** **0/8 sound** (base 0/8). It filled 8/8 and cost less: 87 s and 1,491 tokens per writer, against 182 s and 2,924. Failures were the same kinds: drained stimulus, overlapping reads, one empty-check fill.
+- **Decision.** Not adopted; the writer task is unchanged. With GPT-OSS 20B, prompt wording does not make the S2 reproducer sound on this case.
+- **What would.** Reuse of the project's own scoreboard, which S1 already does when the report names a port. For port-free reports that is R3 "Reports without exact signal names" (conditional; needs a trusted requirement or project mapping, never a synonym table). It is a user and design decision.
+- **Checkpoint 3.** The only job was this replay; nothing stalled (one slow `find` of mine was stopped). There was no new Codex feedback: the master plan was last edited at 21:03, before the overnight run, and its R3 sections are already present under R3 anchors. All work is committed; the other session's `test/factory-session.test.ts` hunk is untouched.
+
 **REL3-A6 S2 Japanese live, and reproducer soundness · s2-4-ja and writer replay (01:20–02:00 IST, R3 `7819e98`, GPT-OSS 20B).**
 - **s2-4-ja.** The Japanese port-free request (「stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ…」) followed the same route as English: harness bench, `tb_checks` writer, reproducer accepted by V1 ("out_valid cycle 21: out_valid expected 1 observed 0"), then three repairs limited to `stream_top.sv` failed regression on the `sync_fifo` scoreboard. Truthful stop; original unchanged. 65 calls, 14,800 output tokens, 1,029 s. A tool-drop audit over ten EN/JA requests (change, debug, verify, lint, add module, bitstream) found all 21 agent steps keep their declared tools.
 - **Unsound reproducers.** Both live reproducers (s2-3 EN, s2-4-ja) fail identically on the correct RTL: the writer kept `out_ready = 1` while filling, so the FIFO drains and never fills.
