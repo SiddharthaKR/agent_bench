@@ -110,7 +110,8 @@ export function integrationTcl(xpr: string, add: string[], top: string, modules:
 }
 
 export const AUTO_DRIVER_SOURCE = `import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -126,7 +127,22 @@ function show(result) {
 	if (text) process.stdout.write(text.endsWith("\\n") ? text : text + "\\n");
 	return text;
 }
-function simulate(files, top, seconds, target) {
+// REL3-A6: a repeated regression is bounded by its own passing baseline (same bench, top, simulator and folder),
+// measured on the first passing run and kept outside the candidate. Without that baseline the configured bound applies.
+function baselineFile(top, benchFiles) {
+	const h = createHash("sha256").update(JSON.stringify([process.cwd(), name, top]));
+	for (const file of benchFiles) h.update(readFileSync(file));
+	return path.join(tmpdir(), "agent-bench-sim-baselines", h.digest("hex") + ".json");
+}
+function adaptiveSeconds(top) {
+	if (!check.adaptive) return { seconds: check.seconds };
+	const file = baselineFile(top, check.files);
+	const saved = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : undefined;
+	if (!saved || !(saved.seconds > 0)) return { seconds: check.seconds, record: file };
+	const bound = Math.min(check.seconds, Math.max(check.adaptive.floorSeconds, Math.ceil(saved.seconds * check.adaptive.multiplier)));
+	return { seconds: bound, note: bound < check.seconds ? " (adaptive: " + check.adaptive.multiplier + "x the " + saved.seconds.toFixed(2) + " s passing baseline, at least " + check.adaptive.floorSeconds + " s; configured " + check.seconds + " s)" : "" };
+}
+function simulate(files, top, seconds, target, note = "") {
 	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
 	try {
 		const image = path.join(dir, "sim.vvp");
@@ -141,12 +157,14 @@ function simulate(files, top, seconds, target) {
 		if (target && ![...readFileSync(image, "utf8").matchAll(/\\.scope module, "[^"]*" "([^"]+)"/g)].some((m) => m[1] === target)) {
 			return { ok: false, kind: "invalid", text: compiled, reason: "the bench does not instantiate " + target + ", so it cannot exercise the design" };
 		}
+		const simStart = Date.now();
 		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: seconds * 1000 });
+		const simSeconds = (Date.now() - simStart) / 1000;
 		// The verdict reads the simulator's own output, never compiler messages.
 		const output = (sim.stdout ?? "") + (sim.stderr ?? "");
 		const text = compiled + output;
 		// REL3-A6: a bench that runs out of time after an edit is evidence about the design (it stalls), not a missing tool.
-		if (sim.error && sim.error.code === "ETIMEDOUT") return { ok: false, kind: "timeout", text, reason: "the bench did not reach $finish within " + seconds + " s: the design may stall, for example a handshake or flag that never changes" };
+		if (sim.error && sim.error.code === "ETIMEDOUT") return { ok: false, kind: "timeout", text, reason: "the bench did not reach $finish within " + seconds + " s" + note + ": the design may stall, for example a handshake or flag that never changes" };
 		if (sim.error) return { ok: false, kind: "unavailable", text, reason: "simulation did not finish: " + sim.error.message };
 		// Icarus reports a misused system task (for example $fatal("...") without a finish number) as "ERROR: file:line:
 		// $task's ... must be ..." when the bench loads, whether or not the check runs: a broken bench, not a failure.
@@ -158,7 +176,7 @@ function simulate(files, top, seconds, target) {
 		// Success is a whole marker line: PASS or PASSED (optionally after ALL or TESTS), then end of line or punctuation.
 		// "NOT PASS", "pass count 0" and "PASSED 0 of 4" never count.
 		if (!/^\\s*(?:ALL\\s+)?(?:TESTS?\\s+)?PASS(?:ED)?(?=\\s*(?:$|[:.!(,-]))/im.test(output)) return { ok: false, kind: "invalid", text, reason: "no success marker; a silent simulation is not evidence" };
-		return { ok: true, kind: "pass", text };
+		return { ok: true, kind: "pass", text, simSeconds };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -326,9 +344,14 @@ function run() {
 		console.log("reproduced: the bench fails on the unmodified design (" + shown.reason + ")");
 		return;
 	}
-	const result = simulate(files, top, check.seconds);
+	const limit = adaptiveSeconds(top);
+	const result = simulate(files, top, limit.seconds, undefined, limit.note);
 	show({ stdout: result.text });
 	if (!result.ok) return fail(result.reason);
+	if (limit.record) {
+		mkdirSync(path.dirname(limit.record), { recursive: true });
+		writeFileSync(limit.record, JSON.stringify({ seconds: result.simSeconds }));
+	}
 	if (check.control) {
 		// Known-bad control: the same bench on the sealed original design must fail, or it does not check the change.
 		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];

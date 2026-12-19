@@ -16,6 +16,12 @@ import { lintBackendOf } from "../tools/rtl_lint.ts";
 import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
+/**
+ * REL3-A6: only the project's own regression bench, rerun after each edit, is bounded by its measured passing baseline:
+ * 20x that time, at least 30 s, never above the configured 300 s. Reproducer, acceptance and Vivado checks keep fixed bounds.
+ */
+const REGRESSION_ADAPTIVE = { floorSeconds: 30, multiplier: 20 };
+
 export const AUTO_GOAL_PATH = "factory/goal.json";
 export const AUTO_ACCEPTANCE_PATH = "factory/tests/acceptance_tb.sv";
 /** Sealed copies of the original editable sources, used as the acceptance bench's known-bad control. */
@@ -373,7 +379,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		return { ok: true, plan: lintPlan, workflow: lintWorkflow, files: {
 			"project.json": JSON.stringify({ commands: simulate ? { regression: `node ${AUTO_DRIVER_PATH} regression` } : {} }, null, "\t") + "\n",
 			[AUTO_GOAL_PATH]: JSON.stringify(lintGoal, null, "\t") + "\n",
-			...(simulate ? { [AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original: {}, checks: { regression: { top: simulation!.top, files: benchFiles, seconds: 300 } } }, null, "\t") + "\n", [AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE } : {}),
+			...(simulate ? { [AUTO_CONFIG_PATH]: JSON.stringify({ simulator: "icarus", design: designFiles, include, original: {}, checks: { regression: { top: simulation!.top, files: benchFiles, seconds: 300, adaptive: REGRESSION_ADAPTIVE } } }, null, "\t") + "\n", [AUTO_DRIVER_PATH]: AUTO_DRIVER_SOURCE } : {}),
 		}, inputs: [...new Set([facts.xpr, ...lintFiles, ...(simulate ? simInputs.map((f) => toRoot(f.path)) : []), ...(engine === "vivado" ? design[0]!.files.map((f) => toRoot(f.path)) : [])])] };
 	}
 	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
@@ -411,10 +417,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
 	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	if (simulation?.top && benchFiles.length) {
 		checks.push({ id: "regression", description: verify ? `The project's own bench ${simulation.top} on an isolated copy.` : `The project's own bench ${simulation.top} on the unmodified copy and after each change.` });
-		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300 };
+		checkConfig.regression = { top: simulation.top, files: benchFiles, seconds: 300, adaptive: REGRESSION_ADAPTIVE };
 	} else if (verify && !stage) {
 		return { ok: false, reason: "unsupported", text: `${facts.xpr} has no self-checking simulation bench, so there is no check to run without editing. Add a simulation bench to the project, or ask for a change task that writes an independent bench.` };
 	} else {
