@@ -1850,6 +1850,10 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-B1 one-word clarification, reproduced, not implemented (02:40 IST, R3 `65e6c61`).** When a project has several simulation sets and none is active, `prepareAutoFactory` answers `ambiguous-simulation` and lists the sets. A bare reply ("sim_1", "sim_1 を使って", "Use sim_1.") is then prepared as a new task and returns `unclear`, so nothing starts. That is safe, but the user must restate the whole request.
+- **Why not continued like a project choice.** `previewWorkflow` returns `candidates` only for `ambiguous-project`, and there is no simulation-set selection input to carry a choice back. A proper fix would reuse the multi-XPR route: candidates on the plan card, a selection bound to the pending request, EN/JA strings, and a layout check in the Linux app. That is interface work, left for a session with the user rather than done overnight.
+- **Nothing changed.**
+
 **REL3-A6 live repair to bitstream · bit-2, R3 `1edfdae`, GPT-OSS 20B (separately labelled; code changed since l-oss17).** Same bitstream task and project as bit-1 (S1, the project scoreboard reproduces "fill cycle 15: full expected 0 observed 1 with 15 stored").
 - **Result.** Failed, truthfully, before build. Round 1 wrote `(wr_ptr - rd_ptr) >= DEPTH`, which failed "wrap both cycle 53: full expected 0 observed 1 with 14 stored". Comparing against the 32-bit `DEPTH` widens the subtraction, so the difference is wrong after wrap. That is the same recurring arithmetic failure as l-oss15–17 and q3-1/q3-2.
 - **Later rounds.** Round 2 cycled `ptr_diff == DEPTH` / `DEPTH-1`. Round 3's revision broke regression ("word 0 read x"); Factory rejected it and kept the best revision. The failure line, the earlier attempt and the diff all reached each later repair, so delivery is not the gap.
