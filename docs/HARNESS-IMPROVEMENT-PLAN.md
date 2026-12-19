@@ -1850,6 +1850,13 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 S2 live, wrapper scaffold and writer tools · s2-2 and two fixes (00:40–01:15 IST).**
+- **`4554bf7`.** S2 follows a wrapper's clock into its project modules through named connections (bounded depth, design files only). A falling-edge child is still refused. The fixture's `stream_top` now gets the harness bench, EN/JA. Five whole-bench validation cases keep their route through a behavior-neutral negedge block in their disposable copy; their assertions are unchanged.
+- **s2-2 at `4554bf7`, GPT-OSS.** The first live harness-scaffold route: the plan card no longer declined the bench, and the checks-only writer ran. In both rounds the writer saved nothing (round 1: 3 tool errors and a repeat block). It put its checks in the reply. Reproduce: "INCONCLUSIVE: no checks ran". Truthful stop; no RTL changed; 15 calls, 2,335 output tokens, 193 s.
+- **`a113079` root cause.** The writer ran with `["read_file"]` only. `factoryToolSelection` keeps the Factory safe tools, and `tb_checks` was not among them, although the step and the agent declare it and the task names it. `tb_checks` now joins the safe set: it writes only the marked section through `protectedRefusal`, so it is held to the declared outputs. A test makes every tool a prepared step names survive the selection (EN/JA). A direct fill of the wrapper bench with `tb_checks` fails the defective design ("in_ready cycle 19: in_ready expected 1 observed 0") and passes the correct one (17 checks).
+- **Note.** Offline S2 evidence (60/60 replays) used scripted workers that write files directly, so it could not see this. Live runs are the only proof of worker tools.
+- **Next.** s2-3 at `a113079`, same request (running).
+
 **REL3-A6 / J handoff findings and the repair · offline first-repair replay, GPT-OSS 20B (00:30 IST, R3 `392ade9`).** In l-oss16 and l-oss17 the Agent's finding was wrong. It claimed the "signed subtraction" tops out at 15 and proposed `>= DEPTH`, which every live repair round then wrote. Method: the recorded first-repair task of l-oss15, 16 and 17, each N=3, through the real worker path, judged by the reference scoreboard. Arm *find*: task unchanged (3,903 chars). Arm *nofind*: the findings block removed (2,733 chars).
 
 | Arm | Scoreboard passes | Edit equal to the Agent's proposal (`>= DEPTH`) | Other edits | Mean per worker |
