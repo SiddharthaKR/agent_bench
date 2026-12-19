@@ -1850,6 +1850,11 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**Checkpoint 4 and broad regression · R3 `8c67af0` (03:05–03:10 IST).**
+- **Broad regression.** 110 files: **1524/1525**. The only failure is the known pre-existing `edit-policy-arms` full-profile hash (received `56413deb…`), not refreshed. The two parallel-load timeouts seen at `bddf007` did not recur.
+- **Review.** No job running, no model loaded, nothing stalled. There was no new Codex feedback: the master plan was last edited 21:03, and there are no new handoff files. All work is committed; the other session's `test/factory-session.test.ts` hunk is untouched.
+- **Observed waste, no change.** In the JA read turn of the Qwen3 re-probe, the model made three malformed `edit_text` calls on a question. The tool rejected them and nothing changed; the repeat guard blocked the third, and the answer came from `search_code`. With ask-first, a valid edit would still need approval, so no harm was demonstrated.
+
 **REL3-A6 Qwen3 8B LM4 re-probe at R3 `18fc69f`, and Japanese guard notes `e564ea7` (02:20–02:30 IST).** `lm4probe.mts`, unchanged, run after the overnight fixes. GPT-OSS was idle and unloaded first; both models remain installed.
 - **Agent, EN/JA.**
   - Short answer: pass, with no tools.
