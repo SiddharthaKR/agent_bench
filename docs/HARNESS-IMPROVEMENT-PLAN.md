@@ -1314,6 +1314,8 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 *Context detection (`56d95df`):* when `contextTokens` is unset, the harness now reads the context Ollama serves: `/api/ps` `context_length` while the model is loaded, else the model's `num_ctx` parameter, never the trained maximum. 4 new tests, failing first; speculative, model, engine and session regressions 101/101; typecheck clean. Live on Ollama 0.40.24: `qwen3-8b-ctx16k` 16384, `gemma4-12b-ctx16k` 16384, `qwen3:8b` unknown (not loaded and no `num_ctx`, so it still falls back to the default). This fix only prevents silent truncation; it does not improve any measured result.
 
+*Local models added (user-authorized):* pulled `qwen2.5-coder:7b` (4.7 GB, Ollama capabilities completion/tools/insert) and created the alias `qwen2.5-coder-7b-ctx16k` (`FROM qwen2.5-coder:7b`, `num_ctx 16384`), which shares its weights. Undo with `ollama rm qwen2.5-coder-7b-ctx16k` and `ollama rm qwen2.5-coder:7b`. Not yet measured. It runs on the same A6 task and driver only after the current matrix finishes.
+
 *Result:* A6 is not achieved. Every original project stayed unchanged. Open: the matrix rerun (p-q16, p-q16f, p-g16, p-q4k), and the full 300 s regression timeout spent on a hang whose baseline takes ≈1 s.
 
 **2026-12-18 · REL3-A6 live attempts, C1 reproducer fix and the H implementation-stage run (`dccb8ab`, `f4a3005`).**
