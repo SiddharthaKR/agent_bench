@@ -725,6 +725,15 @@ describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · the l-oss9 repairs, r
 		expect(third).not.toMatch(/timeout[^\n]*expected \d/);
 	}, 600000);
 
+	it.each(requests)("pairs each rejected edit with its own result, and shows the latest diff once (%s)", async (_locale, request) => {
+		const [, , third] = (await l9(request)).tasks as [string, string, string];
+		// Round 3: round 2's diff appears once, and round 1's own result stays paired with its edit after the rollback.
+		expect(count(third, "+ \tassign full = ($signed(wr_ptr) - $signed(rd_ptr)) == DEPTH;")).toBe(1);
+		expect(third).toMatch(/- round 1: hw\/rtl\/sync_fifo\.sv: - \tassign full = \(wr_ptr - rd_ptr\) >= DEPTH - 1; \+ [^\n]*assign full = \(wr_ptr - rd_ptr\) == DEPTH;[^\n]* -> Check the requested change failed: random cycle 301: full expected 1 observed 0 with 16 stored/);
+		expect(third).not.toMatch(/- round 2: .*-> /);
+		expect(third).not.toContain("The FIFO full flag was incorrectly asserted");
+	}, 600000);
+
 	it.each(requests)("delivers the reproducer's recorded first failure to the first repair on the harness-bench route (%s)", async (_locale, request) => {
 		const root = await a6Project(false);
 		const r = await runReplay(root, request, { testbench: [wrapChecks], implement: [await fixtureFifo()] });

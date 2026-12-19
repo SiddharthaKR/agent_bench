@@ -1211,3 +1211,42 @@ describe("failureFrom (REL3-A6 repair feedback)", () => {
 		expect(validateWorkflow(workflow([list[1]!])).join("\n")).toMatch(/failureFrom must name earlier steps/);
 	});
 });
+
+// REL3-A6 repair feedback 2: in a factory run each earlier attempt is the change actually saved and its own result.
+describe("earlier attempts in a factory run (REL3-A6 repair feedback)", () => {
+	it("pairs each saved change with its own result, records no edit, and ignores the worker's prose", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-attempts-"));
+		try {
+			await writeFile(join(ws, "rtl.v"), "module m;\nassign y = 0;\nendmodule\n");
+			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q counts", checks: ["check"] }] }));
+			await writeFile(join(ws, "project.json"), "{}");
+			const store = await mkdtemp(join(tmpdir(), "wf-attempts-store-"));
+			const failures = ["FAIL: q cycle 4: q expected 1 observed 0", "FAIL: q cycle 9: q expected 2 observed 3", "FAIL: q cycle 12: q expected 5 observed 4", "PASS"];
+			let checks = 0;
+			const exec = vi.fn(async () => { const out = failures[checks++]!; return result({ code: out === "PASS" ? 0 : 1, stdout: out }); });
+			const tasks: string[] = [];
+			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.v" }] };
+			const steps: WorkflowStep[] = [fix, { ...command, onFail: { goTo: "fix", maxRounds: 4 } }];
+			let call = 0;
+			const run = createWorkflowRun("r", { ...workflow(steps), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({ workspace: ws, factoryCandidate: true, factoryCheckpointDir: store,
+				workerOutputs: (step) => (step.outputs ?? []).flatMap((out) => out.path ? [out.path] : []), knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" }, exec, runAgent: async (_step, task) => {
+				tasks.push(task);
+				call++;
+				// Round 2 saves nothing although its prose claims a fix.
+				if (call !== 2) await writeFile(join(ws, "rtl.v"), `module m;\nassign y = ${call};\nendmodule\n`);
+				return { ok: true, text: call === 2 ? "Fixed the counter by rewriting y." : "Done" };
+			} }));
+			await settle(run, () => run.start());
+			const fourth = tasks[3] ?? "";
+			expect(fourth).toContain("- round 1: rtl.v: - assign y = 0; + assign y = 1; -> Check failed: q cycle 4: q expected 1 observed 0");
+			expect(fourth).toContain("- round 2: no edit -> Check failed: q cycle 9: q expected 2 observed 3");
+			expect(fourth).not.toContain("Fixed the counter");
+			expect(fourth).not.toMatch(/- round 3: /);
+			expect(fourth.split("q cycle 12: q expected 5 observed 4").length - 1).toBe(1);
+			// The first retry has no earlier attempt to show.
+			expect(tasks[1]).not.toContain("Earlier attempts:");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+});

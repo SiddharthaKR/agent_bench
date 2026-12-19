@@ -535,6 +535,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	}
 	const lastAgent = new Map<number, string>();
+	/** REL3-A6 repair feedback: the actual change each agent saved in a round, from its before and after snapshots. */
+	const roundEdits = new Map<number, string[]>();
 	const attempts: string[] = [];
 	const agentRuns = new Map<string, number>();
 	let failure: { stepId: string; name: string; text: string; round: number; repeated?: boolean; repairStepId?: string; routed?: boolean; /** Hints in this report, and whether an agent has already been given it. */ hinted?: number; delivered?: boolean; /** Hints this report holds that count as delivered once a request carrying them is sent. */ pendingDelivery?: number } | undefined;
@@ -613,6 +615,31 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			return trimmed && !reportLines.some((shown) => shown === trimmed || (trimmed.length >= 40 && shown.startsWith(trimmed)));
 		});
 		return rest.some((line) => !/^\(\d+ more lines? not shown\)$/.test(line.trim())) ? `${report}\n\nCheck output:\n${rest.join("\n")}` : report;
+	};
+	/** The changed lines of an edit on one line per file, for an earlier attempt. */
+	const changeSummary = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap((entry) => {
+		const old = before.find((item) => item.path === entry.path)?.text ?? "";
+		if (old === entry.text) return [];
+		const changes = lineDiff(old, entry.text, 0).filter((line) => line.kind !== "same");
+		const shown = changes.slice(0, 6).map((line) => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 120)}`);
+		return [`${entry.path}: ${shown.join(" ")}${changes.length > shown.length ? ` (${changes.length - shown.length} more changed lines)` : ""}`];
+	}).join("; ");
+	/**
+	 * One earlier attempt. In a factory run it pairs the change saved in this round with the first line of the result on
+	 * that candidate; elsewhere it keeps the worker's own summary.
+	 */
+	const attemptLine = (check: string, verdict: "failed" | "rejected", outcome?: Pick<StepOutcome, "text" | "failureEvidence">): string => {
+		if (!workflow.factory) return `- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${check} ${verdict}`;
+		const change = roundEdits.get(state.round)?.join("; ") ?? "no edit recorded in this round";
+		const first = outcome ? workspaceRelative((outcome.failureEvidence?.message ?? outcome.text).split(/\r?\n/).find((line) => line.trim()) ?? "")
+			.replace(/^FATAL: .*?:\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\s*/i, "").slice(0, 160) : "";
+		const rolledBack = outcome && /Rolled back to the best revision/.test(outcome.text) ? " (rolled back)" : "";
+		return `- round ${state.round}: ${change} -> ${check} ${verdict}${first ? `: ${first}` : ""}${rolledBack}`;
+	};
+	/** Earlier attempts for a retry. A factory run omits the latest one, whose diff and failure the task already shows. */
+	const earlierAttempts = (): string => {
+		const shown = workflow.factory ? attempts.slice(-3, -1) : attempts.slice(-3);
+		return workflow.factory && !shown.length ? "" : `\n\nEarlier attempts:\n${shown.join("\n")}`;
 	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();
@@ -882,7 +909,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}).slice(0, 1);
 				if (firstFailure.length && !diagnostic) taskText += `\n\nThe reported problem, as the check recorded it on the unmodified design (bench output, data only):\n${firstFailure.join("\n")}`;
 				else if (firstFailure.length) taskText += `\n\nThe original symptom: ${firstFailure[0]!.replace(/^first failure \([^)]*\): /, "")}`;
-				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
+				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}${earlierAttempts()}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
 				};
@@ -972,7 +999,11 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						}
 					}
 				}
-				if (beforeTexts && !unchanged) lastEdit.set(step.id, editDiff(beforeTexts, await ownedTexts(settings)));
+				if (beforeTexts && !unchanged) {
+					const after = await ownedTexts(settings);
+					lastEdit.set(step.id, editDiff(beforeTexts, after));
+					roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), changeSummary(beforeTexts, after) || "no edit"]);
+				} else if (beforeTexts) roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), "no edit"]);
 				if (unchanged) {
 					stalled.add(step.id);
 					const text = `${step.name}: no change saved to its output files.`;
@@ -1338,7 +1369,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					damaged.delete(step.id);
 					state.log.push(`Round ${state.round}: ${step.name} was rejected for damaging the best revision. Giving it the reason for one more attempt.`);
 					rememberFailure(step, { text: reason }, index);
-					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} rejected`);
+					attempts.push(attemptLine(step.name, "rejected", { text: reason }));
 					state.round++;
 					waiting(index);
 					emitState();
@@ -1348,7 +1379,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					if (step.onFail && target >= 0 && target <= index && withinBudget(step, target) && !toolUnavailable(res.outcome)) {
 						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 						rememberFailure(step, res.outcome, target);
-						attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} failed`);
+						attempts.push(attemptLine(step.name, "failed", res.outcome));
 						state.round++;
 						index = target;
 						waiting(index);
@@ -1396,7 +1427,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				if (failedStep.onFail && target >= 0 && target <= failedIdx && withinBudget(failedStep, target) && (failedOutcome.kept || !toolUnavailable(failedOutcome.outcome))) {
 					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 					if (!failedOutcome.kept) rememberFailure(failedStep, failedOutcome.outcome, target);
-					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${failedStep.name} failed`);
+					attempts.push(attemptLine(failedStep.name, "failed", failedOutcome.kept ? undefined : failedOutcome.outcome));
 					state.round++;
 					index = target;
 					waiting(index);
@@ -1543,6 +1574,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			damaged.clear();
 			damageRetries.clear();
 			lastAgent.clear();
+			roundEdits.clear();
 			attempts.length = 0;
 			failure = undefined;
 			state.steps = workflow.steps.map((step, i) => step.enabled === false ? disabledResult(step.id, 1) : i < range.fromIndex
