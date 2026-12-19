@@ -12,20 +12,25 @@ export interface FactoryHandoff {
 	turnId: string;
 	task: string;
 	findings: string;
-	/** REL3-J: sha256 of each project file the findings name, when the plan was sent; the Factory uses them only if unchanged. */
+	/** REL3-A6: files the Agent read in the reply's turn (successful read_file targets); their revisions are recorded too. */
+	read?: string[];
+	/** REL3-J: sha256 of each project file the findings name or the Agent read, when the plan was sent; the Factory uses them only if unchanged. */
 	observed?: Record<string, string>;
 	/** Explicit return to the original Agent session, only for a result from its Factory chat. */
 	destination?: { session: string; title: string };
 }
 
-type Item = { readonly type: string; readonly id: string; readonly text?: string; readonly tool?: string; readonly result?: string };
+type Item = { readonly type: string; readonly id: string; readonly text?: string; readonly tool?: string; readonly result?: string; readonly target?: string; readonly status?: string };
 
 /** The selected reply as findings, and the user's own request before it, verbatim, as the task to review. */
-export function handoffDraft(items: readonly Item[], agentItemId: string): { task: string; findings: string } | undefined {
+export function handoffDraft(items: readonly Item[], agentItemId: string): { task: string; findings: string; read?: string[] } | undefined {
 	const index = items.findIndex((item) => item.id === agentItemId && item.type === "agent");
 	if (index < 0) return undefined;
-	const request = items.slice(0, index).reverse().find((item) => item.type === "user");
-	return { task: request?.text ?? "", findings: items[index]!.text ?? "" };
+	const start = items.slice(0, index).map((item) => item.type).lastIndexOf("user");
+	const request = start >= 0 ? items[start] : undefined;
+	// REL3-A6: the files this turn actually read back the findings, even when the reply names them only by module.
+	const read = [...new Set(items.slice(start + 1, index).filter((item) => item.type === "step" && item.tool === "read_file" && item.status === "ok" && item.target).map((item) => item.target!))];
+	return { task: request?.text ?? "", findings: items[index]!.text ?? "", ...(read.length ? { read } : {}) };
 }
 
 /** Keep the actual run summary (including candidate/apply status) beside the reply. Never repeat an edit as the task. */
@@ -58,7 +63,8 @@ export function handoffContext(handoff: FactoryHandoff): { title: string; summar
 export async function observeHandoff(handoff: FactoryHandoff, files: readonly string[], read: (path: string) => Promise<string>): Promise<FactoryHandoff> {
 	if (handoff.destination) return handoff;
 	const observed: Record<string, string> = {};
-	for (const file of referencedFiles(`${handoff.findings}\n${handoff.task}`, files)) {
+	const readFiles = (handoff.read ?? []).map((file) => file.replace(/\\/g, "/").replace(/^\.\//, "")).filter((file) => files.includes(file));
+	for (const file of [...new Set([...referencedFiles(`${handoff.findings}\n${handoff.task}`, files), ...readFiles])].sort()) {
 		try {
 			const bytes = new TextEncoder().encode(await read(file));
 			const digest = await crypto.subtle.digest("SHA-256", bytes);

@@ -85,3 +85,38 @@ describe("REL3-J handoff findings round trip", () => {
 		expect(handoffFindingsOf(withContext(task, { sessions: [handoffContext({ ...observed, destination: { session: "d", title: "t" } })] }), task)).toBeUndefined();
 	});
 });
+
+// REL3-A6: in l-oss10–14 the Agent read hw/rtl/sync_fifo.sv and its finding said only "sync_fifo", so the handoff named no
+// file, recorded no revisions and the Factory withheld every finding. The files the Agent actually read in that turn count.
+describe("REL3-A6 handoff revisions from the files the Agent read", () => {
+	const files = ["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv", "hw/tb/tb.sv"];
+	const rtl = "module sync_fifo;\n\tassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\nendmodule\n";
+	const step = (id: string, tool: string, target: string, status: string) => ({ type: "step", id, tool, target, status, result: "" });
+	it.each([
+		["English", "sync_fifo in stream_top seems to accept only 15 words before full. Investigate why; do not edit anything.", "The full flag uses `>= DEPTH-1`, so the FIFO is full one word early."],
+		["Japanese", "stream_top の sync_fifo は 15 ワードで full になります。原因を調べてください。何も変更しないでください。", "full は `>= DEPTH-1` なので 1 ワード早く満杯になります。"],
+	])("records the revision of a file read in the turn although the reply names no path (%s)", async (_locale, request, reply) => {
+		const items = [
+			{ type: "user", id: "u0", text: "Earlier question" }, step("s0", "read_file", "hw/rtl/stream_top.sv", "ok"), { type: "agent", id: "a0", text: "Earlier answer" },
+			{ type: "user", id: "u1", text: request },
+			step("s1", "read_file", "hw/rtl/sync_fifo.sv", "ok"),
+			step("s2", "read_file", "hw/rtl/missing.sv", "error"),
+			step("s3", "read_file", "../outside.sv", "ok"),
+			step("s4", "search_code", "hw/tb/tb.sv", "ok"),
+			{ type: "agent", id: "a1", text: reply },
+		];
+		const draft = handoffDraft(items, "a1")!;
+		expect(draft).toMatchObject({ task: request, findings: reply, read: ["hw/rtl/sync_fifo.sv", "../outside.sv"] });
+		const handoff = handoffFor({ source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", ...draft }, { source: "s", folder: "/p", factory: false })!;
+		const observed = await observeHandoff(handoff, files, async (file) => { if (file !== "hw/rtl/sync_fifo.sv") throw new Error("unread"); return rtl; });
+		// Only a project file read in this turn: not an earlier turn's read, a failed read, a path outside the project or a search.
+		expect(observed.observed).toEqual({ "hw/rtl/sync_fifo.sv": createHash("sha256").update(rtl).digest("hex") });
+		const findings = handoffFindingsOf(withContext(request, { sessions: [handoffContext(observed)] }), request)!;
+		expect(findings.observed).toEqual(observed.observed);
+	});
+	it("still records nothing when the turn read no file and named none", async () => {
+		const draft = handoffDraft([{ type: "user", id: "u1", text: "Why is the FIFO full early?" }, { type: "agent", id: "a1", text: "Probably DEPTH-1." }], "a1")!;
+		const observed = await observeHandoff({ source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", ...draft }, files, async () => rtl);
+		expect(observed.observed).toEqual({});
+	});
+});
