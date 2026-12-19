@@ -1376,6 +1376,35 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**2026-12-19 · REL3-A6 LM Studio GPT-OSS · LM2/LM3 live probes (local, loopback; no server evidence).**
+- **Profile.** `openai/gpt-oss-20b` from lmstudio-community GGUF, MXFP4, 12.11 GB on disk. Loaded at 16,384 context (trained maximum 131,072). LM Studio estimated 12.83 GiB, more than the 8 GB card, so part of the model runs in system RAM. Server bound to 127.0.0.1:1234. The harness read the loaded 16,384 from `/api/v0/models`.
+- **Real worker path, final/read2/edit2 under default, `reasoning_effort: low` and `think: false`.** 9 of 9 pass. Native tool calls arrive as one streamed call in 14 fragments. Invalid replies, reply-limit stops and tool errors are all 0. Each probe takes 4–8 s.
+- **Effort takes effect.** For the second reply of read2:
+
+  | Effort | Reasoning characters | Output tokens |
+  |---|---|---|
+  | high | 427 | 125 |
+  | low | 92 | 51 |
+  | default | 92 | 54 |
+  | `think: false` | 92 | 50 |
+
+  The default behaves like low. `think: false` has no effect on GPT-OSS, so the profile must not present it as "reasoning off". No "none" value is sent.
+- **The hard first repair prompt** (the one that exhausted Gemma), sent directly to LM Studio without a reply cap: stops normally in 26–32 s with 459–610 output tokens and correct reasoning about `full`. With no native tools offered, the visible content and `tool_calls` were empty. The real path offers native tools, so the live A6 run decides whether this matters.
+
+**2026-12-19 · REL3-A6 · Gemma4 12B on Ollama after Steps 3–4 (`r-g16`, secondary profile, revision `5b0824e`).** Same driver and settings as p-g16: original task, direct Factory, `think: false`, temperature 0.2, 16K context.
+
+| | p-g16 (before) | r-g16 (after) |
+|---|---|---|
+| RTL edit made | none | yes, in 3 rounds |
+| First failed stage | implement timed out, shown as passed | acceptance, round 3 |
+| Empty replies at the 4096 cap | 7 | 3, one per implement worker, each recovered on the next reply |
+| Output tokens / wall time | 32,490 / 2418 s | 20,150 / 1582 s |
+
+- **Funnel.** Baseline, testbench, reproduce, implement, regression: PASS. Acceptance FAIL ("FIFO reported full at entry 9"). Build and review were not reached. The original was unchanged.
+- **Usage.** 12 tool calls, 1 tool error. The first worker used read_file×2 and write_file×3, then replace_lines×2 in round 3. search_code was not used. 7 compiles passed. Hints were enabled but none was eligible.
+- **Model limitation.** The final RTL `assign full = (wr_ptr == (rd_ptr + DEPTH));` drops the wrap bit (width mismatch). The harness worked as intended: reproduction failed on the original, the regression passed, and the independent acceptance bench caught the wrong fix.
+- **The empty first reply is a runtime/model limit, not a parse failure.** Replaying the first implement request three times gave `finish: length`, 4096 tokens, empty content and no reasoning field. Ollama's native `/api/chat` with `think: false` behaves the same. With `think: true`, 8,976 characters of reasoning still reach 4096 tokens. On this long, hard prompt Gemma 4 keeps reasoning internally whatever the setting, and Ollama strips that output. Short probes do not trigger it. Step 3 recovery holds it to one lost reply per worker, at about 200 s each. Not fixed: raising the cap would only lengthen the hidden reasoning, and LM Studio is now the primary target.
+
 **2026-12-19 · REL3-A6 LM Studio · Local inventory, LM1 offline checks and LM2 request bodies (local only; no server evidence).**
 - **Inventory.** LM Studio CLI present. Only an embedding model was installed and no model was loaded. Machine: 15.6 GB RAM, RTX 5060 Laptop 8 GB VRAM, about 54 GB free disk. No other session was using LM Studio.
 - **Qwen4 cannot run locally.** The LM Studio catalog lists only `qwen/qwen4-35b-a3b`: 21.5 GB download, "at least 22 GB of system memory". The smallest lmstudio-community GGUF on Hugging Face (Q4_K_M) is 36.1 GB. It does not fit this machine, and nothing was downloaded. **Local Qwen4 rows: UNAVAILABLE (does not fit).** Its live LM4 rows move to the authorized server. Offline request-body checks still apply.
