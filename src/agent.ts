@@ -190,6 +190,8 @@ export interface RunResult {
 	/** Prompt tokens of the first and of the last request, as reported by the server. */
 	firstPromptTokens: number;
 	lastPromptTokens: number;
+	/** REL3-LM1: the context budget this run used (configured or read from the server), when known. */
+	contextTokens?: number;
 	outputTokens: number;
 	ms: number;
 	traceDir: string;
@@ -777,6 +779,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			promptChars: systemPrompt.length,
 			firstPromptTokens,
 			lastPromptTokens,
+			...(currentServer.contextTokens !== undefined ? { contextTokens: currentServer.contextTokens } : {}),
 			outputTokens,
 			ms: Date.now() - started,
 			traceDir: trace.dir,

@@ -601,7 +601,13 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				},
 				// Each agent step is a fresh run: its own context, its own trace.
 				runAgent: async (step, task, signal, onLine, onQuestion, questionBudget, captureEdits, hooks) => {
-					const { id: serverId, server: stepServer } = resolveWorkflowServer(step, defaultServerId, defaultServer, servers, workflow.factory);
+					const resolved = resolveWorkflowServer(step, defaultServerId, defaultServer, servers, workflow.factory);
+					const serverId = resolved.id;
+					// REL3-LM1: the run's loaded context belongs to the run's own model. A worker on another model or server
+					// reads its own (or uses that profile's configured value), never the parent's.
+					const stepServer = resolved.id === defaultServerId && resolved.server.model === defaultServer.model
+						? resolved.server
+						: await withLoadedContext({ ...resolved.server, contextTokens: servers[resolved.id]?.contextTokens }, options.fetchFn);
 					const config = await readConfig();
 					const result = await runAgent({
 						onTrace: hooks?.onTrace,

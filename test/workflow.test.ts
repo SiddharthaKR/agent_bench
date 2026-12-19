@@ -173,6 +173,35 @@ describe("workflow", () => {
 			expect(bodies.at(-1)).toMatchObject({ a: 1, b: 3 });
 		} finally { vi.useRealTimers(); await rm(root, { recursive: true, force: true }); }
 	});
+	it("LM1: a worker on another model or server gets that identity's own loaded context, not the parent's", async () => {
+		const root = await mkdtemp(join(tmpdir(), "workflow-lm1-"));
+		try {
+			await mkdir(join(root, "agents", "fpga"), { recursive: true });
+			await writeFile(join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"], ipPins: false }));
+			await writeFile(join(root, "agents", "fpga", "prompt.md"), "Work.");
+			await writeFile(join(root, "config.json"), JSON.stringify({ servers: {
+				lms: { baseUrl: "http://127.0.0.1:1234/v1", model: "big" },
+				other: { baseUrl: "http://127.0.0.1:1234/v1", model: "remote-small" },
+			}, commands: { compile: [], simulate: [] } }));
+			const loaded = [
+				{ id: "big", state: "loaded", loaded_context_length: 32768 },
+				{ id: "small", state: "loaded", loaded_context_length: 4096 },
+				{ id: "remote-small", state: "loaded", loaded_context_length: 8192 },
+			];
+			const fetchFn: typeof fetch = async (url) => String(url).endsWith("/api/v0/models")
+				? new Response(JSON.stringify({ data: loaded }))
+				: new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done" }, finish_reason: "stop" }] }));
+			const e = createEngine({ root, defaultFolder: root, fetchFn });
+			const steps: WorkflowStep[] = [{ ...agent, id: "a", task: "Work" }, { ...agent, id: "b", task: "Work", model: "small" }, { ...agent, id: "c", task: "Work", server: "other" }];
+			const run = await e.createWorkflowRun({ workflow: workflow(steps), folder: root, task: "Work", server: "lms" });
+			await settle(run, () => run.start());
+			const { readdirSync, readFileSync } = await import("node:fs");
+			const summaries = readdirSync(join(root, "runs")).filter((d) => /^\d{8}-/.test(d)).map((d) => JSON.parse(readFileSync(join(root, "runs", d, "summary.json"), "utf8")));
+			const contexts = summaries.sort((x, y) => String(x.startedAt ?? x.started).localeCompare(String(y.startedAt ?? y.started))).map((x) => [x.model, x.contextTokens]);
+			expect(contexts).toEqual(expect.arrayContaining([["big", 32768], ["small", 4096], ["remote-small", 8192]]));
+		} finally { await rm(root, { recursive: true, force: true }); }
+	});
+
 	it.each(["time", "turns"] as const)("lets checks decide after the %s limit", async (limit) => {
 		const d = deps({ runAgent: async () => ({ ok: false, text: "Stopped", limit }) });
 		const run = createWorkflowRun("r", workflow(), "", d);
