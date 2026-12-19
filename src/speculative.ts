@@ -98,7 +98,8 @@ export async function fetchLoadedLmStudioModels(
 
 /**
  * The context length LM Studio loaded this server's model with (`loaded_context_length` in its
- * /api/v0/models), or undefined when the model is not loaded, the API is missing, or the call fails.
+ * /api/v0/models), or Ollama's (see fetchOllamaContextTokens), or undefined when the model is not
+ * loaded, the API is missing, or the call fails.
  * Only the loaded length is used: the model's maximum may be more than LM Studio allocated.
  */
 export async function fetchLoadedContextTokens(
@@ -106,7 +107,9 @@ export async function fetchLoadedContextTokens(
 	fetchFn: typeof fetch = fetch,
 	timeoutMs = 3000,
 ): Promise<number | undefined> {
-	if (!isLmStudioServer(server) || !server.model) return undefined;
+	if (!server.model) return undefined;
+	if (/ollama|:11434\b/i.test(server.baseUrl)) return fetchOllamaContextTokens(server, fetchFn, timeoutMs);
+	if (!isLmStudioServer(server)) return undefined;
 	const origin = server.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
 	try {
 		const res = await fetchFn(`${origin}/api/v0/models`, { method: "GET", headers: authHeaders(server), signal: AbortSignal.timeout(timeoutMs) });
@@ -120,7 +123,34 @@ export async function fetchLoadedContextTokens(
 	}
 }
 
-/** The server with `contextTokens` read from LM Studio when config.json does not set it. */
+/**
+ * The context Ollama serves this model with: `context_length` in /api/ps while it is loaded, else
+ * the model's own `num_ctx` parameter from /api/show. Its OpenAI-compatible endpoint ignores a
+ * requested `num_ctx`, so a longer prompt is cut silently. The trained maximum
+ * (`model_info.*.context_length`) is not what Ollama allocates, so it is never used.
+ */
+async function fetchOllamaContextTokens(server: ServerConfig, fetchFn: typeof fetch, timeoutMs: number): Promise<number | undefined> {
+	const origin = server.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
+	const name = (s: unknown) => (typeof s === "string" ? s.replace(/:latest$/, "") : undefined);
+	const valid = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : undefined);
+	const get = async (route: string, init: RequestInit) => {
+		try {
+			const res = await fetchFn(`${origin}${route}`, { ...init, headers: { ...authHeaders(server), ...(init.body ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs) });
+			return res.ok ? ((await res.json()) as Record<string, unknown>) : undefined;
+		} catch {
+			return undefined;
+		}
+	};
+	const ps = await get("/api/ps", { method: "GET" });
+	const loaded = Array.isArray(ps?.models) ? (ps.models as Array<Record<string, unknown>>).find((m) => name(m?.name) === name(server.model) || name(m?.model) === name(server.model)) : undefined;
+	const tokens = valid(loaded?.context_length);
+	if (tokens) return tokens;
+	const show = await get("/api/show", { method: "POST", body: JSON.stringify({ model: server.model }) });
+	const match = typeof show?.parameters === "string" ? /^num_ctx\s+(\d+)\s*$/m.exec(show.parameters) : null;
+	return match ? valid(Number(match[1])) : undefined;
+}
+
+/** The server with `contextTokens` read from LM Studio or Ollama when config.json does not set it. */
 export async function withLoadedContext(server: ServerConfig, fetchFn?: typeof fetch): Promise<ServerConfig> {
 	if (server.contextTokens !== undefined) return server;
 	const contextTokens = await fetchLoadedContextTokens(server, fetchFn);
