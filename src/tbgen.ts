@@ -103,6 +103,31 @@ export function harnessSubset(text: string): HarnessSubset | undefined {
  * the timescale, declarations, clock, reset, DUT instance, drive and sample timing, one check task per output, the
  * watchdog and the verdict. A writer fills only the CHECKS section, through tb_checks, with the subset declared here.
  */
+/**
+ * REL3-A6 s2-1: the edge text a reproducer bench is judged by. A wrapper has no clocked process of its own: its clock
+ * reaches processes through named connections such as `.clk(clk)`. Each child module the lookup finds (project modules
+ * only) adds its own `posedge`/`negedge` uses of the connected port, renamed to `clock`, to a bounded depth. A
+ * positional or unknown connection adds nothing, so the existing reasons still apply.
+ */
+export function clockEdgeSource(source: string, clock: string, lookup: (module: string) => string | undefined, depth = 4): string {
+	const edges: string[] = [];
+	const visit = (text: string, port: string, level: number, seen: Set<string>) => {
+		const clean = text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+		for (const edge of clean.match(new RegExp(`\\b(?:posedge|negedge)\\s+${port}\\b`, "g")) ?? []) edges.push(edge.replace(/\s+\S+$/, ` ${clock}`));
+		if (level >= depth) return;
+		const body = clean.replace(/^[\s\S]*?\bmodule\b[\s\S]*?\)\s*;/, "");
+		const instance = /\b([A-Za-z_]\w*)\s*(?:#\s*\((?:[^()]|\([^()]*\))*\)\s*)?([A-Za-z_]\w*)\s*\(((?:[^()]|\([^()]*\))*)\)\s*;/g;
+		for (const [, module, , ports] of body.matchAll(instance)) {
+			if (seen.has(module!)) continue;
+			const child = lookup(module!);
+			if (!child) continue;
+			for (const [, childPort] of ports!.matchAll(new RegExp(`\\.([A-Za-z_]\\w*)\\s*\\(\\s*${port}\\s*\\)`, "g"))) visit(child, childPort!, level + 1, new Set([...seen, module!]));
+		}
+	};
+	visit(source, clock, 0, new Set());
+	return [source, ...edges].join("\n");
+}
+
 export function renderReproducerBench(header: BenchHeader, source: string, overrides: Readonly<Record<string, string>> = {}, limit = 4096): { ok: true; text: string; subset: HarnessSubset } | { ok: false; reason: string } {
 	const frame = benchFrame(header, overrides);
 	const clocks = frame.inputs.filter((port) => CLOCK_NAME.test(port.name));

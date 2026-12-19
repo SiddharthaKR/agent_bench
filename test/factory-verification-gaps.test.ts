@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
 import { existingEvidenceOnly, prepareAutoFactory, reportsUnknowns, stageScopeOf } from "../src/factory/auto.ts";
 import { AUTO_DRIVER_SOURCE } from "../src/factory/auto-driver.ts";
-import { benchHeaders, renderReproducerBench } from "../src/tbgen.ts";
+import { benchHeaders, clockEdgeSource, renderReproducerBench } from "../src/tbgen.ts";
 import { planTbChecks } from "../src/tools/tb_checks.ts";
 import type { ToolContext } from "../src/types.ts";
 import { factoryCandidateChanges, prepareFactoryCandidate } from "../src/factory/candidate.ts";
@@ -487,6 +487,40 @@ endmodule
 	});
 });
 
+
+// REL3-A6 s2-1: a wrapper top has no clocked process of its own; its clock reaches the design's processes through named
+// connections. The harness follows them (project modules only) instead of handing the whole bench to a worker.
+describe("clock edges through a wrapper (REL3-A6 s2-1)", () => {
+	const wrapper = (port = "clk") => `module top(input logic clk, input logic rst, input logic d, output logic q);\n\tchild #(.N(2)) u_c (.${port}(clk), .rst(rst), .d(d), .q(q));\nendmodule\n`;
+	const child = (edge: string, port = "clk") => `module child #(parameter int N = 1) (input logic ${port}, input logic rst, input logic d, output logic q);\n\talways_ff @(${edge} ${port}) q <= d;\nendmodule\n`;
+	const lookup = (sources: string[]) => (name: string) => sources.find((text) => new RegExp(`\\bmodule\\s+${name}\\b`).test(text));
+	const render = (sources: string[], port = "clk") => {
+		const header = benchHeaders(wrapper(port))!.find((h) => h.name === "top")!;
+		return renderReproducerBench(header, clockEdgeSource(wrapper(port), "clk", lookup(sources)));
+	};
+	it("generates the bench when a child runs on the rising edge, under any port name", () => {
+		expect(render([child("posedge")]).ok).toBe(true);
+		expect(render([child("posedge", "ck")], "ck").ok).toBe(true);
+	});
+	it("keeps the falling-edge refusal, and the no-process reason when the child is unknown", () => {
+		const falling = render([child("negedge")]);
+		expect(!falling.ok && falling.reason).toMatch(/falling edge of clk/);
+		const unknown = render([]);
+		expect(!unknown.ok && unknown.reason).toMatch(/no process runs on the rising edge of clk/);
+	});
+	it("generates the reproducer bench for the fixture's stream_top, which wraps sync_fifo", async () => {
+		const root = await a6Project(true);
+		for (const request of [
+			"The FIFO in stream_top holds only 15 words instead of 16. Fix it, then run synthesis only. Do not generate a bitstream.",
+			"stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ実行してください。ビットストリームは生成しないでください。",
+		]) {
+			const result = await prepareAutoFactory(root, request);
+			if (!result.ok) throw new Error(result.text);
+			expect(result.plan.limitations.join(" ")).not.toMatch(/cannot generate the reproducer bench/);
+			expect(result.files["factory/tests/acceptance_tb.sv"]).toMatch(/stream_top\b[\s\S]*\.clk\(clk\)/);
+		}
+	});
+});
 
 // REL3-A6 R2/R3: the request's own policy and the reported signal decide the route; preview and launches agree.
 describe.skipIf(!hasSimulator)("REL3-A6 R2/R3 · preference, prohibition and port-free reports", () => {

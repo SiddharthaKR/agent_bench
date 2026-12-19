@@ -877,6 +877,11 @@ endmodule
 		["a reproducer that shows the reported failure", depthBench("PASS: depth 32"), true, /reproduced: the bench fails on the unmodified design/],
 	])("checks %s before the first RTL edit", async (_name, bench, repairs, output) => {
 		const root = await copyFixture();
+		// These cases check a worker-written whole bench. Since s2-1 the harness writes the bench for stream_top itself
+		// (its clock reaches sync_fifo's rising-edge process), so an empty falling-edge block, which changes no behavior,
+		// keeps this copy on the whole-bench route, as for any design the scaffold declines.
+		const top = path.join(root, "hw", "rtl", "stream_top.sv");
+		await writeFile(top, (await readFile(top, "utf8")).replace(/endmodule\s*$/, "\talways @(negedge clk) begin end\nendmodule\n"));
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
 		dirs.push(runs);
 		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;

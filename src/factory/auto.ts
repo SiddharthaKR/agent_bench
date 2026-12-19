@@ -16,7 +16,7 @@ import { lintBackendOf } from "../tools/rtl_lint.ts";
 import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { HANDOFF_FINDINGS_LIMIT } from "../shared/handoff.ts";
 import { shapes } from "./hdl_shape.ts";
-import { benchHeaders, renderReproducerBench, resetPortOf, type HarnessSubset } from "../tbgen.ts";
+import { benchFrame, benchHeaders, clockEdgeSource, renderReproducerBench, resetPortOf, type HarnessSubset } from "../tbgen.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_EVIDENCE_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 /**
@@ -245,13 +245,17 @@ const REPRODUCER_RULES = [
 ].join("\n");
 
 /** REL3-A6 S2: the harness reproducer bench for the target, or why it cannot be generated. */
-async function reproducerScaffold(root: string, target: { name: string; file: string }, instances: readonly { params?: Record<string, string> }[]) {
+async function reproducerScaffold(root: string, target: { name: string; file: string }, instances: readonly { params?: Record<string, string> }[], designFiles: readonly string[]) {
 	const source = await readFile(path.join(root, target.file), "utf8");
 	const header = benchHeaders(source)?.find((h) => h.name === target.name);
 	if (!header) return { ok: false as const, reason: `its header in ${target.file} could not be read` };
 	const sets = new Set(instances.map((i) => JSON.stringify(Object.entries(i.params ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))));
 	if (sets.size > 1) return { ok: false as const, reason: "its instances use different parameters" };
-	return renderReproducerBench(header, source, instances[0]?.params ?? {});
+	// A wrapper's clock reaches the design's processes through the project's own modules.
+	const sources = await Promise.all(designFiles.map((file) => readFile(path.join(root, file), "utf8").catch(() => "")));
+	const lookup = (module: string) => sources.find((text) => new RegExp(`\\bmodule\\s+(?:automatic\\s+)?${module}\\b`).test(text));
+	const clock = benchFrame(header, instances[0]?.params ?? {}).clock?.name;
+	return renderReproducerBench(header, clock ? clockEdgeSource(source, clock, lookup) : source, instances[0]?.params ?? {});
 }
 
 /** REL3-A6 S2: the bench writer's task when the harness wrote the bench. */
@@ -625,7 +629,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		: `Instantiate ${target.name} itself, not ${parents.join(" or ")}, ${paramSets.length ? `with the parameters the project gives it: ${paramSets.join("; or ")}.` : "with its default parameters, as the project uses it."}`;
 	// REL3-A6 S2: for a debug task the harness writes the reproducer bench, and the writer fills only its checks, when the
 	// target is a synchronous single-clock rising-edge design with unambiguous parameters. Otherwise the writer writes it all.
-	const scaffold = operation === "debug" && !existingOnly ? await reproducerScaffold(root, target, instances) : undefined;
+	const scaffold = operation === "debug" && !existingOnly ? await reproducerScaffold(root, target, instances, designFiles) : undefined;
 	if (scaffold?.ok) files[AUTO_ACCEPTANCE_PATH] = scaffold.text;
 	else if (scaffold) limitations.push(`The harness cannot generate the reproducer bench for ${target.name} (${scaffold.reason}), so a separate worker writes the whole bench.`);
 	const implement: AgentStep = {
