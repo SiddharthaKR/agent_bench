@@ -269,6 +269,20 @@ describe("read_file", () => {
 	it("reports not found", async () => {
 		expect(await readFile.run({ path: "no.v" }, plainCtx())).toEqual({ ok: false, text: "File not found: no.v" });
 	});
+	// REL3-A6 / C1 (Qwen3 LM4 probe): the model guessed FIFO.v and prefixed the project folder's name; the error named nothing real.
+	it("names the likely files when the path is wrong, and only then", async () => {
+		await fs.mkdir(path.join(ws, "hw", "rtl"), { recursive: true });
+		await put("hw/rtl/sync_fifo.sv", "module sync_fifo;\nendmodule\n");
+		await put("hw/rtl/stream_top.sv", "module stream_top;\nendmodule\n");
+		const folder = path.basename(ws);
+		const hint = "File not found: ${rel}. Similar files: hw/rtl/sync_fifo.sv";
+		for (const rel of [`${folder}/hw/rtl/sync_fifo.sv`, "sync_fifo.sv", "rtl/sync_fifo.v", "FIFO.v"]) {
+			expect(await readFile.run({ path: rel }, plainCtx())).toEqual({ ok: false, text: hint.replace("${rel}", rel) });
+			expect(await replaceLines.run({ path: rel, from: 1, to: 1, content: "x" }, plainCtx())).toEqual({ ok: false, text: hint.replace("${rel}", rel) });
+		}
+		expect(await readFile.run({ path: "uart.v" }, plainCtx())).toEqual({ ok: false, text: "File not found: uart.v" });
+		expect(await fs.readFile(path.join(ws, "hw/rtl/sync_fifo.sv"), "utf8")).toBe("module sync_fifo;\nendmodule\n");
+	});
 	it("reports a folder", async () => {
 		await fs.mkdir(path.join(ws, "d"));
 		const r = await readFile.run({ path: "d" }, plainCtx());

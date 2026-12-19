@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
+import { resolveInWorkspace, writeWorkspaceText, notFoundText } from "./paths.ts";
 import { recordEdit, staleRefusal } from "./edit_view.ts";
 import { isNotFound, joinLines, lineNumber, numbered, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
@@ -45,7 +45,7 @@ export const replaceLines: ToolSpec = {
 			onDisk = (await fs.readFile(p.abs, "utf8")).replace(/\r\n?/g, "\n");
 			lines = splitLines(onDisk);
 		} catch (err) {
-			if (isNotFound(err)) return { ok: false, text: `File not found: ${p.rel}` };
+			if (isNotFound(err)) return { ok: false, text: await notFoundText(ctx.workspace, p.rel) };
 			return { ok: false, text: `Could not read ${p.rel}: ${(err as Error).message}` };
 		}
 

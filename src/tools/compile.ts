@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolContext, ToolOutput, ToolSpec } from "../types.ts";
-import { resolveInWorkspace } from "./paths.ts";
+import { resolveInWorkspace, notFoundText } from "./paths.ts";
 import { splitLines, trimLine } from "./util.ts";
 import { lintVerilog, qualityLint } from "./lint.ts";
 import { checkInterface, isTestbench } from "./interface.ts";
@@ -88,7 +88,7 @@ async function compileCore(filesArg: unknown, ctx: ToolContext & { smallFileLine
 		try {
 			if (!(await fs.stat(p.abs)).isFile()) return fail(`${p.rel} is not a file.`);
 		} catch {
-			return fail(`File not found: ${p.rel}`);
+			return fail(await notFoundText(ctx.workspace, p.rel));
 		}
 		rels.push(p.rel);
 	}

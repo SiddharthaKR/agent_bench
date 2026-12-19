@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace } from "./paths.ts";
+import { resolveInWorkspace, notFoundText } from "./paths.ts";
 import { recordRead } from "./edit_view.ts";
 import { isNotFound, lineNumber, numbered, splitLines } from "./util.ts";
 
@@ -48,7 +48,7 @@ export const readFile: ToolSpec = {
 			source = bytes.toString("utf8");
 			lines = splitLines(source);
 		} catch (err) {
-			if (isNotFound(err)) return { ok: false, text: `File not found: ${p.rel}` };
+			if (isNotFound(err)) return { ok: false, text: await notFoundText(ctx.workspace, p.rel) };
 			return { ok: false, text: `Could not read ${p.rel}: ${(err as Error).message}` };
 		}
 

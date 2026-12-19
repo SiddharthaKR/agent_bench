@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace, writeWorkspaceText } from "./paths.ts";
+import { resolveInWorkspace, writeWorkspaceText, notFoundText } from "./paths.ts";
 import { recordEdit } from "./edit_view.ts";
 import { isNotFound, numbered, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
@@ -90,7 +90,7 @@ export const editText: ToolSpec = {
 			if ((await fs.stat(p.abs)).isDirectory()) return { ok: false, text: `${p.rel} is a folder, not a file.` };
 			raw = await fs.readFile(p.abs, "utf8");
 		} catch (err) {
-			if (isNotFound(err)) return { ok: false, text: `File not found: ${p.rel}` };
+			if (isNotFound(err)) return { ok: false, text: await notFoundText(ctx.workspace, p.rel) };
 			return { ok: false, text: `Could not read ${p.rel}: ${(err as Error).message}` };
 		}
 		const crlf = /\r\n/.test(raw);

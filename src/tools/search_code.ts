@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace } from "./paths.ts";
+import { GENERATED_DIR, resolveInWorkspace, SKIP_DIRS } from "./paths.ts";
 import { ripgrepCandidates, ripgrepNeedle } from "./ripgrep.ts";
 
 const MAX_MATCHES = 50;
@@ -11,9 +11,6 @@ const MAX_NAMED_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_FILES = 5000;
 const MAX_MS = 10_000;
 const MAX_LINE = 200;
-const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".build", ".xil"]);
-/** Vivado's generated run, cache and simulation folders, as trace_drivers leaves them out. Searched when named as path. */
-const GENERATED_DIR = /\.(runs|cache|sim)$/i;
 
 /** Turns a simple glob (`*.ts`, `src/**\/*.v`, `*.{v,sv}`) into a regex. */
 function globRegex(glob: string): RegExp {
