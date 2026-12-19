@@ -1850,6 +1850,23 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 bitstream milestone, passed · run b1, R3 `fb38c46`, real Vivado 2025.2 (verify-only Factory route, GPT-OSS session).** The verified repair (above) on a disposable copy of `fifo-active-srcset` with valid constraints. Original tree sha256 is unchanged (`0df09b51…`); nothing was applied.
+- **Stages.**
+  - RTL simulation and independent verification: Icarus outside the harness, `tb_stream_top` PASS and the reference scoreboard PASS.
+  - Synthesis (`synth_main`): ok.
+  - Implementation (`impl_2`): ok, fully routed; 45 of 45 routable nets routed, 0 routing errors.
+  - Timing: WNS 3.830 ns, TNS 0, WHS 0.039 ns, THS 0, WPWS 4.468 ns, 137 endpoints. `check_timing` reports 0 for no_clock, unconstrained endpoints, no input or output delay, multiple clocks and latch loops.
+  - DRC (`report_drc`, fully routed): 0 checks found.
+  - Bitstream: `stream_top.bit`, 15,431,261 bytes, sha256 `615169935a2001dd…`. Its header reads `stream_top`, xcku5p-ffvb676-2-e, Vivado 2025.2, 2026/12/19 23:09:59.
+- **Revision.** The candidate `sync_fifo.sv` is the repair (sha256 `49a0d5c2…`); `build` and `timing` are both recorded on candidate revision `1b335c0a…`.
+- **Cost.** Factory final "verified, not applied"; 1 model call (review); 383 s wall, most of it Vivado.
+- **Preserved for review** outside both repositories: `Documents/Personal/R3-overnight-2026-12-19/bitstream-milestone/`. It holds the bit, the reports, the design and constraints, `run.json`, the job records, the log, the driver and `MANIFEST.sha256`. No hardware was programmed.
+- **Gaps fixed (`3a805b1`).**
+  - The review, given only "build: PASS", claimed the build ran no synthesis or place-and-route. It now gets each check's plan description.
+  - Japanese `ファイルは変更しないで` and `コードは修正しないでください` were planned as changes; は now counts like を.
+  - Failing-first tests; 445/445 on the Factory, session and workflow suites.
+- **Caveat.** The repair came from the offline replay, not from a live Factory repair round. Tonight's live repairs (bit-1, q3-1, q3-2) did not pass, so the milestone shows the build route, not autonomous repair-to-bitstream.
+
 **REL3-A6 bitstream milestone · overnight checkpoint 1 (23:05 IST, R3 `caf54b0`).**
 - **bit-1, GPT-OSS 20B live repair, bitstream task** (driver `a6bit.mts` = `a6run2` plus valid constraints for xcku5p-ffvb676-2-e: a 100 MHz clock on GC pin T24, all 21 ports on HP bank 65, LVCMOS18, 2 ns I/O delays). Agent: 3 calls, one-file handoff used. Factory: round 1's edit failed the project bench; rounds 2 and 3 failed acceptance. Stopped truthfully, so build and timing were not reached. 12 requests, 7,443 output tokens, 525 s; original unchanged. No new harness defect: the arithmetic failure is the known one.
 - **Milestone route.** The model-made repair that passed the reference scoreboard in the replay (GPT-OSS, base arm, occupancy counter, sha256 `49a0d5c2…`) goes into a fresh disposable copy with the same constraints. Independent Icarus runs outside the harness: `tb_stream_top` PASS (16 words in order); scoreboard PASS (1,136 writes, 1,124 reads, 71 wraps, capacity 16). The Factory verify-only request ("Run synthesis and implementation and generate the bitstream… Do not modify any files") planned build and timing with "May change: nothing". Running.
