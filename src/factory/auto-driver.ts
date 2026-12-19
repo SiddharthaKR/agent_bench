@@ -234,17 +234,17 @@ function judgeReproduction(text) {
 	const lines = text.split(/\\r?\\n/);
 	const first = lines.findIndex((line) => FAILURE.test(line) && !/^AB_/.test(line));
 	if (first < 0) return { kind: "inconclusive", reason: "no failure line was printed" };
-	if (lines.slice(0, first).some((line) => SUCCESS.test(line))) return { kind: "invalid", reason: "the bench printed a success marker before its first failure, so its result contradicts itself" };
+	if (lines.slice(0, first).some((line) => SUCCESS.test(line))) return { kind: "invalid", reason: "the bench printed a success marker before its first failure" };
 	const line = lines[first].trim();
 	const expected = field(line, "expected|expect|exp|want(?:ed)?|should be");
 	const observed = field(line, "observed|got|actual|saw|read");
-	if (expected === undefined || observed === undefined) return { kind: "inconclusive", reason: "its first failure gives no expected and observed values (" + line.slice(0, 160) + "). Print the check, the cycle, the expected value and the observed value" };
+	if (expected === undefined || observed === undefined) return { kind: "inconclusive", reason: "its first failure gives no expected and observed values; print check, cycle, expected and observed" };
 	const inputs = check.inputs ?? [];
-	if (inputs.length && !/^AB_ACTIVITY /m.test(text)) return { kind: "invalid", reason: "the bench never changed an input of " + check.target + " after time 0, so the design was never exercised" };
-	if (unknownOnly(observed) && !check.unknowns) return { kind: "invalid", reason: "its first failure observes only unknown (x/z) values (" + line.slice(0, 160) + "). The design was not driven into a defined state before it was sampled. Apply and release reset, change inputs away from the sampling clock edge and hold them through it, and check outputs after they update" };
+	if (inputs.length && !/^AB_ACTIVITY /m.test(text)) return { kind: "invalid", reason: "the bench never changed an input of " + check.target + " after time 0" };
+	if (unknownOnly(observed) && !check.unknowns) return { kind: "invalid", reason: "its first failure reads only unknown (x/z) values; drive inputs away from the sampling edge, after reset" };
 	const reported = check.reported ?? [];
 	const names = (name) => new RegExp("(?:^|[^A-Za-z0-9_$])" + name.replace(/[$]/g, "\\\\$") + "(?![A-Za-z0-9_$])").test(line);
-	if (reported.length && !reported.some(names)) return { kind: "inconclusive", reason: "its first failure names none of the signals in the report (" + reported.join(", ") + "), so it does not show the reported problem (" + line.slice(0, 160) + ")" };
+	if (reported.length && !reported.some(names)) return { kind: "inconclusive", reason: "its first failure names none of the signals in the report (" + reported.join(", ") + ")" };
 	return { kind: "shown", line };
 }
 // The design top elaborates with every added module somewhere beneath it: an unused file that compiles is not a delivered feature.
@@ -410,7 +410,7 @@ function run() {
 		if (shown.kind !== "mismatch") return fail("the reproducer could not show the reported problem (" + shown.kind + ": " + shown.reason + "). No RTL was changed.");
 		const judged = judgeReproduction(shown.text);
 		if (judged.kind !== "shown") return fail("the reproducer could not show the reported problem (" + judged.kind + ": " + judged.reason + "). No RTL was changed.");
-		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(FAILURE, "failure").slice(0, 200) + ")");
+		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(/^FATAL: .*?:\\d+: /, "").replace(FAILURE, "failure").slice(0, 160) + ")");
 		return;
 	}
 	// REL3-A6 V2: every self-checking bench of the project's active simulation set, not only its recorded top.

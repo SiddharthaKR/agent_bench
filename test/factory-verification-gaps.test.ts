@@ -174,6 +174,8 @@ describe.skipIf(!hasSimulator)("REL3-A6 V1 · the reproducer must show the repor
 		expect(r.stepText("reproduce")).toMatch(/could not show the reported problem/);
 		expect(r.stepText("reproduce")).toMatch(/unknown \(x\/z\)/);
 		expect(r.tasks[1]).toMatch(/unknown \(x\/z\)/);
+		// l-oss7: the retry showed each line cut at 200 characters, so the advice must fit whole in the rejection line.
+		expect(r.tasks[1]).toContain("drive inputs away from the sampling edge, after reset). No RTL was changed.");
 		expect(r.buildCalls).toEqual([]);
 		expect(r.changes).toEqual(["factory/tests/acceptance_tb.sv"]);
 		expect(r.verified).toBe(false);
