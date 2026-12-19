@@ -467,6 +467,8 @@ export interface WorkflowFailureEvidence {
 	/** What kind of failure this was: tool-protocol, checker, compiler, elaboration, behavior, timeout, infrastructure or unknown. */
 	kind?: string;
 	source?: { path: string; line: number; startLine: number; lines: string[] };
+	/** A built-in compile rule for the reported message and source line, shown after the nearby code. */
+	hint?: string;
 }
 
 export interface WorkflowRepairEdit {

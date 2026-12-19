@@ -8,7 +8,7 @@ import type { WorkflowDeps } from "../src/workflow.ts";
 import type { Workflow, WorkflowStep } from "../src/shared/api.ts";
 import type { WorkflowRun } from "../src/shared/engine.ts";
 import type { ExecResult } from "../src/types.ts";
-import { commandFailureEvidence } from "../src/workflow-evidence.ts";
+import { commandFailureEvidence, failureContext } from "../src/workflow-evidence.ts";
 
 const agent: WorkflowStep = { id: "write", name: "Write", type: "agent", agent: "fpga", task: "{task}: {design}" };
 const command: WorkflowStep = { id: "check", name: "Check", type: "command", command: ["tool", "{design}"] };
@@ -1367,5 +1367,33 @@ describe("a repeated failed revision (REL3-A6 / C1)", () => {
 	it("checks a revision that only resembles an earlier one", async () => {
 		const { checksBefore } = await rounds("module m;\nassign y = 4;\nendmodule\n");
 		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+	});
+});
+
+// REL3-A6 s2-1: the reproducer bench declared `int wcnt = 0;` after statements in an initial block. The Factory check
+// reported only "syntax error": the built-in declaration hint reached the Agent's compile tool, never a workflow check.
+describe("compile hints on a check's failure (REL3-A6 s2-1)", () => {
+	const bench = (decl: string) => `module acceptance_tb;\n\tlogic clk = 0;\n\tinitial begin\n\t\tclk = 1;\n\t\t${decl}\n\tend\nendmodule\n`;
+	it.each([["int wcnt = 0;"], ["integer wcnt;"], ["bit done;"]])("adds the declaration hint for %s", async (decl) => {
+		const dir = await mkdtemp(join(tmpdir(), "workflow-hint-"));
+		try {
+			await writeFile(join(dir, "acceptance_tb.sv"), bench(decl));
+			const line = "acceptance_tb.sv:5: syntax error";
+			const evidence = await commandFailureEvidence(dir, [line], line);
+			expect(failureContext(evidence!)).toContain("Hint: in a testbench declare reg, wire, integer and localparam at module level.");
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+	it("adds no hint for an ordinary statement or a module-level declaration", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "workflow-hint-"));
+		try {
+			await writeFile(join(dir, "acceptance_tb.sv"), "module acceptance_tb;\n\tlogic clk = 0;\n\tint count;\n\tinitial begin\n\t\tclk = 1\n\tend\nendmodule\n");
+			for (const line of ["acceptance_tb.sv:3: syntax error", "acceptance_tb.sv:5: syntax error"]) {
+				expect(failureContext((await commandFailureEvidence(dir, [line], line))!)).not.toContain("Hint:");
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });
