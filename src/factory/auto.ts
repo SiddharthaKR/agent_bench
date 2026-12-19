@@ -537,6 +537,12 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		verify ? "This is a verification-only task. No file may be edited." : `Edit only: ${editable.join(", ")}. Keep ports, reset behavior and anything the request does not change.`,
 		...(!verify && scoped.length && !added.length ? [limitations[0]!] : []),
 	].join("\n");
+	// REL3-A6: name the module a submodule bench instantiates. "As the project uses it" led local models to wire the
+	// target's ports onto its parent.
+	const parents = [...new Set(instances.map((i) => i.parent))];
+	const paramSets = [...new Set(instances.map((i) => Object.entries(i.params ?? {}).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => `${k}=${v}`).join(", ")).filter(Boolean))];
+	const instantiate = added.length || !parents.length ? "Instantiate the design as the project uses it."
+		: `Instantiate ${target.name} itself, not ${parents.join(" or ")}, ${paramSets.length ? `with the parameters the project gives it: ${paramSets.join("; or ")}.` : "with its default parameters, as the project uses it."}`;
 	const implement: AgentStep = {
 		id: "implement", name: `Change ${target.name}`, type: "agent", agent: "fpga", takeover: "default",
 		tools: ["read_file", "search_code", "replace_lines", "write_file"],
@@ -552,7 +558,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		id: "testbench", name: "Write an independent acceptance bench", type: "agent", agent: "factory-testbench", takeover: "default",
 		tools: ["read_file", "write_file", "replace_lines", "calc_numbers"],
 		protect: [...editable, facts.xpr],
-		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\nInstantiate the design as the project uses it. Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
+		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\n${instantiate} Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });

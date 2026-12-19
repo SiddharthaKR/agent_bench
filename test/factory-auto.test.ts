@@ -185,6 +185,10 @@ describe("automatic factory preparation", () => {
 		expect((result.workflow.steps.find((s) => s.id === "implement") as AgentStep).protect).toContain("factory/tests/acceptance_tb.sv");
 		const bench = result.workflow.steps.find((s) => s.id === "testbench") as AgentStep;
 		expect(bench.task).toContain("must fail on the current design");
+		// REL3-A6: told only to "instantiate the design as the project uses it", GPT-OSS wired the FIFO ports onto
+		// stream_top in 2 of 3 live runs. A submodule target names the module to instantiate and its project parameters.
+		expect(bench.task).toContain("Instantiate sync_fifo itself, not stream_top, with the parameters the project gives it: DEPTH=16, WIDTH=8.");
+		expect(bench.task).not.toContain("as the project uses it");
 		const implement = result.workflow.steps.find((s) => s.id === "implement") as AgentStep;
 		expect(implement.task).toContain("smallest repair");
 		expect(implement.task).toContain("factory/tests/acceptance_tb.sv");
