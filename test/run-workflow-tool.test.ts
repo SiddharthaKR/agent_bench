@@ -456,6 +456,8 @@ describe.skipIf(!hasIcarus)("applying a verified factory change from chat", () =
 		["verified and applied", true, {}, /^Factory run \S+: verified, and applied to the open project\./, "Applied to the open project: hw/rtl/stream_top.sv"],
 		["apply refused after the project changed", true, { beforeApply: async () => { await writeFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "// changed by the user\n"); } }, /^Factory run \S+: verified, but the apply was refused\. The open project is unchanged\./, "Apply refused:"],
 		["checks failed", false, { depth: "24" }, /^Factory run \S+: failed, not verified\. Nothing was applied; the open project is unchanged\./, "First failure ("],
+		// REL3-A6 Qwen3 LM4 Factory probe: the Japanese lead kept the English status word ("failed。").
+		["checks failed, in Japanese", false, { depth: "24", japanese: true }, /^ファクトリー実行 \S+: 失敗しました。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。/, "First failure ("],
 		["verified, apply declined, in Japanese", false, { japanese: true }, /^ファクトリー実行 \S+: 検証済みです。適用していません。開いているプロジェクトは変更されていません。/, "Not applied to the open project."],
 	] as const)("ends the turn with the recorded result when %s", async (_name, accept, options, lead, line) => {
 		const { reply, afterResult, session, replies, top } = await verifiedFactoryChat(accept, undefined, { ...options, claim });

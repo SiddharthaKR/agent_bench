@@ -154,6 +154,8 @@ export function verificationReminder(verdict: import("./shared/api.ts").TurnVerd
  * REL3-A6: the final chat answer for a finished factory run, from its recorded state and actual apply outcome. The lead
  * sentence is in the session's language; the recorded result keeps its paths, names and diffs verbatim.
  */
+/** The Japanese lead's run status; the recorded result below it keeps the English log text verbatim. */
+const FACTORY_STATUS_JA: Record<string, string> = { failed: "失敗しました", stopped: "停止しました", paused: "一時停止中です", done: "完了しました" };
 export function factoryFinalText(final: import("./types.ts").FactoryFinal, ja = false): string {
 	const lead = final.applied
 		? (ja ? `ファクトリー実行 ${final.run}: 検証済みの変更を開いているプロジェクトに適用しました。` : `Factory run ${final.run}: verified, and applied to the open project.`)
@@ -161,7 +163,7 @@ export function factoryFinalText(final: import("./types.ts").FactoryFinal, ja = 
 			? (ja ? `ファクトリー実行 ${final.run}: 検証は通りましたが、適用は拒否されました。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, but the apply was refused. The open project is unchanged.`)
 			: final.verified
 				? (ja ? `ファクトリー実行 ${final.run}: 検証済みです。適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, not applied. The open project is unchanged.`)
-				: (ja ? `ファクトリー実行 ${final.run}: ${final.status}。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: ${final.status}, not verified. Nothing was applied; the open project is unchanged.`);
+				: (ja ? `ファクトリー実行 ${final.run}: ${FACTORY_STATUS_JA[final.status] ?? final.status}。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: ${final.status}, not verified. Nothing was applied; the open project is unchanged.`);
 	return `${lead}\n\n${final.text}`;
 }
 
