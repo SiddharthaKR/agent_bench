@@ -1850,6 +1850,8 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 check compile hints · `898929e` (from s2-1; implemented, not measured).** Round 1 of s2-1's bench writer put `int wcnt = 0;` after statements in an initial block. The reproduce check told it only "syntax error": built-in compile rules reached the Agent's `compile` tool, never a workflow check, and the testbench declaration rule omitted `int` and `bit`. Command-check failure evidence now carries the same built-in rule after the nearby code, and the rule covers the SystemVerilog integer types. Failing-first tests; 736/737 nearby (the one failure is the known hash). Round 2's bench (uninitialised counters, so a timeout) shows the larger S2 issue is still the wrapper scaffold, so no live rerun was spent on this alone.
+
 **REL3-A6 Japanese live check of `3a805b1` · b2-ja, R3 `bc45daa`, real Vivado.** Request: 「stream_top のビットストリームを生成して。ファイルは変更しないで。」, which was planned as a change before the fix.
 - **Plan.** "May change: nothing (verification only)", with checks build and timing.
 - **Result.** Independent Icarus PASS on both benches. Build passed, timing met (WNS 3.830 ns, WHS 0.039 ns), DRC 0 checks, bitstream written. "verified, not applied"; original unchanged; 1 model call; 316 s.
