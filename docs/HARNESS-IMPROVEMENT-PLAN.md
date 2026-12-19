@@ -1376,6 +1376,24 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**2026-12-19 · REL3-A6 LM4 · GPT-OSS 20B on LM Studio, full Agent → handoff → Factory path (`l-oss`, local, revision `a286881`).** Profile: 16,384 loaded context, server default effort (behaves as low), native tools, temperature 0.2, no reply cap. The driver uses the engine's own `createSession` for an FPGA Agent session, the reviewed J handoff draft and context, then a new Factory session. The plan card is approved once and apply is declined.
+- **Result: FAIL at regression, round 3.** Baseline, testbench, reproduce and implement passed. Regression failed in round 3; acceptance, build and review were not reached. The original was unchanged. Elapsed 524 s, 19 model requests, 6,381 output tokens.
+- **Reliability.** 0 empty or capped replies, 0 malformed replies, 0 blocked repeats, 0 worker tool errors. The 3 failed tool results are session-level: `run_workflow` refused a reworded task and asked for the user's request verbatim. 6 compiles passed.
+- **Usage.** Agent session: `repo_map` and `read_file`. Repair workers: read_file, write_file, replace_lines. search_code was not used. Hints were enabled but none was eligible.
+- **The new adaptive regression limit worked live.** The baseline passed in 0.03 s. The stalled round-3 design stopped at the 30 s floor instead of 300 s.
+- **The Agent was right and the Factory was wrong.**
+  - **Agent session.** It found the correct one-line fix, `(wr_ptr - rd_ptr) >= DEPTH`, read-only, and its proposals were declined.
+  - **Factory repair workers.** They wrote `($signed(wr_ptr) - $signed(rd_ptr)) == DEPTH`. On 5-bit pointers this fails after wrap-around, so `full` never asserts and the stream bench stalls. That is a model error in the edit.
+- **Gap found: the investigation never reaches the workers.** The harness routes the Factory request to `run_workflow` deterministically with the user's verbatim task. That is correct for scope and approvals. The handoff findings stay only in the Factory chat's system prompt, so the first repair worker's task contains none of the Agent's diagnosis. REL3-J says "Let Factory reuse the investigation", so this is a gap in reuse, not a safety defect. No change was made: changing what the implementer receives alters the reviewed J contract, so it is held for the user's decision.
+- **LM4 cells (local).**
+
+  | Profile | Agent | Factory |
+  |---|---|---|
+  | GPT-OSS | Probes PASS, multi-turn diagnosis correct | A6 FAIL at regression |
+  | Qwen4 | UNAVAILABLE locally (does not fit) | UNAVAILABLE locally (does not fit) |
+
+  Server rows: not run, no access from this session.
+
 **2026-12-19 · REL3-A6 LM Studio GPT-OSS · LM2/LM3 live probes (local, loopback; no server evidence).**
 - **Profile.** `openai/gpt-oss-20b` from lmstudio-community GGUF, MXFP4, 12.11 GB on disk. Loaded at 16,384 context (trained maximum 131,072). LM Studio estimated 12.83 GiB, more than the 8 GB card, so part of the model runs in system RAM. Server bound to 127.0.0.1:1234. The harness read the loaded 16,384 from `/api/v0/models`.
 - **Real worker path, final/read2/edit2 under default, `reasoning_effort: low` and `think: false`.** 9 of 9 pass. Native tool calls arrive as one streamed call in 14 fragments. Invalid replies, reply-limit stops and tool errors are all 0. Each probe takes 4–8 s.
