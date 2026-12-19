@@ -953,6 +953,36 @@ endmodule
 		expect(classifyCommandFailure({ lines: text.split(/\r?\n/).filter(Boolean) }).kind).toBe("timeout");
 	}, 60000);
 
+	// REL3-A6 l-oss17: the debug route's baseline passed tb_stream_top on the unmodified design, but its time was kept under
+	// the check name "baseline". Regression never passed, so each stalled repair ran the configured 300 s (900 of 1,152 s).
+	it.skipIf(!hasSimulator)("bounds regression by the same bench's passing time at the debug baseline", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-adaptive-base-"));
+		dirs.push(dir);
+		await mkdir(path.join(dir, "checks"), { recursive: true });
+		const dut = (never: boolean) => `module dut(input logic clk, output logic ready); int n = 0; always @(posedge clk) n <= n + 1; assign ready = ${never ? "1'b0" : "n >= 10"}; endmodule\n`;
+		await writeFile(path.join(dir, "tb.sv"), "module tb; logic clk = 0, ready; dut u (.clk(clk), .ready(ready)); always #1 clk = ~clk; initial begin wait (ready); $display(\"PASS\"); $finish; end endmodule\n");
+		const regression = { top: "tb", files: ["tb.sv"], seconds: 40, adaptive: { floorSeconds: 2, multiplier: 20 } };
+		await writeFile(path.join(dir, "checks", "bench-auto.json"), JSON.stringify({ simulator: "icarus", design: ["dut.sv"], include: [], original: {}, checks: { regression, baseline: { ...regression, baseline: true } } }));
+		await writeFile(path.join(dir, "driver.mjs"), (await import("../src/factory/auto-driver.ts")).AUTO_DRIVER_SOURCE);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		const run = async (check: string) => {
+			const t0 = Date.now();
+			const out = await realExec(process.execPath, ["driver.mjs", check], { cwd: dir, timeoutMs: 90000 });
+			return { code: out.code, text: out.stdout + out.stderr, seconds: (Date.now() - t0) / 1000 };
+		};
+		try {
+			await writeFile(path.join(dir, "dut.sv"), dut(false));
+			expect((await run("baseline")).code).toBe(0);
+			await writeFile(path.join(dir, "dut.sv"), dut(true));
+			const stalled = await run("regression");
+			expect(stalled.code).not.toBe(0);
+			expect(stalled.text).toMatch(/did not reach \$finish within 2 s \(adaptive: .*baseline/);
+			expect(stalled.seconds).toBeLessThan(20);
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 120000);
 	// REL3-A6 step 4: p-q16 spent the full 300 s on a hung regression whose baseline took 0.74 s.
 	it.skipIf(!hasSimulator)("bounds a repeated regression by its measured baseline, keeps healthy slow runs and the configured bound without a baseline", async () => {
 		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-adaptive-"));

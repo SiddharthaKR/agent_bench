@@ -136,8 +136,9 @@ function show(result) {
 }
 // REL3-A6: a repeated regression is bounded by its own passing baseline (same bench, top, simulator and folder),
 // measured on the first passing run and kept outside the candidate. Without that baseline the configured bound applies.
+// A debug route's baseline check runs the same benches on the unmodified design, so it shares the regression's record.
 function baselineFile(top, benchFiles) {
-	const h = createHash("sha256").update(JSON.stringify([process.cwd(), name, top]));
+	const h = createHash("sha256").update(JSON.stringify([process.cwd(), check.baseline ? "regression" : name, top]));
 	for (const file of benchFiles) h.update(readFileSync(file));
 	return path.join(tmpdir(), "agent-bench-sim-baselines", h.digest("hex") + ".json");
 }
