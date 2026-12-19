@@ -20,7 +20,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
 | 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), stage exclusions (`3ae9b1e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Source-bound review and explicit result-back implemented in working tree on `0bbc301`. Running UI: EN/JA forward and return preserve source history and leave a draft unsent; Japanese plan/result dialogs checked at 1280 and 1920 CSS widths. Context remains unconfirmed; no automatic cross-chat post. Return provenance is in memory only. Open: J4.4 paired live savings comparison; no savings claimed. |
-| 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. R3: two live qwen3:8b attempts failed at regression, with the original unchanged and no build. They exposed modify-instead-of-debug routing (`dccb8ab`) and a false reproducer (`f4a3005`), both fixed. Blocked on local-model repair capability. |
+| 7 · REL3-A6 P0 | [Live daily workflow](#r3-live-workflow) | Demonstrate one real model-driven repair through Vivado synthesis. Record exactly what passed. R3: two live qwen3:8b attempts failed at regression, with the original unchanged and no build. They exposed modify-instead-of-debug routing (`dccb8ab`) and a false reproducer (`f4a3005`), both fixed. 2026-12-19: five more harness fixes (`eec1c3a`–`8b6d65b`); timing check validated on real clocked logic; the served Ollama context was 4096, not the assumed 65536. qwen now reaches a genuine reproduction, but no live run has passed implement yet. Next: the 16K/no-thinking matrix, then classify each failure (model, context, tools or harness). |
 | 8 · REL3-A5/B1 P1 | Block designs and IP | Reuse existing presets on a copy. Verify target, connectivity and preserved behavior after reopening. |
 | 9 · REL3-E/C2 P1 | [Mixed designs and real repair](#rel3-e-mixed-hardware-and-software-projects) | Exercise applicable Vitis, Python/RTL and DSP checks on synthetic projects. Preserve the existing incomplete-result guard now. |
 | 10 · REL3-D P1 | Clean-start proof | After the daily Work checkpoint, resume existing autonomy gates. |
@@ -1285,6 +1285,32 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**2026-12-19 · REL3-A6 harness fixes, timing validation, tool audit and qwen context (`eec1c3a`–`8b6d65b`).**
+
+*Fixes (each test-first, root typecheck clean):*
+- `eec1c3a`: compile-after-edit skips the Factory's sealed `checks/original/` copies. They had caused false "already declared" errors, which made the model rewrite its bench 7 times.
+- `78ad0d2`: a failed reproduction returns to the bench writer once, with the reason (`maxRounds: 2`).
+- `4a317df`: the chat turn's 600 s `maxSeconds` no longer stops an approved Factory run (`deadline.hold/release`).
+- `7bca672`: a bench that never reaches `$finish` is a design timeout, not "infrastructure problem", in the driver and the classifier.
+- `8b6d65b`: Factory HDL editors get the current text of each editable output file of 150 lines or fewer.
+- Broad suite: 472/475. The 3 failures took 260–1400 s under concurrent load. The two factory-session failures pass on their own. **Unconfirmed:** the live-Vivado `factory-auto` "non-default active set" add test timed out at 900 s twice, both times with other work running. Rerun it on an idle machine.
+
+*Timing validation (H, closes the 2026-12-18 open WNS question):* on a KCU116 disposable project with real clocked logic and `create_clock` at 300 MHz, the Factory implementation stage took 383 s and exited 0. `checkTimingReport` read WNS 1.836 ns and WHS 0.057 ns, with no unclocked or unconstrained endpoints. No `.bit` was written and the source was unchanged. The earlier "no finite WNS" came from a stub design with 0 registers, not from a missing check.
+
+*Tool-usage audit, 26 qwen3:8b Factory worker traces:* `search_code` was never called. `repo_map`, `trace_drivers` and lint are not offered to Factory workers. Error-library hints delivered: 0. `read_file`: 4 calls against 15 edits, and edits often used invented ports. Compile-after-edit is effective: `Compile: PASS` plus a dependents check.
+
+*Model context:* Ollama served `qwen3:8b` with a 4096-token context. With `contextTokens` unset the harness assumed 65536, so prompts were truncated silently, and the OpenAI-compatible endpoint ignores `options.num_ctx`. A local alias `qwen3-8b-ctx16k` (`FROM qwen3:8b`, `num_ctx 16384`) shares the existing weights, fits in VRAM (6.3 GB), and can be removed with `ollama rm qwen3-8b-ctx16k`. At 16K with thinking on, one bench-writer request ran past its 300 s budget with no output. qwen wrote `$fatal("...")`, which Icarus rejects, in 4 of 6 benches despite the explicit `$fatal(1, "FAIL: ...")` instruction.
+
+| Run | Config | Outcome | Calls | Output tokens | Wall |
+|---|---|---|---|---|---|
+| q-orig | qwen3:8b 4K, handoff, before `eec1c3a` | reproduce invalid (`$fatal`); 7 bench writes chasing a false compile error | 12 | 18,947 | 478 s |
+| m-q4k | qwen3:8b 4K, before `4a317df` | round 2 genuine reproduction; implement cut by the 600 s session limit | 12 | 26,013 | 609 s |
+| r-q16 | 16K, before `7bca672`/`8b6d65b` | genuine reproduction in round 1; the edit `full=(wr_ptr+1)==rd_ptr` hung the bench and was misreported as infrastructure; killed in round 2 | unknown | unknown | unknown |
+| f-q16 | 16K, thinking on, all fixes | round 1 bench timed out (thinking); round 2 `$fatal` misuse; failed with no RTL edit | 7 | 12,345 | 932 s |
+| n-q16 | 16K, thinking off, all fixes, direct | round 2 genuine reproduction (`full asserted too early at word 14`); the driver process died during implement, when the previous session ended | 5 | unknown | ≈240 s |
+
+*Result:* A6 is not achieved. Every original project stayed unchanged. Open: the matrix rerun (p-q16, p-q16f, p-g16, p-q4k); the full 300 s regression timeout spent on a hang whose baseline takes ≈1 s; and detecting the served Ollama context when `contextTokens` is unset.
 
 **2026-12-18 · REL3-A6 live attempts, C1 reproducer fix and the H implementation-stage run (`dccb8ab`, `f4a3005`).**
 
