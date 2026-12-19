@@ -1850,6 +1850,8 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**Broad regression · R3 `e465d3a` (overnight).** 108 files (the 39 listed suites plus `test/context` and `web/src/work`): **1486/1487**. The only failure is the known pre-existing `edit-policy-arms` "full default profile" hash (actual `56413deb…`, expected `735f09f1…`), unchanged since before this series and not refreshed. The flaky `session.stop()` test passed this time. Root and web typecheck clean.
+
 **REL3-A6 bitstream milestone, passed · run b1, R3 `fb38c46`, real Vivado 2025.2 (verify-only Factory route, GPT-OSS session).** The verified repair (above) on a disposable copy of `fifo-active-srcset` with valid constraints. Original tree sha256 is unchanged (`0df09b51…`); nothing was applied.
 - **Stages.**
   - RTL simulation and independent verification: Icarus outside the harness, `tb_stream_top` PASS and the reference scoreboard PASS.
