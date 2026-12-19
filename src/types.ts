@@ -36,6 +36,8 @@ export interface ToolOutput {
 	 * this instead of a model reply, so the answer cannot claim an apply or a change the run did not make.
 	 */
 	factoryFinal?: FactoryFinal;
+	/** REL3-A6/J3: sha256 of the whole file a successful read_file read, from the same bytes it showed. */
+	revision?: { path: string; sha256: string };
 }
 
 export interface FactoryFinal {

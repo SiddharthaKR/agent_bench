@@ -10,7 +10,10 @@ import type { HandoffFindings } from "../shared/handoff.ts";
 export async function checkHandoffFindings(workspace: string, findings: HandoffFindings): Promise<{ title: string; text: string } | { title: string; rejected: string }> {
 	const { title } = findings;
 	const files = Object.entries(findings.observed);
-	if (!files.length) return { title, rejected: "the handoff records no file revisions, so it cannot be checked against the current files" };
+	// REL3-A6/J3: coverage comes from the record's own count, never from the entries that survived.
+	if (findings.malformed) return { title, rejected: "the handoff's file record is malformed or has conflicting entries" };
+	if (findings.expected === undefined || findings.expected === 0) return { title, rejected: "the handoff records no file revisions from the Agent's reads, so it cannot be checked against the current files" };
+	if (files.length !== findings.expected) return { title, rejected: `the handoff records ${files.length} of ${findings.expected} file revisions, so its findings are not fully backed` };
 	const root = path.resolve(workspace);
 	for (const [file, hash] of files) {
 		const full = path.resolve(root, file);

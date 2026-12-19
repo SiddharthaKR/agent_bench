@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createEngine } from "../src/engine.ts";
+import { checkHandoffFindings } from "../src/factory/handoff-findings.ts";
+import { readFile as readFileTool } from "../src/tools/read_file.ts";
 import { autoWorkflowShape, prepareAutoFactory, withoutFindings } from "../src/factory/auto.ts";
 import type { SessionEvent, Workflow } from "../src/shared/api.ts";
 import { HANDOFF_FINDINGS_LEAD, formatObserved, handoffFindingsOf, referencedFiles } from "../src/shared/handoff.ts";
@@ -154,7 +156,7 @@ describe("REL3-J findings in a prepared repair", () => {
 describe("handoff findings block", () => {
 	it("parses only the Agent findings block before the user's own request, bounded to its own section", () => {
 		const message = `Current file: hw/rtl/a.sv\n\nEarlier session "Other": unrelated notes\n\n${handoffMessage("Fix it.", "Diagnosis.", { "hw/rtl/sync_fifo.sv": "a".repeat(64) })}`;
-		expect(handoffFindingsOf(message, "Fix it.")).toEqual({ title: "FPGA Agent: FIFO investigation", text: "Diagnosis.", observed: { "hw/rtl/sync_fifo.sv": "a".repeat(64) } });
+		expect(handoffFindingsOf(message, "Fix it.")).toEqual({ title: "FPGA Agent: FIFO investigation", text: "Diagnosis.", observed: { "hw/rtl/sync_fifo.sv": "a".repeat(64) }, expected: 1 });
 		// The request must be the message's last part, and a plain referred session is not a handoff.
 		expect(handoffFindingsOf(message, "Something else.")).toBeUndefined();
 		expect(handoffFindingsOf(`Earlier session "Other":\nnotes\n\nFix it.`, "Fix it.")).toBeUndefined();
@@ -162,6 +164,44 @@ describe("handoff findings block", () => {
 	it("resolves named files to exact project paths, bare names only when unique", () => {
 		const files = ["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv", "a/x.v", "b/x.v"];
 		expect(referencedFiles("In `sync_fifo.sv` line 19 and hw/rtl/stream_top.sv; x.v is ambiguous.", files)).toEqual(["hw/rtl/stream_top.sv", "hw/rtl/sync_fifo.sv"]);
+	});
+});
+
+// REL3-A6 / J3 F1 and F2: the revisions are those the Agent read, and the record is complete or withheld whole.
+describe("REL3-A6/J3 handoff coverage and read-time revisions", () => {
+	const block = (lines: string[]) => `Earlier session "FPGA Agent: FIFO":\n${HANDOFF_FINDINGS_LEAD}\n\n${SENTINEL}\n\n${lines.join("\n")}\n\nFix it.`;
+	it("read_file reports the revision of the whole file it read, from the same bytes, for any line range", async () => {
+		const bytes = Buffer.from("// \u540c\u671f FIFO\r\nmodule sync_fifo;\r\n\tassign full = 1'b0;\r\nendmodule\r\n", "utf8");
+		await writeFile(path.join(folder, "hw", "rtl", "crlf.sv"), bytes);
+		const ctx = { workspace: folder } as Parameters<typeof readFileTool.run>[1];
+		const whole = await readFileTool.run({ path: "hw/rtl/crlf.sv" }, ctx);
+		const part = await readFileTool.run({ path: "hw/rtl/crlf.sv", from: 2, to: 2 }, ctx);
+		expect(whole.revision).toEqual({ path: "hw/rtl/crlf.sv", sha256: sha(bytes) });
+		expect(part.revision).toEqual(whole.revision);
+		expect((await readFileTool.run({ path: "hw/rtl/missing.sv" }, ctx)).revision).toBeUndefined();
+	});
+	it.each(requests)("withholds a two-file record that lost its second file, and the worker never sees the findings (%s)", async (_locale, request, language) => {
+		const both = await observedNow(["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv"]);
+		const first = { "hw/rtl/sync_fifo.sv": both["hw/rtl/sync_fifo.sv"]! };
+		// The record says two files were read; only one revision survived.
+		const summary = [HANDOFF_FINDINGS_LEAD, SENTINEL, formatObserved(first, 2)].join("\n\n");
+		const turn = await factoryTurn(`Earlier session "FPGA Agent: FIFO investigation":\n${summary}\n\n${request}`, request, { language });
+		expect(turn.cards[0]!.command).toMatch(/^Context: earlier findings not used: the handoff records 1 of 2 file revisions/m);
+		expect(turn.workers.some((w) => w.text.includes("FINDING-7f3a"))).toBe(false);
+		// Complete, both unchanged: used.
+		await rm(path.join(root, "runs"), { recursive: true, force: true });
+		const full = await factoryTurn(`Earlier session "FPGA Agent: FIFO investigation":\n${[HANDOFF_FINDINGS_LEAD, SENTINEL, formatObserved(both, 2)].join("\n\n")}\n\n${request}`, request, { language });
+		expect(full.workers.filter((w) => w.kind === "implement")[0]!.text).toContain(SENTINEL);
+	}, 240000);
+	it("rejects malformed, duplicate-conflicting, count-less and outside-root records", async () => {
+		const good = sha(await readFile(path.join(folder, "hw", "rtl", "sync_fifo.sv")));
+		const check = async (lines: string[]) => { const f = handoffFindingsOf(block(lines), "Fix it."); return f ? await checkHandoffFindings(folder, f) : undefined; };
+		expect(await check([formatObserved({ "hw/rtl/sync_fifo.sv": good }, 1)])).toEqual({ title: "FPGA Agent: FIFO", text: SENTINEL });
+		expect(await check([formatObserved({ "hw/rtl/sync_fifo.sv": good }, 1), "- hw/rtl/stream_top.sv not-a-hash"])).toMatchObject({ rejected: expect.stringMatching(/malformed/) });
+		expect(await check([formatObserved({ "hw/rtl/sync_fifo.sv": good }, 2), `- hw/rtl/sync_fifo.sv ${"b".repeat(64)}`])).toMatchObject({ rejected: expect.stringMatching(/malformed|conflict/) });
+		// The pre-J3 header with no expected count cannot establish coverage.
+		expect(await check([`Observed files (sha256 when the plan was sent):\n- hw/rtl/sync_fifo.sv ${good}`])).toMatchObject({ rejected: expect.stringMatching(/no file revisions/) });
+		expect(await check([formatObserved({ "../outside.sv": good }, 1)])).toMatchObject({ rejected: expect.stringMatching(/not a project file/) });
 	});
 });
 

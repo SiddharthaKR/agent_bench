@@ -73,50 +73,59 @@ describe("REL3-J handoff findings round trip", () => {
 	it.each([
 		["English", "sync_fifo accepts only 15 words. Fix it, then run synthesis only."],
 		["Japanese", "sync_fifo が 15 ワードしか受け付けません。修正して、合成だけ実行してください。"],
-	])("records the named files' revisions and the session reads the same findings back (%s)", async (_locale, task) => {
+	])("records the read file's revision and the session reads the same findings back (%s)", async (_locale, task) => {
 		const files = ["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv", "hw/tb/tb.sv"];
 		const text = "module sync_fifo; // 同期 FIFO\nendmodule\n";
+		const revision = createHash("sha256").update(text).digest("hex");
 		const handoff = { source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", task, findings: "In `sync_fifo.sv` line 19, full uses DEPTH - 1." };
-		const observed = await observeHandoff(handoff, files, async (file) => { if (file !== "hw/rtl/sync_fifo.sv") throw new Error("unread"); return text; });
-		expect(observed.observed).toEqual({ "hw/rtl/sync_fifo.sv": createHash("sha256").update(text).digest("hex") });
+		// REL3-A6/J3: naming the file is not evidence of what the Agent saw; only its read is.
+		expect(observeHandoff(handoff, files)).toMatchObject({ observed: {}, expectedFiles: 1 });
+		const observed = observeHandoff({ ...handoff, reads: [{ path: "hw/rtl/sync_fifo.sv", sha256: revision }] }, files);
+		expect(observed.observed).toEqual({ "hw/rtl/sync_fifo.sv": revision });
 		const message = withContext(task, { sessions: [handoffContext(observed)] });
-		expect(handoffFindingsOf(message, task)).toEqual({ title: "FPGA Agent: FIFO", text: handoff.findings, observed: observed.observed });
+		expect(handoffFindingsOf(message, task)).toEqual({ title: "FPGA Agent: FIFO", text: handoff.findings, observed: observed.observed, expected: 1 });
 		// A result returned to the Agent is not a handoff for a repair worker.
 		expect(handoffFindingsOf(withContext(task, { sessions: [handoffContext({ ...observed, destination: { session: "d", title: "t" } })] }), task)).toBeUndefined();
 	});
 });
 
-// REL3-A6: in l-oss10–14 the Agent read hw/rtl/sync_fifo.sv and its finding said only "sync_fifo", so the handoff named no
-// file, recorded no revisions and the Factory withheld every finding. The files the Agent actually read in that turn count.
-describe("REL3-A6 handoff revisions from the files the Agent read", () => {
-	const files = ["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv", "hw/tb/tb.sv"];
-	const rtl = "module sync_fifo;\n\tassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\nendmodule\n";
-	const step = (id: string, tool: string, target: string, status: string) => ({ type: "step", id, tool, target, status, result: "" });
+// REL3-A6 / J3: in l-oss10–14 the Agent read hw/rtl/sync_fifo.sv and its finding said only "sync_fifo", so no revision was
+// recorded. The revisions now come from the Agent's own reads (F2), and the record names how many files it must cover (F1).
+describe("REL3-A6/J3 handoff revisions from the Agent's reads", () => {
+	const files = ["hw/rtl/sync_fifo.sv", "hw/rtl/stream_top.sv", "hw/tb/tb.sv", "a/x.sv", "b/x.sv"];
+	const A = "a".repeat(64), B = "b".repeat(64), C = "c".repeat(64);
+	const step = (id: string, target: string, status: string, sha256?: string, tool = "read_file") => ({ type: "step", id, tool, target, status, result: "", ...(sha256 ? { revision: { path: target, sha256 } } : {}) });
+	const turn = (request: string, steps: object[], reply: string) => [
+		{ type: "user", id: "u0", text: "Earlier question" }, step("s0", "hw/tb/tb.sv", "ok", C), { type: "agent", id: "a0", text: "Earlier answer" },
+		{ type: "user", id: "u1", text: request }, ...steps, { type: "agent", id: "a1", text: reply },
+	];
+	const handoff = (items: object[]) => {
+		const draft = handoffDraft(items as Parameters<typeof handoffDraft>[0], "a1")!;
+		return observeHandoff(handoffFor({ source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", ...draft }, { source: "s", folder: "/p", factory: false })!, files);
+	};
 	it.each([
-		["English", "sync_fifo in stream_top seems to accept only 15 words before full. Investigate why; do not edit anything.", "The full flag uses `>= DEPTH-1`, so the FIFO is full one word early."],
+		["English", "sync_fifo in stream_top accepts only 15 words. Investigate why; do not edit anything.", "The full flag uses `>= DEPTH-1`, so the FIFO is full one word early."],
 		["Japanese", "stream_top の sync_fifo は 15 ワードで full になります。原因を調べてください。何も変更しないでください。", "full は `>= DEPTH-1` なので 1 ワード早く満杯になります。"],
-	])("records the revision of a file read in the turn although the reply names no path (%s)", async (_locale, request, reply) => {
-		const items = [
-			{ type: "user", id: "u0", text: "Earlier question" }, step("s0", "read_file", "hw/rtl/stream_top.sv", "ok"), { type: "agent", id: "a0", text: "Earlier answer" },
-			{ type: "user", id: "u1", text: request },
-			step("s1", "read_file", "hw/rtl/sync_fifo.sv", "ok"),
-			step("s2", "read_file", "hw/rtl/missing.sv", "error"),
-			step("s3", "read_file", "../outside.sv", "ok"),
-			step("s4", "search_code", "hw/tb/tb.sv", "ok"),
-			{ type: "agent", id: "a1", text: reply },
-		];
-		const draft = handoffDraft(items, "a1")!;
-		expect(draft).toMatchObject({ task: request, findings: reply, read: ["hw/rtl/sync_fifo.sv", "../outside.sv"] });
-		const handoff = handoffFor({ source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", ...draft }, { source: "s", folder: "/p", factory: false })!;
-		const observed = await observeHandoff(handoff, files, async (file) => { if (file !== "hw/rtl/sync_fifo.sv") throw new Error("unread"); return rtl; });
-		// Only a project file read in this turn: not an earlier turn's read, a failed read, a path outside the project or a search.
-		expect(observed.observed).toEqual({ "hw/rtl/sync_fifo.sv": createHash("sha256").update(rtl).digest("hex") });
-		const findings = handoffFindingsOf(withContext(request, { sessions: [handoffContext(observed)] }), request)!;
-		expect(findings.observed).toEqual(observed.observed);
+	])("records both files the turn read, with their read-time revisions, although the reply names neither (%s)", (_locale, request, reply) => {
+		const observed = handoff(turn(request, [step("s1", "hw/rtl/sync_fifo.sv", "ok", A), step("s2", "hw/rtl/stream_top.sv", "ok", B), step("s3", "hw/rtl/sync_fifo.sv", "ok", A), step("s4", "hw/rtl/missing.sv", "error"), step("s5", "hw/tb/tb.sv", "ok", C, "search_code")], reply));
+		expect(observed.observed).toEqual({ "hw/rtl/stream_top.sv": B, "hw/rtl/sync_fifo.sv": A });
+		expect(observed.expectedFiles).toBe(2);
+		const sent = handoffFindingsOf(withContext(request, { sessions: [handoffContext(observed)] }), request)!;
+		expect(sent).toMatchObject({ observed: observed.observed, expected: 2 });
 	});
-	it("still records nothing when the turn read no file and named none", async () => {
-		const draft = handoffDraft([{ type: "user", id: "u1", text: "Why is the FIFO full early?" }, { type: "agent", id: "a1", text: "Probably DEPTH-1." }], "a1")!;
-		const observed = await observeHandoff({ source: "s", sourceTitle: "FIFO", folder: "/p", turnId: "a1", ...draft }, files, async () => rtl);
-		expect(observed.observed).toEqual({});
+	it("never backfills: no read-time revision, conflicting revisions, a named unread file or an ambiguous name leave the record incomplete", () => {
+		const request = "Why is the FIFO full early?";
+		const old = handoff(turn(request, [step("s1", "hw/rtl/sync_fifo.sv", "ok")], "DEPTH-1."));
+		expect(old).toMatchObject({ observed: {}, expectedFiles: 1 });
+		const mixed = handoff(turn(request, [step("s1", "hw/rtl/sync_fifo.sv", "ok", A), step("s2", "hw/rtl/sync_fifo.sv", "ok", B)], "DEPTH-1."));
+		expect(mixed).toMatchObject({ observed: {}, expectedFiles: 1 });
+		const named = handoff(turn(request, [step("s1", "hw/rtl/sync_fifo.sv", "ok", A)], "Compare hw/rtl/stream_top.sv too."));
+		expect(named).toMatchObject({ observed: { "hw/rtl/sync_fifo.sv": A }, expectedFiles: 2 });
+		const ambiguous = handoff(turn(request, [step("s1", "hw/rtl/sync_fifo.sv", "ok", A)], "See x.sv."));
+		expect(ambiguous).toMatchObject({ observed: { "hw/rtl/sync_fifo.sv": A }, expectedFiles: 2 });
+		// A proposed new file is not evidence, and the task's own words are not findings.
+		expect(handoff(turn("Fix hw/rtl/stream_top.sv.", [step("s1", "hw/rtl/sync_fifo.sv", "ok", A)], "Add factory/tests/new_tb.sv."))).toMatchObject({ observed: { "hw/rtl/sync_fifo.sv": A }, expectedFiles: 1 });
+		// Nothing read and nothing named: an empty record.
+		expect(handoff(turn(request, [], "Probably DEPTH-1."))).toMatchObject({ observed: {}, expectedFiles: 0 });
 	});
 });

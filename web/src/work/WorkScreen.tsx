@@ -1224,14 +1224,11 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				setHandoffReview(null);
 				if (!reviewed || !props.chooseAgent) return;
 				const choose = props.chooseAgent;
-				// REL3-J: record the named files' revisions now; the Factory uses the findings only if they are unchanged.
+				// REL3-A6/J3: the revisions the Agent read, recorded without reading again; the Factory uses the findings only if all are unchanged.
 				const flat = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => node.children ? flat(node.children) : [node.path]);
-				void observeHandoff(reviewed, flat(tree), async (file) => (await api.readFile(reviewed.folder, file)).text)
-					.catch(() => reviewed)
-					.then((observed) => {
-						pendingHandoff.current = observed;
-						choose(observed.destination ? "fpga" : FACTORY_CHOICE);
-					});
+				const observed = observeHandoff(reviewed, flat(tree));
+				pendingHandoff.current = observed;
+				choose(observed.destination ? "fpga" : FACTORY_CHOICE);
 			}}
 		/>}
 		{notesSource !== null && <NotesDialog

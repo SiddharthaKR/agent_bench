@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -244,7 +245,8 @@ describe("read_file", () => {
 	it("reads a whole small file", async () => {
 		await put("a.v", "one\ntwo\nthree\n");
 		const r = await readFile.run({ path: "a.v" }, plainCtx());
-		expect(r).toEqual({ ok: true, text: "a.v, lines 1-3 of 3\n1| one\n2| two\n3| three" });
+		// REL3-A6/J3: plus the read file's revision, from the bytes it showed.
+		expect(r).toEqual({ ok: true, text: "a.v, lines 1-3 of 3\n1| one\n2| two\n3| three", revision: { path: "a.v", sha256: createHash("sha256").update("one\ntwo\nthree\n").digest("hex") } });
 	});
 	it("reads a range with right-aligned numbers", async () => {
 		await put("a.v", numbers(12));

@@ -107,6 +107,8 @@ type SessionEventBody =
 			netResult?: NetResult;
 			/** Files the check really used, recorded at execution; absent for old sessions and tools that do not record them. */
 			inputs?: string[];
+			/** REL3-A6/J3: for a successful read_file, the read file's sha256 from the bytes it showed. Absent for old sessions. */
+			revision?: { path: string; sha256: string };
 			/** What a simulation really established, from the runner. Absent for other tools and old sessions. */
 			simOutcome?: SimOutcome;
 			buildEvidence?: BuildEvidence;

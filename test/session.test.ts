@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { SAVE_REMINDER } from "../src/agent.ts";
 import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -464,6 +465,8 @@ describe("session", () => {
 		expect(JSON.stringify(model.requests)).not.toContain("nothing is saved");
 		const steps = session.events.filter((e) => e.type === "step");
 		expect(steps.map((e) => (e as { tool: string }).tool)).toEqual(["read_file"]);
+		// REL3-A6/J3: the step records the revision the read saw, for a later handoff.
+		expect(steps[0]).toMatchObject({ status: "ok", target: "hw/rtl/sync_fifo.sv", revision: { path: "hw/rtl/sync_fifo.sv", sha256: createHash("sha256").update(fifo).digest("hex") } });
 		expect(session.events.filter((e) => e.type === "agent").at(-1)).toMatchObject({ text: diagnosis });
 		expect(session.events.some((e) => e.type === "proposal")).toBe(false);
 		expect(await readFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(fifo);
