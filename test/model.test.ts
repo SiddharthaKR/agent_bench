@@ -269,7 +269,7 @@ describe("createStreamFn speculative decoding", () => {
 	});
 
 	it("REL3-A6: also sends reasoning_effort none to Ollama, whose OpenAI endpoint ignores think", async () => {
-		const sent = async (server: { baseUrl: string; model: string; think?: boolean; extra?: Record<string, unknown> }) => {
+		const sent = async (server: { baseUrl: string; model: string; think?: boolean; lmStudio?: boolean; extra?: Record<string, unknown> }) => {
 			const bodies: Record<string, unknown>[] = [];
 			const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
 				bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
@@ -285,6 +285,8 @@ describe("createStreamFn speculative decoding", () => {
 		expect(await sent({ baseUrl: "http://localhost:11434/v1", model: "qwen3:8b" })).not.toHaveProperty("reasoning_effort");
 		// Other servers keep the existing body.
 		expect(await sent({ baseUrl: "https://api.example.com/v1", model: "big", think: false })).not.toHaveProperty("reasoning_effort");
+		// REL3-LM1: an explicit LM Studio hint wins over an Ollama-looking URL, so no Ollama-only field reaches LM Studio.
+		expect(await sent({ baseUrl: "http://gpu-box.lan/ollama-migrated/v1", lmStudio: true, model: "openai/gpt-oss-20b", think: false })).not.toHaveProperty("reasoning_effort");
 	});
 
 	it("sends draft_model only when compatible and reports status once when incompatible", async () => {

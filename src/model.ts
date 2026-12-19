@@ -72,7 +72,9 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
 export const LOCAL_OLLAMA_REPLY_CAP = 4096;
 
 /** An Ollama server, by host name or its default port. */
-export function isOllamaServer(server: Pick<ServerConfig, "baseUrl">): boolean {
+export function isOllamaServer(server: Pick<ServerConfig, "baseUrl" | "lmStudio">): boolean {
+	// An explicit LM Studio profile is never treated as Ollama, whatever its URL says.
+	if (server.lmStudio === true) return false;
 	return /ollama|:11434\b/i.test(server.baseUrl.trim());
 }
 
