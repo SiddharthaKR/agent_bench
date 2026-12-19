@@ -22,7 +22,7 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 | 4 · REL3-A2/B1 P0 | [Target selection](#r3-target-selection) | Resolve the intended simulation set, hierarchy instance and permitted edits before running. R3: simulation set, instance and edit scope DONE offline (`56284b1`). Open: generated sibling-value check, carrying a one-word clarification over, and the BD/XPR (QA13) rules. |
 | 5 · REL3-H P0 | [Stage control](#rel3-h-factory-stage-control-through-chat) | Enforce RTL-only stop and simulation continuation first, then supported Vivado boundaries with current inputs. R3: H1 stop (`6919d8d`), H2 strict range (`3105a2f`), H3 continuation, status, cancel, pause, durable continuation and retry (`2f825f7`, `d9709b9`, `714c0a3`, `5ba408e`), stage exclusions (`3ae9b1e`), lint with native Vivado default (`3202a25`, `e6e3943`, `4549102`, `fd05125`), H4 synthesis, implementation and bitstream stages (`3a4e090`, `045551d`). Live: Vivado synthesis and lint on disposable copies. Open: lint repair comparison, live impl/bitstream acceptance, IP/BD. |
 | 6 · REL3-J P0 | [Optional handoff](#rel3-j-optional-fpga-agent-to-factory-handoff) | Source-bound review and explicit result-back implemented in working tree on `0bbc301`. Running UI: EN/JA forward and return preserve source history and leave a draft unsent; Japanese plan/result dialogs checked at 1280 and 1920 CSS widths. Context remains unconfirmed; no automatic cross-chat post. Return provenance is in memory only. Open: J4.4 paired live savings comparison; no savings claimed. |
-| 7 · REL3-A6 P0 | [Four harness fixes](#r3-a6-harness-fixes) → [GPT-OSS repeatability](#r3-a6-repeatability) → [installed local Qwen](#r3-a6-local-qwen) → [live workflow](#r3-live-workflow) | Four fixes and the stuck-hint fix done offline, frozen at R3 `5fca940` (1087/1088, pre-existing default hash failure only). `12b5fd2` stays 1/2, not pooled. Comparison at `5fca940`: 1/2 (l-oss13 fail, l-oss14 pass), not confirmed. Handoff revision gap and review framing fixed at `2302f34`. Next: a new separately labelled comparison at `2302f34` with the driver passing step items as Work does. Local Qwen3 8B and H6 pending. Qwen4 server-only. |
+| 7 · REL3-A6 P0 | [Handoff freshness](#r3-a6-handoff-freshness) → independent [GPT-OSS](#r3-a6-repeatability) and [local Qwen3](#r3-a6-local-qwen) validation | R3 `ef63758` records the read-path and review changes, untested live. Fix shared handoff gaps before matched trials. Qwen3 may proceed regardless of GPT-OSS outcome. Keep H6 gated separately and Qwen4 server-only. |
 | 7 · REL3-A6 conditional | [RTL rules and contextual hints](#r3-a6-rtl-guidance) | Audit actual prompt delivery before changing it. Start with width and signedness. Evaluate offline first, separately from repeatability trials. No new release gate. |
 | 7a · REL3-C3 P1 | [Formal verification pilot](#r3-fast-verification) | After A6 P0. Evaluate one protected FIFO check against existing simulation. Optional, no release dependency. Pilot measured (WSL, scratch only): at DEPTH=4 BMC catches all 4 mutants and 3 live wrong repairs in under 1 s; the project bench misses 3 of 4 mutants. DEPTH=16 BMC is impractical, and the proof is inconclusive after 900 s. Not integrated. |
 | With C3–C5 · REL3-H6 P1 | [Verification settings and execution host](#r3-verification-settings) | After the active A6 checkpoint. Start with Linux and existing cocotb controls. Add each optional check to the shared settings only when its pilot warrants integration. Preserve Windows native support and opt-in WSL. No new release gate. |
@@ -498,7 +498,7 @@ After a measured change, run one matched LM Studio GPT-OSS 20B Work trial with t
 
 **Verification and handoff.** Extend the closest tests in `test/factory-verification-gaps.test.ts`, `test/workflow.test.ts`, `test/run-workflow-tool.test.ts`, `test/factory-handoff-findings.test.ts`, `test/protocol.test.ts` and `test/model-protocols.test.ts`. Preserve another session's edits to `test/factory-session.test.ts`. Cover both locales, unchanged HDL/logs, Japanese layout if visible text changes, and both typechecks. Record each reproduced failure, focused results, prior failures, unverified behavior and any deferred fix. Run cheap routing and review probes before synthesis.
 
-**Trial policy.** Keep `l-oss11` and `l-oss12` recorded as 1/2. After the fixes, freeze the corrected revision for a separately labelled comparison. Never pool revisions. If GPT-OSS fails again, diagnose the first failure before spending more runs. A small local Qwen3 diagnostic comparison could distinguish shared harness behavior from model-specific behavior. This remains an option for a later decision, with the existing qualification order unchanged.
+**Trial policy.** The four fixes were exercised at `5fca940`. Preserve the two separate 1/2 comparisons. Follow the [handoff freshness and driver checks](#r3-a6-handoff-freshness) before new live comparisons. GPT-OSS repeatability no longer gates local Qwen3 validation.
 
 <a id="r3-a6-rtl-guidance"></a>
 
@@ -554,6 +554,38 @@ Use resolved declarations and actual diagnostic locations. A filename, lone keyw
 | Known wrong and correct controls through S1/S2 | Wrong RTL remains blocked, good RTL passes unchanged independent checks. Hint text never changes the verdict or approval scope. |
 
 Compare unchanged delivery, one compact rule change, then one targeted hint separately on matched public examples. Log actual input tokens or label estimates, irrelevant hints, worker calls, first-edit correctness, rejected repairs, total cost and independent outcomes. Offline replay can establish delivery and false triggers only. Keep default activation conditional on measured benefit at fixed budget without regressions on unrelated controls. Record a changed prompt as a new comparison. Do not pool it with `l-oss10–12`, rerun a live matrix automatically or count this pilot as GPT-OSS confirmation.
+
+<a id="r3-a6-handoff-freshness"></a>
+
+##### REL3-A6 / J3 — Preserve the revisions behind Agent findings
+
+**At the next safe handoff.** Finish active work unchanged and keep newer R3 evidence. Retain `dfc2d49` (same-turn successful reads) and `2302f34` (debug review framing). The reported trials predate both fixes. The two gaps below concern whether evidence is current and complete. Matching hashes cannot establish that a diagnosis is correct.
+
+**F1 · Require complete coverage.** Reproduce the two-file case in `web/src/work/factory-handoff.test.ts` and the existing backend handoff tests. Today `observeHandoff` filters paths against the file tree and catches read failures. `checkHandoffFindings` can accept the remaining nonempty subset. Reproduce through the actual session and worker prompt before changing behavior.
+
+1. Capture the expected project-relative paths from successful same-turn reads and required evidence references **before** filtering or reading again. Deduplicate only unambiguous identities. Keep the reviewed task distinct from findings. A proposed new output path alone is not evidence. Never silently drop a required path because the tree is incomplete, a file is unreadable or a basename is ambiguous.
+2. Reuse the existing one-use transfer in `web/src/work/factory-handoff.ts`, `WorkScreen.tsx`, `src/shared/handoff.ts` and `src/session.ts`. Bind the expected set and revisions to the source project, session and selected reply using runner-owned metadata. Preserve this identity outside editable prose and prompt trimming. Do not infer completeness from the surviving hash entries. Reject missing, extra, malformed, duplicate-conflicting or outside-root evidence. A partial record must never reach the repair worker as trusted coverage.
+
+**F2 · Capture what the Agent actually saw.** Work currently reads files again when sending the plan. An edit after investigation but before sending can therefore attach new hashes to old findings.
+
+1. In `src/tools/read_file.ts` trace the existing read record and event propagation. Capture the full file revision from the same immutable bytes used to produce the successful read, before line selection, decoding or formatting. Reuse the existing snapshot identity if equivalent. Do not add a second read to establish the original revision. Preserve this evidence for the selected turn only. Multiple reads of one unchanged revision may coalesce. Mixed revisions require a fresh investigation. Never backfill missing historical evidence from the latest disk contents.
+2. Validate every required revision when transferring, at Factory preview and execution in `src/engine.ts`, and against the sealed original before supplying findings to the worker. Reuse `src/factory/handoff-findings.ts` and existing plan fingerprints. Compare original revisions separately from legitimate candidate edits. Withhold stale findings on resume or project switch. Do not silently refresh a hash, transfer unrelated session data or add read permissions.
+3. **Failure behavior.** Withhold the entire affected findings block and show a short reason in English or Japanese. Preserve the user’s task and offer reinvestigation or explicit continuation without findings. Re-preview if approved inputs changed. Never silently expand scope, edit the project or start work on a dropped handoff. Standalone Factory must continue to work. Valid findings remain unconfirmed context for the repair worker only. Preserve independent checks and exclude them from the bench writer and reviewer.
+
+**Acceptance before live trials**
+
+| Case | Required observation |
+|---|---|
+| Two reads, both unchanged, reply names only the module | Complete set survives Work → review → Factory. Both revisions match. Findings reach the intended repair worker once. |
+| Second file disappears, becomes unreadable, drops out of the tree or is omitted from serialized context | The first valid file cannot qualify both. No partial findings in the model request. |
+| Read revision A, edit to B before sending, then leave B unchanged | Reject stale A findings even though B matches at preview and launch. Repeat for changes after review, before execution and on restore. |
+| Line-range read, Unicode or CRLF source, repeated reads and conflicting versions | Same bytes compare consistently. A change outside the displayed range invalidates the file. Conflicting reads do not silently select the last one. |
+| Old transcript with no read-time evidence, changed project, ambiguous or escaping path, failed read, prior-turn read | No fabricated evidence. Preserve task-only and standalone paths. Verify no duplicate launch or stale approval. |
+| Current but incorrect Agent advice | Treat as a hypothesis. Independent evidence can reject the proposed repair. Review evaluates the intended correction, and the final message accurately reports verification and apply status. |
+
+Check `test/factory-handoff-findings.test.ts`, existing Work and workflow tests and both typechecks. Cover both languages, actual worker inputs, one-use behavior and unchanged permissions. Preserve other sessions' pending tests. Report offline, mocked and live results separately.
+
+**Driver parity and independent model tracks.** The previous driver supplied only user and agent items. Feed the actual same-turn step items and read-time identities through the same Work helpers. Compare the resulting evidence and worker delivery with the app on unchanged and stale controls. Never synthesize missing read events. Record new driver hash and revision. Preserve `l-oss13/14` as historical results. Use clean sessions and copies per model. Run serially on shared resources. Local Qwen3 has its own qualification outcome even if GPT-OSS remains 1/2. Neither profile earns credit for the other. A common failure warrants investigation before attributing it to a model.
 
 <a id="r3-a6-repeatability"></a>
 
@@ -964,6 +996,8 @@ R3 `3a4e090` added project-mode build stages. Reuse that path and verify the [st
 - At each handoff update the R3 queue and evidence log with the exact revision, reproduced behavior, focused tests, actual stage counts and remaining limitations. Use focused tests and typechecks first. Keep offline controls, real Icarus, local model, Vivado and installed acceptance results distinct. Stop after the scoped fixes. No broad UI changes or new orchestration framework.
 
 ### REL3-J Optional FPGA Agent to Factory handoff
+
+Apply the [A6 handoff freshness checks](#r3-a6-handoff-freshness) to J3. A send-time snapshot alone cannot validate an earlier investigation.
 
 **P0 · After the [B2 evaluation](#rel3-b2-large-project-navigation-and-search).** Use B2 findings to choose the smallest useful target and evidence references for the draft. Keep two separately selectable sessions in Work. Let Factory reuse the investigation and independently check the inputs it relies on.
 
@@ -1779,6 +1813,8 @@ Keep cheap-first as the routine comparison. Use the factory where isolation, int
 Use unknown for missing data and N/A for zero denominators. Predeclare the budget, comparison and minimum useful gain. A proposed default must improve verified solves or preserve solves while reducing total cost, with no unresolved critical regression. Investigate each lost task. Require zero false verified results, unauthorized writes and hidden-judge exposure. If repeat variation could explain the result, retain the previous default and report uncertainty. A deterministic bug fix can ship on regression evidence without a claim of better model performance.
 
 ## Evidence log
+
+**REL3-A6 / J3 planning review · R3 `ef63758`.** [Freshness and coverage](#r3-a6-handoff-freshness) follow a read-only two-file probe in which one read failed and the remaining hash was accepted. The investigation-to-send gap follows from the current snapshot timing and needs a regression test. Local Qwen3 validation is independent of GPT-OSS repeatability. No new live trials in this review.
 
 **REL3-A6 fixes after the `5fca940` comparison · R3 `2302f34`.** Both harness gaps found in `l-oss13`/`l-oss14` fixed offline with failing-first tests. No trial was run after them.
 - **Handoff revisions (`dfc2d49`).** `handoffDraft` lists the turn's successful `read_file` targets; `observeHandoff` hashes those project files with the files named in the text. The Factory check is unchanged. Tests: EN/JA turns whose reply names no path record the read file's revision through the round trip (both red before); a turn with no read and no named file records nothing.
