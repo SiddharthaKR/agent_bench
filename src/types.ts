@@ -31,6 +31,22 @@ export interface ToolOutput {
 	plotData?: CsvPlotData;
 	/** Structured simulation result from run_sim; the verdict reads it before any text. */
 	simOutcome?: SimOutcome;
+	/**
+	 * REL3-A6: a finished factory run, from its recorded state and the actual apply outcome. The chat ends its turn with
+	 * this instead of a model reply, so the answer cannot claim an apply or a change the run did not make.
+	 */
+	factoryFinal?: FactoryFinal;
+}
+
+export interface FactoryFinal {
+	run: string;
+	status: string;
+	verified: boolean;
+	applied: boolean;
+	/** Apply was approved but refused, for example because the open project changed. */
+	applyError?: string;
+	/** The recorded result: first failure, candidate, verified changes and the apply line. Raw paths and diffs verbatim. */
+	text: string;
 }
 
 export interface ExecResult {

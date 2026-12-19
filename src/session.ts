@@ -22,7 +22,7 @@ import type { ProtectedContext } from "./tools/edit_policy.ts";
 import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
-import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedToolCallStream } from "./model.ts";
+import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedTextStream, scriptedToolCallStream } from "./model.ts";
 import { continuationOf, operationOf, retryOf } from "./factory/auto.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
@@ -147,6 +147,21 @@ export function verificationReminder(verdict: import("./shared/api.ts").TurnVerd
 	const need = verdict.remaining.join(" and ");
 	const lead = verdict.state === "stale" ? `Files changed after the last check. Required ${need} has not run after the last edit.` : `Required ${need} has not run after the last edit.`;
 	return `${lead} Run it now and fix failures if possible; if it cannot run, say exactly why instead of claiming verification.`;
+}
+
+/**
+ * REL3-A6: the final chat answer for a finished factory run, from its recorded state and actual apply outcome. The lead
+ * sentence is in the session's language; the recorded result keeps its paths, names and diffs verbatim.
+ */
+export function factoryFinalText(final: import("./types.ts").FactoryFinal, ja = false): string {
+	const lead = final.applied
+		? (ja ? `ファクトリー実行 ${final.run}: 検証済みの変更を開いているプロジェクトに適用しました。` : `Factory run ${final.run}: verified, and applied to the open project.`)
+		: final.applyError
+			? (ja ? `ファクトリー実行 ${final.run}: 検証は通りましたが、適用は拒否されました。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, but the apply was refused. The open project is unchanged.`)
+			: final.verified
+				? (ja ? `ファクトリー実行 ${final.run}: 検証済みです。適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, not applied. The open project is unchanged.`)
+				: (ja ? `ファクトリー実行 ${final.run}: ${final.status}。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: ${final.status}, not verified. Nothing was applied; the open project is unchanged.`);
+	return `${lead}\n\n${final.text}`;
 }
 
 const PROJECT_FILE_RE = /[\w./\\-]+\.(?:v|sv|vh|svh|vhd|vhdl|xdc|tcl|py|ts|json|md)\b/i;
@@ -709,6 +724,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					factoryRoutedFor = owner.id;
 					trace.write({ type: "note", text: "Factory request routed to run_workflow by the harness." });
 					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: owner.request } });
+				}
+				// REL3-A6: a finished factory run ends the turn with its recorded result. A model paraphrase claimed an unapplied
+				// change was applied (l-oss10) and recommended a rejected edit (l-oss11).
+				const last = context.messages.at(-1) as { role?: string; toolName?: string; details?: { factoryFinal?: import("./types.ts").FactoryFinal } } | undefined;
+				if (last?.role === "toolResult" && last.toolName === "run_workflow" && last.details?.factoryFinal) {
+					trace.write({ type: "note", text: "Factory result reported by the harness." });
+					return scriptedTextStream(model, factoryFinalText(last.details.factoryFinal, options.responseLanguage === "ja"));
 				}
 				const messages = context.messages.map((m) =>
 					m.role === "system" ? { ...m, content: activePrompt() } : m

@@ -68,12 +68,17 @@ it.each([
 ])("sends the user's own task to one prepared factory run without the word factory or a workflow id (%s)", async (_locale, request, language) => {
 	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
 	// The harness routes an explicit request; the model only reports.
-	const { model, cards, steps, runs } = await factoryTurn(["The factory task started."], request, { language });
+	const { session, model, cards, steps, runs } = await factoryTurn(["The factory task started."], request, { language });
 	expect(cards[0]).toMatchObject({ label: "Run factory task" });
 	expect(steps.filter((s) => s.tool === "run_workflow")).toHaveLength(1);
 	expect(runs).toHaveLength(1);
 	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", runs[0]!, "run.json"), "utf8")) as { workflow: { id: string }; task: string };
 	expect(saved).toMatchObject({ workflow: { id: "auto-factory" }, task: request });
+	// REL3-A6: the finished run's recorded result ends the turn; the model is not asked to paraphrase it.
+	expect(model.chat).toHaveLength(0);
+	const followUp = new Promise<void>((resolve) => { const off = session.subscribe((e) => { if (e.type === "status" && e.state === "idle") { off(); resolve(); } }); });
+	session.send(language ? "FIFO の深さはいくつですか？" : "How deep is the FIFO now?");
+	await followUp;
 	// Act mode offers reading tools and run_workflow only: no direct editing.
 	expect(model.chat[0]).toContain("## FPGA Factory");
 	expect(model.chat[0]).toContain("\n- run_workflow:");
@@ -98,21 +103,22 @@ it.each([
 	["a paraphrased task", "@tool run_workflow\ntask: Make the FIFO bigger.\n@end", /verbatim/],
 	["a saved workflow id", "@tool run_workflow\nworkflow: fpga-factory\ntask: " + english + "\n@end", /prepared from the open project/],
 ])("refuses the model's own call with %s", async (_name, reply, reason) => {
-	const { steps, runs } = await factoryTurn([reply], english);
-	// The harness routes the user's exact request; the model's own bad call after it is still refused.
+	// The routed plan is declined, so the model keeps the turn; its own bad call after it is still refused.
+	// (A finished run ends the turn with its recorded result, so no model call follows it.)
+	const { steps, runs } = await factoryTurn([reply], english, { decide: false });
 	const calls = steps.filter((s) => s.tool === "run_workflow");
 	expect(calls).toHaveLength(2);
 	expect(calls[1]?.status).toBe("blocked");
 	expect(calls[1]?.result).toMatch(reason);
-	expect(runs).toHaveLength(1);
+	expect(runs).toHaveLength(0);
 });
 
 it("starts one run per message even if the model repeats the call", async () => {
 	const call = `@tool run_workflow\ntask: ${english}\n@end`;
-	const { steps, runs } = await factoryTurn([call, call], english);
-	const calls = steps.filter((s) => s.tool === "run_workflow");
-	expect(calls).toHaveLength(3);
-	for (const repeat of calls.slice(1)) expect(repeat.result).toMatch(/already started for this message|exact call/);
+	// REL3-A6: the finished run's recorded result ends the turn, so the model never gets the chance to repeat the call.
+	const { steps, runs, model } = await factoryTurn([call, call], english);
+	expect(steps.filter((s) => s.tool === "run_workflow")).toHaveLength(1);
+	expect(model.chat).toHaveLength(0);
 	expect(runs).toHaveLength(1);
 }, 120000);
 
@@ -158,10 +164,10 @@ it.each([
 	["a dropped clause", "Change the FIFO depth to 32."],
 	["an added ending", english + " Also add a counter."],
 ])("still refuses a copy with %s", async (_name, copied) => {
-	const { steps, runs } = await factoryTurn([`@tool run_workflow\ntask: ${copied}\n@end`], english);
-	// Only the routed run with the user's exact words starts; the model's altered copy is refused.
+	const { steps, runs } = await factoryTurn([`@tool run_workflow\ntask: ${copied}\n@end`], english, { decide: false });
+	// Only the routed call carries the user's exact words; the model's altered copy is refused.
 	expect(steps.filter((s) => s.tool === "run_workflow")[1]?.result).toMatch(/verbatim/);
-	expect(runs).toHaveLength(1);
+	expect(runs).toHaveLength(0);
 });
 
 // Seen with local qwen3:8b: code in a Factory reply drew the save reminder, which names write_file, a tool this session does not have.
@@ -170,10 +176,10 @@ it.each([
 	["Japanese", "ja" as const],
 ])("never tells the model to save code with write_file (%s)", async (_name, language) => {
 	const code = "```systemverilog\nmodule stream_top;\n\tsync_fifo #(.DEPTH(32)) u_fifo ();\nendmodule\n```";
-	const { steps, runs, model } = await factoryTurn([code, "Done."], language ? japanese : english, { language });
+	const { steps, runs, model } = await factoryTurn([code, "Done."], language ? japanese : english, { language, decide: false });
 	expect(model.chat).toHaveLength(1);
 	expect(steps.map((s) => s.tool)).toEqual(["run_workflow"]);
-	expect(runs).toHaveLength(1);
+	expect(runs).toHaveLength(0);
 });
 
 it("answers a question without starting anything", async () => {

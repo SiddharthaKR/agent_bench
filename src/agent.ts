@@ -240,7 +240,7 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal, recordInputs: (files) => { inputs = [...files]; } });
 				return {
 					content: [{ type: "text", text: out.text }],
-					details: { ok: out.ok, ...(out.buildEvidence ? { buildEvidence: out.buildEvidence } : {}), ...(inputs ? { inputs } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}), ...(out.simOutcome ? { simOutcome: out.simOutcome } : {}) },
+					details: { ok: out.ok, ...(out.buildEvidence ? { buildEvidence: out.buildEvidence } : {}), ...(inputs ? { inputs } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}), ...(out.simOutcome ? { simOutcome: out.simOutcome } : {}), ...(out.factoryFinal ? { factoryFinal: out.factoryFinal } : {}) },
 					isError: !out.ok,
 				};
 			} catch (error) {

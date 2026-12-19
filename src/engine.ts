@@ -381,6 +381,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 							const changes = await factoryCandidateChanges(finalState.factory.workspace).catch(() => []);
 							const diffs: Record<string, string> = await factoryCandidateDiffs(finalState.factory.workspace, changes).catch(() => ({}));
 							let applied: { files: string[]; backup: string } | undefined;
+							let applyError: string | undefined;
 							const reviewed = applicableChanges(changes);
 							// REL3-A4.5: only a verified, publishing run offers to apply, and only its reviewed source changes.
 							// REL3-E4: an HDL-only result for a mixed request is not complete and is not applied by itself.
@@ -391,11 +392,24 @@ export function createEngine(options: EngineOptions): CoreEngine {
 									try {
 										applied = await applyFactoryCandidate(finalState.factory.workspace, finalState.factory.revision);
 									} catch (error) {
-										lines.push("", `Apply refused: ${(error as Error).message}`);
+										applyError = (error as Error).message;
+										lines.push("", `Apply refused: ${applyError}`);
 									}
 								}
 							}
-							lines.push("", describeFactoryResult(finalState, changes, diffs, applied));
+							const result = describeFactoryResult(finalState, changes, diffs, applied);
+							lines.push("", result);
+							const ok = finalState.status === "done" || (finalState.status === "stopped" && finalState.stoppedAtStep !== undefined);
+							// REL3-A6: the final answer is the recorded result, not a paraphrase (l-oss10 claimed an unapplied change was applied).
+							const body = [
+								...(stoppedAsAsked ? [`Stopped after ${stopInfo!.name} (${stopInfo!.after}) as requested. Not run yet: ${stopInfo!.notRun.join(", ")}.`] : []),
+								...(finalState.status === "paused" ? [`Paused before ${prepared.steps.find((step) => step.id === finalState.current)?.name ?? finalState.current}. Ask to continue to resume it.`] : []),
+								...(firstFailure ? [`First failure (${firstFailure.name}):`, ...firstFailure.text.split(/\r?\n/).slice(0, 6)] : []),
+								...(software.length ? [`Not complete: the request also needs software changes (${software.join(", ")}), which this route does not make.`] : []),
+								...(applyError ? [`Apply refused: ${applyError}`] : []),
+								result,
+							].join("\n");
+							return { ok, text: lines.join("\n"), factoryFinal: { run: run.id, status: finalState.status, verified: Boolean(finalState.verifiedCandidate), applied: Boolean(applied), ...(applyError ? { applyError } : {}), text: body } };
 						}
 						const ok = finalState.status === "done" || (finalState.status === "stopped" && finalState.stoppedAtStep !== undefined);
 						return { ok, text: lines.join("\n") };

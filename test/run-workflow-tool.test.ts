@@ -375,29 +375,36 @@ const acceptanceBench = `module accept_depth_tb;
 		$finish;
 	end
 endmodule`;
-async function verifiedFactoryChat(accept: boolean, request = "Run the factory to change FIFO depth from 16 to 32.") {
+interface ChatOptions { depth?: string; beforeApply?: () => Promise<void>; japanese?: boolean; claim?: string }
+async function verifiedFactoryChat(accept: boolean, request = "Run the factory to change FIFO depth from 16 to 32.", options: ChatOptions = {}) {
 	await cp(fifoFixture, folder, { recursive: true });
 	for (const agent of ["fpga", "factory-testbench", "verifier"]) await cp(path.resolve("agents", agent), path.join(root, "agents", agent), { recursive: true });
 	const top = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
 	const seen = new Set<string>();
+	let afterResult = 0;
 	const fetchFn = async (_url: unknown, init?: RequestInit) => {
 		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
 		const all = body.messages.map((m) => m.content).join("\n");
 		const first = (key: string) => !seen.has(key) && (seen.add(key), true);
-		let content = "Done.";
-		if (all.includes("Make exactly this change") && first("implement")) content = `@tool write_file\npath: hw/rtl/stream_top.sv\n---\n${top.replace(".DEPTH(16)", ".DEPTH(32)").trimEnd()}\n@end`;
+		// REL3-A6: a model reply after the run that contradicts it, as l-oss10 ("already applied") and l-oss11 (a rejected edit).
+		const last = body.messages.at(-1);
+		const postRun = last?.role === "tool" && /Verified candidate|Not verified/.test(last.content);
+		if (postRun) afterResult++;
+		let content = postRun && options.claim ? options.claim : "Done.";
+		if (all.includes("Make exactly this change") && (options.depth || first("implement"))) content = `@tool write_file\npath: hw/rtl/stream_top.sv\n---\n${top.replace(".DEPTH(16)", `.DEPTH(${options.depth ?? "32"})`).trimEnd()}\n@end`;
 		else if (all.includes("Write one self-checking SystemVerilog bench") && first("bench")) content = `@tool write_file\npath: factory/tests/acceptance_tb.sv\n---\n${acceptanceBench}\n@end`;
 		else if (!all.includes("Make exactly this change") && !all.includes("Write one self-checking") && !all.includes("report residual risks") && first("chat")) content = `@tool run_workflow\ntask: ${request}\n@end`;
 		return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
 	};
 	const engine = createEngine({ root, defaultFolder: folder, fetchFn });
-	const session = await engine.createSession({ agent: "helper", server: "local", folder, askFirst: true });
+	const session = await engine.createSession({ agent: "helper", server: "local", folder, askFirst: true, ...(options.japanese ? { responseLanguage: "ja" as const } : {}) });
 	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
 	const idle = new Promise<void>((resolve) => {
 		const off = session.subscribe((event) => {
 			if (event.type === "proposal" && event.state === "pending") {
 				cards.push(event);
-				session.resolve(event.id, event.label === "Apply verified changes" ? accept : true);
+				if (event.label === "Apply verified changes" && options.beforeApply) void options.beforeApply().then(() => session.resolve(event.id, accept));
+				else session.resolve(event.id, event.label === "Apply verified changes" ? accept : true);
 			}
 			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
 		});
@@ -405,7 +412,8 @@ async function verifiedFactoryChat(accept: boolean, request = "Run the factory t
 	session.send(request);
 	await idle;
 	const step = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
-	return { step, cards, top };
+	const replies = session.events.filter((e): e is Extract<SessionEvent, { type: "agent" }> => e.type === "agent");
+	return { step, cards, top, session, afterResult, reply: replies.at(-1)?.text ?? "", replies: replies.length };
 }
 
 describe.skipIf(!hasIcarus)("applying a verified factory change from chat", () => {
@@ -440,4 +448,42 @@ describe.skipIf(!hasIcarus)("applying a verified factory change from chat", () =
 		expect(step?.result).toContain("Not applied to the open project.");
 		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
 	}, 120000);
+
+	// REL3-A6: the final answer is the recorded result; no model reply after the run can contradict it.
+	const claim = "The requested change has already been applied and synthesis was performed. You could also use assign full = (wr_ptr - rd_ptr) >= DEPTH;";
+	it.each([
+		["verified, apply declined", false, {}, /^Factory run \S+: verified, not applied\. The open project is unchanged\./, "Not applied to the open project."],
+		["verified and applied", true, {}, /^Factory run \S+: verified, and applied to the open project\./, "Applied to the open project: hw/rtl/stream_top.sv"],
+		["apply refused after the project changed", true, { beforeApply: async () => { await writeFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "// changed by the user\n"); } }, /^Factory run \S+: verified, but the apply was refused\. The open project is unchanged\./, "Apply refused:"],
+		["checks failed", false, { depth: "24" }, /^Factory run \S+: failed, not verified\. Nothing was applied; the open project is unchanged\./, "First failure ("],
+		["verified, apply declined, in Japanese", false, { japanese: true }, /^ファクトリー実行 \S+: 検証済みです。適用していません。開いているプロジェクトは変更されていません。/, "Not applied to the open project."],
+	] as const)("ends the turn with the recorded result when %s", async (_name, accept, options, lead, line) => {
+		const { reply, afterResult, session, replies, top } = await verifiedFactoryChat(accept, undefined, { ...options, claim });
+		expect(reply).toMatch(lead);
+		expect(reply).toContain(line);
+		expect(reply).not.toContain("already been applied");
+		expect(reply).not.toContain(">= DEPTH");
+		expect(afterResult).toBe(0);
+		expect(replies).toBe(1);
+		if (!(accept && !("beforeApply" in options))) {
+			const now = await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8");
+			expect(now).toBe("beforeApply" in options ? "// changed by the user\n" : top);
+		}
+		// The saved transcript holds the same answer.
+		expect(JSON.stringify(session.events)).not.toContain("already been applied");
+	}, 240000);
+
+	it("reports a run stopped as asked, then still answers an ordinary follow-up", async () => {
+		const { reply, afterResult, session, top } = await verifiedFactoryChat(false, "Run the factory to change FIFO depth from 16 to 32, and stop after the edit.", { claim });
+		expect(reply).toMatch(/^Factory run \S+: stopped, not verified\. Nothing was applied; the open project is unchanged\./);
+		expect(reply).toMatch(/Stopped after .* as requested\. Not run yet: /);
+		expect(afterResult).toBe(0);
+		expect(await readFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "utf8")).toBe(top);
+		const idle = new Promise<void>((resolve) => { const off = session.subscribe((e) => { if (e.type === "status" && e.state === "idle") { off(); resolve(); } }); });
+		session.send("Thanks. What does the FIFO depth parameter control?");
+		await idle;
+		const answers = session.events.filter((e) => e.type === "agent");
+		expect(answers).toHaveLength(2);
+		expect((answers.at(-1) as { text: string }).text).toBe("Done.");
+	}, 240000);
 });

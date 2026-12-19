@@ -445,6 +445,23 @@ export function scriptedToolCallStream(model: Parameters<StreamFn>[0], call: { i
 	return stream;
 }
 
+/** A text reply the harness wrote itself, streamed like a model reply; not a model call. */
+export function scriptedTextStream(model: Parameters<StreamFn>[0], text: string) {
+	const stream = createAssistantMessageEventStream();
+	const block = { type: "text" as const, text };
+	const message: AssistantMessage = {
+		role: "assistant", content: [block], api: model.api, provider: HARNESS_PROVIDER, model: model.id,
+		usage: usageOf(undefined), stopReason: "stop", timestamp: Date.now(),
+	};
+	stream.push({ type: "start", partial: { ...message, content: [] } });
+	stream.push({ type: "text_start", contentIndex: 0, partial: message });
+	stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: message });
+	stream.push({ type: "text_end", contentIndex: 0, content: text, partial: message });
+	stream.push({ type: "done", reason: "stop", message });
+	stream.end();
+	return stream;
+}
+
 export function createStreamFn(options: StreamFnOptions): StreamFn {
 	// longFetch: a queued request on a busy server must not fail at Node fetch's 300 s header timeout.
 	const doFetch = options.fetchFn ?? longFetch;
