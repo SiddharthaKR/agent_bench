@@ -1850,6 +1850,16 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 / J handoff findings and the repair · offline first-repair replay, GPT-OSS 20B (00:30 IST, R3 `392ade9`).** In l-oss16 and l-oss17 the Agent's finding was wrong. It claimed the "signed subtraction" tops out at 15 and proposed `>= DEPTH`, which every live repair round then wrote. Method: the recorded first-repair task of l-oss15, 16 and 17, each N=3, through the real worker path, judged by the reference scoreboard. Arm *find*: task unchanged (3,903 chars). Arm *nofind*: the findings block removed (2,733 chars).
+
+| Arm | Scoreboard passes | Edit equal to the Agent's proposal (`>= DEPTH`) | Other edits | Mean per worker |
+|---|---|---|---|---|
+| find | 0/9 | 6/9 | `== DEPTH` 2, counter 1 | 31 s, 525 tokens |
+| nofind | 1/9 (signed `diff == DEPTH`) | 2/9 | `== DEPTH` 5, counter 1 (X at reset) | 62 s, 1,061 tokens |
+
+- **Reading.** The findings anchor the repair on the Agent's proposed edit (6/9 against 2/9) and halve its time. Correctness is not measurably different: 0/9 against 1/9 is within noise. A wrong finding costs repair diversity rather than a correct fix the model would otherwise make.
+- **Decision.** No harness change. Findings are optional, user-reviewed context and are already marked unconfirmed. Withholding an Agent's proposed code from the worker, or showing it only as a claim to test, would be a J design change for the user to decide. Do not spend live trials on it at this model size.
+
 **REL3-A6 matched GPT-OSS trial l-oss17 · R3 `a0aa26b` (new label: repeat guard, review descriptions and check compile hints since l-oss16; not pooled).** Same frozen driver (`9bb10211`), `think=default`, LM Studio profile at 16,384, scoreboard, synthesis-only, apply declined. Checkpoint 2 (00:05 IST) found it in round 3, not stalled; no Codex feedback.
 - **Agent.** 3 calls, 53 s; one-file handoff used.
 - **Factory.** S1 route (the scoreboard showed the problem; no writer). Every round introduced `logic signed [AW:0] diff = wr_ptr - rd_ptr` with `full = diff >= DEPTH` (`DEPTH-1` in one round). A 5-bit signed difference of 16 reads as -16, so `full` never rises and `tb_stream_top` never finishes. Regression timed out in all three rounds (once flagged "same failure repeated"). The repeat guard did not fire: each revision differed. Truthful final; original unchanged.
