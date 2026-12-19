@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lineDiff } from "../src/diff.ts";
-import { createSession } from "../src/session.ts";
+import { createSession, READ_BEFORE_ANSWER_REMINDER } from "../src/session.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
 import type { Session } from "../src/shared/engine.ts";
 import type { Exec } from "../src/types.ts";
@@ -489,6 +489,37 @@ describe("session", () => {
 		for (const request of model.requests.slice(1)) expect(request.messages.map((m) => m.content)).toContain(second);
 		expect(model.requests[3]!.messages.map((m) => m.content)).toContain("A FIFO stores data in order.");
 	});
+	// REL3-A6 / C1, from the Qwen3 LM4 follow-up probe: "Which output ports does sync_fifo have?" was answered from memory
+	// with an invented data_out port. The question names the module, not its file, so the read reminder never came.
+	describe("read before answering", () => {
+		const ports = "module sync_fifo (input logic clk, output logic [7:0] rd_data, output logic full, output logic empty);\nendmodule\n";
+		const ask = async (question: string, replies: string[]) => {
+			await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+			await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), ports);
+			const model = fakeModel(replies);
+			const session = await open(model, true);
+			const done = idleAfterWork(session);
+			session.send(question);
+			await done;
+			return { model, reminded: JSON.stringify(model.requests).includes(READ_BEFORE_ANSWER_REMINDER) };
+		};
+		it("reminds an answer to a question that names a project file", async () => {
+			expect((await ask("What does hw/rtl/sync_fifo.sv output?", ["It outputs data_out.", "Done."])).reminded).toBe(true);
+		});
+		it.each([
+			["English", "Which output ports does sync_fifo have?", "sync_fifo has full, empty and data_out."],
+			["Japanese", "sync_fifo の出力ポートは何ですか？", "sync_fifo の出力は full、empty、data_out です。"],
+		])("reminds an answer about a project module that read nothing this turn (%s)", async (_locale, question, guess) => {
+			const { model, reminded } = await ask(question, [guess, "@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."]);
+			expect(reminded).toBe(true);
+			expect(model.requests).toHaveLength(3);
+		});
+		it("leaves an answer that read the module, or names none, alone", async () => {
+			expect((await ask("Which output ports does sync_fifo have?", ["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."])).reminded).toBe(false);
+			expect((await ask("What does a FIFO do?", ["It stores data in order."])).reminded).toBe(false);
+		});
+	});
+
 	it("still reminds a repair request that leaves its fix only in the reply", async () => {
 		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
 		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);

@@ -7,7 +7,8 @@ import { createQuestionHandler } from "./tools/ask_user.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { GENERATED_DIR, SKIP_DIRS } from "./tools/paths.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
@@ -172,7 +173,26 @@ function namesExistingFile(text: string, folder: string): boolean {
 		const resolved = path.resolve(folder, match[0]);
 		if (resolved.startsWith(folder) && existsSync(resolved)) return true;
 	}
-	return false;
+	// REL3-A6 / C1: a module named by its project file's stem ("sync_fifo") is that file too (Qwen3 invented a port).
+	const words = new Set(text.match(/\b[A-Za-z_]\w{2,}\b/g) ?? []);
+	return words.size > 0 && hdlStems(folder).some((stem) => words.has(stem));
+}
+
+/** Stems of the project's HDL files, from a bounded scan that skips generated Vivado folders. */
+function hdlStems(folder: string): string[] {
+	const stems: string[] = [];
+	let seen = 0;
+	const walk = (dir: string): void => {
+		let entries;
+		try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+		for (const entry of entries) {
+			if (++seen > 5000) return;
+			if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name.toLowerCase()) && !GENERATED_DIR.test(entry.name)) walk(path.join(dir, entry.name)); }
+			else if (/\.(?:v|sv|vhd|vhdl)$/i.test(entry.name)) stems.push(entry.name.replace(/\.[^.]+$/, ""));
+		}
+	};
+	walk(folder);
+	return stems;
 }
 
 export const READ_BEFORE_ANSWER_REMINDER = "You answered without reading the project files this question refers to. Use read_file on each file it names, then answer from what you read. Do not change any files unless asked.";
