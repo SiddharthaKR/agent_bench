@@ -1850,6 +1850,12 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 live repair to bitstream · bit-2, R3 `1edfdae`, GPT-OSS 20B (separately labelled; code changed since l-oss17).** Same bitstream task and project as bit-1 (S1, the project scoreboard reproduces "fill cycle 15: full expected 0 observed 1 with 15 stored").
+- **Result.** Failed, truthfully, before build. Round 1 wrote `(wr_ptr - rd_ptr) >= DEPTH`, which failed "wrap both cycle 53: full expected 0 observed 1 with 14 stored". Comparing against the 32-bit `DEPTH` widens the subtraction, so the difference is wrong after wrap. That is the same recurring arithmetic failure as l-oss15–17 and q3-1/q3-2.
+- **Later rounds.** Round 2 cycled `ptr_diff == DEPTH` / `DEPTH-1`. Round 3's revision broke regression ("word 0 read x"); Factory rejected it and kept the best revision. The failure line, the earlier attempt and the diff all reached each later repair, so delivery is not the gap.
+- **Cost.** 16 calls, 5,882 output tokens, 453 s. Original unchanged; nothing applied.
+- **Tally.** GPT-OSS live FIFO repair since `ce27604`: 0/4 (l-oss15, l-oss16, l-oss17, bit-2), each at its own revision and not pooled. The live repair-to-bitstream path is therefore proven only with the replay repair (bit-1/b1). Not repeated; the measured width-rule (1/9 vs 0/9) and findings (0/9 vs 1/9) arms already cover this failure.
+
 **REL3-A6 S2 writer guidance arm · checkpoint 3 (02:05 IST, R3 `08e8dde`).** Same replay, with one design-neutral sentence added to the writer task, before "No declarations, delays": each expected value must be what a correct design gives for exactly the stimulus applied; inputs keep their last value and start at 0; an input left asserted (a ready or enable) acts on every tick.
 - **Result.** **0/8 sound** (base 0/8). It filled 8/8 and cost less: 87 s and 1,491 tokens per writer, against 182 s and 2,924. Failures were the same kinds: drained stimulus, overlapping reads, one empty-check fill.
 - **Decision.** Not adopted; the writer task is unchanged. With GPT-OSS 20B, prompt wording does not make the S2 reproducer sound on this case.
