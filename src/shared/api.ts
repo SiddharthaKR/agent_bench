@@ -221,6 +221,8 @@ interface StepBase {
 	once?: boolean;
 	/** Run only when a later check failed and sent the run back here; skipped otherwise. */
 	afterFailure?: boolean;
+	/** Skipped when the run's workspace holds this file, written by an earlier check; text says why. */
+	skipWhen?: { file: string; text: string };
 	/** Consecutive steps with the same group run at the same time. */
 	parallel?: string;
 	/** Explicit predecessor step IDs for partial joins; when set, runs as soon as dependencies finish. */

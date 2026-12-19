@@ -8,6 +8,8 @@
  */
 export const AUTO_DRIVER_PATH = "checks/bench-auto-sim.mjs";
 export const AUTO_CONFIG_PATH = "checks/bench-auto.json";
+/** REL3-A6 S1: where the baseline records the project bench that showed the reported problem on the unmodified design. */
+export const AUTO_EVIDENCE_PATH = "factory/evidence/reproduction.json";
 export const AUTO_INTEGRATE_TCL = "checks/bench-auto-integrate.tcl";
 export const AUTO_BUILD_TCL = "checks/bench-auto-build.tcl";
 
@@ -118,6 +120,7 @@ import path from "node:path";
 const name = process.argv[2];
 const config = JSON.parse(readFileSync(${JSON.stringify(AUTO_CONFIG_PATH)}, "utf8"));
 const check = Object.hasOwn(config.checks, name) ? config.checks[name] : undefined;
+const EVIDENCE = ${JSON.stringify(AUTO_EVIDENCE_PATH)};
 function fail(message) {
 	console.log("FAIL: " + message);
 	process.exitCode = 1;
@@ -186,7 +189,10 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		if (compile.error) return { ok: false, kind: "unavailable", text: compiled, reason: "could not run iverilog: " + compile.error.message };
 		if (compile.status !== 0) return { ok: false, kind: "invalid", text: compiled, reason: "compilation failed for " + top };
 		// REL3-A6: a bench with no instance of the design cannot show anything about it, whatever it prints.
-		if (target && ![...readFileSync(image, "utf8").matchAll(/\\.scope module, "[^"]*" "([^"]+)"/g)].some((m) => m[1] === target)) {
+		const instantiates = !target || [...readFileSync(image, "utf8").matchAll(/\\.scope module, "[^"]*" "([^"]+)"/g)].some((m) => m[1] === target);
+		// An optional monitor (the baseline's) watches only benches that instantiate the target and judges no other.
+		if (!instantiates && monitor?.optional) monitor = undefined;
+		else if (!instantiates) {
 			return { ok: false, kind: "invalid", text: compiled, reason: "the bench does not instantiate " + target + ", so it cannot exercise the design" };
 		}
 		if (monitor && target && monitor.inputs.length) {
@@ -429,6 +435,25 @@ function build(spec) {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
+// REL3-A6 S1: the project bench this run's baseline recorded as showing the reported problem, if any.
+function reused() {
+	if (!existsSync(EVIDENCE)) return undefined;
+	const evidence = JSON.parse(readFileSync(EVIDENCE, "utf8"));
+	return evidence.source === "baseline" ? evidence : undefined;
+}
+function acceptReused(evidence) {
+	const baseline = config.checks.baseline;
+	if (!baseline || !(baseline.tops ?? [baseline.top]).includes(evidence.top)) return fail("INCONCLUSIVE: the recorded reproduction names no project bench of this run");
+	const changed = Object.keys(evidence.benches ?? {}).filter((file) => !existsSync(file) || createHash("sha256").update(readFileSync(file)).digest("hex") !== evidence.benches[file]);
+	if (changed.length || !Object.keys(evidence.benches ?? {}).length) return fail("INCONCLUSIVE: " + (changed.join(", ") || "the recorded bench") + " changed after it showed the reported problem, so its result no longer applies");
+	const design = config.design.filter((file) => existsSync(file));
+	const result = simulate([...design, ...baseline.files], evidence.top, baseline.seconds);
+	show({ stdout: result.text });
+	if (result.kind === "unavailable") return failResult(result);
+	if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + evidence.top + ": " + result.reason);
+	if (!result.ok) return fail(evidence.top + ": " + result.reason);
+	console.log("BENCH_AUTO " + name + " PASS (" + evidence.top + ", the project bench that showed the reported problem on the unmodified design at the baseline)");
+}
 function run() {
 	if (!check) return fail("unknown check " + name);
 	if (check.build) return build(check.build);
@@ -436,6 +461,12 @@ function run() {
 	// A file the task adds does not exist before the implementer writes it, so the baseline runs without it.
 	const design = config.design.filter((file) => existsSync(file) || !(config.added ?? []).includes(file));
 	const files = [...design, ...check.files];
+	// REL3-A6 S1: when the baseline reused a project bench as the reproduction, acceptance is that same bench, unchanged,
+	// passing on the candidate. Its failure on the unmodified design was recorded at the baseline, so it is not rerun there.
+	if (check.control) {
+		const evidence = reused();
+		if (evidence) return acceptReused(evidence);
+	}
 	const missing = files.filter((file) => !existsSync(file));
 	if (missing.length) return fail("missing input " + missing.join(", "));
 	let top = check.top;
@@ -457,18 +488,24 @@ function run() {
 		return;
 	}
 	// REL3-A6 V2: every self-checking bench of the project's active simulation set, not only its recorded top.
-	const tops = check.tops ?? [top];
+	// REL3-A6 S1: after the baseline, the project bench that showed the reported problem is the acceptance check, so
+	// regression does not run it a second time.
+	const evidence = !check.baseline ? reused() : undefined;
+	const tops = (check.tops ?? [top]).filter((each) => each !== evidence?.top);
 	let result;
 	const failing = [];
+	const texts = {};
 	for (const each of tops) {
 		const limit = adaptiveSeconds(each);
-		result = simulate(files, each, limit.seconds, undefined, limit.note);
+		// The baseline watches the target's inputs and ports, so a failing bench can be judged as a reproduction.
+		const watch = check.baseline && check.target ? { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset, optional: true } : undefined;
+		result = simulate(files, each, limit.seconds, watch ? check.target : undefined, limit.note, watch);
 		show({ stdout: result.text });
 		if (result.kind === "unavailable") return failResult(result);
 		if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + each + ": " + result.reason);
 		// A debug task's baseline: a project bench that already fails with a reported mismatch on the unmodified design
 		// is recorded, not a stop. It must pass after the repair like every other project bench.
-		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); continue; }
+		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); texts[each] = result.text; continue; }
 		if (!result.ok) return fail((tops.length > 1 ? each + ": " : "") + result.reason);
 		if (limit.record) {
 			mkdirSync(path.dirname(limit.record), { recursive: true });
@@ -477,7 +514,25 @@ function run() {
 	}
 	if (check.baseline) {
 		// Worded without failure words: only the exit code carries this step's verdict.
-		for (const each of failing) console.log("baseline: " + each + " fails on the unmodified design; it must pass after the repair");
+		rmSync(EVIDENCE, { force: true });
+		let shown;
+		for (const each of failing) {
+			// REL3-A6 S1: a recorded failure is reused as the reproduction only when it shows the reported problem by the
+			// same rules as a written reproducer, and the request names a signal it must show.
+			const judged = !(check.reported ?? []).length ? { kind: "inconclusive", reason: "the request names no port of " + check.target + " for it to show" } : judgeReproduction(texts[each]);
+			console.log("baseline: " + each + " fails on the unmodified design; it must pass after the repair");
+			if (judged.kind === "shown" && !shown) shown = { top: each, line: judged.line };
+			else if (judged.kind !== "shown") console.log("baseline: " + each + " is not reused as the reproduction (" + judged.kind + ": " + judged.reason.replace(FAILURE, "stop") + ")");
+		}
+		if (shown) {
+			const digest = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+			const first = shown.line.replace(/^FATAL: .*?:\\d+: /, "");
+			mkdirSync(path.dirname(EVIDENCE), { recursive: true });
+			writeFileSync(EVIDENCE, JSON.stringify({ source: "baseline", check: "baseline", top: shown.top, benches: Object.fromEntries(check.files.map((file) => [file, digest(file)])), design: Object.fromEntries(design.map((file) => [file, digest(file)])), firstFailure: first }, null, "\\t") + "\\n");
+			console.log("reuse: " + shown.top + " shows the reported problem on the unmodified design (" + first.replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "stop").slice(0, 160) + "); no reproducer is written, and this bench decides acceptance");
+		} else if (check.only) {
+			return fail("INCONCLUSIVE: the request allows existing evidence only, and no project bench shows the reported problem on the unmodified design" + (failing.length ? " (" + failing.join(", ") + " fails without showing it)" : "") + ". Nothing was edited.");
+		}
 		console.log("BENCH_AUTO " + name + " PASS (" + tops.filter((t) => !failing.includes(t)).join(", ") + (failing.length ? "; recorded as failing before the repair: " + failing.join(", ") : "") + ")");
 		return;
 	}

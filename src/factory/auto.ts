@@ -17,7 +17,7 @@ import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { HANDOFF_FINDINGS_LIMIT } from "../shared/handoff.ts";
 import { shapes } from "./hdl_shape.ts";
 import { resetPortOf } from "../tbgen.ts";
-import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
+import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_EVIDENCE_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 /**
  * REL3-A6: only the project's own regression bench, rerun after each edit, is bounded by its measured passing baseline:
@@ -244,6 +244,12 @@ const REPRODUCER_RULES = [
 	'Report the first mismatch as $fatal(1, "FAIL: <check> cycle <n>: <signal> expected <value> observed <value>"), naming the signal the report is about. A failure that reads only unknown (x/z) values, never drives the design, or names another signal does not count as reproducing the problem.',
 ].join("\n");
 
+/** REL3-A6 S1: the request rules out writing a reproducer and asks to rely on existing checks. */
+export function existingEvidenceOnly(request: string): boolean {
+	return /\b(?:use|rely on)\s+(?:only\s+)?(?:the\s+)?existing\s+(?:evidence|checks?|tests?|benche?s?|results?|verification(?:\s+results?)?)(?:\s+only)?\b|\b(?:do\s+not|don'?t|no\s+need\s+to)\s+(?:add|write|create)\s+(?:a\s+|any\s+)?(?:new\s+)?(?:reproducer|reproduction\s+(?:test|bench)|repro(?:\s+test)?)\b|\b(?:do\s+not|don'?t)\s+reproduce\b/i.test(request)
+		|| /既存の(?:検証結果|テスト|テストベンチ|検証)(?:だけ|のみ)|再現テスト(?:は|を)?(?:追加|作成|書か)(?:しない|せず|しないで|ないで)|再現(?:は|を)?しない(?:で)?/.test(request);
+}
+
 /** REL3-A6 V1: the report itself is about unknown (x/z) values, so an unknown read can be the reported symptom. */
 export function reportsUnknowns(request: string): boolean {
 	return /\b(?:unknown|undefined|uninitiali[sz]ed|high[- ]impedance|x[- ]?(?:values?|states?|propagation)|z[- ]?(?:values?|states?))\b|(?:^|\s)'[xz]\b|\b(?:is|goes|becomes|stays|reads|shows)\s+(?:x|z|xx+|zz+)\b/i.test(request)
@@ -460,7 +466,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
 	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; tops?: string[]; baseline?: boolean; inputs?: string[]; ports?: string[]; reset?: { name: string; activeLow: boolean }; reported?: string[]; unknowns?: boolean; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	// REL3-A6 S1: "use existing evidence only" rules out a written reproducer; the baseline must supply it.
+	const existingOnly = operation === "debug" && existingEvidenceOnly(request);
+	const checkConfig: Record<string, { top?: string; tops?: string[]; baseline?: boolean; inputs?: string[]; ports?: string[]; reset?: { name: string; activeLow: boolean }; reported?: string[]; unknowns?: boolean; only?: boolean; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	// REL3-A6 V2: every self-checking bench in the active simulation set runs, its recorded top first. A bench module is
 	// one defined in the set's files that nothing instantiates; Vivado records only one of them as the top.
 	const instantiated = new Set(facts.modules.flatMap((m) => m.instances.map((i) => i.module)));
@@ -496,9 +504,15 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		const reset = resetPortOf(ports.filter((p) => p.direction === "input").map((p) => p.name));
 		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request) };
 		// A project bench that already fails on the unmodified design is recorded at the baseline, not a stop.
-		if (checkConfig.regression) checkConfig.baseline = { ...checkConfig.regression, baseline: true };
+		// REL3-A6 S1: the baseline also judges it by the reproducer's rules; one that shows the reported problem replaces
+		// the written reproducer and becomes the acceptance check.
+		if (existingOnly && !checkConfig.regression) return { ok: false, reason: "unsupported", text: `The request allows existing evidence only, but ${facts.xpr} has no self-checking simulation bench to supply it. Nothing was started. Ask the user whether a separate worker may write a reproducer.` };
+		if (checkConfig.regression) checkConfig.baseline = { ...checkConfig.regression, baseline: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request), ...(existingOnly ? { only: true } : {}) };
 		if (checkConfig.regression) limitations.push("A project bench that already fails on the unmodified design is recorded at the baseline and must pass after the repair.");
-		limitations.push("Before any repair, the reproducer must fail on the unmodified design with a reported mismatch that names the reported signal and gives expected and observed values. If it passes, does not compile, cannot run, never drives the design or only reads unknown values, no RTL is edited.");
+		if (checkConfig.regression) limitations.push(existingOnly
+			? "The request allows existing evidence only: no reproducer is written. A project bench must show the reported problem on the unmodified design at the baseline, by the same rules as a reproducer, or the task stops before any edit. That bench then decides acceptance."
+			: "If a project bench shows the reported problem on the unmodified design at the baseline, by the same rules as a reproducer, no reproducer is written and that bench decides acceptance. Otherwise a separate worker writes the reproducer.");
+		if (!existingOnly) limitations.push("Before any repair, the reproducer must fail on the unmodified design with a reported mismatch that names the reported signal and gives expected and observed values. If it passes, does not compile, cannot run, never drives the design or only reads unknown values, no RTL is edited.");
 	}
 	if (added.length) {
 		if (!facts.top) return { ok: false, reason: "unsupported", text: `${facts.xpr} names no design top, so the added module cannot be checked for reachability.` };
@@ -580,7 +594,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		// REL3-C1: a debug repair never changes the reproducer that proved the problem.
 		protect: [facts.xpr, ...(operation === "debug" ? [AUTO_ACCEPTANCE_PATH] : [])],
 		task: (operation === "debug"
-			? `Fix this problem reported by the user:\n${request}\n\nA separate worker wrote the reproducer ${AUTO_ACCEPTANCE_PATH}; it fails on the current design. Read it and the failing output, find the cause in the design (not the bench), and make the smallest repair.\n\n`
+			? `Fix this problem reported by the user:\n${request}\n\n${existingOnly ? `The project bench recorded in ${AUTO_EVIDENCE_PATH} fails on the current design` : `If ${AUTO_EVIDENCE_PATH} exists, the project bench it records fails on the current design; otherwise the reproducer ${AUTO_ACCEPTANCE_PATH}, written by a separate worker, does`}. Read that bench and its recorded first failure, find the cause in the design (not the bench), and make the smallest repair.\n\n`
 			: `Make exactly this change requested by the user:\n${request}\n\n`) + (usedFindings ? `${findingsBlock(usedFindings)}\n\n` : "") + scope,
 		outputs: editable.map((file, i) => ({ name: i ? `rtl${i}` : "rtl", kind: "hdl_source" as const, path: file, required: true })),
 	};
@@ -591,6 +605,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\n${operation === "debug" ? "You write only the bench. Do not change the design: a separate worker repairs it after your bench fails. " : ""}${instantiate} Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.${operation === "debug" ? `\n${REPRODUCER_RULES}` : ""}`,
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
+	const reuse = { file: AUTO_EVIDENCE_PATH, text: `a project bench already shows the reported problem on the unmodified design (${AUTO_EVIDENCE_PATH}).` };
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" && !checkConfig.baseline ? "regression" : id, ...(onFail ? { onFail } : {}) });
 	// REL3-H4: the build runs last, on the revision every other check passed. No repair loop: a missing Vivado or
 	// licence is not something the implementer can fix.
@@ -601,7 +616,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const steps: Workflow["steps"] = verify ? (stage ? [...buildSteps] : [command("regression", "Run the project's bench")]) : [
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
 		// REL3-A6: a reproducer that cannot show the problem goes back, with the reason, to the independent bench writer only.
-		...(operation === "debug" ? [testbench, command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), implement] : [implement, testbench]),
+		// REL3-A6 S1: both are skipped when the baseline recorded a project bench that shows the problem.
+		...(operation === "debug" ? [...(existingOnly ? [] : [{ ...testbench, skipWhen: reuse }, { ...command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), skipWhen: reuse }]), implement] : [implement, testbench]),
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
 		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
 		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
@@ -627,7 +643,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", ...(verify ? { promote: false } : {}) },
 		task: request,
 		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH, xpr: facts.xpr },
-		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH],
+		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH, ...(operation === "debug" ? [AUTO_EVIDENCE_PATH] : [])],
 		steps,
 	};
 	const inputs = [...new Set([facts.xpr, ...simInputs.map((f) => toRoot(f.path)), ...buildInputs.map((f) => toRoot(f.path))])];
@@ -646,7 +662,7 @@ export const AUTO_WORKFLOW_ID = "auto-factory";
 export function autoWorkflowShape(workflow: Workflow): string {
 	return JSON.stringify({
 		vars: workflow.vars, protect: workflow.protect, factory: workflow.factory,
-		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}) })),
+		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}), ...(step.skipWhen ? { skipWhen: step.skipWhen } : {}) })),
 	});
 }
 

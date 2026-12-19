@@ -251,6 +251,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				problems.push(`Step "${step.id}" can route by output only as a command with a backward retry.`);
 			}
 		}
+		if (step.skipWhen !== undefined && (typeof step.skipWhen?.file !== "string" || typeof step.skipWhen.text !== "string" || !step.skipWhen.file || isAbsolute(step.skipWhen.file) || step.skipWhen.file.split(/[\\/]/).includes(".."))) problems.push(`Step "${step.id}" skipWhen needs a relative file inside the workspace and a text.`);
 		if (step.afterFailure && step.once) problems.push(`Step "${step.id}" cannot set both "afterFailure" and "once".`);
 		if (step.afterFailure && !workflow.steps.some((later, laterIndex) => laterIndex > stepIndex && later.onFail?.goTo === step.id)) {
 			problems.push(`Step "${step.id}" only runs after a check fails, but no step goes back to it.`);
@@ -730,6 +731,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		// A fault routed to one owner does not regenerate other finished work; the checks after it still rerun.
 		if (step.type === "agent" && failure?.routed && failure.repairStepId !== step.id && passed.has(step.id) && step.outputs?.some(port => port.path)) {
 			state.steps[stepIndex] = { stepId: step.id, status: "kept", round: state.round, text: `Kept from round ${passed.get(step.id)}: the repair did not involve it.`, ms: 0 };
+			emitState();
+			return { kept: true };
+		}
+		// REL3-A6 S1: an earlier check recorded evidence that makes this step redundant in this run.
+		if (step.skipWhen && await stat(resolve(deps.workspace, step.skipWhen.file)).then(() => true, () => false)) {
+			state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: `Skipped: ${step.skipWhen.text}`, ms: 0 };
+			state.log.push(`Round ${state.round}: Skipped ${step.name}: ${step.skipWhen.text}`);
 			emitState();
 			return { kept: true };
 		}

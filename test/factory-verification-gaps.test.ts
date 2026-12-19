@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { prepareAutoFactory, reportsUnknowns } from "../src/factory/auto.ts";
+import { existingEvidenceOnly, prepareAutoFactory, reportsUnknowns } from "../src/factory/auto.ts";
 import { AUTO_DRIVER_SOURCE } from "../src/factory/auto-driver.ts";
 import { factoryCandidateChanges, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import { realExec } from "../src/tools/exec.ts";
@@ -198,13 +198,17 @@ describe.skipIf(!hasSimulator)("REL3-A6 V1 · the reproducer must show the repor
 	}, 180000);
 });
 
+/** The scoreboard with its full check reworded so its failure gives no expected/observed pair: it cannot stand in for a
+ * reproducer, so the written-reproducer route runs and the scoreboard stays an independent regression bench. */
+const unreusable = (bench: string) => bench.replace("full expected %0d observed %b with", "full flag %0d vs %b with");
+
 describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check decides the repair before build", () => {
 	// 64e1887 through the runner: the build's own reports never invalidate the candidate; a source change still does.
 	it.each([
 		["its own reports", "reports", "done", true],
 		["a project source", "source", "failed", false],
 	] as const)("a build that writes %s (%s)", async (_name, touch, status, verified) => {
-		const root = await a6Project(true);
+		const root = await a6Project(true, unreusable);
 		const r = await runReplay(root, requests[0][1], { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] }, { touch });
 		expect(r.status, r.log).toBe(status);
 		expect(r.buildCalls).toHaveLength(1);
@@ -216,7 +220,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 	// l-oss3: the project bench and the generated acceptance bench both passed (wr_ptr - rd_ptr) >= DEPTH, which
 	// reports full with partial occupancy after the pointers wrap.
 	it.each(requests)("rejects l-oss3's wrong wrap repair before synthesis, with no verified result (%s)", async (_locale, request) => {
-		const root = await a6Project(true);
+		const root = await a6Project(true, unreusable);
 		const wrong = await readFile(path.join(replay, "l-oss3-sync_fifo.sv"), "utf8");
 		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [wrong] });
 		expect(r.status, r.log).toBe("failed");
@@ -224,7 +228,8 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard fails on the unmodified design/);
 		expect(r.stepText("reproduce")).toMatch(/reproduced: the bench fails on the unmodified design/);
 		expect(r.stepText("regression")).toMatch(/tb_sync_fifo_scoreboard/);
-		expect(r.stepText("regression")).toMatch(/full expected 0 observed 1/);
+		expect(r.stepText("regression")).toMatch(/full flag 0 vs 1/);
+		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard is not reused as the reproduction/);
 		// The repair loop is bounded (3 rounds of the regression), and no synthesis runs for the wrong candidate.
 		expect(r.called.filter((id) => id === "implement")).toHaveLength(3);
 		expect(r.buildCalls).toEqual([]);
@@ -236,7 +241,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 	// on the defect first; after a correct repair it reaches its coverage check, and the run stops instead of sending the
 	// repair worker back (previously 3 repair rounds).
 	it.each(requests)("stops at the first incomplete-coverage result instead of retrying the repair (%s)", async (_locale, request) => {
-		const root = await a6Project(true, (bench) => bench.replace("&& wraps >= 2))", "&& wraps >= 1000))"));
+		const root = await a6Project(true, (bench) => unreusable(bench).replace("&& wraps >= 2))", "&& wraps >= 1000))"));
 		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
 		expect(r.status, r.log).toBe("failed");
 		expect(r.called).toEqual(["testbench", "implement"]);
@@ -248,7 +253,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 	}, 300000);
 
 	it.each(requests)("verifies a correct repair with the unchanged reproducer and the scoreboard, then synthesizes once (%s)", async (_locale, request) => {
-		const root = await a6Project(true);
+		const root = await a6Project(true, unreusable);
 		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
 		expect(r.status, r.log).toBe("done");
 		expect(r.called).toEqual(["testbench", "implement", "review"]);
@@ -261,6 +266,80 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 		expect(r.changes).toEqual(["factory/tests/acceptance_tb.sv", "hw/rtl/sync_fifo.sv"]);
 		expect(r.original.after).toBe(r.original.before);
 	}, 300000);
+});
+
+
+// REL3-A6 S1: the public scoreboard's own failure on the sealed original names full with expected and observed values,
+// drives the design outside reset and reports full's actual value, so it is reused instead of a written reproducer.
+describe.skipIf(!hasSimulator)("REL3-A6 S1 · reuse a project bench that already shows the reported problem", () => {
+	const only = { English: " Use existing evidence only.", Japanese: "既存の検証結果だけを使って、再現テストは追加しないで。" } as const;
+
+	it.each(requests)("skips the bench writer and the reproducer, and the scoreboard decides acceptance (%s)", async (_locale, request) => {
+		const root = await a6Project(true);
+		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["implement", "review"]);
+		expect(r.stepText("baseline")).toMatch(/reuse: tb_sync_fifo_scoreboard shows the reported problem on the unmodified design \(fill cycle 15: full expected 0 observed 1 with 15 stored\); no reproducer is written/);
+		expect(r.stepText("testbench")).toMatch(/^Skipped: a project bench already shows the reported problem/);
+		expect(r.stepText("reproduce")).toMatch(/^Skipped:/);
+		expect(r.tasks[0]).toContain("factory/evidence/reproduction.json");
+		// Counted once: regression runs the other project bench, acceptance the reused one, on the candidate only.
+		expect(r.stepText("regression")).toMatch(/BENCH_AUTO regression PASS \(tb_stream_top\)/);
+		expect(r.stepText("acceptance")).toMatch(/BENCH_AUTO acceptance PASS \(tb_sync_fifo_scoreboard, the project bench that showed the reported problem/);
+		expect(r.stepText("acceptance")).not.toMatch(/control:/);
+		expect(r.buildCalls).toHaveLength(1);
+		expect(r.buildCalls[0]).toMatch(/synth/);
+		expect(r.verified).toBe(true);
+		expect(r.changes).toEqual(["factory/evidence/reproduction.json", "hw/rtl/sync_fifo.sv"]);
+		expect(r.original.after).toBe(r.original.before);
+	}, 300000);
+
+	it.each(requests)("keeps l-oss3's wrong wrap repair blocked before synthesis on the reused scoreboard (%s)", async (_locale, request) => {
+		const root = await a6Project(true);
+		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await readFile(path.join(replay, "l-oss3-sync_fifo.sv"), "utf8")] });
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual(["implement", "implement", "implement"]);
+		expect(r.stepText("acceptance")).toMatch(/tb_sync_fifo_scoreboard/);
+		expect(r.stepText("acceptance")).toMatch(/full expected 0 observed 1/);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.verified).toBe(false);
+		expect(r.original.after).toBe(r.original.before);
+	}, 300000);
+
+	it.each(requests)("an explicit existing-evidence-only request plans no bench writer and reuses the scoreboard (%s)", async (locale, request) => {
+		const root = await a6Project(true);
+		const asked = request + only[locale];
+		const prepared = await prepareAutoFactory(root, asked);
+		expect(prepared.ok && prepared.workflow.steps.map((step) => step.id)).toEqual(["baseline", "implement", "regression", "acceptance", "build", "review"]);
+		const r = await runReplay(root, asked, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["implement", "review"]);
+		expect(r.verified).toBe(true);
+	}, 300000);
+
+	it.each(requests)("an explicit existing-evidence-only request stops before any edit when no project bench shows the problem (%s)", async (locale, request) => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, request + only[locale], { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual([]);
+		expect(r.stepText("baseline")).toMatch(/INCONCLUSIVE: the request allows existing evidence only, and no project bench shows the reported problem/);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.changes).toEqual([]);
+		expect(r.original.after).toBe(r.original.before);
+	}, 300000);
+});
+
+describe("REL3-A6 S1 · existing evidence only", () => {
+	it.each([
+		["Use existing evidence only.", true],
+		["Fix it using the existing tests only; do not write a reproducer.", true],
+		["Don't reproduce it, just fix it.", true],
+		["既存の検証結果だけを使って、再現テストは追加しないで", true],
+		["既存のテストのみで確認してください。", true],
+		["Fix the early full flag.", false],
+		["Add a reproducer for the early full flag.", false],
+		["full が早く立ちます。修正してください。", false],
+	] as const)("%s → %s", (text, expected) => expect(existingEvidenceOnly(text)).toBe(expected));
 });
 
 /** The driver's reproduce check alone, on the defective FIFO, for the evidence rules. */
