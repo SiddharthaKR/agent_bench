@@ -564,13 +564,41 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const texts = await ownedTexts(step);
 		return texts.length ? texts.map(entry => entry.text).join("\u0000") : undefined;
 	};
+	/**
+	 * The changed lines of an edit. A removed and an added line that differ only in whitespace are left out and counted,
+	 * so a reindented file still shows its real change (REL3-A6 l-oss12).
+	 */
+	const meaningfulChanges = (old: string, text: string): { changes: { kind: string; text: string }[]; whitespace: number } => {
+		const changes = lineDiff(old, text, 0).filter(line => line.kind !== "same");
+		const key = (line: string) => line.replace(/\s+/g, " ").trim();
+		const removed = new Map<string, number>();
+		for (const line of changes) if (line.kind !== "add") removed.set(key(line.text), (removed.get(key(line.text)) ?? 0) + 1);
+		const paired = new Map<string, number>();
+		for (const line of changes) {
+			const k = key(line.text);
+			if (line.kind === "add" && (removed.get(k) ?? 0) > (paired.get(k) ?? 0)) paired.set(k, (paired.get(k) ?? 0) + 1);
+		}
+		const dropped = new Map<string, { add: number; remove: number }>();
+		const kept = changes.filter(line => {
+			const k = key(line.text);
+			const limit = paired.get(k) ?? 0;
+			const seen = dropped.get(k) ?? { add: 0, remove: 0 };
+			dropped.set(k, seen);
+			const side = line.kind === "add" ? "add" : "remove";
+			if (seen[side] < limit) { seen[side]++; return false; }
+			return true;
+		});
+		return { changes: kept, whitespace: [...paired.values()].reduce((sum, n) => sum + n, 0) };
+	};
 	/** The changed lines of an owner's last edit, so its next attempt sees exactly what did not work. */
 	const editDiff = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap(entry => {
 		const old = before.find(item => item.path === entry.path)?.text ?? "";
 		if (old === entry.text) return [];
-		const changes = lineDiff(old, entry.text, 0).filter(line => line.kind !== "same");
+		const { changes, whitespace } = meaningfulChanges(old, entry.text);
 		const shown = changes.slice(0, 30).map(line => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 200)}`);
-		return [`Your previous edit to ${entry.path}:\n${shown.join("\n")}${changes.length > shown.length ? `\n(${changes.length - shown.length} more changed lines)` : ""}`];
+		const more = changes.length > shown.length ? `\n(${changes.length - shown.length} more changed lines)` : "";
+		const spacing = whitespace ? `\n(${whitespace} more lines changed only in whitespace)` : "";
+		return [`Your previous edit to ${entry.path}:\n${shown.join("\n")}${more}${spacing}`];
 	}).join("\n");
 	/** Repairs may exceed maxRounds only to give each routed owner one retry beyond the budget, within a fixed extra allowance. */
 	const withinBudget = (failedStep: WorkflowStep, target: number): boolean => {
@@ -620,7 +648,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const changeSummary = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap((entry) => {
 		const old = before.find((item) => item.path === entry.path)?.text ?? "";
 		if (old === entry.text) return [];
-		const changes = lineDiff(old, entry.text, 0).filter((line) => line.kind !== "same");
+		const { changes } = meaningfulChanges(old, entry.text);
 		const shown = changes.slice(0, 6).map((line) => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 120)}`);
 		return [`${entry.path}: ${shown.join(" ")}${changes.length > shown.length ? ` (${changes.length - shown.length} more changed lines)` : ""}`];
 	}).join("; ");

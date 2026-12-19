@@ -743,3 +743,23 @@ describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · the l-oss9 repairs, r
 		expect(repair).toMatch(/first failure \(ab_reproducer_tb\): full cycle \d+: full expected 0 observed 1/);
 	}, 300000);
 });
+
+// REL3-A6 repeatability: l-oss12's round 2 reindented the whole file, so its diff showed only whitespace and the next
+// repair never saw the signed comparison that timed out.
+describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · a reindented edit, replayed from l-oss12", () => {
+	it.each(requests)("shows the edit's real change, not its whitespace (%s)", async (_locale, request) => {
+		const round = (n: number) => readFile(path.join(replay, `l-oss12-round${n}-sync_fifo.sv`), "utf8");
+		// The third entry is only a stand-in: the third request is built before that worker runs.
+		const r = await runReplay(await a6Project(true), request, { testbench: [wrapChecks], implement: [await round(1), await round(2), await round(2)] });
+		expect(r.status, r.log).toBe("failed");
+		expect(r.buildCalls).toEqual([]);
+		expect(r.original.after).toBe(r.original.before);
+		const third = r.tasks[2]!;
+		expect(third).toMatch(/did not reach \$finish/);
+		const edit = third.slice(third.indexOf("Your previous edit"), third.indexOf("The original symptom"));
+		expect(edit).toContain("logic signed [AW:0] diff;");
+		expect(edit).toContain("assign full = (diff == DEPTH);");
+		expect(edit).not.toContain("input  logic             clk,");
+		expect(edit).toMatch(/whitespace/);
+	}, 600000);
+});

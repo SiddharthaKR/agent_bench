@@ -13,3 +13,6 @@ Synthetic, public files for offline replays of the matched GPT-OSS 20B A6 runs (
 - `l-oss9-round1-sync_fifo.sv`, `l-oss9-round2-sync_fifo.sv` and `l-oss9-round3-sync_fifo.sv`: the three repairs `l-oss9`'s
   repair worker wrote (R3 `bf84a33`), as recorded: `(wr_ptr - rd_ptr) == DEPTH`, the `$signed` pointer variant, and a count
   register whose simultaneous read and write lose the update. Each was rejected before synthesis.
+- `l-oss12-round1-sync_fifo.sv` and `l-oss12-round2-sync_fifo.sv`: the first two repairs of the failed `l-oss12` repeat (R3
+  `12b5fd2`), as recorded. Round 1 is l-oss3's `>= DEPTH`. Round 2 reindents the whole file with spaces and compares a 5-bit
+  signed difference with `DEPTH`, so `full` never asserts and the project bench times out.
