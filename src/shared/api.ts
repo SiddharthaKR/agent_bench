@@ -245,6 +245,12 @@ interface StepBase {
 /** The model works on a task with a fresh context. */
 export interface AgentStep extends StepBase {
 	takeover?: "default";
+	/**
+	 * Earlier checks of this run whose passing output records the validated first failure on the unmodified design, as a
+	 * `first failure (<bench>): <line>` line. The first attempt receives it as the problem to repair; retries keep it as
+	 * the original symptom, apart from the latest failure.
+	 */
+	failureFrom?: string[];
 	/** Files protected for this step only. May contain workflow placeholders. */
 	protect?: string[];
 	/** Skills preloaded into this step's system prompt. */

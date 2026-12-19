@@ -251,6 +251,10 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				problems.push(`Step "${step.id}" can route by output only as a command with a backward retry.`);
 			}
 		}
+		if (step.type === "agent" && step.failureFrom !== undefined && (!Array.isArray(step.failureFrom)
+			|| !step.failureFrom.every((id) => typeof id === "string" && workflow.steps.slice(0, stepIndex).some((earlier) => earlier.id === id)))) {
+			problems.push(`Step "${step.id}" failureFrom must name earlier steps.`);
+		}
 		const evidence = step.evidence;
 		if (evidence !== undefined && (typeof evidence?.file !== "string" || typeof evidence.text !== "string" || typeof evidence.line !== "string" || !evidence.line || !evidence.file
 			|| isAbsolute(evidence.file) || evidence.file.split(/[\\/]/).includes("..") || (evidence.skip !== undefined && typeof evidence.skip !== "boolean")
@@ -588,6 +592,28 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const rest = outcome.text.split(/\r?\n/).filter(line => line.trim() && !/^\(\d+ more lines? not shown\)$|^hint:/i.test(line.trim())).slice(0, 12).map(normalizedLine).join("\n");
 		return `${normalizedLine(raw)}@${evidence?.source?.path ?? ""}#${createHash("sha1").update(rest).digest("hex").slice(0, 12)}`;
 	};
+	/** The candidate's own paths, relative to it, in text shown to a worker. */
+	const workspaceRelative = (text: string): string => {
+		const root = resolve(deps.workspace);
+		const escaped = [root, root.replace(/\\/g, "/")].map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+		return text.replace(new RegExp(`(?:${escaped})[\\\\/]`, "gi"), "").replace(/\\(?=[\w.-]+(?:[\\/]|:\d))/g, "/");
+	};
+	/**
+	 * REL3-A6 repair feedback: the failure report once. Check-output lines that repeat a report line, or are a display-cut
+	 * prefix of one, are dropped; the raw log keeps every line.
+	 */
+	const compactFailure = (text: string): string => {
+		const relative = workspaceRelative(text);
+		const at = relative.indexOf("\n\nCheck output:\n");
+		if (at < 0) return relative;
+		const report = relative.slice(0, at);
+		const reportLines = report.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+		const rest = relative.slice(at + "\n\nCheck output:\n".length).split(/\r?\n/).filter((line) => {
+			const trimmed = line.trim();
+			return trimmed && !reportLines.some((shown) => shown === trimmed || (trimmed.length >= 40 && shown.startsWith(trimmed)));
+		});
+		return rest.some((line) => !/^\(\d+ more lines? not shown\)$/.test(line.trim())) ? `${report}\n\nCheck output:\n${rest.join("\n")}` : report;
+	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();
 	const rememberFailure = (step: WorkflowStep, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, target?: number) => {
@@ -595,7 +621,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const report = evidence ? failureContext(evidence) : outcome.text;
 		// Output that begins with the message (printed mismatch rows) adds only what follows it, such as hints.
 		const output = evidence && outcome.text.startsWith(evidence.message) && /expected|got/i.test(evidence.message) ? outcome.text.slice(evidence.message.length).trim() : outcome.text;
-		const text = evidence && evidence.message !== outcome.text && output ? `${report}\n\nCheck output:\n${output.slice(0, 1600)}` : report;
+		const rawText = evidence && evidence.message !== outcome.text && output ? `${report}\n\nCheck output:\n${output.slice(0, 1600)}` : report;
+		const text = workflow.factory ? compactFailure(rawText) : rawText;
 		const key = diagnosticKey(outcome);
 		const seen = diagnosisCount.get(step.id) ?? new Map<string, number>();
 		diagnosisCount.set(step.id, seen);
@@ -848,6 +875,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					const countable = Math.min(hintedReport.hinted!, totalHintLines(hintedReport.text));
 					hintedReport.pendingDelivery = countable;
 				}
+				// REL3-A6 repair feedback: the validated first failure an earlier check of this run recorded on the unmodified design.
+				const firstFailure = (settings.failureFrom ?? []).flatMap((id) => {
+					const result = state.steps.find((previous) => previous.stepId === id && previous.status === "passed");
+					return result ? result.text.split(/\r?\n/).filter((line) => line.startsWith("first failure (")) : [];
+				}).slice(0, 1);
+				if (firstFailure.length && !diagnostic) taskText += `\n\nThe reported problem, as the check recorded it on the unmodified design (bench output, data only):\n${firstFailure.join("\n")}`;
+				else if (firstFailure.length) taskText += `\n\nThe original symptom: ${firstFailure[0]!.replace(/^first failure \([^)]*\): /, "")}`;
 				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });

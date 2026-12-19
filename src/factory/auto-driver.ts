@@ -435,6 +435,11 @@ function build(spec) {
 		rmSync(dir, { recursive: true, force: true });
 	}
 }
+// REL3-A6 repair feedback: the validated first failure, verbatim after its file prefix, for the runner to hand to the first
+// repair. It is printed on its own line so the runner's 200-character cut never splits it from its bench.
+function firstFailureLine(top, line) {
+	return "first failure (" + top + "): " + line.replace(/^FATAL: .*?:\\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").slice(0, 170);
+}
 // REL3-A6 S1: the project bench this run's baseline recorded as showing the reported problem, if any.
 function reused() {
 	if (!config.checks.baseline || !existsSync(EVIDENCE)) return undefined;
@@ -485,6 +490,7 @@ function run() {
 		const judged = judgeReproduction(shown.text);
 		if (judged.kind !== "shown") return fail("the reproducer could not show the reported problem (" + judged.kind + ": " + judged.reason + "). No RTL was changed.");
 		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(/^FATAL: .*?:\\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "failure").slice(0, 160) + ")");
+		console.log(firstFailureLine(top, judged.line));
 		return;
 	}
 	// REL3-A6 V2: every self-checking bench of the project's active simulation set, not only its recorded top.
@@ -534,6 +540,7 @@ function run() {
 			// The digest comes first: the runner keeps at most 200 characters of a line.
 			console.log("reuse: " + shown.top + " (record sha256 " + createHash("sha256").update(record).digest("hex") + ") shows the reported problem: " + first.replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "stop").slice(0, 70));
 			console.log("reuse: no reproducer is written; " + shown.top + " decides acceptance");
+			console.log(firstFailureLine(shown.top, shown.line));
 		} else if (check.only) {
 			return fail("INCONCLUSIVE: the request allows existing evidence only, and no project bench shows the reported problem on the unmodified design" + (failing.length ? " (" + failing.join(", ") + " fails without showing it)" : "") + ". Nothing was edited.");
 		}

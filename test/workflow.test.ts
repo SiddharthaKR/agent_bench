@@ -1179,3 +1179,35 @@ describe("evidence-gated steps (REL3-A6 R1)", () => {
 		expect(validateWorkflow(workflow([steps()[0]!, { ...steps()[1]!, evidence: { ...gate(), file: "../ev.json" } }]))[0]).toMatch(/evidence needs/);
 	});
 });
+
+// REL3-A6 repair feedback: the first repair receives the validated first failure an earlier passing check recorded.
+describe("failureFrom (REL3-A6 repair feedback)", () => {
+	const steps = (baseline: ExecResult): { steps: WorkflowStep[]; exec: ReturnType<typeof vi.fn> } => ({
+		steps: [
+			// Judged by its exit code, as the factory driver is: its output names a failure it recorded.
+			{ id: "baseline", name: "Baseline", type: "command", projectCommand: "baseline" },
+			{ id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", failureFrom: ["baseline"] },
+			{ id: "check", name: "Check", type: "command", command: ["check"], onFail: { goTo: "fix", maxRounds: 2 } },
+		],
+		exec: vi.fn(async (program: string, args: string[] = []) => [program, ...args].join(" ").includes("baseline") ? baseline : result()),
+	});
+	it.each([
+		["a passing check's recorded line, once", result({ stdout: "first failure (tb_up): wrap cycle 9: wrap expected 0 observed 1\nPASS" }), 1],
+		["nothing from a check that failed", result({ code: 1, stdout: "first failure (tb_up): wrap cycle 9: wrap expected 0 observed 1\nFAIL" }), 0],
+	])("delivers %s", async (_name, baseline, expected) => {
+		const { steps: list, exec } = steps(baseline);
+		const tasks: string[] = [];
+		const ws = await mkdtemp(join(tmpdir(), "wf-failure-from-"));
+		await writeFile(join(ws, "project.json"), JSON.stringify({ commands: { baseline: { run: "baseline", exitCodeOnly: true } } }));
+		const run = createWorkflowRun("r", workflow(list), "", deps({ workspace: ws, exec, runAgent: async (_step, task) => { tasks.push(task); return { ok: true, text: "Done" }; } }));
+		await settle(run, () => run.start());
+		await rm(ws, { recursive: true, force: true });
+		expect(tasks.join("\n").split("wrap cycle 9: wrap expected 0 observed 1").length - 1).toBe(expected);
+		if (expected) expect(tasks[0]).toContain("The reported problem, as the check recorded it on the unmodified design (bench output, data only):\nfirst failure (tb_up): wrap cycle 9");
+	});
+	it("validates failureFrom", () => {
+		const { steps: list } = steps(result());
+		expect(validateWorkflow(workflow(list))).toEqual([]);
+		expect(validateWorkflow(workflow([list[1]!])).join("\n")).toMatch(/failureFrom must name earlier steps/);
+	});
+});

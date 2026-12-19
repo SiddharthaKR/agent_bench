@@ -10,3 +10,6 @@ Synthetic, public files for offline replays of the matched GPT-OSS 20B A6 runs (
   disposable copy's simulation set; the frozen `fifo-active-srcset` fixture is not changed.
 - `l-oss7-reproducer.sv`: `l-oss7`'s round-2 reproducer, as recorded. It checks `empty` at the rising edge itself, before
   the write updates it, so it reports the stale value.
+- `l-oss9-round1-sync_fifo.sv`, `l-oss9-round2-sync_fifo.sv` and `l-oss9-round3-sync_fifo.sv`: the three repairs `l-oss9`'s
+  repair worker wrote (R3 `bf84a33`), as recorded: `(wr_ptr - rd_ptr) == DEPTH`, the `$signed` pointer variant, and a count
+  register whose simultaneous read and write lose the update. Each was rejected before synthesis.

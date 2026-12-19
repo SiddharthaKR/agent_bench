@@ -466,7 +466,10 @@ endmodule
 			const out = await realExec(process.execPath, ["driver.mjs", "reproduce"], { cwd: dir, timeoutMs: 60000 });
 			return out.stdout + out.stderr;
 		};
-		expect(await judge(true)).toMatch(/reproduced: the bench fails on the unmodified design \(first failure: wrap cycle \d+: wrap expected 0 observed 1\)/);
+		const shown = await judge(true);
+		expect(shown).toMatch(/reproduced: the bench fails on the unmodified design \(first failure: wrap cycle \d+: wrap expected 0 observed 1\)/);
+		// Repair feedback: the validated first failure on its own line, verbatim, for the first repair (non-FIFO control).
+		expect(shown).toMatch(/^first failure \(ab_reproducer_tb\): wrap cycle \d+: wrap expected 0 observed 1$/m);
 		expect(await judge(false)).toMatch(/the reproducer passes on the unmodified design/);
 	}, 120000);
 
@@ -678,4 +681,56 @@ it.each([
 	["read 0x1f instead of 0x2f from the register", false],
 ] as const)("reportsUnknowns(%j) is %s", (request, unknowns) => {
 	expect(reportsUnknowns(request)).toBe(unknowns);
+});
+
+// REL3-A6 repair feedback: what each repair request of the recorded l-oss9 sequence carries, through the real runner,
+// real Icarus and the public scoreboard. Offline replays measure delivery only, not the model's reasoning.
+describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · the l-oss9 repairs, replayed", () => {
+	const round = (n: number) => readFile(path.join(replay, `l-oss9-round${n}-sync_fifo.sv`), "utf8");
+	const count = (text: string, part: string) => text.split(part).length - 1;
+	const measure = (tasks: string[]) => {
+		if (process.env.A6_MEASURE) console.log("A6_MEASURE " + JSON.stringify(tasks.map((task) => ({ chars: task.length,
+			fill15: count(task, "fill cycle 15: full expected 0 observed 1 with 15 stored"), cycle301: count(task, "random cycle 301: full expected 1 observed 0 with 16 stored"),
+			timeout: count(task, "did not reach $finish"), absolutePaths: (task.match(/[A-Za-z]:\\[^\s]*candidate/g) ?? []).length }))));
+	};
+
+	// One replay per locale, shared by the extraction and history checks below.
+	const replays = new Map<string, Promise<Replay>>();
+	const l9 = (request: string) => {
+		if (!replays.has(request)) replays.set(request, (async () => {
+			const r = await runReplay(await a6Project(true), request, { testbench: [wrapChecks], implement: [await round(1), await round(2), await round(3)] });
+			measure(r.tasks);
+			return r;
+		})());
+		return replays.get(request)!;
+	};
+
+	it.each(requests)("delivers each candidate's own first failure once, without the candidate's path (%s)", async (_locale, request) => {
+		const r = await l9(request);
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual(["implement", "implement", "implement"]);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.original.after).toBe(r.original.before);
+		const [first, second, third] = r.tasks as [string, string, string];
+		// The first repair: the reused bench's recorded first failure, which l-oss9's worker never opened.
+		expect(count(first, "fill cycle 15: full expected 0 observed 1 with 15 stored")).toBe(1);
+		expect(first).not.toMatch(/cycle 301|did not reach/);
+		// Round 2: round 1's candidate failed at random cycle 301, shown once, without the candidate's absolute path.
+		expect(count(second, "random cycle 301: full expected 1 observed 0 with 16 stored")).toBe(1);
+		expect(second).toContain("hw/tb/tb_sync_fifo_scoreboard.sv:24");
+		expect(second).not.toMatch(/[A-Za-z]:\\[^\s]*candidate/);
+		expect(second).toContain("The original symptom: fill cycle 15: full expected 0 observed 1 with 15 stored");
+		expect(third).toMatch(/did not reach \$finish within 30 s/);
+		expect(count(third, "did not reach $finish")).toBe(1);
+		expect(third).not.toMatch(/timeout[^\n]*expected \d/);
+	}, 600000);
+
+	it.each(requests)("delivers the reproducer's recorded first failure to the first repair on the harness-bench route (%s)", async (_locale, request) => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, request, { testbench: [wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		const repair = r.tasks[1]!;
+		expect(count(repair, "full expected 0 observed 1")).toBe(1);
+		expect(repair).toMatch(/first failure \(ab_reproducer_tb\): full cycle \d+: full expected 0 observed 1/);
+	}, 300000);
 });

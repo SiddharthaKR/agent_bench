@@ -666,7 +666,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
 		// REL3-A6: a reproducer that cannot show the problem goes back, with the reason, to the independent bench writer only.
 		// REL3-A6 S1: both are skipped when the baseline recorded a project bench that shows the problem.
-		...(operation === "debug" ? [...(existingOnly ? [] : [gated(testbench, true), gated(command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), true)]), gated(implement)] : [implement, testbench]),
+		...(operation === "debug" ? [...(existingOnly ? [] : [gated(testbench, true), gated(command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), true)]), gated({ ...implement, failureFrom: [...(checkConfig.regression ? ["baseline"] : []), ...(existingOnly ? [] : ["reproduce"])] })] : [implement, testbench]),
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
 		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
 		...(checkConfig.regression ? [gated(command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 }))] : []),
@@ -711,7 +711,7 @@ export const AUTO_WORKFLOW_ID = "auto-factory";
 export function autoWorkflowShape(workflow: Workflow): string {
 	return JSON.stringify({
 		vars: workflow.vars, protect: workflow.protect, factory: workflow.factory,
-		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}), ...(step.evidence ? { evidence: step.evidence } : {}) })),
+		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks, ...(step.failureFrom ? { failureFrom: step.failureFrom } : {}) } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}), ...(step.evidence ? { evidence: step.evidence } : {}) })),
 	});
 }
 
