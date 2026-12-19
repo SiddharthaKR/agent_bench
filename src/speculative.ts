@@ -1,4 +1,4 @@
-import type { ServerConfig } from "./model.ts";
+import { isOllamaServer, type ServerConfig } from "./model.ts";
 
 export interface SpeculativeProbeResult {
 	compatible: boolean;
@@ -108,7 +108,7 @@ export async function fetchLoadedContextTokens(
 	timeoutMs = 3000,
 ): Promise<number | undefined> {
 	if (!server.model) return undefined;
-	if (/ollama|:11434\b/i.test(server.baseUrl)) return fetchOllamaContextTokens(server, fetchFn, timeoutMs);
+	if (isOllamaServer(server)) return fetchOllamaContextTokens(server, fetchFn, timeoutMs);
 	if (!isLmStudioServer(server)) return undefined;
 	const origin = server.baseUrl.replace(/\/+$/, "").replace(/\/v1$/i, "");
 	try {

@@ -265,6 +265,26 @@ describe("createStreamFn speculative decoding", () => {
 		const server = { baseUrl: "http://localhost:1234/v1", model: "qwen3", think: false };
 		await drain(createStreamFn({ server, serverId: "local", speculativeDecoding: false, tools: [], trace, fetchFn })(makeModel(server), ctx));
 		expect(bodies[0]).toMatchObject({think:false});
+		expect(bodies[0]).not.toHaveProperty("reasoning_effort");
+	});
+
+	it("REL3-A6: also sends reasoning_effort none to Ollama, whose OpenAI endpoint ignores think", async () => {
+		const sent = async (server: { baseUrl: string; model: string; think?: boolean; extra?: Record<string, unknown> }) => {
+			const bodies: Record<string, unknown>[] = [];
+			const fetchFn = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+				bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+				return sse([delta({ content: "ok" }, { finish_reason: "stop" }), "data: [DONE]\n\n"]);
+			}) as unknown as typeof fetch;
+			await drain(createStreamFn({ server, serverId: "s", speculativeDecoding: false, tools: [], trace, fetchFn })(makeModel(server), ctx));
+			return bodies[0];
+		};
+		expect(await sent({ baseUrl: "http://localhost:11434/v1", model: "qwen3-8b-ctx16k", think: false })).toMatchObject({ think: false, reasoning_effort: "none" });
+		expect(await sent({ baseUrl: "http://gpu-box.lan:11434/v1", model: "gemma4:12b", think: false })).toMatchObject({ reasoning_effort: "none" });
+		// An explicit setting in extra wins; without think: false nothing is added.
+		expect(await sent({ baseUrl: "http://localhost:11434/v1", model: "gpt-oss:20b", think: false, extra: { reasoning_effort: "low" } })).toMatchObject({ reasoning_effort: "low" });
+		expect(await sent({ baseUrl: "http://localhost:11434/v1", model: "qwen3:8b" })).not.toHaveProperty("reasoning_effort");
+		// Other servers keep the existing body.
+		expect(await sent({ baseUrl: "https://api.example.com/v1", model: "big", think: false })).not.toHaveProperty("reasoning_effort");
 	});
 
 	it("sends draft_model only when compatible and reports status once when incompatible", async () => {

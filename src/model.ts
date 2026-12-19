@@ -70,6 +70,21 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
  * parse error, which the bounded native_tool_parse retry handles.
  */
 export const LOCAL_OLLAMA_REPLY_CAP = 4096;
+
+/** An Ollama server, by host name or its default port. */
+export function isOllamaServer(server: Pick<ServerConfig, "baseUrl">): boolean {
+	return /ollama|:11434\b/i.test(server.baseUrl.trim());
+}
+
+/**
+ * Request fields that turn reasoning off for a profile with `think: false`. Ollama's OpenAI-compatible
+ * endpoint ignores `think` (REL3-A6 probe: qwen3 still reasoned) and honours `reasoning_effort: "none"`,
+ * so Ollama gets both. An explicit `extra.reasoning_effort` wins. Other servers keep `think: false` only.
+ */
+function thinkingOff(server: ServerConfig): Record<string, unknown> {
+	if (server.think !== false) return {};
+	return isOllamaServer(server) && server.extra?.reasoning_effort === undefined ? { think: false, reasoning_effort: "none" } : { think: false };
+}
 const MAX_PARSE_RETRIES = 2;
 const TOOL_PARSE_ERROR = /in tool call|in call to tool|expected '[^']*' prefix/;
 export function replyTokenLimit(server: ServerConfig): unknown {
@@ -473,7 +488,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			// empty (seen with Gemma 4 on Ollama). Text after @end is ignored by the parser instead.
 			const body: Record<string, unknown> = {
 				...server.extra,
-				...(server.think === false ? { think: false } : {}),
+				...thinkingOff(server),
 				...(replyTokenLimit(server) !== undefined ? { max_tokens: replyTokenLimit(server) } : {}),
 				model: server.model,
 				messages,
