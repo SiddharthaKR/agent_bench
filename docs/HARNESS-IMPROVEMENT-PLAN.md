@@ -1864,6 +1864,15 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 - **`7bca685` · current request dropped (P0).** On a later turn the fitter kept the session's first question and dropped the current one. The system prompt was counted twice (it is in the messages and passed as `systemPrompt`), so the 20k-character FPGA prompt alone estimated 13.4k of 11,468 tokens at 16k context. The current request is now protected and the prompt counted once. This affects every multi-turn FPGA Agent session at 16k. GPT-OSS repair workers in l-oss15/16 were not affected (4.8k prompt, history grew normally).
 - **`10bc3fa` · not-found errors.** `read_file`, `replace_lines`, `edit_text` and `compile` now name up to three likely files. The order is a wrong prefix, the same name, the same stem, then a shared word. Nothing is opened for the model.
 - **`7f3bef2` · read guard.** A reply naming a project module (an HDL file stem) with nothing read this turn gets the existing read-before-answer reminder. Before this, the guard had no tests.
+- **Factory probes (R3 `c722331`, standalone Factory session, the same profile).** The first attempt hung on a probe bug of mine (the driver read `status` instead of `state.status`), was stopped and is not counted.
+
+| Probe | English | Japanese |
+|---|---|---|
+| Plan rejected | pass: card shown, declined, 0 runs, 0 writes | pass |
+| Approved verify-only | pass: regression and review passed, 0 changed files, "verified, not applied", project unchanged | pass |
+| Bounded edit (line-1 comment), apply declined | run failed truthfully. The edit landed in the candidate, but Qwen's acceptance bench read X before showing reset in all 3 rounds; the harness hint said so. 14 requests, 94 s | run failed truthfully. The worker also changed `empty` (unrequested); the project's own regression bench caught it. 54 requests, 295 s |
+
+Every Factory chat, bench writer, implementer and reviewer request went to `qwen3-8b-ctx16k` with the same settings. Open projects stayed unchanged in all runs. The Japanese failed lead showed the English status word (「…: failed。」), fixed in `2daa011` with a failing-first test. The bounded edit did not reach a verified candidate in either language; the causes are model bench quality and edit scope, which the independent checks caught.
 - **Remaining observations, not fixed.** JA r1 used `===` for `edit_text`; later runs used `replace_lines`. In JA r2, a read question attempted `edit_text` (error, nothing proposed or written). The read-before-answer reminder note is English model text shown verbatim in both editions, as before.
 
 **REL3-A6/J3 handoff freshness fix and GPT-OSS comparison · R3 `ce27604` (separately labelled; not pooled with `l-oss10–14`).**
