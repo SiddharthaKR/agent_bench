@@ -1321,3 +1321,51 @@ describe("order-preserving retry diff (REL3-A6 harness 2)", () => {
 		expect(previous(pure.second)).toMatch(/\(\d+ more lines changed only in whitespace\)/);
 	});
 });
+
+// REL3-A6 / C1 #3, from q3-1 (Qwen3) and l-oss16 (GPT-OSS): a retry saved the same revision an earlier round had already
+// failed with, and the checks ran on it again. That revision's verdict is known: refuse it once with the earlier failure.
+describe("a repeated failed revision (REL3-A6 / C1)", () => {
+	async function rounds(third: string): Promise<{ tasks: string[]; checksBefore: number[]; status: string }> {
+		const ws = await mkdtemp(join(tmpdir(), "wf-repeat-"));
+		try {
+			await writeFile(join(ws, "rtl.sv"), "module m;\nassign y = 0;\nendmodule\n");
+			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q", checks: ["check"] }] }));
+			await writeFile(join(ws, "project.json"), "{}");
+			const store = await mkdtemp(join(tmpdir(), "wf-repeat-store-"));
+			const tasks: string[] = [];
+			const checksBefore: number[] = [];
+			let checks = 0;
+			const exec = vi.fn(async () => { checks++; return result({ code: 1, stdout: `FAIL: y cycle ${checks}: y expected 9 observed ${checks}` }); });
+			const edits = ["module m;\nassign y = 1;\nendmodule\n", "module m;\nassign y = 2;\nendmodule\n", third, "module m;\nassign y = 3;\nendmodule\n"];
+			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.sv" }] };
+			const run = createWorkflowRun("r", { ...workflow([fix, { ...command, onFail: { goTo: "fix", maxRounds: 5 } }]), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({
+				workspace: ws, factoryCandidate: true, factoryCheckpointDir: store, workerOutputs: (step) => (step.outputs ?? []).flatMap((out) => out.path ? [out.path] : []),
+				knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" }, exec,
+				runAgent: async (_step, task) => {
+					checksBefore.push(checks);
+					const edit = edits[tasks.length];
+					tasks.push(task);
+					if (edit) await writeFile(join(ws, "rtl.sv"), edit);
+					return { ok: true, text: "Done" };
+				},
+			}));
+			await settle(run, () => run.start());
+			return { tasks, checksBefore, status: run.state.status };
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	}
+	it.each([
+		["the same text", "module m;\nassign y = 1;\nendmodule\n"],
+		["the same text reindented", "module m;\n    assign y  = 1;\n\nendmodule\n"],
+	])("refuses round 1's failed revision saved again as %s, without rerunning its check", async (_name, third) => {
+		const { tasks, checksBefore } = await rounds(third);
+		// The third save repeats round 1: no check runs on it, and the next attempt is told why.
+		expect(checksBefore).toEqual([0, 1, 2, 2, 3].slice(0, checksBefore.length));
+		expect(tasks[3]).toContain("Rejected: rtl.sv is the same revision round 1 saved, which failed Check: y cycle 1: y expected 9 observed 1. Make a different change.");
+	});
+	it("checks a revision that only resembles an earlier one", async () => {
+		const { checksBefore } = await rounds("module m;\nassign y = 4;\nendmodule\n");
+		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+	});
+});

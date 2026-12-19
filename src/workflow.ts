@@ -549,6 +549,17 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	/** Steps whose last edit was rejected for damaging the best revision, with the full reason, and the retries each has had. */
 	const damaged = new Map<string, string>();
 	const damageRetries = new Map<string, number>();
+	/**
+	 * REL3-A6 / C1: the revision each editing step saved this round, and every revision a failed round left, with that
+	 * round's failure. A revision equal to a failed one, cosmetic whitespace aside, has a known verdict (q3-1, l-oss16).
+	 */
+	const roundRevision = new Map<string, { round: number; key: string }>();
+	const failedRevisions = new Map<string, string>();
+	const revisionKey = (stepId: string, texts: { path: string; text: string }[]): string => [stepId, ...texts.map((entry) => `${entry.path}\n${entry.text.split(/\r?\n/)
+		.map((line) => line.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => i % 2 ? part : part.replace(/\s+/g, " ")).join("").trim()).filter(Boolean).join("\n")}`)].join("\0");
+	const rememberFailedRevisions = (summary: string): void => {
+		for (const { round, key } of roundRevision.values()) if (round === state.round && !failedRevisions.has(key)) failedRevisions.set(key, `round ${round} saved, which failed ${summary}`);
+	};
 	/** A step that saved no change, or whose check reported the same diagnostic twice, must be retried differently. */
 	const ownedTexts = async (step: AgentStep): Promise<{ path: string; text: string }[]> => {
 		const texts: { path: string; text: string }[] = [];
@@ -660,6 +671,9 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const shown = changes.slice(0, 6).map((line) => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 120)}`);
 		return [`${entry.path}: ${shown.join(" ")}${changes.length > shown.length ? ` (${changes.length - shown.length} more changed lines)` : ""}`];
 	}).join("; ");
+	/** The first line of a check's failure, without the file prefix and FAIL word, for a one-line record. */
+	const firstFailureLine = (outcome: Pick<StepOutcome, "text" | "failureEvidence">): string => workspaceRelative((outcome.failureEvidence?.message ?? outcome.text).split(/\r?\n/).find((line) => line.trim()) ?? "")
+		.replace(/^FATAL: .*?:\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\s*/i, "").slice(0, 160);
 	/**
 	 * One earlier attempt. In a factory run it pairs the change saved in this round with the first line of the result on
 	 * that candidate; elsewhere it keeps the worker's own summary.
@@ -667,8 +681,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const attemptLine = (check: string, verdict: "failed" | "rejected", outcome?: Pick<StepOutcome, "text" | "failureEvidence">): string => {
 		if (!workflow.factory) return `- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${check} ${verdict}`;
 		const change = roundEdits.get(state.round)?.join("; ") ?? "no edit recorded in this round";
-		const first = outcome ? workspaceRelative((outcome.failureEvidence?.message ?? outcome.text).split(/\r?\n/).find((line) => line.trim()) ?? "")
-			.replace(/^FATAL: .*?:\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\s*/i, "").slice(0, 160) : "";
+		const first = outcome ? firstFailureLine(outcome) : "";
 		const rolledBack = outcome && /Rolled back to the best revision/.test(outcome.text) ? " (rolled back)" : "";
 		return `- round ${state.round}: ${change} -> ${check} ${verdict}${first ? `: ${first}` : ""}${rolledBack}`;
 	};
@@ -1013,6 +1026,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (result.limit === "time") timedOutAgents.add(step.id);
 				else timedOutAgents.delete(step.id);
 				let unchanged = before !== undefined && before === await ownedFingerprint(settings);
+				let repeatedRevision: string | undefined;
 				if (unchanged && (result.ok || result.limit) && deps.workerOutputs && (!settings.tools || settings.tools.includes("write_file"))) {
 					const modules = [...result.text.matchAll(/\bmodule\s+(?:automatic\s+)?([A-Za-z_$][\w$]*)\b[\s\S]*?\bendmodule\b/g)];
 					if (modules.length === 1) {
@@ -1038,6 +1052,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (beforeTexts && !unchanged) {
 					const after = await ownedTexts(settings);
 					lastEdit.set(step.id, editDiff(beforeTexts, after));
+					const key = revisionKey(step.id, after);
+					roundRevision.set(step.id, { round: state.round, key });
+					const known = workflow.factory ? failedRevisions.get(key) : undefined;
+					if (known) repeatedRevision = `Rejected: ${after.map((entry) => entry.path).join(", ")} ${after.length > 1 ? "are" : "is"} the same revision ${known}. Make a different change.`;
 					roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), changeSummary(beforeTexts, after) || "no edit"]);
 				} else if (beforeTexts) roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), "no edit"]);
 				if (unchanged) {
@@ -1074,6 +1092,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						damaged.set(step.id, reason.slice(0, 1800));
 						outcome = { ...outcome, ok: false, text: reason };
 					} else damaged.delete(step.id);
+				}
+				if (repeatedRevision && !damaged.has(step.id)) {
+					// The checks already judged this revision: give its owner the earlier failure instead of running them again.
+					state.log.push(`Round ${state.round}: ${step.name} saved a revision an earlier round failed with; its checks are not run again.`);
+					damaged.set(step.id, repeatedRevision);
+					outcome = { ...outcome, ok: false, text: repeatedRevision };
 				}
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
@@ -1403,7 +1427,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					damageRetries.set(step.id, (damageRetries.get(step.id) ?? 0) + 1);
 					const reason = damaged.get(step.id)!;
 					damaged.delete(step.id);
-					state.log.push(`Round ${state.round}: ${step.name} was rejected for damaging the best revision. Giving it the reason for one more attempt.`);
+					state.log.push(`Round ${state.round}: ${step.name} was rejected for ${reason.startsWith("Rejected: this edit damaged") ? "damaging the best revision" : "repeating a revision an earlier round failed with"}. Giving it the reason for one more attempt.`);
 					rememberFailure(step, { text: reason }, index);
 					attempts.push(attemptLine(step.name, "rejected", { text: reason }));
 					state.round++;
@@ -1416,6 +1440,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 						rememberFailure(step, res.outcome, target);
 						attempts.push(attemptLine(step.name, "failed", res.outcome));
+						rememberFailedRevisions(`${step.name}: ${firstFailureLine(res.outcome)}`);
 						state.round++;
 						index = target;
 						waiting(index);
@@ -1464,6 +1489,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 					if (!failedOutcome.kept) rememberFailure(failedStep, failedOutcome.outcome, target);
 					attempts.push(attemptLine(failedStep.name, "failed", failedOutcome.kept ? undefined : failedOutcome.outcome));
+					if (!failedOutcome.kept) rememberFailedRevisions(`${failedStep.name}: ${firstFailureLine(failedOutcome.outcome)}`);
 					state.round++;
 					index = target;
 					waiting(index);
