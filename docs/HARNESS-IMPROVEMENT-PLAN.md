@@ -1850,6 +1850,14 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**REL3-A6 S2 live public case · s2-1, R3 `fd19762`, GPT-OSS 20B (LM Studio).** A port-free report, so the scoreboard is not reused: "The FIFO in stream_top holds only 15 words instead of 16. Fix it, then run synthesis only. Do not generate a bitstream." Same fixture and constraints, scoreboard kept in sim_1, apply declined.
+- **Route.** The baseline recorded the scoreboard as failing before the repair and declined it as the reproduction ("the request names no port of stream_top"): correct. S2 then could not render the harness bench: "The harness cannot generate the reproducer bench for stream_top (no process runs on the rising edge of clk)". `stream_top` is a wrapper whose clocked logic is in `u_fifo`. The limitation was shown on the plan card, and the whole-bench worker fallback ran.
+- **Result.** The worker's bench left its counters `wcnt` and `rcnt` uninitialised (X), so it never reached `$finish`. Reproduce timed out twice; no RTL was changed and no build ran. Truthful final: "failed, not verified". Original unchanged. 6 model calls, 2,333 output tokens, 474 s.
+- **Findings, not fixed tonight (design decisions).**
+  1. The S2 scaffold reads the active edge only from the target's own processes, so a wrapper top always falls back to a model-written bench. Following the clock into instantiated project modules would let S2 cover wrappers. That is a shared change to `renderReproducerBench` and needs its own controls.
+  2. Scope came from the module the request names (`stream_top`), so "Edit only: hw/rtl/stream_top.sv". The defect is in `sync_fifo.sv`, which the Agent's handoff named; handoff findings are context only and never scope, by design. Without a sanctioned rule, a repair could not have succeeded. Mapping "the FIFO" to `sync_fifo` would be the synonym matching R3 rules out. The user decides whether the plan card should offer instantiated submodules as an editable scope.
+- **S2 status.** The live path exercises the fallback, not the harness scaffold. S2 scaffold evidence remains offline only.
+
 **Broad regression · R3 `e465d3a` (overnight).** 108 files (the 39 listed suites plus `test/context` and `web/src/work`): **1486/1487**. The only failure is the known pre-existing `edit-policy-arms` "full default profile" hash (actual `56413deb…`, expected `735f09f1…`), unchanged since before this series and not refreshed. The flaky `session.stop()` test passed this time. Root and web typecheck clean.
 
 **REL3-A6 bitstream milestone, passed · run b1, R3 `fb38c46`, real Vivado 2025.2 (verify-only Factory route, GPT-OSS session).** The verified repair (above) on a disposable copy of `fifo-active-srcset` with valid constraints. Original tree sha256 is unchanged (`0df09b51…`); nothing was applied.
