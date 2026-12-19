@@ -10,7 +10,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { recoverNativeCall } from "./native-calls.ts";
 import { longFetch } from "./long-fetch.ts";
 import { estimateTokens } from "./context.ts";
-import { INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
+import { EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
 import { probeSpeculativeDecoding } from "./speculative.ts";
 import type { ParsedCall, ToolHelp, TraceWriter } from "./types.ts";
 
@@ -589,7 +589,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					type: "toolCall",
 					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
-					arguments: { problem: "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.", raw: "(empty reply)" },
+					arguments: { problem: EMPTY_REPLY_PROBLEM, raw: /^(?:length|max_tokens)$/i.test(reply.finish ?? "") ? EMPTY_AT_LIMIT_RAW : "(empty reply)" },
 				});
 			} else if (parsed.kind === "final" && reply.cutOffCall) {
 				// The reply limit cut the call's arguments. Running half a file would be worse than asking again.

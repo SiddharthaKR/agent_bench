@@ -3,6 +3,11 @@ import type { ParsedCall, ParsedReply, ToolHelp } from "./types.ts";
 /** Name used when a reply cannot be read as a tool call. */
 export const INVALID_CALL = "invalid_call";
 
+/** The problem sent back for a reply with no visible text; counters classify invalid calls by it. */
+/** The raw text recorded for an empty reply that stopped at the output limit (typically all reasoning). */
+export const EMPTY_AT_LIMIT_RAW = "(empty reply at the output limit)";
+export const EMPTY_REPLY_PROBLEM = "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.";
+
 const FENCE = "```";
 
 function isWord(s: string): boolean {

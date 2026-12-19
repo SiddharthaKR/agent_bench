@@ -517,6 +517,46 @@ it("uses the unavailable result without a code API hook", async () => {
 	expect(JSON.parse(await readFile(path.join(result.traceDir, "summary.json"), "utf8"))).toMatchObject({ questions: 1, unanswered: 1 });
 });
 
+describe("REL3-A6 step 1: reply failures and real tool results are counted apart", () => {
+	it("separates reasoning-only replies at the output limit, malformed calls, blocked repeats, successful and failed tools", async () => {
+		await writeFile(path.join(workspace, "spec.md"), "Build a gain block.\n");
+		await writeFile(path.join(workspace, "m.v"), "module m; endmodule\n");
+		const script: { content: string; reasoning?: string; finish: string }[] = [
+			{ content: "", reasoning: "thinking ".repeat(50), finish: "length" },
+			{ content: "", reasoning: "thinking ".repeat(50), finish: "length" },
+			{ content: "", reasoning: "thinking ".repeat(50), finish: "length" },
+			{ content: "@tool read_file\npath: spec.md\n@end", finish: "stop" },
+			{ content: "@tool compile\nfiles: m.v\n@end", finish: "stop" },
+			{ content: "@tool write_file\n---\nmodule m; endmodule\n@end", finish: "stop" },
+			{ content: "Done.", finish: "stop" },
+		];
+		let n = 0;
+		const fetchFn = (async () => {
+			const step = script[n++] ?? { content: "Done.", finish: "stop" };
+			return new Response(JSON.stringify({
+				choices: [{ message: { role: "assistant", content: step.content, ...(step.reasoning ? { reasoning: step.reasoning } : {}) }, finish_reason: step.finish }],
+				usage: { prompt_tokens: 100, completion_tokens: step.finish === "length" ? 4096 : 20, total_tokens: 120 },
+			}), { status: 200, headers: { "content-type": "application/json" } });
+		}) as unknown as typeof fetch;
+		const failingCompile: Exec = async () => ({ code: 1, stdout: "", stderr: "m.v:1: syntax error", timedOut: false, notFound: false });
+		const result = await runAgent({
+			agentDir, workspace, task: "Write a gain block.", server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] }, runsDir, exec: failingCompile, fetchFn,
+		});
+
+		// Executed engineering tools only: one read that worked and one compile that failed.
+		expect(result.toolCalls).toBe(2);
+		expect(result.toolErrors).toBe(1);
+		// Protocol failures: three empty replies (all reasoning-only at the limit) and one malformed call.
+		expect(result.invalidCalls).toBe(4);
+		expect(result.replyFailures).toEqual({ emptyAtLimit: 3, empty: 0, malformed: 1 });
+		// The loop guard blocked the third identical empty reply: still one reply failure, not two.
+		expect(result.blocked).toBe(1);
+		const summary = JSON.parse(await readFile(path.join(result.traceDir, "summary.json"), "utf8"));
+		expect(summary).toMatchObject({ toolCalls: 2, toolErrors: 1, invalidCalls: 4, replyFailures: { emptyAtLimit: 3, empty: 0, malformed: 1 }, blocked: 1 });
+	});
+});
+
 describe("trace streaming metrics and stopReason", () => {
 	it("records ttftMs and genTokPerSec from a streaming model with set delays", async () => {
 		const encoder = new TextEncoder();

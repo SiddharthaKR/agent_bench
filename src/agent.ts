@@ -28,7 +28,7 @@ import type { HostConfig } from "./config.ts";
 import type { HostManager, HostToolContext } from "./tools/hosts/index.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
-import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
+import { EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { createCloudTool } from "./cloud/tool.ts";
 import type { CloudConfig } from "./shared/cloud.ts";
 import type { sendCloud } from "./cloud/providers.ts";
@@ -166,9 +166,13 @@ export interface RunResult {
 	modelCalls: number;
 	/** What the switches actually delivered during this run. */
 	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number } };
+	/** Engineering tools that ran; the synthetic invalid_call for an unusable reply is not one. */
 	toolCalls: number;
 	toolErrors: number;
+	/** Unusable replies, sent back to the model as invalid_call; split by kind in replyFailures. */
 	invalidCalls: number;
+	/** emptyAtLimit: no visible text and the reply stopped at the output limit (typically all reasoning). */
+	replyFailures: { emptyAtLimit: number; empty: number; malformed: number };
 	invalidRetries: number;
 	invalidRetriesParsed: number;
 	blocked: number;
@@ -462,6 +466,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let toolCalls = 0;
 		let toolErrors = 0;
 		let invalidCalls = 0;
+		const replyFailures = { emptyAtLimit: 0, empty: 0, malformed: 0 };
 		let invalidRetries = 0;
 		let invalidRetriesParsed = 0;
 		let awaitingInvalidRetry = false;
@@ -633,7 +638,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				});
 			} else if (event.type === "tool_execution_end") {
 				const text: string = event.result?.content?.[0]?.text ?? "";
-				toolCalls++;
+				if (event.toolName !== INVALID_CALL) toolCalls++;
 				if (!event.isError && ["write_file", "replace_lines", "edit_text"].includes(event.toolName)) saved = true;
 				// Verilog files changed since they last compiled; checked before the run may end.
 				if (!event.isError && ["write_file", "replace_lines", "edit_text", "tb_skeleton", "tb_checks"].includes(event.toolName)) {
@@ -661,6 +666,9 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				}
 				if (event.toolName === INVALID_CALL) {
 					invalidCalls++;
+					if (!String(lastArgs.problem ?? "").startsWith(EMPTY_REPLY_PROBLEM)) replyFailures.malformed++;
+					else if (lastArgs.raw === EMPTY_AT_LIMIT_RAW) replyFailures.emptyAtLimit++;
+					else replyFailures.empty++;
 					awaitingInvalidRetry = true;
 					pendingInvalidTool = extractToolName(String(lastArgs.raw ?? ""));
 				} else {
@@ -680,7 +688,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				}
 				editsBefore.delete(event.toolCallId);
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text, ...(edit ? { edit } : {}) });
-				say(`${String(toolCalls).padStart(3)}. ${event.toolName} ${event.isError ? "✗" : "✓"} ${short(text)}`);
+				say(`${String(toolCalls + invalidCalls).padStart(3)}. ${event.toolName} ${event.isError ? "✗" : "✓"} ${short(text)}`);
 			}
 		});
 
@@ -741,6 +749,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			toolCalls,
 			toolErrors,
 			invalidCalls,
+			replyFailures,
 			invalidRetries,
 			invalidRetriesParsed,
 			blocked: guard.blocked,
