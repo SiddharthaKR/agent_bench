@@ -20,7 +20,7 @@ export interface TimingEvidence { clockPeriodNs?: number; resetReleased?: boolea
 
 export type TimingVerdict =
 	| { kind: "late" | "early"; /** Clock cycles; undefined unless the rows are shown to be consecutive edges. */ cycles?: number; basis?: CycleBasis; /** Printed rows between a value and its copy. */ rowShift: number; matched: number; rows: number; first: Mismatch }
-	| { kind: "stuck"; value: string; possibly: boolean }
+	| { kind: "stuck"; value: string }
 	| { kind: "unknown-value"; value: string; afterReset: boolean; first: Mismatch };
 
 const VALUE = String.raw`[^\s,;()]+`;
@@ -52,7 +52,6 @@ export function normalizeValue(raw: string): string {
 }
 
 const unknownValue = (value: string): boolean => /^[0-9a-f]*[xz][0-9a-fxz]*$/.test(value) && !/^[0-9a-f]+$/.test(value);
-const zeroValue = (value: string): boolean => /^-?0+$/.test(value);
 
 /** Every `expected X, got Y` style line (either order, optional time and signal) in output order. Rows with equal values are not mismatches. */
 export function parseMismatches(lines: string[]): Mismatch[] {
@@ -114,13 +113,13 @@ export function timingVerdict(lines: string[], evidence: TimingEvidence = {}): T
 	const rows = [...bySignal.values()].sort((a, b) => b.length - a.length)[0] ?? [];
 	if (!rows.length) return undefined;
 	const first = rows[0]!;
-	if (rows.length >= 2 && rows.every((row) => row.got === first.got)) return { kind: "stuck", value: first.got, possibly: false };
+	// Stuck needs repeated results (the entry's cause): one wrong value is not "every result" (REL3-A6, l-oss9).
+	if (rows.length >= 2 && rows.every((row) => row.got === first.got)) return { kind: "stuck", value: first.got };
 	const basis = consecutiveEdges(rows, evidence);
 	const late = shifted(rows, 1);
 	if (late) return { kind: "late", ...late, ...(basis ? { cycles: late.rowShift, basis } : {}), rows: rows.length, first };
 	const early = shifted(rows, -1);
 	if (early) return { kind: "early", ...early, ...(basis ? { cycles: early.rowShift, basis } : {}), rows: rows.length, first };
-	if (rows.length === 1 && zeroValue(first.got) && !zeroValue(first.expected)) return { kind: "stuck", value: first.got, possibly: true };
 	return undefined;
 }
 
@@ -143,7 +142,7 @@ export function timingHint(lines: string[], evidence: TimingEvidence = {}): { id
 			}
 			return { id, text: `Hint: the output is ${verdict.kind} by ${plural(verdict.cycles)} (each wrong value equals the expected value from ${plural(verdict.cycles)} ${word}, on consecutive ${verdict.basis === "waveform" ? "edges at the waveform clock period" : "numbered cycles"}). ${body(id)}` };
 		}
-		case "stuck": return { id: "sim-stuck-output", text: `Hint: ${verdict.possibly ? "the output may be stuck. " : ""}${body("sim-stuck-output", verdict.value)}` };
+		case "stuck": return { id: "sim-stuck-output", text: `Hint: ${body("sim-stuck-output", verdict.value)}` };
 		case "unknown-value":
 			return verdict.afterReset
 				? { id: "sim-x-after-reset", text: `Hint: the output is x or z after reset was released (${describeRow(verdict.first)}). ${body("sim-x-after-reset")}` }

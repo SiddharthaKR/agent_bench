@@ -59,10 +59,17 @@ describe("timingVerdict", () => {
 		expect((timingVerdict(rows([[1, 2], [2, 3], [3, 4], [4, 5]])) as { cycles?: number }).cycles).toBeUndefined();
 		expect(timingVerdict(rows([[1, 2], [2, 3], [3, 4], [4, 5]]))).toMatchObject({ kind: "early", rowShift: 1 });
 	});
-	it("finds an output stuck at the reset value, also from a single zero", () => {
-		expect(timingVerdict(rows([[1, 0], [1, 0], [2, 0]]))).toMatchObject({ kind: "stuck", value: "0", possibly: false });
-		expect(timingVerdict(rows([[5, 0]]))).toMatchObject({ kind: "stuck", value: "0", possibly: true });
+	it("finds an output stuck at the reset value only from repeated results", () => {
+		expect(timingVerdict(rows([[1, 0], [1, 0], [2, 0]]))).toMatchObject({ kind: "stuck", value: "0" });
+		// REL3-A6: one wrong value is not "every result": the entry's own cause needs repeated results while the
+		// expected values change. In l-oss9 one "full expected 1 observed 0" drew "every result is 0 … never updates".
+		expect(timingVerdict(rows([[5, 0]]))).toBeUndefined();
 		expect(timingVerdict(rows([[5, 3]]))).toBeUndefined();
+	});
+	it("gives no stuck hint for the single l-oss9 scoreboard mismatch", () => {
+		const out = ["hw/tb/tb_sync_fifo_scoreboard.sv:24: FAIL: random cycle 301: full expected 1 observed 0", "FAIL: tb_sync_fifo_scoreboard: the bench reported a failure"];
+		expect(timingHint(out)).toBeUndefined();
+		expect(commandSimHints(out, out, true).join("\n")).not.toMatch(/stuck|every result/);
 	});
 	it("calls an x or z value unknown, and after reset only with reset evidence", () => {
 		expect(timingVerdict(["FAIL q expected 1, got x"])).toMatchObject({ kind: "unknown-value", afterReset: false });
