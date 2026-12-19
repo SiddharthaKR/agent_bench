@@ -565,30 +565,38 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		return texts.length ? texts.map(entry => entry.text).join("\u0000") : undefined;
 	};
 	/**
-	 * The changed lines of an edit. A removed and an added line that differ only in whitespace are left out and counted,
-	 * so a reindented file still shows its real change (REL3-A6 l-oss12).
+	 * The changed lines of an edit, aligned in order on a whitespace-blind key (REL3-A6 harness 2). An aligned pair that
+	 * differs only in indentation or spacing is counted, not shown, so a reindented file still shows its real change
+	 * (l-oss12). A line is never cancelled against an identical line elsewhere, so a swap or a move stays visible. Spacing
+	 * inside string literals and preprocessor lines counts as a change. Only this retry display is affected.
 	 */
 	const meaningfulChanges = (old: string, text: string): { changes: { kind: string; text: string }[]; whitespace: number } => {
-		const changes = lineDiff(old, text, 0).filter(line => line.kind !== "same");
-		const key = (line: string) => line.replace(/\s+/g, " ").trim();
-		const removed = new Map<string, number>();
-		for (const line of changes) if (line.kind !== "add") removed.set(key(line.text), (removed.get(key(line.text)) ?? 0) + 1);
-		const paired = new Map<string, number>();
-		for (const line of changes) {
-			const k = key(line.text);
-			if (line.kind === "add" && (removed.get(k) ?? 0) > (paired.get(k) ?? 0)) paired.set(k, (paired.get(k) ?? 0) + 1);
+		const split = (value: string) => value === "" ? [] : value.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+		const key = (line: string) => {
+			const trimmed = line.trim();
+			if (trimmed.startsWith("`")) return trimmed;
+			return trimmed.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => i % 2 ? part : part.replace(/\s+/g, " ")).join("");
+		};
+		const before = split(old);
+		const after = split(text);
+		const keysBefore = before.map(key).join("\n");
+		const keysAfter = after.map(key).join("\n");
+		// lineDiff returns nothing when no key changed: then every differing line is cosmetic.
+		if (keysBefore === keysAfter) return { changes: [], whitespace: before.filter((line, index) => line !== after[index]).length };
+		const aligned = lineDiff(keysBefore, keysAfter, Number.MAX_SAFE_INTEGER);
+		const changes: { kind: string; text: string }[] = [];
+		let whitespace = 0;
+		let i = 0;
+		let j = 0;
+		for (const line of aligned) {
+			if (line.kind === "same") {
+				if (before[i] !== after[j]) whitespace++;
+				i++;
+				j++;
+			} else if (line.kind === "add") changes.push({ kind: "add", text: after[j++] ?? "" });
+			else changes.push({ kind: "del", text: before[i++] ?? "" });
 		}
-		const dropped = new Map<string, { add: number; remove: number }>();
-		const kept = changes.filter(line => {
-			const k = key(line.text);
-			const limit = paired.get(k) ?? 0;
-			const seen = dropped.get(k) ?? { add: 0, remove: 0 };
-			dropped.set(k, seen);
-			const side = line.kind === "add" ? "add" : "remove";
-			if (seen[side] < limit) { seen[side]++; return false; }
-			return true;
-		});
-		return { changes: kept, whitespace: [...paired.values()].reduce((sum, n) => sum + n, 0) };
+		return { changes, whitespace };
 	};
 	/** The changed lines of an owner's last edit, so its next attempt sees exactly what did not work. */
 	const editDiff = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap(entry => {

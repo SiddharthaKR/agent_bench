@@ -763,3 +763,33 @@ describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · a reindented edit, re
 		expect(edit).toMatch(/whitespace/);
 	}, 600000);
 });
+
+// REL3-A6 harness 2: why a swap of two nonblocking updates must stay visible in retry feedback. With both enables high
+// the later update wins, so the two orders give different counts (an independent simulation, not the harness).
+describe.skipIf(!hasSimulator)("REL3-A6 harness 2 · statement order decides simultaneous updates", () => {
+	it("gives different counts for the two orders when both enables are high", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "a6-order-"));
+		dirs.push(dir);
+		const counter = (name: string, first: string, second: string) => `module ${name} (input logic clk, wr, rd, output logic [3:0] count);
+	initial count = 4'd5;
+	always_ff @(posedge clk) begin
+		${first}
+		${second}
+	end
+endmodule
+`;
+		await writeFile(path.join(dir, "counters.sv"), counter("inc_last", "if (rd) count <= count - 1;", "if (wr) count <= count + 1;") + counter("dec_last", "if (wr) count <= count + 1;", "if (rd) count <= count - 1;"));
+		await writeFile(path.join(dir, "tb.sv"), `module tb;
+	logic clk = 0, wr = 1, rd = 1;
+	logic [3:0] a, b;
+	inc_last u_a (.clk, .wr, .rd, .count(a));
+	dec_last u_b (.clk, .wr, .rd, .count(b));
+	initial begin #1 clk = 1; #1 $display("ORDER %0d %0d", a, b); $finish; end
+endmodule
+`);
+		const compiled = spawnSync("iverilog", ["-g2012", "-o", "sim.vvp", "counters.sv", "tb.sv"], { cwd: dir, env, encoding: "utf8" });
+		expect(compiled.status, compiled.stderr).toBe(0);
+		const ran = spawnSync("vvp", ["sim.vvp"], { cwd: dir, env, encoding: "utf8" });
+		expect(ran.stdout).toContain("ORDER 6 4");
+	});
+});

@@ -1250,3 +1250,74 @@ describe("earlier attempts in a factory run (REL3-A6 repair feedback)", () => {
 		}
 	});
 });
+
+// REL3-A6 harness 2: the compact retry diff ignores only cosmetic whitespace, in order. Pairing equal lines anywhere in
+// the file hid a swap of two nonblocking updates, which changes the result when both enables are high.
+describe("order-preserving retry diff (REL3-A6 harness 2)", () => {
+	const block = (lines: string[], indent = "\t\t") => `module m (input logic clk, wr, rd, output logic [3:0] count);\n\talways_ff @(posedge clk) begin\n${lines.map((line) => indent + line).join("\n")}\n\tend\nendmodule\n`;
+	const inc = "if (wr) count <= count + 1;";
+	const dec = "if (rd) count <= count - 1;";
+	/** Saves `edit` in round 1 and an unrelated change in round 2; returns the round-2 and round-3 worker inputs. */
+	async function retries(original: string, edit: string): Promise<{ second: string; third: string }> {
+		const ws = await mkdtemp(join(tmpdir(), "wf-order-"));
+		try {
+			await writeFile(join(ws, "rtl.sv"), original);
+			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q", checks: ["check"] }] }));
+			await writeFile(join(ws, "project.json"), "{}");
+			const store = await mkdtemp(join(tmpdir(), "wf-order-store-"));
+			const tasks: string[] = [];
+			let call = 0;
+			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.sv" }] };
+			const exec = vi.fn(async () => result({ code: 1, stdout: `FAIL: count cycle ${tasks.length}: count expected 1 observed 0` }));
+			const run = createWorkflowRun("r", { ...workflow([fix, { ...command, onFail: { goTo: "fix", maxRounds: 3 } }]), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({
+				workspace: ws, factoryCandidate: true, factoryCheckpointDir: store, workerOutputs: (step) => (step.outputs ?? []).flatMap((out) => out.path ? [out.path] : []),
+				knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" }, exec,
+				runAgent: async (_step, task) => {
+					tasks.push(task);
+					call++;
+					if (call === 1) await writeFile(join(ws, "rtl.sv"), edit);
+					if (call === 2) await writeFile(join(ws, "rtl.sv"), edit.replace("endmodule", "// round 2\nendmodule"));
+					return { ok: true, text: "Done" };
+				},
+			}));
+			await settle(run, () => run.start());
+			return { second: tasks[1] ?? "", third: tasks[2] ?? "" };
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	}
+	const previous = (task: string) => task.slice(task.indexOf("Your previous edit"), task.indexOf("The check"));
+	const history = (task: string) => task.slice(task.indexOf("Earlier attempts:"));
+
+	it.each([
+		["a swap of two updates", block([inc, dec]), block([dec, inc])],
+		["a swap with a reindent", block([inc, dec]), block([dec, inc], "    ")],
+	])("keeps %s visible in the next diff and in the later history", async (_name, original, edit) => {
+		const { second, third } = await retries(original, edit);
+		expect(previous(second)).toMatch(/[-+] \s*if \((?:wr|rd)\) count <= count [+-] 1;/);
+		expect(history(third)).toMatch(/- round 1: rtl\.sv: .*if \((?:wr|rd)\) count <= count [+-] 1;/);
+	});
+	it("keeps a repeated assignment moved across a guard", async () => {
+		const original = block(["count <= count;", "if (wr) begin", "count <= count + 1;", "end"]);
+		const edit = block(["if (wr) begin", "count <= count;", "count <= count + 1;", "end"]);
+		const { second } = await retries(original, edit);
+		expect(previous(second)).toMatch(/[-+] \s*count <= count;/);
+	});
+	it("keeps a change of spacing inside a string", async () => {
+		const original = block(['$display("full  %0d", count);']);
+		const edit = block(['$display("full %0d", count);']);
+		const { second } = await retries(original, edit);
+		expect(previous(second)).toContain('$display("full %0d", count);');
+		expect(previous(second)).toContain('$display("full  %0d", count);');
+	});
+	it("shows a real edit buried under 40 reindented lines, and keeps a pure reindent compact", async () => {
+		const body = Array.from({ length: 40 }, (_, i) => `r${i} <= r${i} + 1;`);
+		const original = block([...body, "full <= (count == 15);"]);
+		const { second } = await retries(original, block([...body, "full <= (count == 16);"], "    "));
+		expect(previous(second)).toContain("full <= (count == 16);");
+		expect(previous(second)).toMatch(/\(\d+ more lines changed only in whitespace\)/);
+		const pure = await retries(original, block([...body, "full <= (count == 15);"], "    "));
+		expect(previous(pure.second).split("\n").filter((line) => /^[-+] /.test(line))).toEqual([]);
+		expect(previous(pure.second)).toMatch(/\(\d+ more lines changed only in whitespace\)/);
+	});
+});
