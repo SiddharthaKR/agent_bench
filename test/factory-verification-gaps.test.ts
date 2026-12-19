@@ -32,7 +32,7 @@ const good = "assign full = wr_ptr[AW-1:0] == rd_ptr[AW-1:0] && wr_ptr[AW] != rd
 const sha = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
 
 /** A disposable copy of the frozen fixture with the A6 defect injected, as the live trials prepared it. */
-async function a6Project(scoreboard: boolean): Promise<string> {
+async function a6Project(scoreboard: boolean, edit: (bench: string) => string = (bench) => bench): Promise<string> {
 	const dir = await mkdtemp(path.join(tmpdir(), "a6-replay-"));
 	dirs.push(dir);
 	const root = path.join(dir, "my project");
@@ -43,7 +43,7 @@ async function a6Project(scoreboard: boolean): Promise<string> {
 	await writeFile(fifo, text.replace(good, "assign full = (wr_ptr - rd_ptr) >= DEPTH - 1;"));
 	if (scoreboard) {
 		// The project's own public reference bench, a second member of its active simulation set (no Bench setup).
-		await cp(path.join(replay, "tb_sync_fifo_scoreboard.sv"), path.join(root, "hw", "tb", "tb_sync_fifo_scoreboard.sv"));
+		await writeFile(path.join(root, "hw", "tb", "tb_sync_fifo_scoreboard.sv"), edit(await readFile(path.join(replay, "tb_sync_fifo_scoreboard.sv"), "utf8")));
 		const xpr = path.join(root, "hw", "vivado", "demo_prj", "demo_prj.xpr");
 		const xml = await readFile(xpr, "utf8");
 		const entry = xml.match(/( *)<File Path="\$PPRDIR\/\.\.\/\.\.\/tb\/tb_stream_top\.sv">[\s\S]*?<\/File>\r?\n/)!;
@@ -232,6 +232,21 @@ describe.skipIf(!hasSimulator)("REL3-A6 V2 · an independent behavioral check de
 		expect(r.original.after).toBe(r.original.before);
 	}, 300000);
 
+	// A project bench that cannot reach its own coverage says nothing about the RTL. On the defective original it fails
+	// on the defect first; after a correct repair it reaches its coverage check, and the run stops instead of sending the
+	// repair worker back (previously 3 repair rounds).
+	it.each(requests)("stops at the first incomplete-coverage result instead of retrying the repair (%s)", async (_locale, request) => {
+		const root = await a6Project(true, (bench) => bench.replace("&& wraps >= 2))", "&& wraps >= 1000))"));
+		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual(["testbench", "implement"]);
+		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard fails on the unmodified design/);
+		expect(r.stepText("regression")).toMatch(/INCONCLUSIVE: tb_sync_fifo_scoreboard: coverage incomplete/);
+		expect(r.log).toMatch(/no worker was sent back/);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.verified).toBe(false);
+	}, 300000);
+
 	it.each(requests)("verifies a correct repair with the unchanged reproducer and the scoreboard, then synthesizes once (%s)", async (_locale, request) => {
 		const root = await a6Project(true);
 		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
@@ -259,7 +274,7 @@ async function reproduceWith(bench: string, extra: Record<string, unknown> = {})
 	const ports = [["clk", "input"], ["rst", "input"], ["wr_en", "input"], ["wr_data", "input"], ["rd_en", "input"], ["rd_data", "output"], ["full", "output"], ["empty", "output"]];
 	await writeFile(path.join(dir, "checks", "bench-auto.json"), JSON.stringify({
 		simulator: "icarus", design: ["sync_fifo.sv"], include: [], original: {},
-		checks: { reproduce: { files: ["tb.sv"], seconds: 60, reproduce: true, target: "sync_fifo", inputs: ports.filter(([n, d]) => d === "input" && n !== "clk").map(([n]) => n), reported: ["full"], unknowns: false, ...extra } },
+		checks: { reproduce: { files: ["tb.sv"], seconds: 60, reproduce: true, target: "sync_fifo", inputs: ports.filter(([n, d]) => d === "input" && n !== "clk").map(([n]) => n), ports: ports.map(([n]) => n), reset: { name: "rst", activeLow: false }, reported: ["full"], unknowns: false, ...extra } },
 	}));
 	await writeFile(path.join(dir, "driver.mjs"), AUTO_DRIVER_SOURCE);
 	const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
@@ -294,6 +309,11 @@ describe.skipIf(!hasSimulator)("REL3-A6 V1 · evidence rules for a reproducer", 
 		["an unrelated known-value mismatch", benchWith(`$fatal(1, "FAIL: rd_data expected 05 observed %h", rd_data);`), /names none of the signals in the report \(full\)/],
 		["a PASS marker printed before the failure", benchWith(`$display("PASS"); $fatal(1, "FAIL: full expected 0 observed %b", full);`), /printed a success marker before its first failure/],
 		["a bench that never drives the design", benchWith(`$fatal(1, "FAIL: full expected 0 observed 1 after 15 writes");`, { reset: false, drive: false }), /never changed an input of sync_fifo/],
+		// Gap review: equal values, inputs that only change while reset holds the design, and a reported value the design
+		// did not have when the bench stopped (made up, or sampled before the edge updated it).
+		["equal expected and observed values", benchWith(`$fatal(1, "FAIL: full after 15 writes: expected 1 observed %b", full);`), /expected and observed values are equal/],
+		["writes made only while reset is held", benchWith(`$fatal(1, "FAIL: full after 16 writes: expected 1 observed %b", full);`, { reset: false, writes: 16 }), /changed no input of sync_fifo outside reset/],
+		["a made-up observed value", benchWith(`$fatal(1, "FAIL: full after 15 writes: expected 1 observed 0");`), /full was 1 when the bench stopped/],
 	])("rejects %s", async (_name, bench, reason) => {
 		const out = await reproduceWith(bench);
 		expect(out.code, out.text).toBe(1);
@@ -310,6 +330,14 @@ describe.skipIf(!hasSimulator)("REL3-A6 V1 · evidence rules for a reproducer", 
 		const out = await reproduceWith(bench, extra);
 		expect(out.text).toMatch(/reproduced: the bench fails on the unmodified design/);
 		expect(out.code).toBe(0);
+	}, 60000);
+
+	// l-oss7: the recorded round-2 reproducer checks empty at the rising edge, before the write updates it. Even with
+	// empty among the reported signals, the stale value it reports is not what the design held.
+	it("rejects l-oss7's edge-sampled reproducer by the design's own value", async () => {
+		const out = await reproduceWith(await readFile(path.join(replay, "l-oss7-reproducer.sv"), "utf8"), { reported: ["full", "empty"] });
+		expect(out.code, out.text).toBe(1);
+		expect(out.text).toMatch(/reports empty observed 1, but empty was 0 when the bench stopped/);
 	}, 60000);
 
 	it("reports a missing simulator as unavailable, which stops the run instead of retrying a worker", async () => {

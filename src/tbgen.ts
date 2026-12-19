@@ -47,3 +47,9 @@ export async function writeDumpScript(testbench: string): Promise<void> {
 		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 	}
 }
+
+/** The reset input among a module's inputs, by its conventional name, and whether it is active low. Shared by the bench tools. */
+export function resetPortOf(inputs: readonly string[]): { name: string; activeLow: boolean } | undefined {
+	const name = inputs.find((port) => /^(?:aresetn|(?:rst|reset)(?:n|_n)?(?:_i)?)$/i.test(port));
+	return name === undefined ? undefined : { name, activeLow: /^(?:a?reset|rst)_?n/i.test(name) };
+}

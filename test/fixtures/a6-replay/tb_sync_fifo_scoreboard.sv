@@ -3,7 +3,7 @@
 // a write is accepted when the FIFO is not full, a read when it is not empty, and rd_data shows the oldest word while not
 // empty. Inputs change on the falling edge and are held through the rising edge. The DUT's flags never decide whether
 // the reference accepts a transfer, so a wrong flag cannot hide a missing or extra transfer. Every boundary case must be
-// observed, or the bench fails as inconclusive.
+// observed, or the bench reports INCONCLUSIVE: a stimulus gap, not a design failure.
 module tb_sync_fifo_scoreboard;
 	localparam int WIDTH = 8, DEPTH = 16;
 	logic clk = 0, rst = 1, wr_en = 0, rd_en = 0;
@@ -65,7 +65,7 @@ module tb_sync_fifo_scoreboard;
 		repeat (DEPTH + 1) step("final drain", 0, 1);
 		for (int i = 0; i < 2000; i++) step("random", ($urandom % 3) != 0, ($urandom % 2) != 0);
 		if (!(seen_full && seen_drain && seen_full_after_wrap && seen_partial_after_wrap && seen_both_partial && seen_both_full && seen_both_empty && seen_blocked_write && seen_blocked_read && wraps >= 2))
-			$fatal(1, "FAIL: coverage incomplete: full %0d drain %0d full-after-wrap %0d partial-after-wrap %0d both-partial %0d both-full %0d both-empty %0d blocked-write %0d blocked-read %0d wraps %0d",
+			$fatal(1, "INCONCLUSIVE: coverage incomplete: full %0d drain %0d full-after-wrap %0d partial-after-wrap %0d both-partial %0d both-full %0d both-empty %0d blocked-write %0d blocked-read %0d wraps %0d",
 				seen_full, seen_drain, seen_full_after_wrap, seen_partial_after_wrap, seen_both_partial, seen_both_full, seen_both_empty, seen_blocked_write, seen_blocked_read, wraps);
 		$display("PASS: reference scoreboard, %0d writes, %0d reads, %0d wraps, capacity %0d", writes, reads, wraps, DEPTH);
 		$finish;

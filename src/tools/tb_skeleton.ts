@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolContext, ToolSpec } from "../types.ts";
-import { benchHeaders, DUMP_SCRIPT_BODY, DUMP_SCRIPT_NAME } from "../tbgen.ts";
+import { benchHeaders, DUMP_SCRIPT_BODY, DUMP_SCRIPT_NAME, resetPortOf } from "../tbgen.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 
@@ -27,8 +27,9 @@ export async function planTbSkeleton(args: Record<string, unknown>, ctx: ToolCon
 		if (!named && header.name === "tb") return { ok: false as const, text: "The design module is named tb; use a different design module name." };
 		const inputs = header.ports.filter(port => port.direction === "input");
 		const clock = inputs.find(port => /^(?:clk|clock)|(?:clk|clock)$|^(?:clk|clock)_i$/i.test(port.name));
-		const reset = inputs.find(port => /^(?:aresetn|(?:rst|reset)(?:n|_n)?(?:_i)?)$/i.test(port.name));
-		const low = reset && /^(?:a?reset|rst)_?n/i.test(reset.name);
+		const resetPort = resetPortOf(inputs.map(port => port.name));
+		const reset = resetPort && inputs.find(port => port.name === resetPort.name);
+		const low = resetPort?.activeLow;
 		const bench = named ? "tb_" + header.name : "tb";
 		const lines = ["`timescale 1ns/1ps", "module " + bench + ";", "\tinitial begin", '\t\t$dumpfile("dump.vcd");', "\t\t$dumpvars(0, " + bench + ");", "\tend", "\t// TODO: add stimulus and checks below."];
 		const needed = new Set(header.ports.flatMap(port => port.range.match(/[a-zA-Z_][\w$]*/g) ?? []));

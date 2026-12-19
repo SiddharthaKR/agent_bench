@@ -16,6 +16,7 @@ import { lintBackendOf } from "../tools/rtl_lint.ts";
 import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { HANDOFF_FINDINGS_LIMIT } from "../shared/handoff.ts";
 import { shapes } from "./hdl_shape.ts";
+import { resetPortOf } from "../tbgen.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
 /**
@@ -459,7 +460,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
 	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
-	const checkConfig: Record<string, { top?: string; tops?: string[]; baseline?: boolean; inputs?: string[]; reported?: string[]; unknowns?: boolean; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; tops?: string[]; baseline?: boolean; inputs?: string[]; ports?: string[]; reset?: { name: string; activeLow: boolean }; reported?: string[]; unknowns?: boolean; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	// REL3-A6 V2: every self-checking bench in the active simulation set runs, its recorded top first. A bench module is
 	// one defined in the set's files that nothing instantiates; Vivado records only one of them as the top.
 	const instantiated = new Set(facts.modules.flatMap((m) => m.instances.map((i) => i.module)));
@@ -492,7 +493,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		const ports = [...(declared?.ports ?? new Map<string, string>())].map(([name, decl]) => ({ name, direction: decl.split(" ")[0]! }));
 		const inputs = ports.filter((p) => p.direction === "input" && !/clk|clock/i.test(p.name)).map((p) => p.name);
 		const reported = ports.map((p) => p.name).filter((name) => nameAppears(request, name));
-		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true, target: target.name, inputs, reported, unknowns: reportsUnknowns(request) };
+		const reset = resetPortOf(ports.filter((p) => p.direction === "input").map((p) => p.name));
+		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request) };
 		// A project bench that already fails on the unmodified design is recorded at the baseline, not a stop.
 		if (checkConfig.regression) checkConfig.baseline = { ...checkConfig.regression, baseline: true };
 		if (checkConfig.regression) limitations.push("A project bench that already fails on the unmodified design is recorded at the baseline and must pass after the repair.");

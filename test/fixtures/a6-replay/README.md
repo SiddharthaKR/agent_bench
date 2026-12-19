@@ -8,3 +8,5 @@ Synthetic, public files for offline replays of the matched GPT-OSS 20B A6 runs (
   after the pointers wrap, and the acceptance bench that passed it.
 - `tb_sync_fifo_scoreboard.sv`: an independent reference scoreboard at depth 16, written for these replays. Tests add it to a
   disposable copy's simulation set; the frozen `fifo-active-srcset` fixture is not changed.
+- `l-oss7-reproducer.sv`: `l-oss7`'s round-2 reproducer, as recorded. It checks `empty` at the rising edge itself, before
+  the write updates it, so it reports the stale value.

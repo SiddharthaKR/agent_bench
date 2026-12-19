@@ -124,7 +124,7 @@ function fail(message) {
 }
 // A missing or broken tool is not evidence about the design or the bench: the workflow stops instead of asking a worker.
 function failResult(result) {
-	return fail((result.kind === "unavailable" ? "UNAVAILABLE: " : "") + result.reason);
+	return fail((result.kind === "unavailable" ? "UNAVAILABLE: " : result.kind === "inconclusive" ? "INCONCLUSIVE: " : "") + result.reason);
 }
 function show(result) {
 	const text = (result.stdout ?? "") + (result.stderr ?? "");
@@ -160,14 +160,17 @@ function instancePaths(image, target) {
 	}
 	return paths;
 }
-// A harness-owned monitor, compiled as a second top: it reports the first change of each target input after time 0.
-// The bench never sees it, and its lines carry no failure or success words.
-function monitorSource(paths, inputs) {
+// A harness-owned monitor, compiled as a second top: it reports the first change of each target input after time 0,
+// telling changes while reset holds the design from changes outside reset, and the target's port values when the
+// simulation stops. The bench never sees it, and its lines carry no failure or success words.
+function monitorSource(paths, inputs, ports, reset) {
 	const lines = ["module ab_activity_monitor;"];
 	paths.forEach((p, i) => inputs.forEach((port, j) => {
-		lines.push("\\tbit seen_" + i + "_" + j + " = 0;");
-		lines.push("\\tinitial forever begin @(" + p + "." + port + "); if ($time > 0 && !seen_" + i + "_" + j + ") begin seen_" + i + "_" + j + " = 1; $display(\\"AB_ACTIVITY " + p + "." + port + " %0t\\", $time); end end");
+		const held = reset && port !== reset.name ? p + "." + reset.name + " === 1'b" + (reset.activeLow ? "0" : "1") : "1'b0";
+		lines.push("\\tbit seen_" + i + "_" + j + " = 0, held_" + i + "_" + j + " = 0;");
+		lines.push("\\tinitial forever begin @(" + p + "." + port + "); if ($time > 0) begin if (" + held + ") begin if (!held_" + i + "_" + j + ") begin held_" + i + "_" + j + " = 1; $display(\\"AB_ACTIVITY_IN_RESET " + p + "." + port + " %0t\\", $time); end end else if (!seen_" + i + "_" + j + ") begin seen_" + i + "_" + j + " = 1; $display(\\"AB_ACTIVITY " + p + "." + port + " %0t\\", $time); end end end");
 	}));
+	if (paths.length === 1) lines.push("\\tfinal begin", ...ports.map((port) => "\\t\\t$display(\\"AB_FINAL " + port + " %b\\", " + paths[0] + "." + port + ");"), "\\tend");
 	lines.push("endmodule", "");
 	return lines.join("\\n");
 }
@@ -189,7 +192,7 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		if (monitor && target && monitor.inputs.length) {
 			const paths = instancePaths(image, target);
 			const source = path.join(dir, "ab_activity_monitor.sv");
-			writeFileSync(source, monitorSource(paths, monitor.inputs));
+			writeFileSync(source, monitorSource(paths, monitor.inputs, monitor.ports ?? [], monitor.reset));
 			compile = spawnSync("iverilog", ["-g2012", "-s", top, "-s", "ab_activity_monitor", "-o", image, ...include, ...files.map((file) => path.resolve(file)), source], { encoding: "utf8", timeout: 120000 });
 			if (compile.error || compile.status !== 0) return { ok: false, kind: "unavailable", text: (compile.stdout ?? "") + (compile.stderr ?? ""), reason: "the harness activity monitor did not compile for " + paths.join(", ") };
 		}
@@ -206,6 +209,10 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		// $task's ... must be ..." when the bench loads, whether or not the check runs: a broken bench, not a failure.
 		const misuse = /^ERROR: .+:\\d+: \\$\\w+'s .+ must be .*$/m.exec(output);
 		if (misuse) return { ok: false, kind: "invalid", text, reason: "Icarus rejected a system task call in the bench (" + misuse[0].replace(/^ERROR: .*?:\\d+: /, "") + ")" };
+		// REL3-A6: a bench whose first verdict line says INCONCLUSIVE (its own coverage was not reached, for example) gives
+		// no evidence about the design, so no worker is asked to change it.
+		const verdictLine = output.split(/\\r?\\n/).find((line) => /\\bINCONCLUSIVE:/.test(line) || /\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(line.replace(/^FATAL: .*?:\\d+: (?=INCONCLUSIVE:)/, "")));
+		if (verdictLine && /\\bINCONCLUSIVE:/.test(verdictLine)) return { ok: false, kind: "inconclusive", text, reason: verdictLine.slice(verdictLine.indexOf("INCONCLUSIVE:") + 13).trim() };
 		// Failure evidence wins over any success line.
 		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(output)) return { ok: false, kind: "mismatch", text, reason: "the bench reported a failure" };
 		if (sim.status !== 0) return { ok: false, kind: "invalid", text, reason: "simulation exited with " + sim.status + " without reporting a failure" };
@@ -240,12 +247,48 @@ function judgeReproduction(text) {
 	const observed = field(line, "observed|got|actual|saw|read");
 	if (expected === undefined || observed === undefined) return { kind: "inconclusive", reason: "its first failure gives no expected and observed values; print check, cycle, expected and observed" };
 	const inputs = check.inputs ?? [];
-	if (inputs.length && !/^AB_ACTIVITY /m.test(text)) return { kind: "invalid", reason: "the bench never changed an input of " + check.target + " after time 0" };
+	if (inputs.length && !/^AB_ACTIVITY /m.test(text)) {
+		return { kind: "invalid", reason: /^AB_ACTIVITY_IN_RESET /m.test(text) ? "the bench changed no input of " + check.target + " outside reset, so no transaction reached it" : "the bench never changed an input of " + check.target + " after time 0" };
+	}
 	if (unknownOnly(observed) && !check.unknowns) return { kind: "invalid", reason: "its first failure reads only unknown (x/z) values; drive inputs away from the sampling edge, after reset" };
-	const reported = check.reported ?? [];
+	if (!unknownOnly(observed) && normalized(expected) === normalized(observed)) return { kind: "inconclusive", reason: "its first failure's expected and observed values are equal (" + observed + ")" };
 	const names = (name) => new RegExp("(?:^|[^A-Za-z0-9_$])" + name.replace(/[$]/g, "\\\\$") + "(?![A-Za-z0-9_$])").test(line);
+	const reported = check.reported ?? [];
 	if (reported.length && !reported.some(names)) return { kind: "inconclusive", reason: "its first failure names none of the signals in the report (" + reported.join(", ") + ")" };
+	// The design's own value of the one port the failure names, when the bench stopped at that failure ($fatal), must be
+	// the value it reports. A made-up value, or one sampled before the clock edge updated it, differs.
+	const named = (check.ports ?? []).filter(names);
+	const stopped = /^FATAL: /.test(line);
+	if (stopped && named.length === 1 && !unknownOnly(observed)) {
+		const final = new RegExp("^AB_FINAL " + named[0].replace(/[$]/g, "\\\\$") + " ([01xzXZ]+)$", "m").exec(text)?.[1];
+		if (final && /^[01]+$/.test(final)) {
+			const actual = BigInt("0b" + final);
+			const limit = (1n << BigInt(final.length)) - 1n;
+			const options = candidates(observed);
+			// A value wider than the port is a derived quantity (a count, for example), not the port's own value.
+			if (options.length && options.some((v) => v <= limit) && !options.some((v) => v === actual)) {
+				return { kind: "invalid", reason: "it reports " + named[0] + " observed " + observed + ", but " + named[0] + " was " + actual + " when the bench stopped; sample after the edge updates it" };
+			}
+		}
+	}
 	return { kind: "shown", line };
+}
+function normalized(value) {
+	return value.replace(/^\\d*'[sS]?[bBoOdDhH]/, "").replace(/^0[xX]/, "").replace(/_/g, "").replace(/^0+(?=.)/, "").toLowerCase();
+}
+// The values a printed token can stand for: one with an explicit radix, otherwise each radix its digits allow.
+function candidates(value) {
+	const digits = (text, radix) => {
+		const clean = text.replace(/_/g, "").toLowerCase();
+		if (!({ 2: /^[01]+$/, 8: /^[0-7]+$/, 10: /^[0-9]+$/, 16: /^[0-9a-f]+$/ })[radix].test(clean)) return [];
+		let v = 0n;
+		for (const c of clean) v = v * BigInt(radix) + BigInt(parseInt(c, 16));
+		return [v];
+	};
+	const sized = /^\\d*'[sS]?([bBoOdDhH])(.+)$/.exec(value);
+	if (sized) return digits(sized[2], { b: 2, o: 8, d: 10, h: 16 }[sized[1].toLowerCase()]);
+	if (/^0[xX]/.test(value)) return digits(value.slice(2), 16);
+	return [...digits(value, 10), ...digits(value, 16), ...digits(value, 2), ...(/^0[bB]/.test(value) ? digits(value.slice(2), 2) : [])];
 }
 // The design top elaborates with every added module somewhere beneath it: an unused file that compiles is not a delivered feature.
 function elaborate(files, top, modules) {
@@ -403,7 +446,7 @@ function run() {
 		// REL3-C1: the reproducer runs on the sealed original design and must report a mismatch there. A pass, a broken
 		// bench or an unavailable simulator proves nothing about the reported problem, so no repair may start.
 		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
-		const shown = simulate(original, top, check.seconds, check.target, "", { inputs: check.inputs ?? [] });
+		const shown = simulate(original, top, check.seconds, check.target, "", { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset });
 		show({ stdout: shown.text });
 		if (shown.kind === "unavailable") return failResult(shown);
 		if (shown.ok) return fail("the reproducer passes on the unmodified design, so the reported problem is not shown. No RTL was changed.");
@@ -422,6 +465,7 @@ function run() {
 		result = simulate(files, each, limit.seconds, undefined, limit.note);
 		show({ stdout: result.text });
 		if (result.kind === "unavailable") return failResult(result);
+		if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + each + ": " + result.reason);
 		// A debug task's baseline: a project bench that already fails with a reported mismatch on the unmodified design
 		// is recorded, not a stop. It must pass after the repair like every other project bench.
 		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); continue; }
