@@ -748,10 +748,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const promptNow = activePrompt();
 					const base = applyCompaction(trimContext(messages));
 					const budget = currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+					// REL3-A6 / C1: the current request survives fitting; the session's first one was the only request kept before.
+					const current = base.findLast((message) => requestOwners.has(message));
+					const keep = current ? [current] : [];
 					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
-						return fitContext(base, { budget, systemPrompt: promptNow });
+						return fitContext(base, { budget, systemPrompt: promptNow, keep });
 					}
-					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil });
+					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil, keep });
 					if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
 						const keptTail = base.length - result.tailStart;
 						compaction = { upToCount: Math.max(0, messages.length - keptTail), summary: result.summaryMessage };

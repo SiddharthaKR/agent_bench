@@ -471,6 +471,24 @@ describe("session", () => {
 		expect(session.events.some((e) => e.type === "proposal")).toBe(false);
 		expect(await readFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(fifo);
 	});
+	// REL3-A6 / C1 #3, from the Qwen3 LM4 probe: on the second turn's third request the history kept the session's first
+	// question and dropped the current one (the system prompt was counted twice), so the model answered the first again.
+	it.each([
+		["English", "In one sentence, what does a FIFO do?", "What value is PROBE_SEED set to? Read the file."],
+		["Japanese", "同期 FIFO とは何か、一文で答えてください。", "PROBE_SEED はいくつに設定されていますか？ファイルを読んで確認してください。"],
+	])("keeps the current request in every request of a later turn (%s)", async (_locale, first, second) => {
+		await writeFile(path.join(root, "agents", "fpga", "prompt.md"), "You are an FPGA engineer.\n" + "Read the file before you answer.\n".repeat(190));
+		const model = fakeModel(["A FIFO stores data in order.", "@tool read_file\npath: FIFO RTL\n@end", "@tool read_file\npath: FIFO.v\n@end", "Done."]);
+		const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake", contextTokens: 4096 }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, exec: okExec, fetchFn: model.fetchFn });
+		for (const text of [first, second]) {
+			const done = idleAfterWork(session);
+			session.send(text);
+			await done;
+		}
+		expect(model.requests).toHaveLength(4);
+		for (const request of model.requests.slice(1)) expect(request.messages.map((m) => m.content)).toContain(second);
+		expect(model.requests[3]!.messages.map((m) => m.content)).toContain("A FIFO stores data in order.");
+	});
 	it("still reminds a repair request that leaves its fix only in the reply", async () => {
 		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
 		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
