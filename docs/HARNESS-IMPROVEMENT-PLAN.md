@@ -1334,6 +1334,21 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**2026-12-19 · REL3-A6 Step 1 · Trace reconciliation of p-q16, p-q16f and p-g16 (driver `a6run.mts`, R3 `8b6d65b` + `56d95df`).** Every run was direct mode, temperature 0.2, 16K alias and `think: false` requested, with the Vivado synthesis-only plan approved once. Counts come from per-worker `trace.jsonl` and `summary.json` and from the workflow `run.json`, joined by worker trace directory. Each terminal response is counted once. Prompts and reasoning stay local.
+
+| Run | Model | Requests | Reasoning-only at the 4096 cap | Blocked repeats / loop stops | Real tools ok / failed | Output tokens (reported) | Workflow result |
+|---|---|---:|---:|---:|---:|---:|---|
+| p-q16 | qwen3-8b-ctx16k, original task | 34 | 27 | 8 / 2 | 5 / 1 | 126,270 | reproduced in round 1; 3 wrong `full` edits; the last one, `(wr_ptr+1)==rd_ptr`, hung regression for 301 s; failed in round 3 |
+| p-q16f | qwen3-8b-ctx16k, focused task | 19 | 16 | 6 / 3 | 1 / 1 | 69,121 | reproduced in round 1; all 3 implement workers 5/5 empty and stopped as loops; failed at implement with no edit |
+| p-g16 | gemma4-12b-ctx16k | 10 | 7 | 0 / 0 | 3 / 1 | 32,490 | reproduced in round 2; 2 implement workers 2/2 empty at their 600 s limit; regression passed on the unchanged design; acceptance failed |
+
+- The 27 and 16 invalid events equal the workers' summed `invalidCalls`, and every one is a reasoning-only reply cut at 4096 output tokens with empty visible text. None is malformed syntax. `toolErrors` is 0 by design: it counts real tool failures only. The workers' `toolCalls` includes the synthetic `invalid_call`, so a worker that ran no tool reports `toolCalls 5, toolErrors 0`. The A6 driver printed only the latter. The single real tool failure per run is the session's `run_workflow`, which reports the failed workflow.
+- Thinking was on in every request despite `think: false`: every response carries a reasoning field, gemma included. The effective request is unverified (Step 2).
+- Tools offered to the Factory implement worker: `read_file`, `search_code`, `replace_lines`, `write_file`. Testbench writer: `read_file`, `write_file`, `replace_lines`, `calc_numbers`. `repo_map`, `trace_drivers` and lint are not offered. `search_code` was called 0 times in 3 runs, and most implement responses never reached any call. Error-library hints were enabled; 0 eligible and 0 delivered, because every compile passed (7 PASS, 0 FAIL) and simulation failures do not trigger hints. A zero-use result here cannot show whether search or navigation would have helped.
+- Time: testbench writers often ended at their 300 s limit and implement workers at 600 s. Workflow `implement` is labelled `passed` after a time-limit stop with "no change saved" (p-g16, and p-q16 in round 3). The p-q16 regression hang used 301 s against a 0.74 s baseline.
+- Model versus harness: the empty replies are an adapter or server failure until Step 2 shows otherwise. The three wrong `full` expressions in p-q16, each made with compile feedback, are model limitations. The `passed` label after no change, the full-length hang and the repeated identical empty-reply retries are harness issues for Steps 3–4.
+- p-q4k (qwen3:8b, served context 4096, thinking on) was still running when this entry was written.
+
 **2026-12-19 · REL3-A6 harness fixes, timing validation, tool audit and qwen context (`eec1c3a`–`8b6d65b`).**
 
 *Fixes (each test-first, root typecheck clean):*
