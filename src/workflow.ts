@@ -40,7 +40,11 @@ import { guardCheck, guardRepair, restoreBlocked, saveBaseline } from "./factory
 import { FactoryPromotionError } from "./factory/candidate.ts";
 import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent, type DispatchHooks } from "./factory/supervisor.ts";
 
+/** Editable HDL files up to this size are shown whole to the factory worker that may change them (the whole-file rewrite limit). */
+const SMALL_HDL_LINES = 150;
+
 /** Validate all selections before any step runs, and apply run-wide additions. */
+
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>, globalSkillDirs?: readonly string[]): Promise<Workflow> {
 	const prepared = structuredClone(workflow);
 	for (const step of prepared.steps) {
@@ -766,6 +770,15 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (state.factory && settings.agent === "factory-testbench" && rtlSource) {
 					const ports = await verilogInterface(deps.workspace, rtlSource);
 					if (ports) taskText += `\n\nDUT declaration read from ${rtlSource}. Use these exact port names, widths, and directions.\n${ports}`;
+				}
+				// REL3-A6: a factory worker that edits HDL sees the current revision of each small file it may change, read
+				// by the harness. Local models otherwise edited from invented port lists without reading the file first.
+				if (state.factory) {
+					for (const port of settings.outputs?.filter(output => output.kind === "hdl_source" && output.path) ?? []) {
+						const text = await readFile(join(deps.workspace, port.path!), "utf8").catch(() => undefined);
+						const lines = text?.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+						if (lines && lines.length <= SMALL_HDL_LINES) taskText += `\n\nCurrent contents of ${port.path} (${lines.length} lines):\n${lines.map((line, i) => `${i + 1}| ${line}`).join("\n")}`;
+					}
 				}
 				if (state.factory) {
 					const gateIds = settings.goalChecks ?? [];

@@ -889,6 +889,11 @@ endmodule
 			if (repairs) {
 				expect(run.state.status, run.state.log.join("\n")).toBe("done");
 				expect(called.slice(0, 2)).toEqual(["testbench", "implement"]);
+				// REL3-A6: the implementer sees the current small editable files, read by the harness, and is never left to guess ports.
+				const implementTask = tasks[called.indexOf("implement")]!;
+				const top = await readFile(path.join(root, "hw", "rtl", "stream_top.sv"), "utf8");
+				expect(implementTask).toContain("Current contents of hw/rtl/stream_top.sv");
+				expect(implementTask).toContain(top.split(/\r?\n/).find((line) => /\.DEPTH\(16\)/.test(line))!.trim());
 				expect(run.state.verifiedCandidate?.checkStepIds).toEqual(expect.arrayContaining(["acceptance", "regression"]));
 			} else {
 				expect(run.state.status).toBe("failed");
