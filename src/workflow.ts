@@ -909,13 +909,19 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				} else stalled.delete(step.id);
 				// A worker that was given a hinted report and then saved an edit to its outputs.
 				if (hintedReport && !unchanged && state.hintFunnel) state.hintFunnel.relevantEdit++;
-				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
+				// REL3-A6: after a time or turn limit a saved edit may still be useful, so the later checks judge it. With
+				// declared outputs left unchanged there is nothing to judge: the step fails instead of passing on a later command.
+				const checksDecide = result.limit !== undefined && !unchanged && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
 				if (checksDecide) {
 					const text = "Stopped at the time limit; the checks decide.";
 					state.log.push(text);
 					emit({ type: "line", stepId: step.id, text });
 				}
 				outcome = { ...result, ok: result.ok || checksDecide } as StepOutcome;
+				if (result.limit !== undefined && !result.ok) {
+					const verdict = checksDecide ? "Timed out; checks pending: the later checks judge the saved change." : unchanged ? "Timed out with no change saved to its output files." : "Timed out.";
+					outcome = { ...outcome, text: `${verdict}\n${outcome.text}` };
+				}
 				if (state.factory) state.factory.revision = await candidateRevision(deps.workspace);
 				const owned = ownedFiles(settings);
 				if (state.factory && deps.factoryCheckpointDir && owned.length) {

@@ -184,6 +184,33 @@ describe("workflow", () => {
 		expect(alone.state.status).toBe("failed");
 	});
 
+	it("REL3-A6 step 4: a time-limited worker with declared outputs runs the checks only when it saved a change", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "wf-timeout-outputs-"));
+		try {
+			const owner: WorkflowStep = { ...agent, outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.v" }] };
+			const cases = [
+				{ label: "no edit", edit: undefined, check: result(), status: "failed", checks: 0 },
+				{ label: "useful partial edit", edit: "module m; endmodule // fixed\n", check: result(), status: "done", checks: 1 },
+				{ label: "broken edit", edit: "module m;\n", check: result({ code: 1, stdout: "FAIL syntax" }), status: "failed", checks: 1 },
+			] as const;
+			for (const c of cases) {
+				await writeFile(join(dir, "rtl.v"), "module m; endmodule\n");
+				const exec = vi.fn(async () => c.check);
+				const run = createWorkflowRun("r", workflow([owner, command]), "", deps({ workspace: dir, exec, runAgent: async () => {
+					if (c.edit) await writeFile(join(dir, "rtl.v"), c.edit);
+					return { ok: false, text: "Stopped", limit: "time" };
+				} }));
+				await settle(run, () => run.start());
+				expect(run.state.status, c.label).toBe(c.status);
+				expect(exec.mock.calls.length, c.label).toBe(c.checks);
+				const worker = run.state.steps.find((s) => s.stepId === "write")!;
+				// The worker is never shown as a plain success after a time limit.
+				expect(worker.text, c.label).toMatch(/^Timed out/);
+				if (!c.edit) expect(worker.status, c.label).toBe("failed");
+			}
+		} finally { await rm(dir, { recursive: true, force: true }); }
+	});
+
 	it("uses retry settings only after that agent has already run", async () => {
 		const settings: WorkflowStep[] = [];
 		const step = { ...agent, model: "first", temperature: 0.8, maxTurns: 4, maxSeconds: 5, extra: { a: 1, b: 2 }, retry: { model: "second", temperature: 0, maxTurns: 8, maxSeconds: 9, extra: { b: 3 } } };
