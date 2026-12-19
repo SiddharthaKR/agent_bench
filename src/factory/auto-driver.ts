@@ -145,6 +145,8 @@ function simulate(files, top, seconds, target) {
 		// The verdict reads the simulator's own output, never compiler messages.
 		const output = (sim.stdout ?? "") + (sim.stderr ?? "");
 		const text = compiled + output;
+		// REL3-A6: a bench that runs out of time after an edit is evidence about the design (it stalls), not a missing tool.
+		if (sim.error && sim.error.code === "ETIMEDOUT") return { ok: false, kind: "timeout", text, reason: "the bench did not reach $finish within " + seconds + " s: the design may stall, for example a handshake or flag that never changes" };
 		if (sim.error) return { ok: false, kind: "unavailable", text, reason: "simulation did not finish: " + sim.error.message };
 		// Icarus reports a misused system task (for example $fatal("...") without a finish number) as "ERROR: file:line:
 		// $task's ... must be ..." when the bench loads, whether or not the check runs: a broken bench, not a failure.

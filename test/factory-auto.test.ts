@@ -903,6 +903,26 @@ endmodule
 		}
 	}, 120000);
 
+	// REL3-A6 live finding: a repair that made the project bench hang came back as "infrastructure problem, not a design
+	// fault" (vvp killed with ETIMEDOUT), so the implementer abandoned its edit. A bench that never finishes is a timeout.
+	it.skipIf(!hasSimulator)("reports a bench that never finishes as a timeout of the design, not an infrastructure problem", async () => {
+		const dir = await mkdtemp(path.join(tmpdir(), "factory-auto-hang-"));
+		dirs.push(dir);
+		await mkdir(path.join(dir, "checks"), { recursive: true });
+		await writeFile(path.join(dir, "dut.sv"), "module dut(input logic clk, output logic ready); assign ready = 1'b0; endmodule\n");
+		await writeFile(path.join(dir, "tb.sv"), "module tb; logic clk = 0, ready; dut u (.clk(clk), .ready(ready)); always #1 clk = ~clk; initial begin wait (ready); $display(\"PASS\"); $finish; end endmodule\n");
+		await writeFile(path.join(dir, "checks", "bench-auto.json"), JSON.stringify({ simulator: "icarus", design: ["dut.sv"], include: [], original: {}, checks: { regression: { top: "tb", files: ["tb.sv"], seconds: 2 } } }));
+		await writeFile(path.join(dir, "driver.mjs"), (await import("../src/factory/auto-driver.ts")).AUTO_DRIVER_SOURCE);
+		const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path")!;
+		vi.stubEnv(pathKey, env[pathKey]);
+		const out = await realExec(process.execPath, ["driver.mjs", "regression"], { cwd: dir, timeoutMs: 60000 }).finally(() => vi.unstubAllEnvs());
+		const text = out.stdout + out.stderr;
+		expect(out.code).not.toBe(0);
+		expect(text).toMatch(/did not reach \$finish within 2 s/);
+		const { classifyCommandFailure } = await import("../src/command-failure.ts");
+		expect(classifyCommandFailure({ lines: text.split(/\r?\n/).filter(Boolean) }).kind).toBe("timeout");
+	}, 60000);
+
 	async function acceptance(bench: string, changeDepth: boolean) {
 		const root = await copyFixture();
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
