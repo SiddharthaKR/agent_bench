@@ -10,6 +10,8 @@ Active from 2026-12-09 · Evidence baseline `87fb82b` · Applies to shared agent
 
 **2026-12-18 · Current user scope.** Continue R3 autonomously, without merge/push/publication. External tool installation is authorized after detecting existing tools. Revisit B2 first, validate Verilator while keeping native Vivado lint preferred for XPR, finish H/J gaps, then prioritize the real Qwen repair through synthesis (A6). Keep original installations, approvals, project isolation and both editions.
 
+**2026-12-19 · Local models.** The user authorized adding and deleting local Ollama models for A6. Choose only models that fit the 8 GB RTX 5060 with their context. Prefer `Modelfile` aliases (`FROM <model>` plus `num_ctx`), which share the existing weights. Record every model pulled, aliased or removed here and in the evidence log, with its size and how to undo it. Never run a second model on the GPU while a measured run is in progress. A new model counts only once it is measured on the same A6 task, budget and driver as the existing runs.
+
 **2026-12-18 · [REL3 implementation guide](#rel3-daily-fpga-agent-and-existing-projects).** Continue in the existing R3 worktree. At the next safe handoff compare this order with the active branch, retain its newer evidence and skip resolved cases. Finish any active slice first. Keep REL2 validation independent.
 
 | Order | Scope | Start and exit |
