@@ -666,7 +666,7 @@ endmodule
 		#1 rst = 0;
 		in_valid = 1;
 		while (in_ready && n < 64) begin in_data = n[7:0]; @(posedge clk); #1 n++; end
-		if (n != 32) $fatal(1, "FAIL: depth %0d", n);
+		if (n != 32) $fatal(1, "FAIL: in_ready depth check: accepted words expected 32 observed %0d", n);
 		$display("${marker}");
 		$finish;
 	end
@@ -677,11 +677,11 @@ endmodule
 		["a silent simulation", "module quiet_tb; initial $finish; endmodule\n", true, /no success marker/],
 		["NOT PASS", "module neg_tb; initial begin $display(\"NOT PASS\"); $finish; end endmodule\n", true, /no success marker/],
 		["a vacuous bench that also passes on the unmodified design", vacuous, true, /also passes on the unmodified design/],
-		["a known-bad implementation (depth left at 16)", depthBench("PASS: depth 32"), false, /FAIL: depth 16/],
+		["a known-bad implementation (depth left at 16)", depthBench("PASS: depth 32"), false, /FAIL: in_ready depth check: accepted words expected 32 observed 16/],
 		// REL3-C1: "pass count 0" starts with the marker word but reports nothing passed.
 		["\"pass count 0\" after the change", depthBench("pass count 0"), true, /no success marker/],
 		// A control that merely stays silent on the original proves nothing: only reported failure evidence does.
-		["a control that is silent on the unmodified design", depthBench("PASS: depth 32").replace('if (n != 32) $fatal(1, "FAIL: depth %0d", n);', "if (n != 32) $finish;"), true, /control gave no failure evidence/],
+		["a control that is silent on the unmodified design", depthBench("PASS: depth 32").replace('if (n != 32) $fatal(1, "FAIL: in_ready depth check: accepted words expected 32 observed %0d", n);', "if (n != 32) $finish;"), true, /control gave no failure evidence/],
 	])("rejects %s", async (_name, bench, changeDepth, reason) => {
 		const out = await acceptance(bench, changeDepth);
 		expect(out.code).not.toBe(0);
@@ -854,7 +854,7 @@ endmodule
 		// REL3-A6 live: qwen3:8b wrote a reproducer with no instance of the design; its $fatal("...") calls made Icarus
 		// print "ERROR: ... $fatal's finish number must be numeric" at load, which was taken as the bench failing.
 		["a reproducer with no instance of the design", "module no_dut_tb; logic full; initial begin if (full) $fatal(\"FAIL: full early\"); if (!full) $fatal(\"FAIL: full late\"); #10 $finish; end endmodule\n", false, /could not show the reported problem \(invalid: the bench does not instantiate stream_top/],
-		["a reproducer whose $fatal has no finish number", depthBench("PASS: depth 32").replace(`if (n != 32) $fatal(1, "FAIL: depth %0d", n);`, `if (n != 32 && n > 1000) $fatal("FAIL: depth %0d", n);`), false, /could not show the reported problem \(invalid: Icarus rejected a system task call/],
+		["a reproducer whose $fatal has no finish number", depthBench("PASS: depth 32").replace(`if (n != 32) $fatal(1, "FAIL: in_ready depth check: accepted words expected 32 observed %0d", n);`, `if (n != 32 && n > 1000) $fatal("FAIL: depth %0d", n);`), false, /could not show the reported problem \(invalid: Icarus rejected a system task call/],
 		["a reproducer that shows the reported failure", depthBench("PASS: depth 32"), true, /reproduced: the bench fails on the unmodified design/],
 	])("checks %s before the first RTL edit", async (_name, bench, repairs, output) => {
 		const root = await copyFixture();

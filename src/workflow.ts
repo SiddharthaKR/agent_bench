@@ -280,6 +280,11 @@ async function verilogInterface(workspace: string, source: string): Promise<stri
 	} finally { await handle.close(); }
 }
 
+/** A check whose tool was unavailable: its failure is not evidence a worker can act on. */
+function toolUnavailable(outcome: { failureEvidence?: { kind?: string; message?: string } }): boolean {
+	return outcome.failureEvidence?.kind === "infrastructure" && /^FAIL: UNAVAILABLE: /.test(outcome.failureEvidence.message ?? "");
+}
+
 function isFailureLine(line: string): boolean {
 	// Strip zero-count summaries (e.g. "Error count: 0", "0 mismatches") before checking for failure words.
 	return FAILURE_WORD.test(line.replace(ZERO_SUMMARY, ""));
@@ -444,6 +449,9 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		if (waveform) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${waveform}` };
 	}
 	if (failureEvidence && !normalOk) failureEvidence = { ...failureEvidence, kind: classifyCommandFailure({ lines: [firstFailure ?? "", ...lines].filter(Boolean) }).kind };
+	// REL3-A6 V1/V2: a check that reports its tool unavailable gives no evidence about the work; no worker is sent back.
+	const unavailable = !ok ? lines.find((line) => /^FAIL: UNAVAILABLE: /.test(line)) : undefined;
+	if (unavailable) failureEvidence = { message: unavailable, kind: "infrastructure" };
 	const pending = !normalOk && !step.expectFailure ? parsePendingPhase(lines) : undefined;
 	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}), ...(hintStats ? { hintStats } : {}), ...(pending ? { pending } : {}) };
 }
@@ -1273,7 +1281,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				} else {
 					const fallback = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo));
 					const target = repairTarget(index, res.outcome, fallback);
-					if (step.onFail && target >= 0 && target <= index && withinBudget(step, target)) {
+					if (step.onFail && target >= 0 && target <= index && withinBudget(step, target) && !toolUnavailable(res.outcome)) {
 						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 						rememberFailure(step, res.outcome, target);
 						attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} failed`);
@@ -1287,7 +1295,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 						index++;
 					} else {
 						state.status = "failed";
-						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Stopped and waiting for you.`);
+						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Stopped and waiting for you.${toolUnavailable(res.outcome) ? " Its tool was unavailable, so no worker was sent back to change the work." : ""}`);
 						emitState();
 						return;
 					}
@@ -1321,7 +1329,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				}
 				const fallback = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo));
 				const target = failedOutcome.kept ? fallback : repairTarget(failedIdx, failedOutcome.outcome, fallback);
-				if (failedStep.onFail && target >= 0 && target <= failedIdx && withinBudget(failedStep, target)) {
+				if (failedStep.onFail && target >= 0 && target <= failedIdx && withinBudget(failedStep, target) && (failedOutcome.kept || !toolUnavailable(failedOutcome.outcome))) {
 					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 					if (!failedOutcome.kept) rememberFailure(failedStep, failedOutcome.outcome, target);
 					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${failedStep.name} failed`);
@@ -1335,7 +1343,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					index = groupEnd + 1;
 				} else {
 					state.status = "failed";
-					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Stopped and waiting for you.`);
+					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Stopped and waiting for you.${(!failedOutcome.kept && toolUnavailable(failedOutcome.outcome)) ? " Its tool was unavailable, so no worker was sent back to change the work." : ""}`);
 					emitState();
 					return;
 				}

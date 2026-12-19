@@ -122,6 +122,10 @@ function fail(message) {
 	console.log("FAIL: " + message);
 	process.exitCode = 1;
 }
+// A missing or broken tool is not evidence about the design or the bench: the workflow stops instead of asking a worker.
+function failResult(result) {
+	return fail((result.kind === "unavailable" ? "UNAVAILABLE: " : "") + result.reason);
+}
 function show(result) {
 	const text = (result.stdout ?? "") + (result.stderr ?? "");
 	if (text) process.stdout.write(text.endsWith("\\n") ? text : text + "\\n");
@@ -142,12 +146,37 @@ function adaptiveSeconds(top) {
 	const bound = Math.min(check.seconds, Math.max(check.adaptive.floorSeconds, Math.ceil(saved.seconds * check.adaptive.multiplier)));
 	return { seconds: bound, note: bound < check.seconds ? " (adaptive: " + check.adaptive.multiplier + "x the " + saved.seconds.toFixed(2) + " s passing baseline, at least " + check.adaptive.floorSeconds + " s; configured " + check.seconds + " s)" : "" };
 }
-function simulate(files, top, seconds, target, note = "") {
+// REL3-A6 V1: Icarus lists each instance as S_<id> .scope module, "<instance>" "<module>" ..., S_<parent>; this gives the
+// hierarchical paths of every instance of the target under the bench top.
+function instancePaths(image, target) {
+	const scopes = new Map();
+	for (const m of readFileSync(image, "utf8").matchAll(/^(S_\\w+) \\.scope module, "([^"]*)" "([^"]+)"[^\\n]*?(?:, (S_\\w+))?;$/gm)) scopes.set(m[1], { name: m[2], module: m[3], parent: m[4] });
+	const paths = [];
+	for (const scope of scopes.values()) {
+		if (scope.module !== target) continue;
+		const parts = [];
+		for (let at = scope; at; at = at.parent ? scopes.get(at.parent) : undefined) parts.unshift(at.name);
+		paths.push(parts.join("."));
+	}
+	return paths;
+}
+// A harness-owned monitor, compiled as a second top: it reports the first change of each target input after time 0.
+// The bench never sees it, and its lines carry no failure or success words.
+function monitorSource(paths, inputs) {
+	const lines = ["module ab_activity_monitor;"];
+	paths.forEach((p, i) => inputs.forEach((port, j) => {
+		lines.push("\\tbit seen_" + i + "_" + j + " = 0;");
+		lines.push("\\tinitial forever begin @(" + p + "." + port + "); if ($time > 0 && !seen_" + i + "_" + j + ") begin seen_" + i + "_" + j + " = 1; $display(\\"AB_ACTIVITY " + p + "." + port + " %0t\\", $time); end end");
+	}));
+	lines.push("endmodule", "");
+	return lines.join("\\n");
+}
+function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
 	try {
 		const image = path.join(dir, "sim.vvp");
 		const include = config.include.flatMap((folder) => ["-I", path.resolve(folder)]);
-		const compile = spawnSync("iverilog", ["-g2012", "-s", top, "-o", image, ...include, ...files.map((file) => path.resolve(file))], { encoding: "utf8", timeout: 120000 });
+		let compile = spawnSync("iverilog", ["-g2012", "-s", top, "-o", image, ...include, ...files.map((file) => path.resolve(file))], { encoding: "utf8", timeout: 120000 });
 		const compiled = (compile.stdout ?? "") + (compile.stderr ?? "");
 		// REL3-C1: every result has a kind. Only "mismatch" is functional evidence against the design; "invalid" and
 		// "unavailable" say nothing about its behavior, and only "pass" is a pass.
@@ -156,6 +185,13 @@ function simulate(files, top, seconds, target, note = "") {
 		// REL3-A6: a bench with no instance of the design cannot show anything about it, whatever it prints.
 		if (target && ![...readFileSync(image, "utf8").matchAll(/\\.scope module, "[^"]*" "([^"]+)"/g)].some((m) => m[1] === target)) {
 			return { ok: false, kind: "invalid", text: compiled, reason: "the bench does not instantiate " + target + ", so it cannot exercise the design" };
+		}
+		if (monitor && target && monitor.inputs.length) {
+			const paths = instancePaths(image, target);
+			const source = path.join(dir, "ab_activity_monitor.sv");
+			writeFileSync(source, monitorSource(paths, monitor.inputs));
+			compile = spawnSync("iverilog", ["-g2012", "-s", top, "-s", "ab_activity_monitor", "-o", image, ...include, ...files.map((file) => path.resolve(file)), source], { encoding: "utf8", timeout: 120000 });
+			if (compile.error || compile.status !== 0) return { ok: false, kind: "unavailable", text: (compile.stdout ?? "") + (compile.stderr ?? ""), reason: "the harness activity monitor did not compile for " + paths.join(", ") };
 		}
 		const simStart = Date.now();
 		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: seconds * 1000 });
@@ -180,6 +216,36 @@ function simulate(files, top, seconds, target, note = "") {
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+}
+// REL3-A6 V1: a failing reproducer is a failed simulation; whether it shows the reported problem is judged separately,
+// from the first failure line the bench printed and from the harness monitor, never from the bench's own labels alone.
+const FAILURE = /\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i;
+const SUCCESS = /^\\s*(?:ALL\\s+)?(?:TESTS?\\s+)?PASS(?:ED)?(?=\\s*(?:$|[:.!(,-]))/i;
+// A value as printed: an optional Verilog size and radix (8'hxx, 'b1z) or a 0x/0b prefix, then its digits.
+const VALUE = "((?:\\\\d*'[sS]?[bBoOdDhH])?[0-9a-fA-FxXzZ?_]+|0[xXbB][0-9a-fA-FxXzZ_]+)";
+function field(line, words) {
+	return new RegExp("\\\\b(?:" + words + ")\\\\b\\\\s*(?:value\\\\s*)?[:=]?\\\\s*" + VALUE, "i").exec(line)?.[1];
+}
+function unknownOnly(value) {
+	const digits = value.replace(/^\\d*'[sS]?[bBoOdDhH]/, "").replace(/^0[xXbB]/, "").replace(/_/g, "");
+	return digits.length > 0 && /^[xXzZ?]+$/.test(digits);
+}
+function judgeReproduction(text) {
+	const lines = text.split(/\\r?\\n/);
+	const first = lines.findIndex((line) => FAILURE.test(line) && !/^AB_/.test(line));
+	if (first < 0) return { kind: "inconclusive", reason: "no failure line was printed" };
+	if (lines.slice(0, first).some((line) => SUCCESS.test(line))) return { kind: "invalid", reason: "the bench printed a success marker before its first failure, so its result contradicts itself" };
+	const line = lines[first].trim();
+	const expected = field(line, "expected|expect|exp|want(?:ed)?|should be");
+	const observed = field(line, "observed|got|actual|saw|read");
+	if (expected === undefined || observed === undefined) return { kind: "inconclusive", reason: "its first failure gives no expected and observed values (" + line.slice(0, 160) + "). Print the check, the cycle, the expected value and the observed value" };
+	const inputs = check.inputs ?? [];
+	if (inputs.length && !/^AB_ACTIVITY /m.test(text)) return { kind: "invalid", reason: "the bench never changed an input of " + check.target + " after time 0, so the design was never exercised" };
+	if (unknownOnly(observed) && !check.unknowns) return { kind: "invalid", reason: "its first failure observes only unknown (x/z) values (" + line.slice(0, 160) + "). The design was not driven into a defined state before it was sampled. Apply and release reset, change inputs away from the sampling clock edge and hold them through it, and check outputs after they update" };
+	const reported = check.reported ?? [];
+	const names = (name) => new RegExp("(?:^|[^A-Za-z0-9_$])" + name.replace(/[$]/g, "\\\\$") + "(?![A-Za-z0-9_$])").test(line);
+	if (reported.length && !reported.some(names)) return { kind: "inconclusive", reason: "its first failure names none of the signals in the report (" + reported.join(", ") + "), so it does not show the reported problem (" + line.slice(0, 160) + ")" };
+	return { kind: "shown", line };
 }
 // The design top elaborates with every added module somewhere beneath it: an unused file that compiles is not a delivered feature.
 function elaborate(files, top, modules) {
@@ -337,20 +403,39 @@ function run() {
 		// REL3-C1: the reproducer runs on the sealed original design and must report a mismatch there. A pass, a broken
 		// bench or an unavailable simulator proves nothing about the reported problem, so no repair may start.
 		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
-		const shown = simulate(original, top, check.seconds, check.target);
+		const shown = simulate(original, top, check.seconds, check.target, "", { inputs: check.inputs ?? [] });
 		show({ stdout: shown.text });
+		if (shown.kind === "unavailable") return failResult(shown);
 		if (shown.ok) return fail("the reproducer passes on the unmodified design, so the reported problem is not shown. No RTL was changed.");
 		if (shown.kind !== "mismatch") return fail("the reproducer could not show the reported problem (" + shown.kind + ": " + shown.reason + "). No RTL was changed.");
-		console.log("reproduced: the bench fails on the unmodified design (" + shown.reason + ")");
+		const judged = judgeReproduction(shown.text);
+		if (judged.kind !== "shown") return fail("the reproducer could not show the reported problem (" + judged.kind + ": " + judged.reason + "). No RTL was changed.");
+		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(FAILURE, "failure").slice(0, 200) + ")");
 		return;
 	}
-	const limit = adaptiveSeconds(top);
-	const result = simulate(files, top, limit.seconds, undefined, limit.note);
-	show({ stdout: result.text });
-	if (!result.ok) return fail(result.reason);
-	if (limit.record) {
-		mkdirSync(path.dirname(limit.record), { recursive: true });
-		writeFileSync(limit.record, JSON.stringify({ seconds: result.simSeconds }));
+	// REL3-A6 V2: every self-checking bench of the project's active simulation set, not only its recorded top.
+	const tops = check.tops ?? [top];
+	let result;
+	const failing = [];
+	for (const each of tops) {
+		const limit = adaptiveSeconds(each);
+		result = simulate(files, each, limit.seconds, undefined, limit.note);
+		show({ stdout: result.text });
+		if (result.kind === "unavailable") return failResult(result);
+		// A debug task's baseline: a project bench that already fails with a reported mismatch on the unmodified design
+		// is recorded, not a stop. It must pass after the repair like every other project bench.
+		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); continue; }
+		if (!result.ok) return fail((tops.length > 1 ? each + ": " : "") + result.reason);
+		if (limit.record) {
+			mkdirSync(path.dirname(limit.record), { recursive: true });
+			writeFileSync(limit.record, JSON.stringify({ seconds: result.simSeconds }));
+		}
+	}
+	if (check.baseline) {
+		// Worded without failure words: only the exit code carries this step's verdict.
+		for (const each of failing) console.log("baseline: " + each + " fails on the unmodified design; it must pass after the repair");
+		console.log("BENCH_AUTO " + name + " PASS (" + tops.filter((t) => !failing.includes(t)).join(", ") + (failing.length ? "; recorded as failing before the repair: " + failing.join(", ") : "") + ")");
+		return;
 	}
 	if (check.control) {
 		// Known-bad control: the same bench on the sealed original design must fail, or it does not check the change.
@@ -366,7 +451,7 @@ function run() {
 		// Worded without failure words: the workflow reads those in a passing check's output as a failure.
 		console.log("control: the bench fails on the unmodified design (" + (absentOnly ? "the added module is absent there" : "the bench rejects it") + ")");
 	}
-	console.log("BENCH_AUTO " + name + " PASS (" + top + ")");
+	console.log("BENCH_AUTO " + name + " PASS (" + tops.join(", ") + ")");
 }
 run();
 `;

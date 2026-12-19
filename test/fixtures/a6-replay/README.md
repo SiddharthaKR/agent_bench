@@ -1,0 +1,10 @@
+# REL3-A6 replay inputs
+
+Synthetic, public files for offline replays of the matched GPT-OSS 20B A6 runs (R3 `30939c7`).
+
+- `l-oss6-reproducer.sv`: the reproducer `l-oss6`'s bench writer wrote, as recorded. It drops `wr_en` in the timestep of the
+  sampling edge, so no write lands and its first failure is an unknown-only read.
+- `l-oss3-sync_fifo.sv` and `l-oss3-acceptance.sv`: `l-oss3`'s repair, `full = (wr_ptr - rd_ptr) >= DEPTH`, which is wrong
+  after the pointers wrap, and the acceptance bench that passed it.
+- `tb_sync_fifo_scoreboard.sv`: an independent reference scoreboard at depth 16, written for these replays. Tests add it to a
+  disposable copy's simulation set; the frozen `fifo-active-srcset` fixture is not changed.

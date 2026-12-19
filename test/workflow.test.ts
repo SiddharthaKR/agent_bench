@@ -240,6 +240,29 @@ describe("workflow", () => {
 		} finally { await rm(dir, { recursive: true, force: true }); }
 	});
 
+	// REL3-A6 V1/V2: a missing simulator or Vivado says nothing about the design or the bench, so no worker is sent back.
+	it("REL3-A6: an unavailable tool stops the run instead of retrying the worker", async () => {
+		const calls: string[] = [];
+		const exec = vi.fn().mockResolvedValueOnce(result({ code: 1, stdout: "FAIL: UNAVAILABLE: could not run iverilog: spawn iverilog ENOENT" })).mockResolvedValue(result());
+		const run = createWorkflowRun("r", workflow([agent, { ...command, onFail: { goTo: "write", maxRounds: 3 } }]), "", deps({
+			exec, runAgent: async (s) => { calls.push(s.id); return { ok: true, text: "Done" }; },
+		}));
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("failed");
+		expect(calls).toEqual(["write"]);
+		expect(exec).toHaveBeenCalledTimes(1);
+		expect(run.state.log.join("\n")).toMatch(/unavailable/i);
+		// An ordinary failure still goes back to the worker within its bound.
+		const again: string[] = [];
+		const retry = createWorkflowRun("r", workflow([agent, { ...command, onFail: { goTo: "write", maxRounds: 3 } }]), "", deps({
+			exec: vi.fn().mockResolvedValueOnce(result({ code: 1, stdout: "FAIL: full expected 0 observed 1" })).mockResolvedValue(result()),
+			runAgent: async (s) => { again.push(s.id); return { ok: true, text: "Done" }; },
+		}));
+		await settle(retry, () => retry.start());
+		expect(again).toEqual(["write", "write"]);
+		expect(retry.state.status).toBe("done");
+	});
+
 	it("uses retry settings only after that agent has already run", async () => {
 		const settings: WorkflowStep[] = [];
 		const step = { ...agent, model: "first", temperature: 0.8, maxTurns: 4, maxSeconds: 5, extra: { a: 1, b: 2 }, retry: { model: "second", temperature: 0, maxTurns: 8, maxSeconds: 9, extra: { b: 3 } } };
