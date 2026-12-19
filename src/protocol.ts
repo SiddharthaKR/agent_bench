@@ -171,11 +171,12 @@ export function renderResult(name: string, ok: boolean, text: string): string {
 }
 
 export function renderToolHelp(tools: ToolHelp[]): string {
-	// Small models copy the example they are shown, so the examples are real
-	// calls built from this agent's own tools: one without text, one with.
+	// Small models copy the example they are shown, so the examples are this agent's own tools, one without text and
+	// one with. A required argument shows its own name, never a sample value: a sample file was copied as a real call
+	// (REL3-A6, l-oss10 and l-oss11 reviews read "notes.txt").
 	const example = (tool: ToolHelp): string[] => [
 		`@tool ${tool.name}`,
-		...tool.args.filter((arg) => arg.required).map((arg) => `${arg.name}: ${arg.type === "number" ? "1" : "notes.txt"}`),
+		...tool.args.filter((arg) => arg.required).map((arg) => `${arg.name}: <${arg.name}>`),
 	];
 	const plain = tools.find((tool) => !tool.body);
 	const withText = tools.find((tool) => tool.body);
@@ -184,6 +185,7 @@ export function renderToolHelp(tools: ToolHelp[]): string {
 		"Write the block in your reply itself: not only in your reasoning, and not as a native function call.",
 	];
 	if (plain) out.push("", ...example(plain), "@end");
+	if ([plain, withText].some((tool) => tool?.args.some((arg) => arg.required))) out.push("Replace each <name> with a real value from your task or an earlier result.");
 	if (withText) {
 		out.push("", "Only a tool that takes text has a --- line, with the text after it:");
 		out.push(...example(withText), "---", "first line", "second line", "@end");

@@ -258,9 +258,10 @@ describe("renderToolHelp", () => {
 		expect(help).toContain("    path (required, text): file path in the project");
 		expect(help).toContain("    start (optional, number): first line");
 		expect(help).toContain("    then a --- line and the full file content");
-		// One example without text and one with, built from the real tools.
-		expect(help).toContain("@tool read_file\npath: notes.txt\n@end");
-		expect(help).toContain("@tool write_file\npath: notes.txt\n---\nfirst line\nsecond line\n@end");
+		// One example without text and one with, built from the real tools' own argument names.
+		expect(help).toContain("@tool read_file\npath: <path>\n@end");
+		expect(help).toContain("@tool write_file\npath: <path>\n---\nfirst line\nsecond line\n@end");
+		expect(help).toContain("Replace each <name> with a real value from your task");
 		expect(help).toContain("Tools:");
 	});
 
@@ -270,6 +271,22 @@ describe("renderToolHelp", () => {
 		const positions = order.map((s) => help.indexOf(s));
 		expect(positions.every((p) => p >= 0)).toBe(true);
 		expect([...positions].sort((a, b) => a - b)).toEqual(positions);
+	});
+
+	// REL3-A6 harness 4: in l-oss10 and l-oss11 the review worker's first call was "read_file path: notes.txt", copied from
+	// this example, and its review then never read the candidate. No example may name a file, of any type, for any first tool.
+	it.each([
+		["a reading tool first", [tools[1]!, tools[0]!]],
+		["a writing tool first", [tools[0]!, tools[1]!]],
+		["numeric required arguments", [{ name: "replace_lines", summary: "Replace lines.", args: [{ name: "path", type: "string", required: true, help: "file" }, { name: "from", type: "number", required: true, help: "first line" }, { name: "to", type: "number", required: true, help: "last line" }], body: { help: "new lines" } }]],
+		["a tool without required arguments", [{ name: "list_files", summary: "List files.", args: [{ name: "path", type: "string", required: false, help: "folder" }] }]],
+	] as [string, ToolHelp[]][])("never shows a file or value the model could copy, with %s", (_name, list) => {
+		const help = renderToolHelp(list);
+		expect(help).not.toMatch(/notes\.txt|\.(?:sv|v|txt|md)\b/);
+		for (const tool of list) for (const arg of tool.args.filter((a) => a.required)) expect(help).toContain(`\n${arg.name}: <${arg.name}>\n`);
+		expect(help).not.toMatch(/\n(?:from|to): 1\n/);
+		// The protocol itself is unchanged: one block per tool, a --- line only for text, and @end.
+		expect(help).toMatch(/@tool \w+\n(?:\w+: <\w+>\n)*(?:---\nfirst line\nsecond line\n)?@end/);
 	});
 
 	it("stays short", () => {
