@@ -1856,7 +1856,7 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 | Model | Recorded tasks | base | rule | Mean per worker (base / rule) |
 |---|---|---|---|---|
-| Qwen3 8B (Ollama, thinking off) | q3-1, q3-2 × 3 | 0/6 (`>= DEPTH` 6/6) | 0/6 (`>= DEPTH` 5, `== DEPTH` 1) | 31 s / 35 s |
+| Qwen3 8B (Ollama, thinking off) | q3-1, q3-2 × 3 | 0/6 (`>= DEPTH` 6/6) | 0/6 (`>= DEPTH` 5, `== DEPTH` 1) | 29 s / 35 s |
 | GPT-OSS 20B (LM Studio) | l-oss13, 15, 16 × 3 | 1/9 (an occupancy counter) | 0/9 | 52 s, 882 tokens / 51 s, 815 tokens |
 
 - **Decision.** No measured benefit: the rule is not adopted and `verilog-rules.md` stays unchanged. Both models read the rule and still wrote the 32-bit comparison. Prompt wording is not the lever for this arithmetic at these sizes. A failure-specific hint (step 4) would have to beat the same baseline; it is not started without a reason to expect a different result. No live trial was spent on the rule.
