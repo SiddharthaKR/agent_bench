@@ -643,7 +643,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\n${operation === "debug" ? "You write only the bench. Do not change the design: a separate worker repairs it after your bench fails. " : ""}${instantiate} Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.${operation === "debug" ? `\n${REPRODUCER_RULES}` : ""}`,
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
-	const reuse = { file: AUTO_EVIDENCE_PATH, text: `a project bench already shows the reported problem on the unmodified design (${AUTO_EVIDENCE_PATH}).` };
+	// REL3-A6 R1: every step after the baseline checks the route it selected against the record digest it printed.
+	const reuse = checkConfig.baseline ? { step: "baseline", line: "reuse: ", file: AUTO_EVIDENCE_PATH, text: `a project bench already shows the reported problem on the unmodified design (${AUTO_EVIDENCE_PATH}).` } : undefined;
+	const gated = <T extends AgentStep | CommandStep>(step: T, skip = false): T => operation === "debug" && reuse ? { ...step, evidence: { ...reuse, ...(skip ? { skip } : {}) } } : step;
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" && !checkConfig.baseline ? "regression" : id, ...(onFail ? { onFail } : {}) });
 	// REL3-H4: the build runs last, on the revision every other check passed. No repair loop: a missing Vivado or
 	// licence is not something the implementer can fix.
@@ -655,11 +657,11 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		...(checkConfig.regression ? [command("baseline", "Run the project's bench on the unmodified copy")] : []),
 		// REL3-A6: a reproducer that cannot show the problem goes back, with the reason, to the independent bench writer only.
 		// REL3-A6 S1: both are skipped when the baseline recorded a project bench that shows the problem.
-		...(operation === "debug" ? [...(existingOnly ? [] : [{ ...testbench, skipWhen: reuse }, { ...command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), skipWhen: reuse }]), implement] : [implement, testbench]),
+		...(operation === "debug" ? [...(existingOnly ? [] : [gated(testbench, true), gated(command("reproduce", "Confirm the reported failure on the unmodified design", { goTo: "testbench", maxRounds: 2 }), true)]), gated(implement)] : [implement, testbench]),
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
 		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
-		...(checkConfig.regression ? [command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 })] : []),
-		command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 }),
+		...(checkConfig.regression ? [gated(command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 }))] : []),
+		gated(command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 })),
 		...(checkConfig.elaboration ? [command("elaboration", "Check the added module is in the design", { goTo: "implement", maxRounds: 3 })] : []),
 		// No repair loop: a missing or failing Vivado is not something the implementer can fix.
 		...(checkConfig.integration ? [command("integration", "Check the new file in the Vivado project")] : []),
@@ -700,7 +702,7 @@ export const AUTO_WORKFLOW_ID = "auto-factory";
 export function autoWorkflowShape(workflow: Workflow): string {
 	return JSON.stringify({
 		vars: workflow.vars, protect: workflow.protect, factory: workflow.factory,
-		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}), ...(step.skipWhen ? { skipWhen: step.skipWhen } : {}) })),
+		steps: workflow.steps.map((step) => ({ id: step.id, type: step.type, ...(step.type === "agent" ? { agent: step.agent, tools: step.tools, outputs: step.outputs, protect: step.protect, goalChecks: step.goalChecks } : {}), ...(step.type === "command" ? { projectCommand: step.projectCommand, onFail: step.onFail } : {}), ...(step.evidence ? { evidence: step.evidence } : {}) })),
 	});
 }
 

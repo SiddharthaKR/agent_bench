@@ -437,7 +437,7 @@ function build(spec) {
 }
 // REL3-A6 S1: the project bench this run's baseline recorded as showing the reported problem, if any.
 function reused() {
-	if (!existsSync(EVIDENCE)) return undefined;
+	if (!config.checks.baseline || !existsSync(EVIDENCE)) return undefined;
 	const evidence = JSON.parse(readFileSync(EVIDENCE, "utf8"));
 	return evidence.source === "baseline" ? evidence : undefined;
 }
@@ -528,8 +528,12 @@ function run() {
 			const digest = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 			const first = shown.line.replace(/^FATAL: .*?:\\d+: /, "");
 			mkdirSync(path.dirname(EVIDENCE), { recursive: true });
-			writeFileSync(EVIDENCE, JSON.stringify({ source: "baseline", check: "baseline", top: shown.top, benches: Object.fromEntries(check.files.map((file) => [file, digest(file)])), design: Object.fromEntries(design.map((file) => [file, digest(file)])), firstFailure: first }, null, "\\t") + "\\n");
-			console.log("reuse: " + shown.top + " shows the reported problem on the unmodified design (" + first.replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "stop").slice(0, 160) + "); no reproducer is written, and this bench decides acceptance");
+			const record = JSON.stringify({ source: "baseline", check: "baseline", top: shown.top, benches: Object.fromEntries(check.files.map((file) => [file, digest(file)])), design: Object.fromEntries(design.map((file) => [file, digest(file)])), firstFailure: first }, null, "\\t") + "\\n";
+			writeFileSync(EVIDENCE, record);
+			// REL3-A6 R1: the runner keeps this line, with the record's digest, as the route; later steps check the file against it.
+			// The digest comes first: the runner keeps at most 200 characters of a line.
+			console.log("reuse: " + shown.top + " (record sha256 " + createHash("sha256").update(record).digest("hex") + ") shows the reported problem: " + first.replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "stop").slice(0, 70));
+			console.log("reuse: no reproducer is written; " + shown.top + " decides acceptance");
 		} else if (check.only) {
 			return fail("INCONCLUSIVE: the request allows existing evidence only, and no project bench shows the reported problem on the unmodified design" + (failing.length ? " (" + failing.join(", ") + " fails without showing it)" : "") + ". Nothing was edited.");
 		}

@@ -251,7 +251,12 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				problems.push(`Step "${step.id}" can route by output only as a command with a backward retry.`);
 			}
 		}
-		if (step.skipWhen !== undefined && (typeof step.skipWhen?.file !== "string" || typeof step.skipWhen.text !== "string" || !step.skipWhen.file || isAbsolute(step.skipWhen.file) || step.skipWhen.file.split(/[\\/]/).includes(".."))) problems.push(`Step "${step.id}" skipWhen needs a relative file inside the workspace and a text.`);
+		const evidence = step.evidence;
+		if (evidence !== undefined && (typeof evidence?.file !== "string" || typeof evidence.text !== "string" || typeof evidence.line !== "string" || !evidence.line || !evidence.file
+			|| isAbsolute(evidence.file) || evidence.file.split(/[\\/]/).includes("..") || (evidence.skip !== undefined && typeof evidence.skip !== "boolean")
+			|| !workflow.steps.slice(0, stepIndex).some((earlier) => earlier.id === evidence.step))) {
+			problems.push(`Step "${step.id}" evidence needs an earlier step, a line, a relative file inside the workspace and a text.`);
+		}
 		if (step.afterFailure && step.once) problems.push(`Step "${step.id}" cannot set both "afterFailure" and "once".`);
 		if (step.afterFailure && !workflow.steps.some((later, laterIndex) => laterIndex > stepIndex && later.onFail?.goTo === step.id)) {
 			problems.push(`Step "${step.id}" only runs after a check fails, but no step goes back to it.`);
@@ -734,12 +739,29 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			emitState();
 			return { kept: true };
 		}
-		// REL3-A6 S1: an earlier check recorded evidence that makes this step redundant in this run.
-		if (step.skipWhen && await stat(resolve(deps.workspace, step.skipWhen.file)).then(() => true, () => false)) {
-			state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: `Skipped: ${step.skipWhen.text}`, ms: 0 };
-			state.log.push(`Round ${state.round}: Skipped ${step.name}: ${step.skipWhen.text}`);
-			emitState();
-			return { kept: true };
+		// REL3-A6 S1/R1: the route an earlier check selected in this run, from its recorded output (runner state, outside the
+		// candidate) and the digest it printed. A record that changed, vanished or was never selected stops the run here.
+		if (step.evidence) {
+			const ev = step.evidence;
+			const source = state.steps.find((result) => result.stepId === ev.step);
+			const prefix = ev.line;
+			const line = source?.status === "passed" ? source.text.split(/\r?\n/).find((text) => text.startsWith(prefix)) : undefined;
+			const recorded = line ? /\(record sha256 ([0-9a-f]{64})\)/.exec(line)?.[1] : undefined;
+			const actual = await readFile(resolve(deps.workspace, ev.file)).then((data) => createHash("sha256").update(data).digest("hex"), () => undefined);
+			if (recorded !== actual) {
+				const reason = recorded ? `${ev.file} is missing or changed since ${ev.step} recorded it in this run` : `${ev.file} exists, but ${ev.step} did not record it in this run`;
+				const message = `FAIL: INCONCLUSIVE: ${reason}, so it is not trusted. Nothing more was changed.`;
+				const failureEvidence = { message, kind: "infrastructure" } as NonNullable<StepRun["failureEvidence"]>;
+				state.steps[stepIndex] = { stepId: step.id, status: "failed", round: state.round, text: message, ms: 0, failureEvidence };
+				emitState();
+				return { kept: false, outcome: { ok: false, text: message, failureEvidence }, special: false };
+			}
+			if (recorded && ev.skip) {
+				state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: `Skipped: ${ev.text}`, ms: 0 };
+				state.log.push(`Round ${state.round}: Skipped ${step.name}: ${ev.text}`);
+				emitState();
+				return { kept: true };
+			}
 		}
 		if (step.afterFailure && !failure) {
 			state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: "Skipped: nothing has failed yet.", ms: 0 };

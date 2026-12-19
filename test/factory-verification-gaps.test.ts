@@ -318,7 +318,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 S1 · reuse a project bench that already
 		const r = await runReplay(root, request, { testbench: [earlyFullReproducer], implement: [await fixtureFifo()] });
 		expect(r.status, r.log).toBe("done");
 		expect(r.called).toEqual(["implement", "review"]);
-		expect(r.stepText("baseline")).toMatch(/reuse: tb_sync_fifo_scoreboard shows the reported problem on the unmodified design \(fill cycle 15: full expected 0 observed 1 with 15 stored\); no reproducer is written/);
+		expect(r.stepText("baseline")).toMatch(/reuse: tb_sync_fifo_scoreboard \(record sha256 [0-9a-f]{64}\) shows the reported problem: fill cycle 15: full expected 0 observed 1/);
 		expect(r.stepText("testbench")).toMatch(/^Skipped: a project bench already shows the reported problem/);
 		expect(r.stepText("reproduce")).toMatch(/^Skipped:/);
 		expect(r.tasks[0]).toContain("factory/evidence/reproduction.json");

@@ -221,8 +221,12 @@ interface StepBase {
 	once?: boolean;
 	/** Run only when a later check failed and sent the run back here; skipped otherwise. */
 	afterFailure?: boolean;
-	/** Skipped when the run's workspace holds this file, written by an earlier check; text says why. */
-	skipWhen?: { file: string; text: string };
+	/**
+	 * Evidence an earlier step of this run selected: its passing output has a line starting with `line` that names
+	 * `(record sha256 <digest>)` of `file`. Before this step runs, the file must match that digest, or be absent when no
+	 * such line was printed; otherwise the run stops here. With `skip`, matching evidence skips the step; `text` says why.
+	 */
+	evidence?: { step: string; line: string; file: string; text: string; skip?: boolean };
 	/** Consecutive steps with the same group run at the same time. */
 	parallel?: string;
 	/** Explicit predecessor step IDs for partial joins; when set, runs as soon as dependencies finish. */

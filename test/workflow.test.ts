@@ -1082,3 +1082,100 @@ describe("REL2-QA11 fpga-timing-check in a workflow", () => {
 		expect(run.state.blocked).toBeUndefined();
 	});
 });
+
+// REL3-A6 R1: a route an earlier check selected holds only while its record matches the digest the runner kept.
+describe("evidence-gated steps (REL3-A6 R1)", () => {
+	const sha = async (text: string) => (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
+	const gate = (skip?: boolean) => ({ step: "baseline", line: "reuse: ", file: "ev.json", text: "the baseline already shows it.", ...(skip ? { skip } : {}) });
+	const steps = (): WorkflowStep[] => [
+		{ id: "baseline", name: "Baseline", type: "command", command: ["baseline"] },
+		{ id: "writer", name: "Writer", type: "agent", agent: "fpga", task: "write", evidence: gate(true) },
+		{ id: "reproduce", name: "Reproduce", type: "command", command: ["reproduce"], evidence: gate(true) },
+		{ id: "impl", name: "Repair", type: "agent", agent: "fpga", task: "fix", evidence: gate() },
+		{ id: "accept", name: "Accept", type: "command", command: ["accept"], evidence: gate() },
+	];
+	async function scenario(options: { select: boolean; file: "same" | "changed" | "missing"; duringRepair?: "changed" }) {
+		const ws = await mkdtemp(join(tmpdir(), "wf-evidence-"));
+		const record = '{"top":"tb"}\n';
+		const agents: string[] = [];
+		const commands: string[] = [];
+		const exec = vi.fn(async (_program: string, args: string[]) => {
+			commands.push(args.length ? _program : _program);
+			if (_program === "baseline") {
+				if (options.file !== "missing") await writeFile(join(ws, "ev.json"), options.file === "same" ? record : '{"top":"other"}\n');
+				return result({ stdout: `${options.select ? `reuse: tb shows it (record sha256 ${await sha(record)})\n` : ""}PASS` });
+			}
+			return result();
+		});
+		const run = createWorkflowRun("r", workflow(steps()), "", deps({ workspace: ws, exec, runAgent: async (step) => {
+			agents.push(step.id);
+			if (step.id === "impl" && options.duringRepair) await writeFile(join(ws, "ev.json"), '{"top":"later"}\n');
+			return { ok: true, text: "Done" };
+		} }));
+		await settle(run, () => run.start());
+		await rm(ws, { recursive: true, force: true });
+		return { run, agents, commands, text: (id: string) => run.state.steps.find((s) => s.stepId === id)?.text ?? "" };
+	}
+
+	it("skips both steps and checks the record before the repair and acceptance", async () => {
+		const r = await scenario({ select: true, file: "same" });
+		expect(r.run.state.status).toBe("done");
+		expect(r.agents).toEqual(["impl"]);
+		expect(r.commands).toEqual(["baseline", "accept"]);
+		expect(r.text("writer")).toMatch(/^Skipped: the baseline already shows it/);
+	});
+	it.each([
+		["a record changed after the baseline printed its digest", { select: true, file: "changed" as const }, /ev\.json is missing or changed since baseline recorded it/],
+		["a record removed after the baseline selected it", { select: true, file: "missing" as const }, /ev\.json is missing or changed since baseline recorded it/],
+		["a record the baseline did not select", { select: false, file: "same" as const }, /ev\.json exists, but baseline did not record it in this run/],
+	])("stops before any worker for %s", async (_name, options, reason) => {
+		const r = await scenario(options);
+		expect(r.run.state.status).toBe("failed");
+		expect(r.agents).toEqual([]);
+		expect(r.text("writer")).toMatch(reason);
+		expect(r.run.state.log.join("\n")).toMatch(/no worker was sent back/);
+	});
+	it("falls back to the writer when the baseline selected nothing and no record exists", async () => {
+		const r = await scenario({ select: false, file: "missing" });
+		expect(r.run.state.status).toBe("done");
+		expect(r.agents).toEqual(["writer", "impl"]);
+		expect(r.commands).toEqual(["baseline", "reproduce", "accept"]);
+	});
+	it("stops at acceptance when the record changes during the repair, without awarding it", async () => {
+		const r = await scenario({ select: true, file: "same", duringRepair: "changed" });
+		expect(r.run.state.status).toBe("failed");
+		expect(r.agents).toEqual(["impl"]);
+		expect(r.commands).toEqual(["baseline"]);
+		expect(r.text("accept")).toMatch(/missing or changed since baseline recorded it/);
+	});
+
+	it.each([["unchanged", "done"], ["changed", "failed"]] as const)("keeps the route on a restore with the record %s", async (record, status) => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-evidence-restore-"));
+		try {
+			const body = '{"top":"tb"}\n';
+			const exec = vi.fn(async (program: string) => {
+				if (program === "baseline") { await writeFile(join(ws, "ev.json"), body); return result({ stdout: `reuse: tb shows it (record sha256 ${await sha(body)})\nPASS` }); }
+				return result();
+			});
+			let first: WorkflowRun | undefined;
+			first = createWorkflowRun("r", workflow(steps()), "", deps({ workspace: ws, exec, runAgent: async () => { first!.stop(); return { ok: true, text: "Done" }; } }));
+			await settle(first, () => first!.start());
+			expect(first.state.status).toBe("stopped");
+			if (record === "changed") await writeFile(join(ws, "ev.json"), '{"top":"edited"}\n');
+			const agents: string[] = [];
+			const resumed = createWorkflowRun("r", workflow(steps()), "", deps({ workspace: ws, exec, runAgent: async (step) => { agents.push(step.id); return { ok: true, text: "Done" }; } }), { restore: first.state });
+			await settle(resumed, () => resumed.resume("impl"));
+			expect(resumed.state.status).toBe(status);
+			expect(agents).toEqual(record === "unchanged" ? ["impl"] : []);
+			expect(exec.mock.calls.map((call) => call[0])).toEqual(record === "unchanged" ? ["baseline", "accept"] : ["baseline"]);
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+
+	it("validates an evidence gate", () => {
+		expect(validateWorkflow(workflow(steps()))).toEqual([]);
+		expect(validateWorkflow(workflow([{ ...steps()[1]!, evidence: gate(true) }]))[0]).toMatch(/evidence needs an earlier step/);
+		expect(validateWorkflow(workflow([steps()[0]!, { ...steps()[1]!, evidence: { ...gate(), file: "../ev.json" } }]))[0]).toMatch(/evidence needs/);
+	});
+});
