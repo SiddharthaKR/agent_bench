@@ -132,7 +132,7 @@ export interface StageScope { stage?: VivadoStage; simulation?: true; excluded: 
 const STAGE_ORDER: readonly VivadoStage[] = ["synth", "impl", "bitstream"];
 export const STAGE_NAMES: Record<ExcludedStage, string> = { synth: "synthesis", impl: "implementation", bitstream: "bitstream generation", simulation: "simulation" };
 // One scan, longest names first, so インプリメンテーション is one mention and "synthesis" is never also "synth".
-const STAGE_MENTION = /(\bbit\s*-?stream\b|\bbit\s*file\b|ビットストリーム)|(\bimplementation\b|\bplace[\s-]+and[\s-]+route\b|\brun\s+impl\b|インプリメンテーション|インプリ|配置配線)|(\bsynth(?:esis|esize|esise|esized|esised)?\b|合成)|(\bsimulat(?:e|es|ed|ion|ions|ing)\b|\bsims?\b|シミュレーション)/gi;
+const STAGE_MENTION = /(\bbit\s*-?stream\b|\bbit\s*file\b|ビットストリーム)|(\bimplementation\b|\bplace[\s-]+and[\s-]+route\b|\brun\s+impl\b|インプリメンテーション|インプリ|配置配線)|(\bsynth(?:esis|esize|esise|esized|esised)?\b|合成)|(\bsimulat(?:e|es|ed|ion|ions|ing)\b|\bsims?\b|シミュレーション|\b(?:run(?:ning)?|execut(?:e|ing))\s+(?:any\s+|the\s+|all\s+)?(?:tests?|test\s*benche?s?|testbench(?:es)?)\b|テスト(?:は|を|も)?(?:一切)?実行)/gi;
 const NEGATION_BEFORE = /\b(?:no|not|without|never|skip|skipping|avoid|excluding|except|don'?t|dont|do\s+not|ask(?:\s+me)?\s+before|stop\s+before|wait\s+before|pause\s+before|confirm\s+before|check\s+with\s+me\s+before)\b/gi;
 const NEGATION_AFTER = /^\s*(?:is\s+|are\s+)?(?:not\s+(?:needed|required|wanted)|unnecessary)\b|^[^、。,]*?(?:しない|せず|不要|なし|無し|禁止|しなくて|やめて|前に(?:確認|聞|止め|停止)|前で(?:止め|停止)|の前まで)/i;
 
@@ -271,10 +271,19 @@ function scaffoldTask(request: string, scope: string, module: string, subset: Ha
 	].join("\n");
 }
 
-/** REL3-A6 S1: the request rules out writing a reproducer and asks to rely on existing checks. */
+/**
+ * REL3-A6 S1/R2: the request forbids writing a reproducer: "existing … only" or an explicit "do not add a reproducer".
+ * A preference ("if possible") or a fallback ("otherwise add one") permits the approved writer. Only the user's own
+ * statements count: quoted text, code and questions do not set this policy.
+ */
 export function existingEvidenceOnly(request: string): boolean {
-	return /\b(?:use|rely on)\s+(?:only\s+)?(?:the\s+)?existing\s+(?:evidence|checks?|tests?|benche?s?|results?|verification(?:\s+results?)?)(?:\s+only)?\b|\b(?:do\s+not|don'?t|no\s+need\s+to)\s+(?:add|write|create)\s+(?:a\s+|any\s+)?(?:new\s+)?(?:reproducer|reproduction\s+(?:test|bench)|repro(?:\s+test)?)\b|\b(?:do\s+not|don'?t)\s+reproduce\b/i.test(request)
-		|| /既存の(?:検証結果|テスト|テストベンチ|検証)(?:だけ|のみ)|再現テスト(?:は|を)?(?:追加|作成|書か)(?:しない|せず|しないで|ないで)|再現(?:は|を)?しない(?:で)?/.test(request);
+	const own = request.replace(/```[\s\S]*?```|`[^`]*`|"[^"\n]*"|“[^”\n]*”|^\s*>.*$/gm, " ");
+	const existing = "(?:the\\s+)?existing\\s+(?:evidence|checks?|tests?|benche?s?|results?|verification(?:\\s+results?)?)";
+	const only = new RegExp(`\\b${existing}\\s+only\\b|\\bonly\\s+(?:use\\s+)?${existing}\\b`, "i");
+	const forbid = /\b(?:do\s+not|don'?t|no\s+need\s+to)\s+(?:add|write|create)\s+(?:a\s+|any\s+)?(?:new\s+)?(?:reproducer|reproduction\s+(?:test|bench)|repro(?:\s+test)?)\b|\b(?:do\s+not|don'?t)\s+reproduce\b/i;
+	const onlyJa = /既存の(?:検証結果|テスト|テストベンチ|検証)(?:だけ|のみ)|再現テスト(?:は|を)?(?:追加|作成|書か)(?:しない|せず|しないで|ないで)|再現(?:は|を)?しない(?:で)?/;
+	const fallback = /\b(?:otherwise|if\s+(?:possible|needed|necessary|not)|or\s+else|fall\s+back)\b|できれば|可能なら|必要なら|足りなければ|なければ/i;
+	return (own.match(/[^.!?。！？\n]+[.!?。！？]?/g) ?? []).some((sentence) => !/[?？]\s*$/.test(sentence) && !fallback.test(sentence) && (only.test(sentence) || forbid.test(sentence) || onlyJa.test(sentence)));
 }
 
 /** REL3-A6 V1: the report itself is about unknown (x/z) values, so an unknown read can be the reported symptom. */

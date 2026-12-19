@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { withIcarusOnPath } from "../desktop/icarus-path.mjs";
-import { existingEvidenceOnly, prepareAutoFactory, reportsUnknowns } from "../src/factory/auto.ts";
+import { existingEvidenceOnly, prepareAutoFactory, reportsUnknowns, stageScopeOf } from "../src/factory/auto.ts";
 import { AUTO_DRIVER_SOURCE } from "../src/factory/auto-driver.ts";
 import { benchHeaders, renderReproducerBench } from "../src/tbgen.ts";
 import { planTbChecks } from "../src/tools/tb_checks.ts";
@@ -484,8 +484,84 @@ endmodule
 	});
 });
 
+
+// REL3-A6 R2/R3: the request's own policy and the reported signal decide the route; preview and launches agree.
+describe.skipIf(!hasSimulator)("REL3-A6 R2/R3 · preference, prohibition and port-free reports", () => {
+	const prefer = { English: " Use existing tests if possible.", Japanese: "できれば既存のテストを使って。" } as const;
+	const fallback = { English: " Use existing tests, otherwise add a reproducer.", Japanese: "既存のテストで足りなければ再現テストを追加して。" } as const;
+	const noTests = { English: " Do not run any tests.", Japanese: "テストは実行しないで。" } as const;
+	const portFree = {
+		English: "sync_fifo accepts only 15 words: the 16th write is refused. Fix it, then run synthesis only. Do not generate a bitstream.",
+		Japanese: "sync_fifo が 15 ワードしか受け付けず、16 番目の書き込みが拒否されます。修正して、合成のみ実行してください。ビットストリームは生成しないでください。",
+	} as const;
+
+	it.each(requests)("a preference with no qualifying bench keeps the approved writer route (%s)", async (locale, request) => {
+		const root = await a6Project(false);
+		const prepared = await prepareAutoFactory(root, request + prefer[locale]);
+		expect(prepared.ok && prepared.workflow.steps.map((step) => step.id)).toContain("testbench");
+		const r = await runReplay(root, request + prefer[locale], { testbench: [wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["testbench", "implement", "review"]);
+	}, 300000);
+
+	it.each(requests)("a fallback with a qualifying bench still skips both steps (%s)", async (locale, request) => {
+		const root = await a6Project(true);
+		const r = await runReplay(root, request + fallback[locale], { testbench: [wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["implement", "review"]);
+	}, 300000);
+
+	it.each(requests)("a request that forbids running tests starts nothing (%s)", async (locale, request) => {
+		const root = await a6Project(true);
+		const before = await treeHash(root);
+		const prepared = await prepareAutoFactory(root, request + noTests[locale]);
+		expect(prepared.ok).toBe(false);
+		expect(!prepared.ok && prepared.text).toMatch(/rules out simulation, so nothing was started and nothing was edited/);
+		expect(await treeHash(root)).toBe(before);
+	});
+
+	// R3: no port is named, so the scoreboard's failure on full is not linked to the report; S2 runs instead. No
+	// synonym table: the writer call is not saved for this pair.
+	it.each(requests)("a report that names no port does not reuse the scoreboard and falls back to the harness bench (%s)", async (locale) => {
+		const root = await a6Project(true);
+		const r = await runReplay(root, portFree[locale], { testbench: [wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.status, r.log).toBe("done");
+		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard is not reused as the reproduction \(inconclusive: the request names no port of sync_fifo/);
+		expect(r.called).toEqual(["testbench", "implement", "review"]);
+		expect(r.verified).toBe(true);
+	}, 300000);
+});
+
+// R2: "do not run any tests" rules out simulation, which every debug repair needs, so nothing starts.
+describe("REL3-A6 R2 · a request that forbids running tests", () => {
+	it.each([
+		["English", "Do not run any tests."],
+		["Japanese", "テストは実行しないで。"],
+	])("rules out simulation (%s)", (_locale, text) => {
+		expect(stageScopeOf(text).excluded).toContain("simulation");
+	});
+	it.each([
+		["Run the tests after the fix.", []],
+		["Do not write a reproducer test.", []],
+		["再現テストは追加しないで", []],
+	] as const)("does not read %s as ruling out simulation", (text, excluded) => {
+		expect(stageScopeOf(text).excluded).toEqual(excluded);
+	});
+});
+
 describe("REL3-A6 S1 · existing evidence only", () => {
 	it.each([
+		// R2: a preference or an explicit fallback permits the approved writer; only exclusivity forbids it.
+		["Use existing tests if possible.", false],
+		["Use the existing tests, otherwise add a reproducer.", false],
+		["できれば既存のテストを使って", false],
+		["既存のテストで足りなければ再現テストを追加して", false],
+		["Use existing tests only.", true],
+		// Questions and quoted text do not set the policy.
+		["Should I use existing evidence only?", false],
+		['The log said "use existing evidence only". Fix the early full flag.', false],
+		["既存のテストのみで確認しますか？", false],
+
 		["Use existing evidence only.", true],
 		["Fix it using the existing tests only; do not write a reproducer.", true],
 		["Don't reproduce it, just fix it.", true],
