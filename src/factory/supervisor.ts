@@ -21,7 +21,8 @@ export async function candidateRevision(workspace: string): Promise<string> {
 		for (const entry of entries) {
 			const path = folder ? folder + "/" + entry.name : entry.name;
 			if (entry.isDirectory()) {
-				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name)) await visit(path);
+				// REL3-A6: factory/reports/ holds the build check's own Vivado reports, evidence written by the check, not an input.
+				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name) && path !== "factory/reports") await visit(path);
 			} else if (entry.isFile()) {
 				const file = createHash("sha256");
 				const handle = await open(join(workspace, path));
