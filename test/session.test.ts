@@ -514,6 +514,21 @@ describe("session", () => {
 			expect(reminded).toBe(true);
 			expect(model.requests).toHaveLength(3);
 		});
+		// REL3-A6 Qwen3 LM4 probe at 18fc69f: the Japanese Work feed showed this model-directed reminder in English.
+		it.each([
+			["English", undefined, READ_BEFORE_ANSWER_REMINDER],
+			["Japanese", "ja" as const, "回答がプロジェクトのファイルを読まずに書かれていたため、ファイルを読んでから答えるようモデルに求めました。"],
+		])("shows the read reminder in the session's language (%s); the model still gets the instruction", async (_locale, responseLanguage, shown) => {
+			await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+			await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), ports);
+			const model = fakeModel(["sync_fifo has data_out.", "@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."]);
+			const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, exec: okExec, fetchFn: model.fetchFn, ...(responseLanguage ? { responseLanguage } : {}) });
+			const done = idleAfterWork(session);
+			session.send("Which output ports does sync_fifo have?");
+			await done;
+			expect(String(model.requests[1]!.messages.at(-1)!.content)).toContain(READ_BEFORE_ANSWER_REMINDER);
+			expect(session.events.filter((e) => e.type === "note").map((e) => (e as { text: string }).text)).toContain(shown);
+		});
 		it("leaves an answer that read the module, or names none, alone", async () => {
 			expect((await ask("Which output ports does sync_fifo have?", ["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."])).reminded).toBe(false);
 			expect((await ask("What does a FIFO do?", ["It stores data in order."])).reminded).toBe(false);
@@ -529,6 +544,20 @@ describe("session", () => {
 		session.send("Fix the full flag in hw/rtl/sync_fifo.sv.");
 		await done;
 		expect(model.requests[2]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
+	});
+
+	it("shows the save reminder in Japanese in a Japanese session; the model still gets the instruction", async () => {
+		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
+		const model = fakeModel(["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", diagnosis]);
+		const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir: path.join(root, "runs"), askFirst: false, exec: okExec, fetchFn: model.fetchFn, responseLanguage: "ja" });
+		const done = idleAfterWork(session);
+		session.send("hw/rtl/sync_fifo.sv の full フラグを修正してください。");
+		await done;
+		expect(model.requests[2]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
+		const notes = session.events.filter((e) => e.type === "note").map((e) => (e as { text: string }).text);
+		expect(notes).toContain("返信にコードがありますが保存されていないため、保存してテストするようモデルに求めました。");
+		expect(notes).not.toContain(SAVE_REMINDER);
 	});
 
 	it("proposes repaired Verilog before approval", async () => {

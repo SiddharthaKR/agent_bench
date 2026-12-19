@@ -614,6 +614,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			return accepted;
 		};
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
+		// A guard's instruction goes to the model verbatim; the feed shows it in the session's language.
+		const guardNote = (instruction: string, ja: string) => note(options.responseLanguage === "ja" ? ja : instruction);
 		let progressClosed = false;
 		let progressTimer: ReturnType<typeof setTimeout> | undefined;
 		const buildOwners = new Map<string, number>();
@@ -1082,7 +1084,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message) && operationOf(turnPrompt) !== "verify") {
 						reminded = true;
 						trace.write({ type: "guard", reason: SAVE_REMINDER, stop: false });
-						note(SAVE_REMINDER);
+						guardNote(SAVE_REMINDER, "返信にコードがありますが保存されていないため、保存してテストするようモデルに求めました。");
 						agent.followUp({ role: "user", content: SAVE_REMINDER, timestamp: Date.now() });
 						return;
 					}
@@ -1093,7 +1095,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						unreadAnswers.add(message);
 						agent.state.messages = agent.state.messages.filter(item => item !== message);
 						trace.write({ type: "guard", reason: READ_BEFORE_ANSWER_REMINDER, stop: false });
-						note(READ_BEFORE_ANSWER_REMINDER);
+						guardNote(READ_BEFORE_ANSWER_REMINDER, "回答がプロジェクトのファイルを読まずに書かれていたため、ファイルを読んでから答えるようモデルに求めました。");
 						agent.followUp({ role: "user", content: READ_BEFORE_ANSWER_REMINDER, timestamp: Date.now() });
 						return;
 					}
@@ -1104,7 +1106,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 							verificationReminded = true;
 							const reminder = verificationReminder(verdict);
 							trace.write({ type: "guard", reason: reminder, stop: false });
-							note(reminder);
+							guardNote(reminder, "最後の編集の後に必要な検証がまだ実行されていないため、実行するようモデルに求めました。");
 							agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
 							return;
 						}
