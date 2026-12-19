@@ -10,7 +10,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { recoverNativeCall } from "./native-calls.ts";
 import { longFetch } from "./long-fetch.ts";
 import { estimateTokens } from "./context.ts";
-import { EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
+import { CUT_OFF_SUFFIX, EMPTY_AT_LIMIT_PROBLEM, EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
 import { probeSpeculativeDecoding } from "./speculative.ts";
 import type { ParsedCall, ToolHelp, TraceWriter } from "./types.ts";
 
@@ -589,7 +589,13 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			const reasoning = reply.reasoning;
 			const usageEstimated = !reply.usage && !!reply.generationStopped;
 			const usage = usageOf(reply.usage ?? (usageEstimated ? { prompt_tokens: estimateTokens(JSON.stringify(messages)), completion_tokens: estimateTokens(text + reasoning) } : undefined));
-			const parsed = parseReply(text);
+			let parsed = parseReply(text);
+			// REL3-A6: the parser accepts a text call without @end, since models often omit it. A reply that stopped at
+			// the output limit inside such a block lost the rest of its arguments, so it must never run.
+			if (parsed.kind === "call" && /^(?:length|max_tokens)$/i.test(reply.finish ?? "") && !/^\s*@end/m.test(text.slice(text.lastIndexOf("@tool")))) {
+				reply.cutOffCall = parsed.call.name;
+				parsed = { kind: "final", text: parsed.notes.trim() };
+			}
 
 			// The reasoning is kept for display only; toChatMessages never sends it back to the model.
 			const content: (TextContent | ThinkingContent | ToolCall)[] = [];
@@ -604,7 +610,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					type: "toolCall",
 					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
-					arguments: { problem: EMPTY_REPLY_PROBLEM, raw: /^(?:length|max_tokens)$/i.test(reply.finish ?? "") ? EMPTY_AT_LIMIT_RAW : "(empty reply)" },
+					arguments: /^(?:length|max_tokens)$/i.test(reply.finish ?? "") ? { problem: EMPTY_AT_LIMIT_PROBLEM, raw: EMPTY_AT_LIMIT_RAW } : { problem: EMPTY_REPLY_PROBLEM, raw: "(empty reply)" },
 				});
 			} else if (parsed.kind === "final" && reply.cutOffCall) {
 				// The reply limit cut the call's arguments. Running half a file would be worse than asking again.
@@ -617,7 +623,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					name: INVALID_CALL,
 					arguments: {
 						problem: `Your ${reply.cutOffCall} call was cut off by the reply length limit, so it was not run. Send it again with less text, or split it into smaller steps.`,
-						raw: `(${reply.cutOffCall} call cut off)`,
+						raw: `(${reply.cutOffCall}${CUT_OFF_SUFFIX}`,
 					},
 				});
 			} else if (parsed.kind === "final" && reply.finish === "tool_calls") {

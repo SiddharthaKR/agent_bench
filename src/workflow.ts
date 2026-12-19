@@ -112,7 +112,7 @@ export interface WorkflowDeps {
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
 	hostManager?: HostManager;
-	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean, hooks?: DispatchHooks): Promise<StepOutcome & { limit?: "time" | "turns" }>;
+	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean, hooks?: DispatchHooks): Promise<StepOutcome & { limit?: "time" | "turns"; stop?: "reply_limit" }>;
 }
 
 export function fillPlaceholders(text: string, vars: Record<string, string>): string {

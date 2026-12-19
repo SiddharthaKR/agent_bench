@@ -151,7 +151,7 @@ export function beginAttempt(state: FactoryRunState, step: AgentStep, task: stri
 }
 
 export interface DispatchHooks { onTrace(traceDir: string): void }
-interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns" }
+interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns"; stop?: "reply_limit" }
 
 export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string, hooks?: DispatchHooks) => Promise<T>): Promise<T | AgentResult> {
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
@@ -225,6 +225,13 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		changed();
 		last = attempt.message;
 		if ((result.ok || result.limit) && !diagnosis) return result as T;
+		// REL3-A6: replies that ran out of output tokens would recur in a fresh worker on the same model and
+		// settings. Go straight to a configured alternate model as its own attempt, or stop with the diagnostic.
+		if (result.stop === "reply_limit") {
+			const alternate = ladder.indexOf("alternate model" as never);
+			if (routes.length && alternate > index && alternate < limit) { index = alternate - 1; continue; }
+			return result as T;
+		}
 	}
 	return {ok:false, text:`Factory attempts exhausted for ${base.name}. ${last}`};
 }

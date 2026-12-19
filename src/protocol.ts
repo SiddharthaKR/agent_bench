@@ -6,6 +6,10 @@ export const INVALID_CALL = "invalid_call";
 /** The problem sent back for a reply with no visible text; counters classify invalid calls by it. */
 /** The raw text recorded for an empty reply that stopped at the output limit (typically all reasoning). */
 export const EMPTY_AT_LIMIT_RAW = "(empty reply at the output limit)";
+/** The targeted retry for a reply that ran out of output tokens before any visible text (REL3-A6). */
+export const EMPTY_AT_LIMIT_PROBLEM = "Your reply reached the output limit before any visible answer or tool call, so nothing was run. Do not reason at length: reply now with one complete tool call, or a short final answer.";
+/** A tool call cut by the output limit is recorded with this raw suffix. */
+export const CUT_OFF_SUFFIX = " call cut off)";
 export const EMPTY_REPLY_PROBLEM = "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.";
 
 const FENCE = "```";

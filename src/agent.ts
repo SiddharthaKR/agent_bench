@@ -28,7 +28,7 @@ import type { HostConfig } from "./config.ts";
 import type { HostManager, HostToolContext } from "./tools/hosts/index.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, makeModel } from "./model.ts";
-import { EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, renderToolHelp } from "./protocol.ts";
+import { CUT_OFF_SUFFIX, EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { createCloudTool } from "./cloud/tool.ts";
 import type { CloudConfig } from "./shared/cloud.ts";
 import type { sendCloud } from "./cloud/providers.ts";
@@ -150,7 +150,16 @@ export interface LoadAgentOptions {
 	chat?: boolean;
 }
 
-export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time";
+/** reply_limit: two replies in a row ran out of output tokens before a usable answer or complete call (REL3-A6). */
+export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time" | "reply_limit";
+
+/** The diagnostic for a reply_limit stop. */
+export const REPLY_LIMIT_STOP = "Stopped: 2 replies in a row reached the output limit before a usable answer or a complete tool call, so nothing more was run. Likely causes: long reasoning (set think: false on this model profile), a reply cap too small for the call (maxTokens), or a task too large for one reply.";
+
+/** A reply that ran out of output tokens: empty at the limit, or a tool call cut off by it. */
+function atOutputLimit(raw: unknown): boolean {
+	return raw === EMPTY_AT_LIMIT_RAW || String(raw ?? "").endsWith(CUT_OFF_SUFFIX);
+}
 
 export interface RunResult {
 	repairEdits?: WorkflowRepairEdit[];
@@ -172,7 +181,7 @@ export interface RunResult {
 	/** Unusable replies, sent back to the model as invalid_call; split by kind in replyFailures. */
 	invalidCalls: number;
 	/** emptyAtLimit: no visible text and the reply stopped at the output limit (typically all reasoning). */
-	replyFailures: { emptyAtLimit: number; empty: number; malformed: number };
+	replyFailures: { emptyAtLimit: number; empty: number; cutOff: number; malformed: number };
 	invalidRetries: number;
 	invalidRetriesParsed: number;
 	blocked: number;
@@ -466,7 +475,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let toolCalls = 0;
 		let toolErrors = 0;
 		let invalidCalls = 0;
-		const replyFailures = { emptyAtLimit: 0, empty: 0, malformed: 0 };
+		const replyFailures = { emptyAtLimit: 0, empty: 0, cutOff: 0, malformed: 0 };
+		let atLimitStreak = 0;
 		let invalidRetries = 0;
 		let invalidRetriesParsed = 0;
 		let awaitingInvalidRetry = false;
@@ -563,6 +573,15 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 				}
 				hintsDelivered += text.split(PROVENANCE).length - 1;
 				let terminate: boolean | undefined;
+				// One targeted retry for a reply cut by the output limit; a second in a row ends the attempt.
+				if (toolCall.name === INVALID_CALL && atOutputLimit((args as Record<string, unknown> | undefined)?.raw)) {
+					if (++atLimitStreak >= 2 && !stoppedBy) {
+						stoppedBy = "reply_limit";
+						terminate = true;
+						trace.write({ type: "guard", tool: toolCall.name, reason: REPLY_LIMIT_STOP, stop: true });
+						say(`     guard: ${REPLY_LIMIT_STOP}`);
+					}
+				} else atLimitStreak = 0;
 				if (["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
 					const callArgs = (args ?? {}) as Record<string, unknown>;
 					if (!isError) guard.clearDenials(callArgs.path);
@@ -666,9 +685,10 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				}
 				if (event.toolName === INVALID_CALL) {
 					invalidCalls++;
-					if (!String(lastArgs.problem ?? "").startsWith(EMPTY_REPLY_PROBLEM)) replyFailures.malformed++;
-					else if (lastArgs.raw === EMPTY_AT_LIMIT_RAW) replyFailures.emptyAtLimit++;
-					else replyFailures.empty++;
+					if (lastArgs.raw === EMPTY_AT_LIMIT_RAW) replyFailures.emptyAtLimit++;
+					else if (String(lastArgs.raw ?? "").endsWith(CUT_OFF_SUFFIX)) replyFailures.cutOff++;
+					else if (String(lastArgs.problem ?? "").startsWith(EMPTY_REPLY_PROBLEM)) replyFailures.empty++;
+					else replyFailures.malformed++;
 					awaitingInvalidRetry = true;
 					pendingInvalidTool = extractToolName(String(lastArgs.raw ?? ""));
 				} else {
@@ -733,6 +753,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 		else if (options.signal?.aborted || last?.stopReason === "aborted") reason = "aborted";
 		else if (error) reason = "error";
 		else if (stoppedBy) reason = stoppedBy;
+		if (reason === "reply_limit") error = REPLY_LIMIT_STOP;
 
 		const netResults = (ctx as { netResults?: Map<string, NetResult> }).netResults;
 		const edits = await repairEdits?.result();
