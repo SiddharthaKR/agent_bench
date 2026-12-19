@@ -558,7 +558,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		id: "testbench", name: "Write an independent acceptance bench", type: "agent", agent: "factory-testbench", takeover: "default",
 		tools: ["read_file", "write_file", "replace_lines", "calc_numbers"],
 		protect: [...editable, facts.xpr],
-		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\n${instantiate} Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
+		task: `Write one self-checking SystemVerilog bench to ${AUTO_ACCEPTANCE_PATH} that ${operation === "debug" ? "reproduces this reported problem. It must fail on the current design for the reported reason and pass once the problem is fixed" : "checks this requested change"}:\n${request}\n\n${scope}\n${operation === "debug" ? "You write only the bench. Do not change the design: a separate worker repairs it after your bench fails. " : ""}${instantiate} Use $fatal(1, "FAIL: ...") on any mismatch and print PASS with $display only after every check passes, then call $finish.`,
 		outputs: [{ name: "bench", kind: "file", path: AUTO_ACCEPTANCE_PATH, required: true }],
 	};
 	const command = (id: string, name: string, onFail?: CommandStep["onFail"]): CommandStep => ({ id, name, type: "command", projectCommand: id === "baseline" ? "regression" : id, ...(onFail ? { onFail } : {}) });

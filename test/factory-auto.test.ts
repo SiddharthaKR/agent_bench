@@ -189,6 +189,8 @@ describe("automatic factory preparation", () => {
 		// stream_top in 2 of 3 live runs. A submodule target names the module to instantiate and its project parameters.
 		expect(bench.task).toContain("Instantiate sync_fifo itself, not stream_top, with the parameters the project gives it: DEPTH=16, WIDTH=8.");
 		expect(bench.task).not.toContain("as the project uses it");
+		// Every GPT-OSS bench writer in l-oss2, l-oss4 and l-oss5 spent calls trying to edit the RTL the quoted request asks to fix.
+		expect(bench.task).toContain("You write only the bench. Do not change the design: a separate worker repairs it after your bench fails.");
 		const implement = result.workflow.steps.find((s) => s.id === "implement") as AgentStep;
 		expect(implement.task).toContain("smallest repair");
 		expect(implement.task).toContain("factory/tests/acceptance_tb.sv");
