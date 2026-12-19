@@ -1850,7 +1850,7 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
-**REL3-B1 one-word clarification, reproduced, not implemented (02:40 IST, R3 `65e6c61`).** When a project has several simulation sets and none is active, `prepareAutoFactory` answers `ambiguous-simulation` and lists the sets. A bare reply ("sim_1", "sim_1 を使って", "Use sim_1.") is then prepared as a new task and returns `unclear`, so nothing starts. That is safe, but the user must restate the whole request.
+**REL3-B1 one-word clarification, reproduced, not implemented (02:20 IST, R3 `65e6c61`).** When a project has several simulation sets and none is active, `prepareAutoFactory` answers `ambiguous-simulation` and lists the sets. A bare reply ("sim_1", "sim_1 を使って", "Use sim_1.") is then prepared as a new task and returns `unclear`, so nothing starts. That is safe, but the user must restate the whole request.
 - **Why not continued like a project choice.** `previewWorkflow` returns `candidates` only for `ambiguous-project`, and there is no simulation-set selection input to carry a choice back. A proper fix would reuse the multi-XPR route: candidates on the plan card, a selection bound to the pending request, EN/JA strings, and a layout check in the Linux app. That is interface work, left for a session with the user rather than done overnight.
 - **Nothing changed.**
 
