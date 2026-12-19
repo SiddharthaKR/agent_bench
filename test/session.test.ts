@@ -443,6 +443,42 @@ describe("session", () => {
 		expect(model.requests[1]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
 	});
 
+	// REL3-A6 harness 3, from l-oss10/11/12: the Agent read the RTL and named the bug, but quoting the faulty line drew the
+	// save reminder, the model then tried a write the user had ruled out, and the answer became "which file should I modify?".
+	const fifo = "module sync_fifo;\n\tassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\nendmodule\n";
+	const diagnosis = "The full flag is computed as\n\n```systemverilog\nassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\n```\n\nso it rises at 15 words, one early (hw/rtl/sync_fifo.sv line 2).";
+	it.each([
+		["English", "sync_fifo seems to accept only 15 words before full. Investigate why; do not edit anything."],
+		["Japanese", "sync_fifo は full になる前に 15 ワードしか受け付けないようです。原因を調べてください。何も変更しないでください。"],
+	])("answers a diagnosis-only request with its file-backed finding, without a save reminder (%s)", async (_locale, request) => {
+		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
+		const model = fakeModel(["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", diagnosis, "@tool write_file\npath: hw/rtl/sync_fifo.sv\n---\nmodule sync_fifo; endmodule\n@end"]);
+		const session = await open(model, true);
+		// As in the trials, the user declines any edit offered on a diagnosis-only request.
+		session.subscribe((event) => { if (event.type === "proposal" && event.state === "pending") session.resolve(event.id, false); });
+		const done = idleAfterWork(session);
+		session.send(request);
+		await done;
+		expect(model.requests).toHaveLength(2);
+		expect(JSON.stringify(model.requests)).not.toContain("nothing is saved");
+		const steps = session.events.filter((e) => e.type === "step");
+		expect(steps.map((e) => (e as { tool: string }).tool)).toEqual(["read_file"]);
+		expect(session.events.filter((e) => e.type === "agent").at(-1)).toMatchObject({ text: diagnosis });
+		expect(session.events.some((e) => e.type === "proposal")).toBe(false);
+		expect(await readFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(fifo);
+	});
+	it("still reminds a repair request that leaves its fix only in the reply", async () => {
+		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
+		const model = fakeModel(["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", diagnosis]);
+		const session = await open(model, false);
+		const done = idleAfterWork(session);
+		session.send("Fix the full flag in hw/rtl/sync_fifo.sv.");
+		await done;
+		expect(model.requests[2]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
+	});
+
 	it("proposes repaired Verilog before approval", async () => {
 		const model = fakeModel(["@tool write_file\npath: a.v\n---\nlocalparam X = 14'sd-8192;\n@end", "Done."]);
 		const session = await open(model, true);

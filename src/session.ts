@@ -1052,7 +1052,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				} else if (message.stopReason === "error") {
 					note(message.errorMessage ?? "The model server reported an error.", "bad");
 				} else if (message.stopReason !== "aborted") {
-					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message)) {
+					// REL3-A6: a request that rules out edits ("do not edit anything", 何も変更しないで) is answered, not saved: quoting
+					// the faulty line is the finding (l-oss10/11/12).
+					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message) && operationOf(turnPrompt) !== "verify") {
 						reminded = true;
 						trace.write({ type: "guard", reason: SAVE_REMINDER, stop: false });
 						note(SAVE_REMINDER);
