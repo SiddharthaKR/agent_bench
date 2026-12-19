@@ -146,9 +146,15 @@ async function fetchOllamaContextTokens(server: ServerConfig, fetchFn: typeof fe
 	const tokens = valid(loaded?.context_length);
 	if (tokens) return tokens;
 	const show = await get("/api/show", { method: "POST", body: JSON.stringify({ model: server.model }) });
-	const match = typeof show?.parameters === "string" ? /^num_ctx\s+(\d+)\s*$/m.exec(show.parameters) : null;
-	return match ? valid(Number(match[1])) : undefined;
+	if (!ps || typeof show !== "object" || show === null) return undefined;
+	const match = typeof show.parameters === "string" ? /^num_ctx\s+(\d+)\s*$/m.exec(show.parameters) : null;
+	// Neither loaded nor configured: Ollama will load it with its server default (4096 measured on 0.40.24).
+	// Assume that, so the harness trims a prompt itself instead of Ollama cutting it silently.
+	// OLLAMA_CONTEXT_LENGTH may make the real one larger; /api/ps reports it once the model is loaded.
+	return match ? valid(Number(match[1])) : OLLAMA_DEFAULT_CONTEXT_TOKENS;
 }
+
+const OLLAMA_DEFAULT_CONTEXT_TOKENS = 4096;
 
 /** The server with `contextTokens` read from LM Studio or Ollama when config.json does not set it. */
 export async function withLoadedContext(server: ServerConfig, fetchFn?: typeof fetch): Promise<ServerConfig> {

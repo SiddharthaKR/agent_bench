@@ -98,9 +98,15 @@ describe("served Ollama context length", () => {
 		await expect(fetchLoadedContextTokens(server, fetchFn)).resolves.toBe(16384);
 	});
 
-	it("stays unknown when neither is available, and never uses the trained maximum", async () => {
-		await expect(withLoadedContext(server, ollama({ models: [] }, { parameters: "temperature 0.6", model_info: { "qwen3.context_length": 40960 } }))).resolves.toEqual(server);
+	it("assumes Ollama's 4096 default for a reachable but unloaded model without num_ctx, never the trained maximum", async () => {
+		await expect(withLoadedContext(server, ollama({ models: [] }, { parameters: "temperature 0.6", model_info: { "qwen3.context_length": 40960 } }))).resolves.toEqual({ ...server, contextTokens: 4096 });
+	});
+
+	it("stays unknown when Ollama does not answer or does not know the model", async () => {
 		await expect(withLoadedContext(server, vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch)).resolves.toEqual(server);
+		const unknownModel = vi.fn(async (url: string) => url.endsWith("/api/ps") ? new Response(JSON.stringify({ models: [] }), { status: 200 }) : new Response(JSON.stringify({ error: "model 'qwen3:8b' not found" }), { status: 404 })) as unknown as typeof fetch;
+		await expect(withLoadedContext(server, unknownModel)).resolves.toEqual(server);
+		await expect(withLoadedContext(server, ollama({ models: [] }, "not an object"))).resolves.toEqual(server);
 	});
 });
 
