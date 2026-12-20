@@ -13,6 +13,8 @@ export const AUTO_EVIDENCE_PATH = "factory/evidence/reproduction.json";
 export const AUTO_INTEGRATE_TCL = "checks/bench-auto-integrate.tcl";
 export const AUTO_BUILD_TCL = "checks/bench-auto-build.tcl";
 
+import { QUEUE_EVALUATOR_SOURCE } from "./queue-contract.ts";
+
 /**
  * REL3-H4: Tcl that runs the candidate project's own active synthesis run and, for impl or bitstream, its active
  * implementation run, in project mode, so the project's sources, constraints, part and run settings all apply.
@@ -121,6 +123,7 @@ const name = process.argv[2];
 const config = JSON.parse(readFileSync(${JSON.stringify(AUTO_CONFIG_PATH)}, "utf8"));
 const check = Object.hasOwn(config.checks, name) ? config.checks[name] : undefined;
 const EVIDENCE = ${JSON.stringify(AUTO_EVIDENCE_PATH)};
+${QUEUE_EVALUATOR_SOURCE}
 function fail(message) {
 	console.log("FAIL: " + message);
 	process.exitCode = 1;
@@ -178,6 +181,41 @@ function monitorSource(paths, inputs, ports, reset) {
 	lines.push("endmodule", "");
 	return lines.join("\\n");
 }
+// REL3-A6 C: a harness-owned queue monitor, compiled as one more top and bound to the contract's one instance. It samples every
+// role port just before each rising clock edge and prints one AB_OBS line per sample (plus one AB_OBS_END sample of the values
+// standing when the simulation stops, which is the next edge's sample). B's evaluator judges those lines, never the bench's labels.
+function queuePorts(contract) {
+	const r = contract.roles;
+	return [...new Set([r.reset?.name, r.inValid, r.inReady?.name, r.inData, r.outValid?.name, r.outReady, r.outData].filter(Boolean))];
+}
+function queueMonitorSource(p, contract) {
+	const ports = queuePorts(contract);
+	const show = (tag) => "$display(\\"" + tag + " %0d" + ports.map((port) => " " + port + "=%b").join("") + "\\", n" + ports.map((port) => ", " + p + "." + port).join("") + ");";
+	return ["module ab_queue_monitor;", "\\tint n = 0;", "\\talways @(posedge " + p + "." + contract.roles.clock + ") begin " + show("AB_OBS") + " n++; end", "\\tfinal " + show("AB_OBS_END"), "endmodule", ""].join("\\n");
+}
+// The observations of a finished run. When the bench reported a failure, only the samples up to that failure count, plus the one
+// sample of the values standing at it, so a discrepancy found later cannot excuse an invalid bench.
+function queueRun(raw, contract, paths, top) {
+	if (paths.length !== 1) return { verdict: { kind: "inconclusive", reason: "the contract's instance " + contract.module + " is not unique in " + top + " (" + paths.length + " found)" } };
+	const lines = raw.split(/\\r?\\n/);
+	const first = lines.findIndex((line) => FAILURE.test(line) && !/^AB_/.test(line));
+	const sample = (line) => {
+		const m = /^(AB_OBS(?:_END)?) (\\d+)((?: \\S+=\\S+)*)$/.exec(line);
+		return m ? { end: m[1] === "AB_OBS_END", cycle: Number(m[2]), values: Object.fromEntries([...m[3].matchAll(/ (\\S+?)=(\\S+)/g)].map((v) => [v[1], v[2]])) } : undefined;
+	};
+	const all = lines.map((line, index) => ({ index, s: sample(line) })).filter((x) => x.s);
+	let kept = all.filter((x) => !x.s.end);
+	const end = all.find((x) => x.s.end);
+	if (first >= 0) {
+		const after = kept.find((x) => x.index > first) ?? end;
+		kept = [...kept.filter((x) => x.index < first), ...(after ? [after] : [])];
+	} else if (end) kept.push(end); // a passing bench's final state (full after its last write) is observed too
+	try {
+		return { verdict: evaluateQueue(contract, kept.map((x) => ({ cycle: x.s.cycle, values: x.s.values }))), failed: first >= 0 };
+	} catch (error) {
+		return { verdict: { kind: "inconclusive", reason: "the queue evaluator failed: " + (error?.message ?? error) } };
+	}
+}
 function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 	const dir = mkdtempSync(path.join(tmpdir(), "bench-auto-"));
 	try {
@@ -196,37 +234,52 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		else if (!instantiates) {
 			return { ok: false, kind: "invalid", text: compiled, reason: "the bench does not instantiate " + target + ", so it cannot exercise the design" };
 		}
+		const extra = [];
 		if (monitor && target && monitor.inputs.length) {
 			const paths = instancePaths(image, target);
 			const source = path.join(dir, "ab_activity_monitor.sv");
 			writeFileSync(source, monitorSource(paths, monitor.inputs, monitor.ports ?? [], monitor.reset));
-			compile = spawnSync("iverilog", ["-g2012", "-s", top, "-s", "ab_activity_monitor", "-o", image, ...include, ...files.map((file) => path.resolve(file)), source], { encoding: "utf8", timeout: 120000 });
-			if (compile.error || compile.status !== 0) return { ok: false, kind: "unavailable", text: (compile.stdout ?? "") + (compile.stderr ?? ""), reason: "the harness activity monitor did not compile for " + paths.join(", ") };
+			extra.push({ source, top: "ab_activity_monitor", what: "activity monitor", paths });
+		}
+		// REL3-A6 C: with a queue contract, the harness also observes the contract's one instance every cycle.
+		const queuePaths = monitor?.contract && target ? instancePaths(image, monitor.contract.module) : undefined;
+		if (queuePaths?.length === 1) {
+			const source = path.join(dir, "ab_queue_monitor.sv");
+			writeFileSync(source, queueMonitorSource(queuePaths[0], monitor.contract));
+			extra.push({ source, top: "ab_queue_monitor", what: "queue monitor", paths: queuePaths });
+		}
+		if (extra.length) {
+			compile = spawnSync("iverilog", ["-g2012", "-s", top, ...extra.flatMap((e) => ["-s", e.top]), "-o", image, ...include, ...files.map((file) => path.resolve(file)), ...extra.map((e) => e.source)], { encoding: "utf8", timeout: 120000 });
+			if (compile.error || compile.status !== 0) return { ok: false, kind: "unavailable", text: (compile.stdout ?? "") + (compile.stderr ?? ""), reason: "the harness " + extra.map((e) => e.what).join(" and ") + " did not compile for " + extra.flatMap((e) => e.paths).join(", ") };
 		}
 		const simStart = Date.now();
 		const sim = spawnSync("vvp", ["-n", image], { cwd: dir, encoding: "utf8", timeout: seconds * 1000 });
 		const simSeconds = (Date.now() - simStart) / 1000;
 		// The verdict reads the simulator's own output, never compiler messages.
-		const output = (sim.stdout ?? "") + (sim.stderr ?? "");
+		const raw = (sim.stdout ?? "") + (sim.stderr ?? "");
+		// The per-cycle samples go to the evaluator only: they are neither verdict lines nor output for the worker.
+		const queue = monitor?.contract && queuePaths ? queueRun(raw, monitor.contract, queuePaths, top) : undefined;
+		const output = queue ? raw.split(/\\r?\\n/).filter((line) => !/^AB_OBS(?:_END)? /.test(line)).join("\\n") : raw;
 		const text = compiled + output;
+		const attach = (result) => queue ? { ...result, queue } : result;
 		// REL3-A6: a bench that runs out of time after an edit is evidence about the design (it stalls), not a missing tool.
-		if (sim.error && sim.error.code === "ETIMEDOUT") return { ok: false, kind: "timeout", text, reason: "the bench did not reach $finish within " + seconds + " s" + note + ": the design may stall, for example a handshake or flag that never changes" };
-		if (sim.error) return { ok: false, kind: "unavailable", text, reason: "simulation did not finish: " + sim.error.message };
+		if (sim.error && sim.error.code === "ETIMEDOUT") return attach({ ok: false, kind: "timeout", text, reason: "the bench did not reach $finish within " + seconds + " s" + note + ": the design may stall, for example a handshake or flag that never changes" });
+		if (sim.error) return attach({ ok: false, kind: "unavailable", text, reason: "simulation did not finish: " + sim.error.message });
 		// Icarus reports a misused system task (for example $fatal("...") without a finish number) as "ERROR: file:line:
 		// $task's ... must be ..." when the bench loads, whether or not the check runs: a broken bench, not a failure.
 		const misuse = /^ERROR: .+:\\d+: \\$\\w+'s .+ must be .*$/m.exec(output);
-		if (misuse) return { ok: false, kind: "invalid", text, reason: "Icarus rejected a system task call in the bench (" + misuse[0].replace(/^ERROR: .*?:\\d+: /, "") + ")" };
+		if (misuse) return attach({ ok: false, kind: "invalid", text, reason: "Icarus rejected a system task call in the bench (" + misuse[0].replace(/^ERROR: .*?:\\d+: /, "") + ")" });
 		// REL3-A6: a bench whose first verdict line says INCONCLUSIVE (its own coverage was not reached, for example) gives
 		// no evidence about the design, so no worker is asked to change it.
 		const verdictLine = output.split(/\\r?\\n/).find((line) => /\\bINCONCLUSIVE:/.test(line) || /\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(line.replace(/^FATAL: .*?:\\d+: (?=INCONCLUSIVE:)/, "")));
-		if (verdictLine && /\\bINCONCLUSIVE:/.test(verdictLine)) return { ok: false, kind: "inconclusive", text, reason: verdictLine.slice(verdictLine.indexOf("INCONCLUSIVE:") + 13).trim() };
+		if (verdictLine && /\\bINCONCLUSIVE:/.test(verdictLine)) return attach({ ok: false, kind: "inconclusive", text, reason: verdictLine.slice(verdictLine.indexOf("INCONCLUSIVE:") + 13).trim() });
 		// Failure evidence wins over any success line.
-		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(output)) return { ok: false, kind: "mismatch", text, reason: "the bench reported a failure" };
-		if (sim.status !== 0) return { ok: false, kind: "invalid", text, reason: "simulation exited with " + sim.status + " without reporting a failure" };
+		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(output)) return attach({ ok: false, kind: "mismatch", text, reason: "the bench reported a failure" });
+		if (sim.status !== 0) return attach({ ok: false, kind: "invalid", text, reason: "simulation exited with " + sim.status + " without reporting a failure" });
 		// Success is a whole marker line: PASS or PASSED (optionally after ALL or TESTS), then end of line or punctuation.
 		// "NOT PASS", "pass count 0" and "PASSED 0 of 4" never count.
-		if (!/^\\s*(?:ALL\\s+)?(?:TESTS?\\s+)?PASS(?:ED)?(?=\\s*(?:$|[:.!(,-]))/im.test(output)) return { ok: false, kind: "invalid", text, reason: "no success marker; a silent simulation is not evidence" };
-		return { ok: true, kind: "pass", text, simSeconds };
+		if (!/^\\s*(?:ALL\\s+)?(?:TESTS?\\s+)?PASS(?:ED)?(?=\\s*(?:$|[:.!(,-]))/im.test(output)) return attach({ ok: false, kind: "invalid", text, reason: "no success marker; a silent simulation is not evidence" });
+		return attach({ ok: true, kind: "pass", text, simSeconds });
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -279,6 +332,33 @@ function judgeReproduction(text) {
 		}
 	}
 	return { kind: "shown", line };
+}
+// REL3-A6 C: the queue contract's independent verdict on this run's own observations. A discrepancy for the contract's
+// requirement is the only thing that links a failing bench to the reported problem; a pass, an unresolved instance or a stimulus
+// that never fills the queue links nothing. Lines printed by the baseline avoid failure words, so the reasons are softened.
+// The capacity requirement is shown to hold when the queue took the word at capacity-1 (the evaluator's pass requires it) and
+// reached full. Other coverage (blocked writes at full, wraps, overlap) is reported, not required.
+const DECISIVE = ["reachedFull"];
+const soften = (text) => text.replace(/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/gi, "stop");
+function linked(queue, contract) {
+	const v = queue?.verdict;
+	return v?.kind === "mismatch" && v.requirement === contract.requirement.id && v.concerns === "capacity" ? v : undefined;
+}
+function notLinked(queue, contract) {
+	const v = queue?.verdict;
+	if (!v) return "the harness observed no samples of " + contract.module;
+	if (v.kind === "mismatch") return "its discrepancy on " + v.signal + " is not about the " + contract.requirement.id + " requirement";
+	if (v.kind === "pass") return "the harness observations of " + contract.module + " show no " + contract.requirement.id + " discrepancy" + (queue.failed ? " up to the bench's first failure" : "");
+	return v.kind + ": " + v.reason;
+}
+function acceptGate(queue, contract) {
+	const v = queue?.verdict;
+	if (!v) return "INCONCLUSIVE: the harness observed no samples of " + contract.module + ", so the " + contract.requirement.id + " requirement is not judged";
+	if (v.kind === "mismatch") return v.text;
+	if (v.kind !== "pass") return "INCONCLUSIVE: the " + contract.requirement.id + " requirement is not judged (" + v.kind + ": " + v.reason + ")";
+	const lacking = v.missing.filter((item) => DECISIVE.includes(item));
+	if (lacking.length) return "INCONCLUSIVE: the bench passes but never exercised " + lacking.join(", ") + ", so the " + contract.requirement.id + " requirement is not shown to hold";
+	return undefined;
 }
 function normalized(value) {
 	return value.replace(/^\\d*'[sS]?[bBoOdDhH]/, "").replace(/^0[xX]/, "").replace(/_/g, "").replace(/^0+(?=.)/, "").toLowerCase();
@@ -453,12 +533,17 @@ function acceptReused(evidence) {
 	const changed = Object.keys(evidence.benches ?? {}).filter((file) => !existsSync(file) || createHash("sha256").update(readFileSync(file)).digest("hex") !== evidence.benches[file]);
 	if (changed.length || !Object.keys(evidence.benches ?? {}).length) return fail("INCONCLUSIVE: " + (changed.join(", ") || "the recorded bench") + " changed after it showed the reported problem, so its result no longer applies");
 	const design = config.design.filter((file) => existsSync(file));
-	const result = simulate([...design, ...baseline.files], evidence.top, baseline.seconds);
+	// REL3-A6 C: with a queue contract, the same run is also judged by the independent evaluator on the harness's own samples.
+	const contract = check.contract ?? baseline.contract;
+	const result = simulate([...design, ...baseline.files], evidence.top, baseline.seconds, contract?.module, "", contract ? { inputs: [], ports: [], contract } : undefined);
 	show({ stdout: result.text });
 	if (result.kind === "unavailable") return failResult(result);
 	if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + evidence.top + ": " + result.reason);
+	if (contract && result.queue?.verdict.kind === "mismatch") return fail(result.queue.verdict.text);
 	if (!result.ok) return fail(evidence.top + ": " + result.reason);
-	console.log("BENCH_AUTO " + name + " PASS (" + evidence.top + ", the project bench that showed the reported problem on the unmodified design at the baseline)");
+	const gate = contract ? acceptGate(result.queue, contract) : undefined;
+	if (gate) return fail(gate);
+	console.log("BENCH_AUTO " + name + " PASS (" + evidence.top + ", the project bench that showed the reported problem on the unmodified design at the baseline" + (contract ? "; the independent " + contract.requirement.id + " check finds no discrepancy" : "") + ")");
 }
 function run() {
 	if (!check) return fail("unknown check " + name);
@@ -483,15 +568,19 @@ function run() {
 		// REL3-C1: the reproducer runs on the sealed original design and must report a mismatch there. A pass, a broken
 		// bench or an unavailable simulator proves nothing about the reported problem, so no repair may start.
 		const original = [...design.map((file) => config.original[file] ?? file).filter(Boolean), ...check.files];
-		const shown = simulate(original, top, check.seconds, check.target, "", { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset });
+const shown = simulate(original, top, check.seconds, check.target ?? check.contract?.module, "", { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset, contract: check.contract });
 		show({ stdout: shown.text });
 		if (shown.kind === "unavailable") return failResult(shown);
 		if (shown.ok) return fail("the reproducer passes on the unmodified design, so the reported problem is not shown. No RTL was changed.");
 		if (shown.kind !== "mismatch") return fail("the reproducer could not show the reported problem (" + shown.kind + ": " + shown.reason + "). No RTL was changed.");
 		const judged = judgeReproduction(shown.text);
 		if (judged.kind !== "shown") return fail("the reproducer could not show the reported problem (" + judged.kind + ": " + judged.reason + "). No RTL was changed.");
-		console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(/^FATAL: .*?:\\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "failure").slice(0, 160) + ")");
-		console.log(firstFailureLine(top, judged.line));
+			// REL3-A6 C: the bench's failure must be backed by the harness's own observations at or before that failure.
+			const backing = check.contract ? linked(shown.queue, check.contract) : undefined;
+			if (check.contract && !backing) return fail("the reproducer could not show the reported problem (contract: " + notLinked(shown.queue, check.contract) + "). No RTL was changed.");
+			console.log("reproduced: the bench fails on the unmodified design (first failure: " + judged.line.replace(/^FATAL: .*?:\\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "failure").slice(0, 160) + ")");
+			if (backing) console.log("independent check: " + backing.text.slice(0, 170));
+			console.log(firstFailureLine(top, judged.line));
 		return;
 	}
 	// REL3-A6 V2: every self-checking bench of the project's active simulation set, not only its recorded top.
@@ -502,18 +591,25 @@ function run() {
 	let result;
 	const failing = [];
 	const texts = {};
-	for (const each of tops) {
+	const queues = {};
+for (const each of tops) {
 		const limit = adaptiveSeconds(each);
 		// The baseline watches the target's inputs and ports, so a failing bench can be judged as a reproduction.
-		const watch = check.baseline && check.target ? { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset, optional: true } : undefined;
-		result = simulate(files, each, limit.seconds, watch ? check.target : undefined, limit.note, watch);
+			// REL3-A6 C: an acceptance check with a queue contract is also watched by the independent evaluator.
+			const watch = check.baseline && check.target ? { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset, optional: true, contract: check.contract }
+				: check.contract ? { inputs: [], ports: [], contract: check.contract } : undefined;
+			result = simulate(files, each, limit.seconds, watch ? (check.target ?? check.contract?.module) : undefined, limit.note, watch);
 		show({ stdout: result.text });
 		if (result.kind === "unavailable") return failResult(result);
 		if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + each + ": " + result.reason);
 		// A debug task's baseline: a project bench that already fails with a reported mismatch on the unmodified design
 		// is recorded, not a stop. It must pass after the repair like every other project bench.
-		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); texts[each] = result.text; continue; }
+		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); texts[each] = result.text; queues[each] = result.queue; continue; }
+		if (!result.ok && check.contract && result.queue?.verdict.kind === "mismatch") return fail(result.queue.verdict.text);
 		if (!result.ok) return fail((tops.length > 1 ? each + ": " : "") + result.reason);
+		const gate = check.contract && !check.baseline ? acceptGate(result.queue, check.contract) : undefined;
+		if (gate) return fail(gate);
+		if (check.contract && !check.baseline) console.log("independent check (" + each + "): no " + check.contract.requirement.id + " discrepancy in " + check.contract.module + (result.queue.verdict.missing.length ? "; not exercised: " + result.queue.verdict.missing.join(", ") : ""));
 		if (limit.record) {
 			mkdirSync(path.dirname(limit.record), { recursive: true });
 			writeFileSync(limit.record, JSON.stringify({ seconds: result.simSeconds }));
@@ -526,21 +622,28 @@ function run() {
 		for (const each of failing) {
 			// REL3-A6 S1: a recorded failure is reused as the reproduction only when it shows the reported problem by the
 			// same rules as a written reproducer, and the request names a signal it must show.
-			const judged = !(check.reported ?? []).length ? { kind: "inconclusive", reason: "the request names no port of " + check.target + " for it to show" } : judgeReproduction(texts[each]);
+			let judged = !(check.reported ?? []).length && !check.contract ? { kind: "inconclusive", reason: "the request names no port of " + check.target + " for it to show" } : judgeReproduction(texts[each]);
+			// REL3-A6 S1 with a queue contract: a failing project bench qualifies, with no port typed, only when the harness's own
+			// observations of the contract's instance show a discrepancy for its requirement. A lone failing bench is insufficient.
+			if (judged.kind === "shown" && check.contract) {
+				const backing = linked(queues[each], check.contract);
+				judged = backing ? { ...judged, backing } : { kind: "inconclusive", reason: "the queue contract is not shown: " + notLinked(queues[each], check.contract) };
+			}
 			console.log("baseline: " + each + " fails on the unmodified design; it must pass after the repair");
-			if (judged.kind === "shown" && !shown) shown = { top: each, line: judged.line };
-			else if (judged.kind !== "shown") console.log("baseline: " + each + " is not reused as the reproduction (" + judged.kind + ": " + judged.reason.replace(FAILURE, "stop") + ")");
+if (judged.kind === "shown" && !shown) shown = { top: each, line: judged.line, backing: judged.backing };
+			else if (judged.kind !== "shown") console.log("baseline: " + each + " is not reused as the reproduction (" + judged.kind + ": " + soften(judged.reason) + ")");
 		}
 		if (shown) {
 			const digest = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 			const first = shown.line.replace(/^FATAL: .*?:\\d+: /, "");
 			mkdirSync(path.dirname(EVIDENCE), { recursive: true });
-			const record = JSON.stringify({ source: "baseline", check: "baseline", top: shown.top, benches: Object.fromEntries(check.files.map((file) => [file, digest(file)])), design: Object.fromEntries(design.map((file) => [file, digest(file)])), firstFailure: first }, null, "\\t") + "\\n";
+			const record = JSON.stringify({ source: "baseline", check: "baseline", top: shown.top, benches: Object.fromEntries(check.files.map((file) => [file, digest(file)])), design: Object.fromEntries(design.map((file) => [file, digest(file)])), firstFailure: first, ...(shown.backing ? { contract: { requirement: check.contract.requirement.id, text: shown.backing.text } } : {}) }, null, "\\t") + "\\n";
 			writeFileSync(EVIDENCE, record);
 			// REL3-A6 R1: the runner keeps this line, with the record's digest, as the route; later steps check the file against it.
 			// The digest comes first: the runner keeps at most 200 characters of a line.
 			console.log("reuse: " + shown.top + " (record sha256 " + createHash("sha256").update(record).digest("hex") + ") shows the reported problem: " + first.replace(/^FAIL(?:ED|URE)?:?\\s*/i, "").replace(FAILURE, "stop").slice(0, 70));
-			console.log("reuse: no reproducer is written; " + shown.top + " decides acceptance");
+				if (shown.backing) console.log("reuse: independent check: " + soften(shown.backing.text).slice(0, 170));
+				console.log("reuse: no reproducer is written; " + shown.top + " decides acceptance");
 			console.log(firstFailureLine(shown.top, shown.line));
 		} else if (check.only) {
 			return fail("INCONCLUSIVE: the request allows existing evidence only, and no project bench shows the reported problem on the unmodified design" + (failing.length ? " (" + failing.join(", ") + " fails without showing it)" : "") + ". Nothing was edited.");
