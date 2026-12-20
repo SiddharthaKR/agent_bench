@@ -1325,9 +1325,10 @@ describe("order-preserving retry diff (REL3-A6 harness 2)", () => {
 // REL3-A6 / C1 #3, from q3-1 (Qwen3) and l-oss16 (GPT-OSS): a retry saved the same revision an earlier round had already
 // failed with, and the checks ran on it again. That revision's verdict is known: refuse it once with the earlier failure.
 describe("a repeated failed revision (REL3-A6 / C1)", () => {
-	async function rounds(third: string): Promise<{ tasks: string[]; checksBefore: number[]; status: string }> {
+	async function rounds(third: string, dependency?: string, failure: (n: number) => string = (n) => `FAIL: y cycle ${n}: y expected 9 observed ${n}`): Promise<{ tasks: string[]; checksBefore: number[]; status: string }> {
 		const ws = await mkdtemp(join(tmpdir(), "wf-repeat-"));
 		try {
+			await writeFile(join(ws, "dep.sv"), "// dependency v0\n");
 			await writeFile(join(ws, "rtl.sv"), "module m;\nassign y = 0;\nendmodule\n");
 			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q", checks: ["check"] }] }));
 			await writeFile(join(ws, "project.json"), "{}");
@@ -1335,7 +1336,7 @@ describe("a repeated failed revision (REL3-A6 / C1)", () => {
 			const tasks: string[] = [];
 			const checksBefore: number[] = [];
 			let checks = 0;
-			const exec = vi.fn(async () => { checks++; return result({ code: 1, stdout: `FAIL: y cycle ${checks}: y expected 9 observed ${checks}` }); });
+			const exec = vi.fn(async () => { checks++; return result({ code: 1, stdout: failure(checks) }); });
 			const edits = ["module m;\nassign y = 1;\nendmodule\n", "module m;\nassign y = 2;\nendmodule\n", third, "module m;\nassign y = 3;\nendmodule\n"];
 			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.sv" }] };
 			const run = createWorkflowRun("r", { ...workflow([fix, { ...command, onFail: { goTo: "fix", maxRounds: 5 } }]), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({
@@ -1346,6 +1347,7 @@ describe("a repeated failed revision (REL3-A6 / C1)", () => {
 					const edit = edits[tasks.length];
 					tasks.push(task);
 					if (edit) await writeFile(join(ws, "rtl.sv"), edit);
+					if (dependency !== undefined && tasks.length === 3) await writeFile(join(ws, "dep.sv"), dependency);
 					return { ok: true, text: "Done" };
 				},
 			}));
@@ -1358,11 +1360,38 @@ describe("a repeated failed revision (REL3-A6 / C1)", () => {
 	it.each([
 		["the same text", "module m;\nassign y = 1;\nendmodule\n"],
 		["the same text reindented", "module m;\n    assign y  = 1;\n\nendmodule\n"],
+		["the same text with an added line comment (A, B, commented A)", "module m;\nassign y = 1; // restored\nendmodule\n"],
+		["the same text with an added block comment", "module m;\n/* try again */ assign y = 1;\nendmodule\n"],
+		["the same text with a comment line and joined statements", "// note\nmodule m; assign y = 1; endmodule\n"],
 	])("refuses round 1's failed revision saved again as %s, without rerunning its check", async (_name, third) => {
 		const { tasks, checksBefore } = await rounds(third);
 		// The third save repeats round 1: no check runs on it, and the next attempt is told why.
 		expect(checksBefore).toEqual([0, 1, 2, 2, 3].slice(0, checksBefore.length));
 		expect(tasks[3]).toContain("Rejected: rtl.sv is the same revision round 1 saved, which failed Check: y cycle 1: y expected 9 observed 1. Make a different change.");
+	});
+	it.each([
+		["a different literal width", "module m;\nassign y = 1'd1;\nendmodule\n"],
+		["a pragma comment", "module m;\nassign y = 1; // synthesis translate_off\nendmodule\n"],
+		["a compiler directive", "`define Q 1\nmodule m;\nassign y = 1;\nendmodule\n"],
+		["an added statement", "module m;\nassign y = 1;\nassign z = 0;\nendmodule\n"],
+	])("checks a revision with %s", async (_name, third) => {
+		const { checksBefore, tasks } = await rounds(third);
+		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+		expect(tasks[3] ?? "").not.toContain("is the same revision");
+	});
+	it("checks the same text again when a dependency it was judged against changed", async () => {
+		const { checksBefore } = await rounds("module m;\nassign y = 1; // restored\nendmodule\n", "// dependency v1\n");
+		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+	});
+	it("shows both opposing occupancy failures in the retry history, without a patch or expected values", async () => {
+		const { tasks } = await rounds("module m;\nassign y = 7;\nendmodule\n", undefined, (n) => n === 1 ? "FAIL: full expected 0 observed 1" : "FAIL: full expected 1 observed 0");
+		const note = tasks[2]!.split("Earlier attempts:")[1] ?? "";
+		expect(note).toContain("full was 1 where 0 was expected in round 1 and 0 where 1 was expected in round 2");
+		expect(note).not.toMatch(/DEPTH|wr_ptr|\[AW/);
+	});
+	it("adds no opposing-failure note when the failures point the same way", async () => {
+		const { tasks } = await rounds("module m;\nassign y = 7;\nendmodule\n", undefined, () => "FAIL: full expected 0 observed 1");
+		expect(tasks[2]!).not.toContain("where 0 was expected");
 	});
 	it("checks a revision that only resembles an earlier one", async () => {
 		const { checksBefore } = await rounds("module m;\nassign y = 4;\nendmodule\n");

@@ -13,7 +13,7 @@ function digest(value: string): string {
 // Source artifacts belong in the candidate. Execution logs, Vivado work products
 // and model traces are evidence storage and may change while a gate is running.
 const ignored = new Set([".git", ".build", ".Xil", "node_modules", "runs"]);
-export async function candidateRevision(workspace: string): Promise<string> {
+export async function candidateRevision(workspace: string, exclude?: ReadonlySet<string>): Promise<string> {
 	const hash = createHash("sha256");
 	async function visit(folder: string): Promise<void> {
 		const entries = await readdir(join(workspace, folder), { withFileTypes: true });
@@ -24,6 +24,7 @@ export async function candidateRevision(workspace: string): Promise<string> {
 				// REL3-A6: factory/reports/ holds the build check's own Vivado reports, evidence written by the check, not an input.
 				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name) && path !== "factory/reports") await visit(path);
 			} else if (entry.isFile()) {
+				if (exclude?.has(path)) continue;
 				const file = createHash("sha256");
 				const handle = await open(join(workspace, path));
 				try {

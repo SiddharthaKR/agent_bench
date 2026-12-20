@@ -20,6 +20,7 @@ import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { totalHintLines } from "./hint-delivery.ts";
 import { repairWidthHint } from "./factory/repair-width.ts";
+import { revisionFingerprint } from "./factory/revision-fingerprint.ts";
 import { repairOverlapHint } from "./factory/repair-overlap.ts";
 import { AUTO_DRIVER_PATH } from "./factory/auto-driver.ts";
 import { commandSimHints } from "./tools/sim_hints.ts";
@@ -584,12 +585,26 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	 * REL3-A6 / C1: the revision each editing step saved this round, and every revision a failed round left, with that
 	 * round's failure. A revision equal to a failed one, cosmetic whitespace aside, has a known verdict (q3-1, l-oss16).
 	 */
-	const roundRevision = new Map<string, { round: number; key: string; edited?: { path: string; text: string } }>();
+	const roundRevision = new Map<string, { round: number; keys: string[]; edited?: { path: string; text: string } }>();
 	const failedRevisions = new Map<string, string>();
 	const revisionKey = (stepId: string, texts: { path: string; text: string }[]): string => [stepId, ...texts.map((entry) => `${entry.path}\n${entry.text.split(/\r?\n/)
 		.map((line) => line.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => i % 2 ? part : part.replace(/\s+/g, " ")).join("").trim()).filter(Boolean).join("\n")}`)].join("\0");
 	const rememberFailedRevisions = (summary: string): void => {
-		for (const { round, key } of roundRevision.values()) if (round === state.round && !failedRevisions.has(key)) failedRevisions.set(key, `round ${round} saved, which failed ${summary}`);
+		for (const { round, keys } of roundRevision.values()) if (round === state.round) for (const key of keys) if (!failedRevisions.has(key)) failedRevisions.set(key, `round ${round} saved, which failed ${summary}`);
+	};
+	/**
+	 * REL3-A6 K7: the keys a saved candidate is known by, both scoped to the files no step owns (a changed dependency makes an
+	 * earlier verdict not apply). The whitespace-normalized text is the exact key. When every owned file lexes with
+	 * confidence, a token fingerprint adds a second key that also ignores comments. A directive, pragma or lexing doubt
+	 * leaves only the exact key. Exact hashes elsewhere are unchanged.
+	 */
+	const revisionKeys = async (stepId: string, texts: { path: string; text: string }[]): Promise<string[]> => {
+		const owned = new Set(allOwned().map((path) => path.replace(/\\/g, "/").replace(/^\.\//, "")));
+		const external = await candidateRevision(deps.workspace, owned).catch(() => `unreadable ${Date.now()}${Math.random()}`);
+		const keys = [`exact\0${external}\0${revisionKey(stepId, texts)}`];
+		const tokens = texts.map((entry) => revisionFingerprint(entry.text));
+		if (tokens.every((token) => token !== undefined)) keys.push(`tokens\0${external}\0${[stepId, ...texts.map((entry, i) => `${entry.path}\n${tokens[i]}`)].join("\0")}`);
+		return keys;
 	};
 	/** A step that saved no change, or whose check reported the same diagnostic twice, must be retried differently. */
 	const ownedTexts = async (step: AgentStep): Promise<{ path: string; text: string }[]> => {
@@ -719,7 +734,19 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	/** Earlier attempts for a retry. A factory run omits the latest one, whose diff and failure the task already shows. */
 	const earlierAttempts = (): string => {
 		const shown = workflow.factory ? attempts.slice(-3, -1) : attempts.slice(-3);
-		return workflow.factory && !shown.length ? "" : `\n\nEarlier attempts:\n${shown.join("\n")}`;
+		// REL3-A6 K7: a signal first reported 1 where 0 was expected, then 0 where 1 was expected, was moved past its boundary, not fixed. Only the actual reported directions are named.
+		const direction = new Map<string, { early?: number; late?: number }>();
+		if (workflow.factory) for (const line of attempts) {
+			const round = Number(/^- round (\d+):/.exec(line)?.[1]);
+			const m = /\b([A-Za-z_]\w{0,63}) expected ([01]) (?:observed|got) ([01])\b/.exec(line);
+			if (!m || m[2] === m[3] || !round) continue;
+			const seen = direction.get(m[1]!) ?? {};
+			direction.set(m[1]!, seen);
+			if (m[2] === "0") seen.early ??= round; else seen.late ??= round;
+		}
+		const opposing = [...direction].filter(([, seen]) => seen.early && seen.late).map(([name, seen]) => `${name} was 1 where 0 was expected in round ${seen.early} and 0 where 1 was expected in round ${seen.late}`);
+		const note = opposing.length ? `\nNote: ${opposing.join("; ")}. A change that only moves the boundary can swap one failure for the other.` : "";
+		return workflow.factory && !shown.length && !note ? "" : `\n\nEarlier attempts:\n${shown.join("\n")}${note}`;
 	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();
@@ -1097,10 +1124,10 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (beforeTexts && !unchanged) {
 					const after = await ownedTexts(settings);
 					lastEdit.set(step.id, editDiff(beforeTexts, after));
-					const key = revisionKey(step.id, after);
+					const keys = await revisionKeys(step.id, after);
 					const changed = after.filter((file, i) => file.text !== beforeTexts[i]?.text);
-					roundRevision.set(step.id, { round: state.round, key, edited: changed.length === 1 ? changed[0] : undefined });
-					const known = workflow.factory ? failedRevisions.get(key) : undefined;
+					roundRevision.set(step.id, { round: state.round, keys, edited: changed.length === 1 ? changed[0] : undefined });
+					const known = workflow.factory ? keys.map((key) => failedRevisions.get(key)).find(Boolean) : undefined;
 					if (known) repeatedRevision = `Rejected: ${after.map((entry) => entry.path).join(", ")} ${after.length > 1 ? "are" : "is"} the same revision ${known}. Make a different change.`;
 					roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), changeSummary(beforeTexts, after) || "no edit"]);
 				} else if (beforeTexts) roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), "no edit"]);
