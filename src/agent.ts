@@ -45,6 +45,7 @@ import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { editIntegrity } from "./tools/edit_integrity.ts";
 import { editLintFindings } from "./tools/edit_lint.ts";
+import { RepairStall, taskIsJapanese } from "./repair-stall.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
 import type { AgentContextEvidence, WorkflowRepairEdit } from "./shared/api.ts";
@@ -513,6 +514,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let integrityFindings = 0;
 		let lintFindings = 0;
 		let lintLimitedNoted = false;
+		// REL3-A6 D3 configuration E only: one recovery cue for a stuck edit or port-mismatch loop, then a truthful stop.
+		const stall = options.editIntegrity && specs.some((spec) => spec.name === "run_sim") ? new RepairStall(ctx.workspace, new Set(specs.map((spec) => spec.name)), taskIsJapanese(options.task)) : undefined;
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
@@ -636,6 +639,15 @@ ${denial.text}`; changed = true; }
 					text = `${text}\n${hint}`;
 					changed = true;
 				}
+				const stallNote = stall?.after(toolCall.name, (args ?? {}) as Record<string, unknown>, !isError, text, (result.details as { simOutcome?: { status?: string } } | undefined)?.simOutcome?.status);
+				const stallText = stallNote?.stop ?? stallNote?.text;
+				if (stallText) {
+					text = `${text}\n${stallText}`;
+					changed = true;
+					trace.write({ type: "guard", tool: toolCall.name, reason: stallText, stop: Boolean(stallNote?.stop) });
+					say(`     guard: ${stallText.split("\n")[0]}`);
+					if (stallNote?.stop && !stoppedBy) { stoppedBy = "loop"; terminate = true; }
+				}
 				const move = await escalation.noteToolResult(toolCall.name, !isError, options.signal);
 				if (move.moved) {
 					currentServer = move.server;
@@ -658,6 +670,14 @@ ${denial.text}`; changed = true; }
 						const denial = denyEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, refusal);
 						return { block: true, reason: denial.text ? `${refusal}
 ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
+					}
+					const simNote = toolCall.name === "run_sim" ? stall?.beforeSim((args as Record<string, unknown> | undefined)?.files) : undefined;
+					if (simNote) {
+						const reason = simNote.stop ?? simNote.text!;
+						trace.write({ type: "guard", tool: toolCall.name, blocked: true, reason, stop: Boolean(simNote.stop) });
+						say(`     guard: ${reason.split("\n")[0]}`);
+						if (simNote.stop) stoppedBy = "loop";
+						return { block: true, reason, ...(simNote.stop ? { terminate: true } : {}) };
 					}
 					if (["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
 						await repairEdits?.beforeWrite((args as Record<string, unknown> | undefined)?.path);
