@@ -20,14 +20,14 @@ export interface RtlReference {
 }
 
 export interface RtlRefQuery { text: string; source?: string }
-export interface RtlRefOptions { limit?: number; maxTokens?: number; minScore?: number; indexPath?: string }
+export interface RtlRefOptions { limit?: number; maxTokens?: number; minScore?: number; indexPath?: string; excludeIds?: string[] }
 
 interface Excerpt { start: number; end: number; note: string; text: string }
 interface ModuleEntry {
 	kind: "module"; id: string; module: string; file: string; summary: string; applies: string; notApplies: string;
 	keywords: string; excerpts: Excerpt[]; tags: Record<string, string>; interface: string; parameters: string; dependencies: string;
 }
-interface PrincipleEntry { kind: "principle"; id: string; title: string; applies: string; text: string; keywords: string; provenance: string[] }
+interface PrincipleEntry { kind: "principle"; id: string; title: string; applies: string; text: string; keywords: string; provenance: string[]; evidence?: string }
 interface Index { repository: string; sha: string; shortSha: string; license: string; entries: ModuleEntry[]; principles: PrincipleEntry[] }
 
 export const DEFAULT_RTL_REFS_INDEX = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../library/rtl-refs/index.json");
@@ -179,8 +179,73 @@ export function retrieveRtlReferences(query: RtlRefQuery, opts: RtlRefOptions = 
 	try { p = prepare(opts.indexPath ?? DEFAULT_RTL_REFS_INDEX); } catch { return []; }
 	const q = buildQuery(query, p.df);
 	if (!q.size) return [];
-	const ranked = p.docs.map((d) => ({ d, s: bm25(d, q, p) })).filter((r) => r.s >= minScore)
-		.sort((a, b) => b.s - a.s || (a.d.entry.id < b.d.entry.id ? -1 : 1));
+	const source = (query.source ?? "").replace(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g, "");
+	const clocked = [...source.matchAll(/always(?:_ff)?\s*@\s*\(([^)]*)\)/gi)].map((m) => m[1] ?? "");
+	const clocks = new Set(clocked.flatMap((s) => [...s.matchAll(/posedge\s+([a-z_$][\w$]*)/gi)].map((m) => m[1]!).filter((n) => !/^(?:rst|reset)(?:_n|_ni)?$/i.test(n))));
+	const hasFifo = /\b(fifo|queue|full|empty|occup|push|pop|wr_ptr|rd_ptr|wptr|rptr)\b/i.test(`${query.text}\n${source}`) || /full|empty|fifo|queue|エントリ|FIFO/.test(query.text);
+	const dualClock = clocks.size > 1;
+	const cdcText = /cdc|asynchronous|async fifo|clock domain|クロックドメイン|非同期/i.test(query.text);
+	const clockBlocks = [...source.matchAll(/always(?:_ff)?\s*@\s*\(\s*posedge\s+([\w$]+)[^)]*\)\s*begin([\s\S]*?)\bend\s*(?:else\s+begin([\s\S]*?)\bend)?/gi)];
+	const crossClockRead = clockBlocks.some((a, i) => clockBlocks.slice(i + 1).some((b) => {
+		const written = [...(a[2] ?? "").matchAll(/\b([\w$]+)\s*<=/g)].map((m) => m[1]!);
+		const read = b[2] ?? "";
+		return written.some((n) => new RegExp("\\b" + n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b").test(read));
+	}));
+	const trueCdc = dualClock && (crossClockRead || /gray|synchron|cdc/i.test(source)) && (hasFifo || cdcText);
+	const evidenceText = `${query.text}\n${source}`.toLowerCase();
+	const race = /\b(always_ff|posedge)\b/i.test(source) && (() => {
+		if (clocks.size > 1) return false;
+		if (/\bcase[xz]?\s*\([\s\S]*?<=\s*[\s\S]*?endcase\b/i.test(source)) return false;
+		const updates = [...source.matchAll(/\b([\w$]+)\s*<=\s*\1\s*([+-])/g)];
+		const byRegister = new Map<string, Array<{ sign: string; guard: string }>>();
+		for (const m of updates) {
+			const target = m[1]!;
+			const prefix = source.slice(0, m.index);
+			const guard = [...prefix.matchAll(/if\s*\(([^)]*)\)/gi)].at(-1)?.[1]?.toLowerCase() ?? "";
+			byRegister.set(target, [...(byRegister.get(target) ?? []), { sign: m[2]!, guard }]);
+		}
+		return [...byRegister.values()].some((rows) => rows.some((a) => rows.some((b) => {
+			if (a.sign === b.sign) return false;
+			const signals = [...a.guard.matchAll(/\b([\w$]+)\b/g)].map((m) => m[1]!);
+			return !signals.some((s) => (/!\s*\b/.test(a.guard) && new RegExp("\\b" + s + "\\b").test(b.guard) && new RegExp("!\\s*" + s + "\\b").test(a.guard)) || (/!\s*\b/.test(b.guard) && new RegExp("\\b" + s + "\\b").test(a.guard) && new RegExp("!\\s*" + s + "\\b").test(b.guard)));
+		})));
+	})();
+	const capacityFailure = /full|empty|occup|capacity|満杯|空|エントリ/i.test(query.text);
+	const typedSubtraction = /(?:logic|reg|bit)\s*(?:signed\s*)?\[[^\]]+\]\s*[\w$]+(?:\s*,\s*[\w$]+)+[\s\S]{0,500}?\b[\w$]+\s*-\s*[\w$]+\s*\)?\s*(?:==|!=|>=|<=|>|<)/i.test(source) || /\b[\w$]+\s*-\s*[\w$]+\s*\)?\s*(?:==|!=|>=|<=|>|<)\s*[\w$]+/i.test(source);
+	const wrappedPointer = typedSubtraction && capacityFailure;
+	const readyValid = /\b[\w$]*(valid|ready|vld|rdy)[\w$]*\b/i.test(`${query.text}\n${source}`) && /stall|backpressure|hold|ビート|バックプレッシャ|失われ|受け付け前|under backpressure/i.test(evidenceText);
+	const positivePrinciples = new Set<string>();
+	const evidenceByPrinciple: Record<string, boolean> = { nba: race, wrap: wrappedPointer, handshake: readyValid };
+	for (const principle of p.index.principles) if (principle.evidence && evidenceByPrinciple[principle.evidence]) positivePrinciples.add(principle.id);
+	if (hasFifo && !dualClock && /full|empty|occup|count|stored|FIFO|fifo|エントリ|データが残/i.test(evidenceText) && !race && !wrappedPointer) positivePrinciples.add("p-fifo-invariants");
+	if (/counter|count|overflow|underflow|rollover|カウンタ|オーバーフロー/i.test(evidenceText) && !hasFifo && !/lzc|leading zero/i.test(query.text)) positivePrinciples.add("p-counters");
+	const ranked = p.docs.map((d) => ({ d, s: bm25(d, q, p) })).filter((r) => {
+		const eligibleModule = r.d.entry.kind === "module" && ((trueCdc && r.d.entry.id === "cdc_fifo_gray") || (hasFifo && r.d.entry.id === "fifo_v3") || (readyValid && /stream|spill/i.test(r.d.entry.id)));
+		if ((r.s < minScore && !(r.d.entry.kind === "principle" && positivePrinciples.has(r.d.entry.id)) && !eligibleModule) || (opts.excludeIds ?? []).includes(r.d.entry.id)) return false;
+		const e = r.d.entry;
+		if (e.kind === "principle") return positivePrinciples.has(e.id);
+		if (dualClock) return trueCdc && e.id === "cdc_fifo_gray";
+		if (clocks.size === 1 && /crosses clock domains|クロックドメインをまた/i.test(query.text)) return false;
+		if (clocks.size === 0 && /clock domains|クロックドメイン/i.test(query.text)) return false;
+		if (!hasFifo) {
+			if (readyValid) return /stream|spill/i.test(e.id);
+			if (/arb|grant|priority/i.test(query.text)) return /arb/i.test(e.id);
+			if (/leading zero|lzc|zero count/i.test(query.text)) return e.id === "lzc";
+			if (/synchron|async|metastability|クロックドメイン/i.test(query.text)) return e.id === "sync" || e.id === "sync_wedge";
+			if (/counter|overflow|カウンタ|オーバーフロー/i.test(query.text)) return /counter/i.test(e.id);
+			return false;
+		}
+		if (clocks.size > 1) return false;
+		if (e.id === "cdc_fifo_gray" || e.id === "sync" || e.id === "sync_wedge") return false;
+		if (e.id === "fifo_v3") return clocks.size <= 1;
+		if (/ready|valid|stream|spill/i.test(e.id)) return readyValid;
+		if (/counter|delta_counter|max_counter/i.test(e.id)) return /counter|count|occup/i.test(evidenceText) && !/fifo/i.test(evidenceText);
+		return false;
+	})
+		.sort((a, b) => {
+			const priority = (id: string) => positivePrinciples.has(id) && id !== "p-fifo-invariants" ? 100 : 0;
+			return priority(b.d.entry.id) - priority(a.d.entry.id) || b.s - a.s || (a.d.entry.id < b.d.entry.id ? -1 : 1);
+		});
 	if (!ranked.length) return [];
 	const top = ranked[0]!.s;
 	const picked = ranked.filter((r) => r.s >= top * 0.5).slice(0, limit);

@@ -161,3 +161,112 @@ describe("rtl-refs never leaks a solution or judge content", () => {
 		expect(checked).toBeGreaterThanOrEqual(0);
 	});
 });
+
+// D4 selection audit: offline acceptance matrix (anonymized, renamed RTL; no case IDs or fixture text).
+describe("rtl-refs D4 structured applicability (EN/JA)", () => {
+	const idx = JSON.parse(readFileSync(DEFAULT_RTL_REFS_INDEX, "utf8"));
+	const moduleIds = new Set<string>(idx.entries.map((e: { id: string }) => e.id));
+	const hdr = (body: string, ports: string) => `module m #(parameter int SLOTS = 8, parameter int DW = 8) (\n\tinput logic clk, input logic rst,\n${ports}\n);\n${body}\nendmodule\n`;
+	const fifoPorts = "\tinput logic do_wr, input logic do_rd, input logic [DW-1:0] din,\n\toutput logic [DW-1:0] dout, output logic is_full, output logic is_empty";
+	const raceSrc = hdr(`\tlocalparam int A = $clog2(SLOTS);\n\tlogic [DW-1:0] store [SLOTS];\n\tlogic [A-1:0] head, tail;\n\tlogic [A:0] occ;\n\tassign is_empty = (occ == 0);\n\tassign is_full = occ == (A+1)'(SLOTS);\n\tassign dout = store[tail];\n\talways_ff @(posedge clk) begin\n\t\tif (rst) begin head <= '0; tail <= '0; occ <= '0; end\n\t\telse begin\n\t\t\tif (do_wr && !is_full) begin store[head] <= din; head <= head + 1'b1; end\n\t\t\tif (do_rd && !is_empty) tail <= tail + 1'b1;\n\t\t\tif (do_wr && !is_full) occ <= occ + 1'b1;\n\t\t\tif (do_rd && !is_empty) occ <= occ - 1'b1;\n\t\tend\n\tend`, fifoPorts);
+	const raceLines = "if (do_wr && !is_full) occ <= occ + 1'b1;\n\t\t\tif (do_rd && !is_empty) occ <= occ - 1'b1;";
+	const exclusiveElse = raceSrc.replace(raceLines, "if (do_wr && !do_rd) occ <= occ + 1'b1;\n\t\t\telse if (do_rd && !do_wr) occ <= occ - 1'b1;");
+	const exclusiveSiblings = raceSrc.replace(raceLines, "if (do_wr && !do_rd) occ <= occ + 1'b1;\n\t\t\tif (do_rd && !do_wr) occ <= occ - 1'b1;");
+	const wrapSrc = hdr(`\tlocalparam int A = $clog2(SLOTS);\n\tlogic [DW-1:0] store [SLOTS];\n\tlogic [A:0] head, tail;\n\tassign is_empty = head == tail;\n\tassign is_full = (head - tail) == SLOTS;\n\tassign dout = store[tail[A-1:0]];\n\talways_ff @(posedge clk) begin\n\t\tif (rst) begin head <= '0; tail <= '0; end\n\t\telse begin\n\t\t\tif (do_wr && !is_full) begin store[head[A-1:0]] <= din; head <= head + 1'b1; end\n\t\t\tif (do_rd && !is_empty) tail <= tail + 1'b1;\n\t\tend\n\tend`, fifoPorts);
+	const renamedWrapSrc = wrapSrc.replaceAll("head", "wr_idx").replaceAll("tail", "rd_idx").replace("(wr_idx - rd_idx) == SLOTS", "(wr_idx - rd_idx) >= SLOTS - 1");
+	const singleSrc = hdr(`\tlocalparam int A = $clog2(SLOTS);\n\tlogic [DW-1:0] store [SLOTS];\n\tlogic [A-1:0] head, tail;\n\tlogic [A:0] occ;\n\tassign is_empty = (occ == 0);\n\tassign is_full = occ == (A+1)'(SLOTS - 1);\n\tassign dout = store[tail];\n\talways_ff @(posedge clk) begin\n\t\tif (rst) begin head <= '0; tail <= '0; occ <= '0; end\n\t\telse begin\n\t\t\tif (do_wr && !is_full) begin store[head] <= din; head <= head + 1'b1; end\n\t\t\tif (do_rd && !is_empty) tail <= tail + 1'b1;\n\t\t\tcase ({do_wr && !is_full, do_rd && !is_empty})\n\t\t\t\t2'b10: occ <= occ + 1'b1;\n\t\t\t\t2'b01: occ <= occ - 1'b1;\n\t\t\t\tdefault: ;\n\t\t\tendcase\n\t\tend\n\tend`, fifoPorts);
+	const npo2Src = singleSrc.replace("parameter int SLOTS = 8", "parameter int SLOTS = 12");
+	const unrelatedClockSrc = singleSrc.replace("input logic clk, input logic rst,", "input logic clk, input logic rst, input logic aux_clk,").replace("endmodule", "always_ff @(posedge aux_clk) begin unused_state <= ~unused_state; end\nendmodule");
+	const posedgeResetSrc = singleSrc.replace("always_ff @(posedge clk)", "always_ff @(posedge clk or posedge rst)");
+	const cdcSrc = `module x (input logic wclk, input logic wrst_n, input logic rclk, input logic rrst_n,\n\tinput logic put, input logic [7:0] wdat, output logic wfull, input logic take, output logic [7:0] rdat, output logic rempty);\n\tlogic [7:0] ram [16];\n\tlogic [4:0] wbin, rbin, wgray, rgray, rgray_w1, rgray_w2, wgray_r1, wgray_r2;\n\talways_ff @(posedge wclk or negedge wrst_n) begin\n\t\tif (!wrst_n) begin wbin <= '0; wgray <= '0; end\n\t\telse if (put && !wfull) begin ram[wbin[3:0]] <= wdat; wbin <= wbin + 1'b1; wgray <= (wbin + 1'b1) ^ ((wbin + 1'b1) >> 1); end\n\tend\n\talways_ff @(posedge rclk or negedge rrst_n) begin\n\t\tif (!rrst_n) begin rbin <= '0; rgray <= '0; end\n\t\telse if (take && !rempty) begin rbin <= rbin + 1'b1; rgray <= (rbin + 1'b1) ^ ((rbin + 1'b1) >> 1); end\n\tend\n\talways_ff @(posedge wclk) begin rgray_w1 <= rgray; rgray_w2 <= rgray_w1; end\n\talways_ff @(posedge rclk) begin wgray_r1 <= wgray; wgray_r2 <= wgray_r1; end\n\tassign wfull = wgray == {~rgray_w2[4:3], rgray_w2[2:0]};\n\tassign rempty = rgray == wgray_r2;\n\tassign rdat = ram[rbin[3:0]];\nendmodule\n`;
+	const rvSrc = `module st (input logic clk, input logic rst, input logic up_vld, output logic up_rdy, input logic [7:0] up_dat,\n\toutput logic dn_vld, input logic dn_rdy, output logic [7:0] dn_dat);\n\tassign up_rdy = 1'b1;\n\talways_ff @(posedge clk) begin\n\t\tif (rst) dn_vld <= 1'b0;\n\t\telse begin dn_vld <= up_vld; dn_dat <= up_dat; end\n\tend\nendmodule\n`;
+	const pwmSrc = `module pwm (input logic clk, input logic rst, input logic [7:0] duty, output logic wave);\n\tlogic [7:0] phase;\n\talways_ff @(posedge clk) begin\n\t\tif (rst) phase <= '0; else phase <= phase + 1'b1;\n\tend\n\tassign wave = phase < duty;\nendmodule\n`;
+	const fail = (sig: string, exp: string, obs: string) => `FAIL: cycle 41: ${sig} expected ${exp} observed ${obs}`;
+
+	interface Row { name: string; lang: "en" | "ja"; mode: "diag" | "report"; text: string; source?: string; first?: string; forbidden: string[]; none?: boolean; modulesForbidden?: boolean }
+	const rows: Row[] = [];
+	const both = (name: string, en: string, ja: string, diag: string | undefined, r: Omit<Row, "name" | "lang" | "mode" | "text">) => {
+		rows.push({ name, lang: "en", mode: "diag", text: diag ? `${en}\n${diag}` : en, ...r });
+		rows.push({ name, lang: "ja", mode: "diag", text: diag ? `${ja}\n${diag}` : ja, ...r });
+		if (diag) rows.push({ name, lang: "ja", mode: "report", text: ja, ...r });
+	};
+	both("competing NBAs on a renamed count", "After a cycle that reads and writes together the FIFO reports is_empty while words are still stored.", "読み書きが同じサイクルで起きると、データが残っているのに is_empty になります。",
+		fail("is_empty", "0", "1"), { source: raceSrc, first: "p-nba-one-update", forbidden: ["cdc_fifo_gray", "sync"] });
+	both("mutually exclusive branches (if/else)", "The FIFO reports is_empty while words are still stored.", "データが残っているのに FIFO が is_empty になります。",
+		fail("is_empty", "0", "1"), { source: exclusiveElse, forbidden: ["p-nba-one-update", "cdc_fifo_gray"] });
+	both("mutually exclusive sibling conditions", "The FIFO reports is_empty while words are still stored.", "データが残っているのに FIFO が is_empty になります。",
+		fail("is_empty", "0", "1"), { source: exclusiveSiblings, forbidden: ["p-nba-one-update", "cdc_fifo_gray"] });
+	both("typed pointer arithmetic wrap", "The synchronous FIFO does not raise is_full after the pointers wrap.", "ポインタが一周した後、同期FIFOの is_full が立ちません。",
+		fail("is_full", "1", "0"), { source: wrapSrc, first: "p-width-wrap", forbidden: ["cdc_fifo_gray", "sync"] });
+	both("renamed vector subtraction compared with capacity", "The synchronous FIFO is_full assertion fails after index wrap.", "インデックスが一周した後、同期 FIFO の is_full 判定が誤ります。",
+		fail("is_full", "1", "0"), { source: renamedWrapSrc, first: "p-width-wrap", forbidden: ["cdc_fifo_gray"] });
+	both("typed pointers, unrelated failure", "The FIFO returns wrong dout data after reset.", "リセット後に FIFO の dout が誤ったデータを返します。",
+		fail("dout", "8'h3c", "8'h00"), { source: wrapSrc, forbidden: ["p-width-wrap", "p-nba-one-update", "cdc_fifo_gray"] });
+	both("single-clock FIFO", "The FIFO raises is_full one entry early.", "FIFO の is_full が 1 エントリ早く立ちます。",
+		fail("is_full", "0", "1"), { source: singleSrc, forbidden: ["cdc_fifo_gray", "sync", "sync_wedge", "p-nba-one-update", "p-width-wrap"] });
+	both("unrelated second clock is not CDC evidence", "The single-clock FIFO raises is_full early.", "単一クロック FIFO の is_full が早く立ちます。",
+		fail("is_full", "0", "1"), { source: unrelatedClockSrc, forbidden: ["cdc_fifo_gray"], modulesForbidden: true });
+	both("positive reset edge is not a second clock", "The FIFO raises is_full early.", "FIFO の is_full が早く立ちます。",
+		fail("is_full", "0", "1"), { source: posedgeResetSrc, forbidden: ["cdc_fifo_gray"] });
+	both("true CDC FIFO", "The dual-clock FIFO between the write clock and read clock domains loses words; rempty rises while data is stored.", "書き込みクロックと読み出しクロックのクロックドメイン間の非同期FIFOでワードが失われ、データが残っているのに rempty が立ちます。",
+		fail("rempty", "0", "1"), { source: cdcSrc, first: "cdc_fifo_gray", forbidden: ["fifo_v3"] });
+	both("non-power-of-two depth, source", "The FIFO with 12 entries raises is_full one entry early.", "12 エントリの FIFO で is_full が 1 エントリ早く立ちます。",
+		fail("is_full", "0", "1"), { source: npo2Src, forbidden: ["cdc_fifo_gray"] });
+	both("non-power-of-two depth, two clocks, report only", "An asynchronous FIFO with depth 12 between two clock domains raises full early.", "2つのクロック間の非同期FIFO (深さ 12) で full が早く立ちます。",
+		undefined, { forbidden: ["cdc_fifo_gray"] });
+	both("mixed clock evidence", "The FIFO crosses clock domains and is_full rises early.", "FIFO がクロックドメインをまたぎ、is_full が早く立ちます。",
+		fail("is_full", "0", "1"), { source: singleSrc, forbidden: ["cdc_fifo_gray"], modulesForbidden: true });
+	both("ready-valid stall", "When dn_rdy is low the stage drops a beat under backpressure; dn_dat changes before it is accepted.", "dn_rdy が Low の間にバックプレッシャでビートが失われ、受け付け前に dn_dat が変化します。",
+		fail("dn_dat", "8'h11", "8'h22"), { source: rvSrc, first: "p-ready-valid", forbidden: ["fifo_v3", "cdc_fifo_gray"] });
+	both("negative unrelated RTL", "The PWM wave duty is off by one at duty 128.", "duty 128 で PWM の wave のデューティが 1 ずれます。",
+		fail("wave", "1", "0"), { source: pwmSrc, forbidden: [], none: true });
+
+	const table: Array<Record<string, string>> = [];
+	for (const r of rows) {
+		it(`${r.lang}/${r.mode}: ${r.name}`, () => {
+			const refs = retrieveRtlReferences({ text: r.text, source: r.source });
+			const ids = refs.map((x) => x.id);
+			table.push({ case: r.name, lang: r.lang, mode: r.mode, returned: ids.join(",") || "(abstain)" });
+			for (const f of r.forbidden) expect(ids).not.toContain(f);
+			if (r.none) expect(ids).toEqual([]);
+			if (r.modulesForbidden) for (const id of ids) expect(moduleIds.has(id)).toBe(false);
+			expect(estimateRtlRefTokens(formatRtlReferences(refs))).toBeLessThanOrEqual(500);
+			// Japanese report-only is reported without an expected-first threshold.
+			if (r.first && r.mode === "diag") expect(ids[0]).toBe(r.first);
+		});
+	}
+	it("diagnostic-assisted Japanese matches English on the first reference", () => {
+		for (const n of new Set(rows.map((r) => r.name))) {
+			const en = rows.find((r) => r.name === n && r.lang === "en")!;
+			const ja = rows.find((r) => r.name === n && r.lang === "ja" && r.mode === "diag")!;
+			expect(retrieveRtlReferences({ text: ja.text, source: ja.source })[0]?.id, n).toBe(retrieveRtlReferences({ text: en.text, source: en.source })[0]?.id);
+		}
+	});
+	it("prints the D4 acceptance table", () => { console.table(table); });
+
+	const raceQ = { text: `The FIFO reports is_empty while words are still stored.\n${fail("is_empty", "0", "1")}`, source: raceSrc };
+	it("excludeIds suppresses already delivered references on an unchanged retry; empty or unknown ids are harmless", () => {
+		const first = retrieveRtlReferences(raceQ).map((r) => r.id);
+		expect(first.length).toBeGreaterThan(0);
+		const retry = retrieveRtlReferences(raceQ, { excludeIds: first }).map((r) => r.id);
+		for (const id of first) expect(retry).not.toContain(id);
+		expect(retrieveRtlReferences(raceQ, { excludeIds: [] }).map((r) => r.id)).toEqual(first);
+		expect(retrieveRtlReferences(raceQ, { excludeIds: ["no-such-id"] }).map((r) => r.id)).toEqual(first);
+	});
+	it("two tasks in sequence: a fresh matching task is eligible again and inherits nothing", () => {
+		const a = { text: `The synchronous FIFO does not raise is_full after the pointers wrap.\n${fail("is_full", "1", "0")}`, source: wrapSrc };
+		const fresh = retrieveRtlReferences(raceQ);
+		retrieveRtlReferences(a, { excludeIds: ["p-nba-one-update"] });
+		expect(retrieveRtlReferences(raceQ)).toEqual(fresh);
+		expect(fresh[0]?.id).toBe("p-nba-one-update");
+	});
+	it("a case-based mutually exclusive count update is not an NBA race", () => {
+		const refs = retrieveRtlReferences({ text: "When read and write happen together, the FIFO count is wrong.", source: singleSrc });
+		expect(refs.map((r) => r.id)).not.toContain("p-nba-one-update");
+	});
+	it("switch off or index absent returns nothing without throwing, with excludeIds too", () => {
+		expect(retrieveRtlReferences(raceQ, { indexPath: path.join(refsDir, "absent.json"), excludeIds: ["x"] })).toEqual([]);
+		process.env.AGENT_BENCH_RTL_REFS = "0";
+		expect(retrieveRtlReferences(raceQ, { excludeIds: [] })).toEqual([]);
+	});
+});

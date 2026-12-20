@@ -394,6 +394,7 @@
   {
    "kind": "principle",
    "id": "p-width-wrap",
+   "evidence": "wrap",
    "title": "Pointer arithmetic: width and wrap",
    "applies": "A pointer or count compared after subtraction or addition that can wrap or exceed its width.",
    "text": "Decide each comparison in a known width. A subtraction of N-bit pointers inside a wider context is evaluated at the wider width, so the modular result is lost and the flag can be wrong after wrap. Keep the result in the pointer width, or use an extra pointer MSB or a separate count so full and empty never depend on a widened difference.",
@@ -433,6 +434,7 @@
   {
    "kind": "principle",
    "id": "p-nba-one-update",
+   "evidence": "nba",
    "title": "Nonblocking assignments: one update per register per cycle",
    "applies": "The same register is assigned in separate branches or blocks within a clock edge.",
    "text": "With nonblocking assignments the last assignment executed in a clocked block wins, and a register driven from two always blocks is a conflict. Compute the next value once from all events (for example count + push - pop) and assign it once, instead of separate if-blocks that each overwrite the register.",
@@ -471,6 +473,7 @@
   {
    "kind": "principle",
    "id": "p-ready-valid",
+   "evidence": "handshake",
    "title": "Ready/valid: hold until accepted, no combinational loops",
    "applies": "Data or valid dropped, changed or duplicated under backpressure on a valid/ready interface.",
    "text": "A transfer happens only when valid and ready are both high. Once valid is asserted, data and valid must hold until accepted. Load storage only on an accepted input handshake and release it only on an accepted output handshake. Do not make ready depend combinationally on valid in a way that forms a loop through the neighbor.",
