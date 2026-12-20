@@ -128,9 +128,9 @@ interface Replay {
 }
 
 /** Runs the prepared A6 debug task with scripted workers. Each worker list is consumed in order; the last entry repeats. */
-async function runReplay(root: string, request: string, workers: { testbench: string[]; implement: string[] }, build: { touch?: "reports" | "source"; freeForm?: boolean } = {}): Promise<Replay> {
+async function runReplay(root: string, request: string, workers: { testbench: string[]; implement: string[] }, build: { touch?: "reports" | "source"; freeForm?: boolean } = {}, options: Parameters<typeof prepareAutoFactory>[2] = {}): Promise<Replay> {
 	const before = await treeHash(root);
-	const result = await prepareAutoFactory(root, request);
+	const result = await prepareAutoFactory(root, request, options);
 	if (!result.ok) throw new Error(result.text);
 	// The recorded whole benches replay on the free-form route, which S2 keeps for designs the harness cannot scaffold:
 	// no harness bench, and the writer's whole-file tools.
@@ -514,7 +514,8 @@ describe("clock edges through a wrapper (REL3-A6 s2-1)", () => {
 			"The FIFO in stream_top holds only 15 words instead of 16. Fix it, then run synthesis only. Do not generate a bitstream.",
 			"stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ実行してください。ビットストリームは生成しないでください。",
 		]) {
-			const result = await prepareAutoFactory(root, request);
+			// REL3-A6 A: the request names the wrapper and describes its FIFO, so the user chose the wrapper here.
+			const result = await prepareAutoFactory(root, request, { target: "stream_top" });
 			if (!result.ok) throw new Error(result.text);
 			expect(result.plan.limitations.join(" ")).not.toMatch(/cannot generate the reproducer bench/);
 			expect(result.files["factory/tests/acceptance_tb.sv"]).toMatch(/stream_top\b[\s\S]*\.clk\(clk\)/);
@@ -531,7 +532,7 @@ it("keeps every tool a prepared Factory step names, in English and Japanese", as
 		"The FIFO in stream_top holds only 15 words instead of 16. Fix it, then run synthesis only. Do not generate a bitstream.",
 		"stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ実行してください。ビットストリームは生成しないでください。",
 	]) {
-		const result = await prepareAutoFactory(root, request);
+		const result = await prepareAutoFactory(root, request, { target: "stream_top" });
 		if (!result.ok) throw new Error(result.text);
 		const writer = result.workflow.steps.find((step) => step.id === "testbench");
 		expect(writer && "tools" in writer ? writer.tools : []).toContain("tb_checks");
@@ -578,14 +579,16 @@ describe.skipIf(!hasSimulator)("REL3-A6 R2/R3 · preference, prohibition and por
 		expect(await treeHash(root)).toBe(before);
 	});
 
-	// R3: no port is named, so the scoreboard's failure on full is not linked to the report; S2 runs instead. No
-	// synonym table: the writer call is not saved for this pair.
-	it.each(requests)("a report that names no port does not reuse the scoreboard and falls back to the harness bench (%s)", async (locale) => {
+	// R3 kept S2 here: no port is named, so the scoreboard's failure on full was not linked to the report. REL3-A6 C: the
+	// queue contract (capacity 16 from the instance) links it: the harness monitor sees full refuse the 16th word with 15
+	// stored, so the scoreboard is reused without a writer call. No synonym table is involved.
+	it.each(requests)("a report that names no port reuses the scoreboard when the contract links its failure (%s)", async (locale) => {
 		const root = await a6Project(true);
 		const r = await runReplay(root, portFree[locale], { testbench: [wrapChecks], implement: [await fixtureFifo()] });
 		expect(r.status, r.log).toBe("done");
-		expect(r.stepText("baseline")).toMatch(/tb_sync_fifo_scoreboard is not reused as the reproduction \(inconclusive: the request names no port of sync_fifo/);
-		expect(r.called).toEqual(["testbench", "implement", "review"]);
+		expect(r.stepText("baseline")).toMatch(/reuse: tb_sync_fifo_scoreboard/);
+		expect(r.stepText("baseline")).toMatch(/with 15 stored \(capacity 16\)/);
+		expect(r.called).toEqual(["implement", "review"]);
 		expect(r.verified).toBe(true);
 	}, 300000);
 });
@@ -847,4 +850,98 @@ endmodule
 		const ran = spawnSync("vvp", ["sim.vvp"], { cwd: dir, env, encoding: "utf8" });
 		expect(ran.stdout).toContain("ORDER 6 4");
 	});
+});
+
+// REL3-A6 A/B/C (s2-3, s2-4-ja): the request names the wrapper stream_top, but the defect is in its child definition
+// sync_fifo. Wrapper-only scope made every repair fail; a draining reproducer that also fails the correct FIFO was
+// accepted by V1. The child scope is a choice the user makes, the contract says what a reproducer must show, and the
+// harness monitor judges the bench's stimulus independently of the bench's own labels.
+const nested = [
+	["English", "The FIFO in stream_top holds only 15 words instead of 16. Fix it and run synthesis only."],
+	["Japanese", "stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ実行してください。"],
+] as const;
+/** The overnight reproducer shape: the sink stays ready while "filling", so the FIFO drains and never fills. */
+const drainingChecks = `${CHECKS}rd_en = 1;
+wr_en = 1;
+for (i = 0; i < 16; i = i + 1) begin
+	wr_data = i;
+	tick;
+end
+check_full(1);`;
+
+describe("REL3-A6 A · the child definition is an explicit choice", () => {
+	it.each(nested)("asks which definition to change, showing the hierarchy (%s)", async (_locale, request) => {
+		const root = await a6Project(false);
+		const before = await treeHash(root);
+		const result = await prepareAutoFactory(root, request);
+		expect(result.ok).toBe(false);
+		if (result.ok) return;
+		expect(result.reason).toBe("ambiguous-target");
+		expect(result.candidates).toEqual(["stream_top", "stream_top.u_fifo"]);
+		expect(result.text).toContain("stream_top → u_fifo → sync_fifo (hw/rtl/sync_fifo.sv)");
+		expect(await treeHash(root)).toBe(before);
+	});
+	it.each(nested)("an approved child path makes only the child definition editable; the wrapper stays the build top (%s)", async (_locale, request) => {
+		const root = await a6Project(false);
+		const result = await prepareAutoFactory(root, request, { target: "stream_top.u_fifo" });
+		if (!result.ok) throw new Error(result.text);
+		expect(result.plan.target.module).toBe("sync_fifo");
+		expect(result.plan.editable).toEqual(["hw/rtl/sync_fifo.sv"]);
+		expect(result.plan.target.instances.map((i) => `${i.parent}.${i.name}`)).toEqual(["stream_top.u_fifo"]);
+		expect(result.workflow.vars.target).toBe("stream_top.u_fifo");
+		expect(result.files["factory/tests/acceptance_tb.sv"]).toContain("sync_fifo #(.WIDTH(8), .DEPTH(16)) dut (");
+		const config = JSON.parse(result.files["checks/bench-auto.json"]!);
+		expect(config.checks.reproduce.contract).toMatchObject({ kind: "sync-queue", module: "sync_fifo", capacity: 16, requirement: { id: "capacity" } });
+		expect(config.checks.acceptance.contract).toMatchObject({ capacity: 16 });
+	});
+	it("keeps the wrapper-only route when the user chooses the wrapper, and rejects an unknown path", async () => {
+		const root = await a6Project(false);
+		const wrapper = await prepareAutoFactory(root, nested[0][1], { target: "stream_top" });
+		if (!wrapper.ok) throw new Error(wrapper.text);
+		expect(wrapper.plan.editable).toEqual(["hw/rtl/stream_top.sv"]);
+		const unknown = await prepareAutoFactory(root, nested[0][1], { target: "stream_top.u_missing" });
+		expect(unknown.ok).toBe(false);
+	});
+	it("keeps a parent-only parameter change without a question", async () => {
+		const root = await a6Project(false);
+		const result = await prepareAutoFactory(root, "Change the FIFO depth in stream_top from 16 to 32.");
+		if (!result.ok) throw new Error(result.text);
+		expect(result.plan.editable).toEqual(["hw/rtl/stream_top.sv"]);
+	});
+});
+
+describe.skipIf(!hasSimulator)("REL3-A6 B/C · the contract decides whether a bench shows the reported defect", () => {
+	it.each(nested)("a draining reproducer goes back to the writer; a sound one leads to a verified child repair (%s)", async (_locale, request) => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, request, { testbench: [drainingChecks, wrapChecks], implement: [await fixtureFifo()] }, {}, { target: "stream_top.u_fifo" });
+		expect(r.status, r.log).toBe("done");
+		expect(r.called).toEqual(["testbench", "testbench", "implement", "review"]);
+		expect(r.verified).toBe(true);
+		expect(r.changes).toEqual(["hw/rtl/sync_fifo.sv"]);
+		expect(r.buildCalls).toHaveLength(1);
+		expect(r.original.after).toBe(r.original.before);
+	}, 300000);
+	it("a writer that only drains triggers no RTL or build call", async () => {
+		const root = await a6Project(false);
+		const r = await runReplay(root, nested[0][1], { testbench: [drainingChecks], implement: [await fixtureFifo()] }, {}, { target: "stream_top.u_fifo" });
+		expect(r.status).not.toBe("done");
+		expect(r.called.filter((id) => id === "implement")).toEqual([]);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.stepText("reproduce")).toMatch(/contract|never held 15 words/i);
+	}, 300000);
+	it.each(nested)("the protected scoreboard is reused when the contract links its failure to the capacity requirement (%s)", async (_locale, request) => {
+		const root = await a6Project(true);
+		const r = await runReplay(root, request, { testbench: [wrapChecks], implement: [await readFile(path.join(replay, "l-oss3-sync_fifo.sv"), "utf8"), await fixtureFifo()] }, {}, { target: "stream_top.u_fifo" });
+		expect(r.status, r.log).toBe("done");
+		expect(r.stepText("baseline")).toMatch(/reuse: tb_sync_fifo_scoreboard/);
+		// The wrong-wrap repair is rejected before the build; the correct one passes and only then synthesizes.
+		expect(r.called).toEqual(["implement", "implement", "review"]);
+		expect(r.buildCalls).toHaveLength(1);
+		expect(r.verified).toBe(true);
+	}, 300000);
+	it("a request with no resolvable contract does not reuse unrelated evidence", async () => {
+		const root = await a6Project(true);
+		const r = await runReplay(root, "sync_fifo sometimes misbehaves. Fix it, then run synthesis only.", { testbench: [wrapChecks], implement: [await fixtureFifo()] });
+		expect(r.stepText("baseline")).not.toMatch(/reuse: /);
+	}, 300000);
 });
