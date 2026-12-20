@@ -5,7 +5,7 @@
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
-import { benchClaims, benchEvidence, withholdBenchClaims } from "./bench-evidence.ts";
+import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync, readdirSync } from "node:fs";
@@ -1151,11 +1151,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					// answer, the history and so the handoff, with a localized note and no further model call.
 					let withheld: string | undefined;
 					if (!options.factory && specs.some((spec) => spec.name === "read_file")) {
-						const claims = benchClaims(text.join("\n"));
-						if (claims.sentences.length) {
-							const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
-							for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
-							if (!benchEvidence([...latest.values()], claims.outcome)) {
+						const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+						for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
+						const claims = checkBenchClaims(text.join("\n"), [...latest.values()]);
+						if (claims.some((c) => c.verdict !== "supported")) {
+							{
 								if (!benchReminded) {
 									benchReminded = true;
 									unreadAnswers.add(message);
@@ -1165,8 +1165,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 									agent.followUp({ role: "user", content: BENCH_EVIDENCE_REMINDER, timestamp: Date.now() });
 									return;
 								}
-								withheld = withholdBenchClaims(text.join("\n").trim(), claims.sentences, options.responseLanguage === "ja");
-								trace.write({ type: "guard", reason: "unsupported bench claim withheld", stop: false, withheld: claims.sentences });
+								withheld = withholdBenchClaims(text.join("\n").trim(), claims, options.responseLanguage === "ja");
+								trace.write({ type: "guard", reason: "unsupported bench claim withheld", stop: false, withheld: claims.filter((c) => c.verdict !== "supported") });
 								const blocks = message.content.filter((b) => b.type !== "text");
 								message.content = [{ type: "text", text: withheld }, ...blocks] as typeof message.content;
 							}

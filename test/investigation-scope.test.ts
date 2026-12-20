@@ -188,6 +188,17 @@ describe("K2 · claims about a bench need evidence from this turn", () => {
 			expect(sent(k.requests)).toBe(0);
 			expect(k.events.filter((e) => e.type === "agent").at(-1)?.text).toBe(honest);
 		});
+		it(`[${lang}] an assertion after an uncertain clause is still checked, and withheld from the reply and the handoff`, async () => {
+			const mixed = lang === "en" ? "I haven't read the testbench, but it expects 15 words." : "テストベンチは読んでいませんが、15 語を期待しています。";
+			const k = await start([READ, mixed, mixed, "extra"], lang === "ja" ? "ja" : undefined);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(1);
+			expect(k.requests.length).toBe(3);
+			const reply = k.events.filter((e) => e.type === "agent").at(-1)!;
+			expect(reply.text).not.toContain(mixed);
+			const items = k.session.events.filter((e) => typeof (e as { id?: unknown }).id === "string");
+			expect(handoffDraft(items as never, String(reply.id))?.findings ?? "").not.toContain(mixed);
+		});
 		it(`[${lang}] a read cannot show that a bench passes: an outcome claim needs a run`, async () => {
 			const passes = lang === "en" ? "The scoreboard passes with this design." : "このデザインでスコアボードは合格します。";
 			const k = await start([READ, READ_BENCH, passes, passes]);
