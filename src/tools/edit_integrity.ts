@@ -134,7 +134,8 @@ function prevToken(t: string, idx: number): string {
 }
 
 const STMT_PREV = new Set([";", ")", ":", "begin", "end", "else"]);
-const ASSIGN_RE = /\b([A-Za-z_]\w*)((?:\s*\[[^\];=]*\])*)\s*(<=|=)(?![=>])/g;
+/** Target, selects (one level of nested select such as mem[wr_ptr[AW-1:0]]), operator. */
+const ASSIGN_RE = /\b([A-Za-z_]\w*)((?:\s*\[(?:[^\[\];=]|\[[^\[\];=]*\])*\])*)\s*(<=|=)(?![=>])/g;
 
 function parse(source: string): Parsed | string {
 	const text = blank(source.replace(/\r\n?/g, "\n"));
@@ -317,6 +318,7 @@ export function editIntegrity(input: { path: string; before: string | undefined;
 	}
 
 	// 3. Operational update lost.
+	const opLost = new Set<string>();
 	for (const [n, list] of bm) {
 		const op = list.find((x) => x.kind === "op" || x.kind === "cont");
 		const now = am.get(n);
@@ -325,13 +327,15 @@ export function editIntegrity(input: { path: string; before: string | undefined;
 		if (!list.some((x) => x.kind === "reset")) continue;
 		const ln = lineOf(b, op.pos);
 		const stmt = normLine(b.lines[ln - 1] ?? "").slice(0, 70);
+		opLost.add(n);
 		const repl = [...am.keys()].find((k) => k !== n && !bm.has(k) && k.includes(n));
 		out.push(
 			`${n} is now assigned only under reset; before this edit it was also updated at line ${ln} (${stmt})${repl ? `; ${repl} is assigned instead` : ""}.`,
 		);
 	}
 
-	// 1. Removed and not re-added: assignment lines whose target kept no equivalent assignment.
+	// 1. Removed and not re-added: the deleted lines behind a lost driver or a lost update (evidence only).
+	// A target that is still driven in another form (ternary on reset, continuous assign) was refactored, not lost.
 	const afterLines = new Set(a.lines.map(normLine));
 	const nameAt = new Map<number, string>();
 	for (const x of b.assigns) nameAt.set(lineOf(b, x.pos), x.name);
@@ -341,7 +345,7 @@ export function editIntegrity(input: { path: string; before: string | undefined;
 		if (!norm || afterLines.has(norm)) continue;
 		const target = nameAt.get(i + 1);
 		// A target that no longer appears at all was renamed or rewritten away (same rule as driver lost).
-		if (!target || count(a.text, target) === 0) continue;
+		if (!target || !(lost.has(target) || opLost.has(target))) continue;
 		const now = am.get(target) ?? [];
 		const was = bm.get(target) ?? [];
 		const wasReset = was.find((x) => lineOf(b, x.pos) === i + 1)?.kind === "reset";

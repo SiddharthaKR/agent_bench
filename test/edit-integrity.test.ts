@@ -131,3 +131,37 @@ it("stays silent when a rewrite renames the registers it no longer mentions", ()
 	const after = readFileSync(path.join(dir, "refactor-count-based.sv"), "utf8");
 	assert.equal(editIntegrity({ path: "rtl/sync_fifo.sv", before, after }).text, "");
 });
+
+// Lead review (offline replay over sealed refactor controls): re-expressing a driver is not losing it.
+it("stays silent when a register's reset/update moves into a ternary or a continuous assign", () => {
+	const before = `module c(input logic clk, input logic rst, input logic up, output logic [3:0] n, output logic v);
+	always_ff @(posedge clk) begin
+		if (rst) n <= '0;
+		else n <= n + up;
+	end
+	always_ff @(posedge clk) begin
+		if (rst) v <= 1'b0;
+		else v <= up;
+	end
+endmodule
+`;
+	const after = `module c(input logic clk, input logic rst, input logic up, output logic [3:0] n, output logic v);
+	logic [3:0] next;
+	assign next = n + up;
+	always_ff @(posedge clk) n <= rst ? '0 : next;
+	assign v = n != '0;
+endmodule
+`;
+	assert.equal(editIntegrity({ path: "c.sv", before, after }).text, "");
+});
+
+it("sees a memory write whose index has a nested select", () => {
+	const before = `module r(input logic clk, input logic we, input logic [2:0] p, input logic [7:0] d, output logic [7:0] q);
+	logic [7:0] mem [4];
+	always_ff @(posedge clk) if (we) mem[p] <= d;
+	assign q = mem[0];
+endmodule
+`;
+	const after = before.replace("mem[p] <= d;", "mem[p[1:0]] <= d;");
+	assert.equal(editIntegrity({ path: "r.sv", before, after }).text, "");
+});
