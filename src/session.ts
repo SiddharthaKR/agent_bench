@@ -786,9 +786,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					trace.write({ type: "note", text: "Factory result reported by the harness." });
 					return scriptedTextStream(model, factoryFinalText(last.details.factoryFinal, options.responseLanguage === "ja"));
 				}
-				const messages = context.messages.map((m) =>
-					m.role === "system" ? { ...m, content: activePrompt() } : m
-				);
+				// The agent core records a tool-set change (plan mode, K1 turn scope) as an extra empty system message; only the
+				// first system message carries the prompt, so the prompt is sent once.
+				const firstSystem = context.messages.findIndex((m) => m.role === "system");
+				const messages = context.messages
+					.filter((m, i) => !(m.role === "system" && i !== firstSystem && !(typeof m.content === "string" ? m.content : "").trim()))
+					.map((m) => m.role === "system" ? { ...m, content: activePrompt() } : m);
 				return currentStreamFn(model, { ...context, messages }, streamOptions);
 			},
 			toolExecution: "sequential",
