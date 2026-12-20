@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SAVE_REMINDER } from "../src/agent.ts";
+import { handoffDraft } from "../web/src/work/factory-handoff.ts";
 import { BENCH_EVIDENCE_REMINDER, createSession } from "../src/session.ts";
 
 const RTL = "module sync_fifo #(parameter DEPTH = 16) (input logic clk);\n\tassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\nendmodule\n";
@@ -21,12 +22,14 @@ let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "k1-scope-")); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-async function start(replies: string[]) {
+async function start(replies: string[], language?: "ja") {
 	const workspace = path.join(root, "work");
 	await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
 	await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), RTL);
 	await mkdir(path.join(workspace, "hw", "tb"), { recursive: true });
 	await writeFile(path.join(workspace, "hw", "tb", "tb_sync_fifo_scoreboard.sv"), BENCH);
+	await mkdir(path.join(workspace, "tests"), { recursive: true });
+	await writeFile(path.join(workspace, "tests", "README.md"), "Benches live in hw/tb.\n");
 	const agentDir = path.join(root, "agents", "fpga");
 	await mkdir(agentDir, { recursive: true });
 	await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "FPGA", tools: ["read_file", "repo_map", "search_code", "write_file", "replace_lines", "run_workflow"], smallFileLines: 0 }));
@@ -40,7 +43,7 @@ async function start(replies: string[]) {
 	let workflows = 0;
 	const session = await createSession({
 		id: "k1", agentDir, workspace, server: { baseUrl: "http://fake/v1", model: "fake" },
-		commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, verifyAfterEdit: false, fetchFn, exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }),
+		commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, verifyAfterEdit: false, fetchFn, ...(language ? { responseLanguage: language } : {}), exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }),
 		runWorkflow: async () => { workflows++; return { ok: true, text: "ran" }; },
 	});
 	const events: { type: string; [k: string]: unknown }[] = [];
@@ -157,11 +160,40 @@ describe("K2 · claims about a bench need evidence from this turn", () => {
 			await k.turn(question);
 			expect(sent(k.requests)).toBe(0);
 		});
-		it(`[${lang}] the reminder is bounded: a repeated claim is delivered, not looped`, async () => {
-			const k = await start([READ, unsupported, unsupported, "extra"]);
+		it(`[${lang}] a repeated unsupported claim is withheld from the answer and the handoff, with no further model call`, async () => {
+			const observed = lang === "en" ? "Line 2 of hw/rtl/sync_fifo.sv compares the difference with DEPTH - 1." : "hw/rtl/sync_fifo.sv の 2 行目は差を DEPTH - 1 と比較します。";
+			const k = await start([READ, unsupported, `${observed} ${unsupported}`, "extra"], lang === "ja" ? "ja" : undefined);
 			await k.turn(question);
 			expect(sent(k.requests)).toBe(1);
 			expect(k.requests.length).toBe(3);
+			const reply = k.events.filter((e) => e.type === "agent").at(-1)!;
+			expect(reply.text).not.toContain(unsupported);
+			expect(reply.text).toContain(observed);
+			expect(reply.text).toMatch(lang === "en" ? /Not confirmed: .*withheld/ : /未確認: .*表示していません/);
+			const items = k.session.events.filter((e) => typeof (e as { id?: unknown }).id === "string");
+			const draft = handoffDraft(items as never, String(reply.id));
+			expect(draft?.findings ?? "").not.toContain(unsupported);
+		});
+		it(`[${lang}] a notes file, a failed read or a map hit is not bench evidence`, async () => {
+			for (const lead of ["@tool read_file\npath: tests/README.md\n@end", "@tool read_file\npath: hw/tb/tb_missing.sv\n@end", "@tool repo_map\n@end"]) {
+				const k = await start([READ, lead, unsupported, READ_BENCH, grounded]);
+				await k.turn(question);
+				expect(sent(k.requests)).toBe(1);
+			}
+		});
+		it(`[${lang}] saying the bench was not read is honest, not a claim`, async () => {
+			const honest = lang === "en" ? "I haven't read the testbench, so what it expects is unknown." : "テストベンチは読んでいないので、その期待は不明です。";
+			const k = await start([READ, honest]);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(0);
+			expect(k.events.filter((e) => e.type === "agent").at(-1)?.text).toBe(honest);
+		});
+		it(`[${lang}] a read cannot show that a bench passes: an outcome claim needs a run`, async () => {
+			const passes = lang === "en" ? "The scoreboard passes with this design." : "このデザインでスコアボードは合格します。";
+			const k = await start([READ, READ_BENCH, passes, passes]);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(1);
+			expect(k.events.filter((e) => e.type === "agent").at(-1)?.text).not.toContain(passes);
 		});
 	}
 });

@@ -5,6 +5,7 @@
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
+import { benchClaims, benchEvidence, withholdBenchClaims } from "./bench-evidence.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync, readdirSync } from "node:fs";
@@ -201,10 +202,6 @@ export const READ_BEFORE_ANSWER_REMINDER = "You answered without reading the pro
 
 /** REL3-A6 K2: sent once when an answer says what a bench expects or shows without reading or running one this turn. */
 export const BENCH_EVIDENCE_REMINDER = "Your answer says what a testbench expects or shows, but no bench was read or run in this turn. Find the bench that checks this behavior (search_code or repo_map give leads only), read it with read_file, then answer again citing its file and line. If there is none, say that no bench was read and that its expectation is unknown.";
-/** A reply that describes a bench, its expectation or its result. */
-const BENCH_CLAIM = /\b(?:test\s*-?\s*benche?s?|benche?s?|scoreboards?|self-checking)\b|テストベンチ|スコアボード|ベンチ/i;
-/** A project file that is a bench: in a tb, test, sim or verification folder, or named like one. */
-const BENCH_PATH = /(?:^|[\\/])(?:tb|tbs|tests?|sim|verif(?:ication)?)[\\/]|(?:^|[\\/])tb_[^\\/]*$|_tb\.[^\\/]*$|testbench|scoreboard/i;
 
 export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
 const MEMORY_CAP = 6000;
@@ -1149,19 +1146,30 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						agent.followUp({ role: "user", content: READ_BEFORE_ANSWER_REMINDER, timestamp: Date.now() });
 						return;
 					}
-					// REL3-A6 K2: a claim about what a bench expects needs that bench read, or a check run, in this turn. A map
-					// or search hit is a lead, not evidence. One bounded reminder; the unsupported answer leaves the history.
-					if (!options.factory && !benchReminded && specs.some((spec) => spec.name === "read_file") && BENCH_CLAIM.test(text.join("\n"))) {
-						const turnSteps = events.slice(currentTurnStart).filter((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.status !== "error");
-						const evidence = turnSteps.some((e) => (e.tool === "read_file" && BENCH_PATH.test(e.target ?? "")) || projectToolNames.has(e.tool) || /^(?:run_sim|simulate|run_tests?|cocotb\w*)$/.test(e.tool));
-						if (!evidence) {
-							benchReminded = true;
-							unreadAnswers.add(message);
-							agent.state.messages = agent.state.messages.filter(item => item !== message);
-							trace.write({ type: "guard", reason: BENCH_EVIDENCE_REMINDER, stop: false });
-							guardNote(BENCH_EVIDENCE_REMINDER, "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。");
-							agent.followUp({ role: "user", content: BENCH_EVIDENCE_REMINDER, timestamp: Date.now() });
-							return;
+					// REL3-A6 K2: an answer that says what a bench expects needs that bench read in this turn, and one that says what a
+					// bench run gave needs that run. One bounded reminder; then the unsupported sentences are withheld from the
+					// answer, the history and so the handoff, with a localized note and no further model call.
+					let withheld: string | undefined;
+					if (!options.factory && specs.some((spec) => spec.name === "read_file")) {
+						const claims = benchClaims(text.join("\n"));
+						if (claims.sentences.length) {
+							const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+							for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
+							if (!benchEvidence([...latest.values()], claims.outcome)) {
+								if (!benchReminded) {
+									benchReminded = true;
+									unreadAnswers.add(message);
+									agent.state.messages = agent.state.messages.filter(item => item !== message);
+									trace.write({ type: "guard", reason: BENCH_EVIDENCE_REMINDER, stop: false });
+									guardNote(BENCH_EVIDENCE_REMINDER, "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。");
+									agent.followUp({ role: "user", content: BENCH_EVIDENCE_REMINDER, timestamp: Date.now() });
+									return;
+								}
+								withheld = withholdBenchClaims(text.join("\n").trim(), claims.sentences, options.responseLanguage === "ja");
+								trace.write({ type: "guard", reason: "unsupported bench claim withheld", stop: false, withheld: claims.sentences });
+								const blocks = message.content.filter((b) => b.type !== "text");
+								message.content = [{ type: "text", text: withheld }, ...blocks] as typeof message.content;
+							}
 						}
 					}
 					if (mode !== "plan" && options.verifyAfterEdit === true && !verificationReminded) {
@@ -1176,7 +1184,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 							return;
 						}
 					}
-					const answer = text.join("\n").trim();
+					const answer = withheld ?? text.join("\n").trim();
 					const thought = reasoning.join("\n\n").trim();
 					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(thought ? { thinking: thought } : {}), ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
 					// A reply that hit the reply-token limit looks finished but is not: say so.
