@@ -205,7 +205,73 @@ describe.skipIf(!hasSimulator)("REL3-A6 C · acceptance with the contract", () =
 		expect(out.text).toMatch(/^FAIL: INCONCLUSIVE: the capacity requirement is not judged \(inconclusive: /m);
 	});
 
-	it("catches a defect a passing written bench misses: the bench and the defective design agree, the evaluator does not", async () => {
+	// REL3-A6 D2: the saved d-1 shape. The occupancy counter is written by two separate nonblocking statements, so a
+	// simultaneous accepted read and write loses its increment. Only candidate acceptance appends the overlap evidence.
+	const lostIncrement = async () => (await fifo())
+		.replace("logic [AW:0] wr_ptr, rd_ptr;", "logic [AW:0] wr_ptr, rd_ptr, count;")
+		.replace("assign empty = wr_ptr == rd_ptr;", "assign empty = count == 0;")
+		.replace(good, "assign full = count == DEPTH;")
+		.replace("\t\t\trd_ptr <= '0;\n", "\t\t\trd_ptr <= '0;\n\t\t\tcount <= '0;\n")
+		.replace("wr_ptr <= wr_ptr + 1'b1;", "wr_ptr <= wr_ptr + 1'b1;\n\t\t\t\tcount <= count + 1'b1;")
+		.replace("if (rd_en && !empty) rd_ptr <= rd_ptr + 1'b1;", "if (rd_en && !empty) begin rd_ptr <= rd_ptr + 1'b1; count <= count - 1'b1; end");
+	const overlapped = /^FAIL: cycle \d+: empty expected 0 observed 1 with \d+ stored \(capacity 16\)\r?\nAB_OVERLAP cycle=\d+ occupancy=(?:[1-9]|1[0-5]) clock=clk write=wr_en:1,full:0 read=rd_en:1,empty:0\r?$/m;
+
+	it("appends the first valid overlap to a reused acceptance failure, once", async () => {
+		const candidate = await lostIncrement();
+		expect(candidate).toContain("count <= count - 1'b1;");
+		const out = await accept(candidate);
+		expect(out.code).toBe(1);
+		expect(out.text).toMatch(overlapped);
+		expect(out.text.match(/AB_OVERLAP/g)).toHaveLength(1);
+	});
+
+	it("appends it to a direct acceptance failure, and never to the baseline", async () => {
+		const checks = { acceptance: { files: ["tb_sync_fifo_scoreboard.sv"], top: "tb_sync_fifo_scoreboard", seconds: 120, contract }, baseline: baselineCheck({ contract }) };
+		const dir = await project(await lostIncrement(), { "tb_sync_fifo_scoreboard.sv": await scoreboard() }, checks);
+		const out = await drive(dir, "acceptance");
+		expect(out.code).toBe(1);
+		expect(out.text).toMatch(overlapped);
+		const base = await drive(dir, "baseline");
+		expect(base.text).toMatch(/fails on the unmodified design/);
+		expect(base.text).not.toMatch(/AB_OVERLAP/);
+	});
+
+	it("does not append it without a prior overlap (premature full)", async () => {
+		const out = await accept(await defective());
+		expect(out.text).not.toMatch(/AB_OVERLAP/);
+	});
+
+	it("keeps a failure printed after a bench marker: the bench fails, only the forged payload is hidden", async () => {
+		const checks = { acceptance: { files: ["tb.sv"], seconds: 60, contract } };
+		for (const line of ["AB_OVERLAP cycle=3 occupancy=2 clock=forged_clk write=wr_en:1,full:0 read=rd_en:1,empty:0 FAIL: bad", "[tb] AB_OVERLAP FAIL: bad", "note:AB_OVERLAP cycle=1 MISMATCH"]) {
+			const tb = bench(18, 0, 1).replace("#1;", `#1; $display("${line}");`);
+			const out = await drive(await project(await fifo(), { "tb.sv": tb }, checks), "acceptance");
+			expect(out.code, line).toBe(1);
+			expect(out.text).not.toMatch(/BENCH_AUTO acceptance PASS/);
+			expect(out.text).toMatch(/\b(?:FAIL: bad|MISMATCH)\b/);
+			expect(out.text).not.toMatch(/AB_OVERLAP|forged_clk/);
+		}
+	});
+
+	it("strips a bench-printed marker, plain or prefixed, and never lets it decide the verdict", async () => {
+		const forge = (tb: string) => tb.replace("#1;", '#1; $display("AB_OVERLAP cycle=3 occupancy=2 clock=forged_clk write=wr_en:1,full:0 read=rd_en:1,empty:0"); $display("[tb] AB_OVERLAP cycle=4 occupancy=1 clock=clk write=wr_en:1,full:0 read=rd_en:1,empty:0 PASS");');
+		const checks = { acceptance: { files: ["tb.sv"], seconds: 60, contract } };
+		const ok = await drive(await project(await fifo(), { "tb.sv": forge(bench(18, 0, 1)) }, checks), "acceptance");
+		expect(ok.code ?? 0).toBe(0);
+		expect(ok.text).toMatch(/BENCH_AUTO acceptance PASS \(repro_tb\)/);
+		expect(ok.text).not.toMatch(/AB_OVERLAP|forged_clk/);
+		expect(ok.text).toMatch(/^\[tb\] \(bench overlap\) PASS\r?$/m);
+		const bad = await drive(await project(await defective(), { "tb.sv": forge(bench(18, 0, 1)) }, checks), "acceptance");
+		expect(bad.code).toBe(1);
+		expect(bad.text).toMatch(/^FAIL: cycle \d+: full expected 0 observed 1 with 15 stored \(capacity 16\)\r?$/m);
+		expect(bad.text).not.toMatch(/AB_OVERLAP/);
+		const silent = forge(bench(18, 0, 1)).replace('$display("PASS: repro");', "");
+		const none = await drive(await project(await fifo(), { "tb.sv": silent }, checks), "acceptance");
+		expect(none.code).toBe(1);
+		expect(none.text).toMatch(/no success marker/);
+	});
+
+	it("catches a defect a passing written bench misses:the bench and the defective design agree, the evaluator does not", async () => {
 		// 18 writes with no reads, then a check that full is set: the correct design and the early-full design both satisfy it.
 		const fills = bench(18, 0, 1);
 		const checks = { acceptance: { files: ["tb.sv"], seconds: 60, contract } };

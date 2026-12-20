@@ -64,7 +64,11 @@ export type QueueVerdict =
 import { createHash } from "node:crypto";
 
 /** Optional additions (compatible with QueueVerdict): `concerns` separates a capacity/readiness discrepancy from other ones such as data order. */
-export type QueueMismatch = Extract<QueueVerdict, { kind: "mismatch" }> & { concerns?: "capacity" | "other" };
+export type QueueMismatch = Extract<QueueVerdict, { kind: "mismatch" }> & { concerns?: "capacity" | "other"; overlap?: QueueOverlap };
+
+/** REL3-A6 D2: the first accepted simultaneous read and write at partial occupancy, in the mismatch's reset epoch and
+ * before it. Raw sampled bits by the contract's port names. Evidence for the review, never a verdict or an instruction. */
+export interface QueueOverlap { cycle: number; occupancy: number; clock: string; write: Record<string, string>; read: Record<string, string> }
 
 interface PortInfo { name: string; direction: string; width?: number }
 
@@ -230,9 +234,13 @@ function evaluateQueue(contract, observations) {
 	var occ = 0, q = [], judged = 0, totalIn = 0, maxOcc = 0, wasFull = false, initialized = !r.reset;
 	var cov = { maxOccupancy: 0, reachedCapacityMinus1WithWrite: false, reachedFull: false, blockedWritesAtFull: 0, drainedFromFull: false, simultaneousPartial: false, wraps: 0, ordered: false };
 	var hasData = !!(r.inData && r.outData);
+	// The first accepted read and write at partial occupancy in this reset epoch, before any mismatch. Evidence only.
+	var overlap = null;
 	function mismatch(ob, signal, expected, observed, concerns, label) {
 		var text = "cycle " + ob.cycle + ": " + signal + " expected " + expected + " observed " + observed + " with " + occ + " stored (capacity " + cap + ")";
-		return { kind: "mismatch", cycle: ob.cycle, requirement: "capacity", concerns: concerns, signal: signal, expected: expected, observed: observed, occupancy: occ, text: text };
+		var m = { kind: "mismatch", cycle: ob.cycle, requirement: "capacity", concerns: concerns, signal: signal, expected: expected, observed: observed, occupancy: occ, text: text };
+		if (overlap) m.overlap = overlap;
+		return m;
 	}
 	for (var i = 0; i < observations.length; i++) {
 		var ob = observations[i], v = ob.values || {};
@@ -251,7 +259,7 @@ function evaluateQueue(contract, observations) {
 			var active = bit(rv) === (r.reset.activeLow ? 0 : 1);
 			if (active) {
 				if (!ob.end) initialized = true;
-				occ = 0; q = []; totalIn = 0; wasFull = false;
+				occ = 0; q = []; totalIn = 0; wasFull = false; overlap = null;
 				continue;
 			}
 			if (!initialized) continue;
@@ -292,7 +300,15 @@ function evaluateQueue(contract, observations) {
 		if (ob.end) break;
 		if (occ === cap - 1 && inValid) cov.reachedCapacityMinus1WithWrite = true;
 		if (atFull && inValid && judgeReady && !expReady) cov.blockedWritesAtFull++;
-		if (inValid && outReady && occ > 0 && occ < cap) cov.simultaneousPartial = true;
+		if (inValid && outReady && occ > 0 && occ < cap) {
+			cov.simultaneousPartial = true;
+			if (!overlap) {
+				var write = {}, read = {};
+				write[r.inValid] = v[r.inValid]; write[r.inReady.name] = raw;
+				read[r.outReady] = v[r.outReady]; read[r.outValid.name] = vraw;
+				overlap = { cycle: ob.cycle, occupancy: occ, clock: r.clock, write: write, read: read };
+			}
+		}
 		// An unresolved policy is not judged: at that one sample the reference follows the design's own defined choice and
 		// keeps judging everything after it. An unknown readiness there gives no choice to follow.
 		var dontCare = atFull && inValid && outOffered && policy === "unresolved";

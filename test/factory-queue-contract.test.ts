@@ -88,7 +88,7 @@ describe("queue contract resolution", () => {
 });
 
 // A behavioral model that stands in for the DUT when producing synthetic observations. `fullAt` is where it raises full.
-function model(steps: [number, number][], opts: { fullAt?: number; swap?: boolean; unknownWrite?: boolean } = {}): QueueObservation[] {
+function model(steps: [number, number][], opts: { fullAt?: number; swap?: boolean; unknownWrite?: boolean; loseOverlap?: boolean } = {}): QueueObservation[] {
 	const cap = 16, fullAt = opts.fullAt ?? 16;
 	const q: number[] = [];
 	const out: QueueObservation[] = [{ cycle: 1, values: { rst: "1" } }];
@@ -100,7 +100,8 @@ function model(steps: [number, number][], opts: { fullAt?: number; swap?: boolea
 		out.push({ cycle: i + 2, values: { rst: "0", wr_en: opts.unknownWrite && i === 3 ? "x" : String(w), wr_data: bin(i), full: full ? "1" : "0", rd_en: String(r), rd_data: bin(head), empty: empty ? "1" : "0" } });
 		const accept = w && q.length < Math.min(cap, fullAt);
 		if (r && !empty) q.shift();
-		if (accept) q.push(i);
+		// loseOverlap: a counter written by two separate nonblocking statements, where the later read update wins.
+		if (accept && !(opts.loseOverlap && r && !empty)) q.push(i);
 	});
 	return out;
 }
@@ -226,6 +227,63 @@ describe("queue evaluator on synthetic observations", () => {
 		expect(blocked.simultaneousAtFull).toBe("blocked");
 		const steps: [number, number][] = [...rep(16, [1, 0]), [1, 1], ...rep(3, [1, 0])];
 		expect(evaluateQueue(blocked, model(steps)).kind).toBe("pass");
+	});
+});
+
+// REL3-A6 D2: a valid simultaneous transfer before the first mismatch is attached as evidence, never as a verdict.
+describe("queue evaluator overlap evidence", () => {
+	const lost: [number, number][] = [...rep(9, [1, 0]), [1, 1], ...rep(12, [0, 1])];
+	const overlapAt = (cycle: number, occupancy: number) => ({ cycle, occupancy, clock: "clk", write: { wr_en: "1", full: "0" }, read: { rd_en: "1", empty: "0" } });
+
+	it.each([EN, JA])("records the first accepted read and write at partial occupancy before the mismatch (%s)", (request) => {
+		const v = evaluateQueue(contractFor(fifoPorts, request), model(lost, { loseOverlap: true }));
+		expect(v).toMatchObject({ kind: "mismatch", signal: "empty", expected: "0", observed: "1", occupancy: 1, overlap: overlapAt(11, 9) });
+		expect((v as { text: string }).text).toBe("cycle 20: empty expected 0 observed 1 with 1 stored (capacity 16)");
+	});
+
+	it("uses the contract's own port names and raw bits", () => {
+		const names: Record<string, string> = { wr_en: "in_valid", wr_data: "in_data", rd_en: "out_ready", rd_data: "out_data" };
+		const rename = ([k, v]: [string, string]): [string, string] => k === "full" ? ["in_ready", v === "1" ? "0" : "1"] : k === "empty" ? ["out_valid", v === "1" ? "0" : "1"] : [names[k] ?? k, v];
+		const trace = model(lost, { loseOverlap: true }).map((o) => ({ ...o, values: Object.fromEntries(Object.entries(o.values).map(rename)) }));
+		const v = evaluateQueue(contractFor(streamPorts, JA, {}, "stream_top"), trace);
+		expect(v).toMatchObject({ kind: "mismatch", overlap: { cycle: 11, occupancy: 9, clock: "clk", write: { in_valid: "1", in_ready: "1" }, read: { out_ready: "1", out_valid: "1" } } });
+	});
+
+	it("keeps the first qualifying observation", () => {
+		const steps: [number, number][] = [...rep(9, [1, 0]), [1, 1], [1, 0], [1, 1], ...rep(14, [0, 1])];
+		expect(evaluateQueue(contractFor(), model(steps, { loseOverlap: true }))).toMatchObject({ kind: "mismatch", overlap: overlapAt(11, 9) });
+	});
+
+	it("attaches nothing to a mismatch with no prior overlap, or to a pass", () => {
+		const v = evaluateQueue(contractFor(), model(rep(18, [1, 0]), { fullAt: 15 }));
+		expect(v.kind).toBe("mismatch");
+		expect(v).not.toHaveProperty("overlap");
+		const pass = evaluateQueue(contractFor(), model([...rep(9, [1, 0]), [1, 1], ...rep(8, [1, 0])]));
+		expect(pass.kind).toBe("pass");
+		expect(pass).not.toHaveProperty("overlap");
+	});
+
+	it("does not carry an overlap across a reset", () => {
+		const before = model([...rep(5, [1, 0]), [1, 1], [0, 0]]);
+		const trace = [...before, ...model(rep(18, [1, 0]), { fullAt: 15 })].map((o, cycle) => ({ ...o, cycle }));
+		const v = evaluateQueue(contractFor(), trace);
+		expect(v).toMatchObject({ kind: "mismatch", signal: "full" });
+		expect(v).not.toHaveProperty("overlap");
+	});
+
+	it("ignores overlaps at empty, at full (unjudged), in settled snapshots, and at the mismatching sample itself", () => {
+		const steps: [number, number][] = [[1, 1], ...rep(16, [1, 0]), [1, 1], ...rep(10, [0, 1])];
+		const trace = model(steps);
+		trace.splice(5, 0, { cycle: trace[5]!.cycle, settled: true, values: { rst: "0", wr_en: "1", rd_en: "1", full: "0", empty: "0" } });
+		trace.at(-1)!.values.empty = "1";
+		const v = evaluateQueue(contractFor(), trace);
+		expect(v).toMatchObject({ kind: "mismatch", signal: "empty" });
+		expect(v).not.toHaveProperty("overlap");
+		const same = model([...rep(9, [1, 0]), [1, 1]]);
+		same.at(-1)!.values.empty = "1";
+		const at = evaluateQueue(contractFor(), same);
+		expect(at).toMatchObject({ kind: "mismatch", cycle: 11 });
+		expect(at).not.toHaveProperty("overlap");
 	});
 });
 

@@ -273,7 +273,8 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		// The per-cycle samples go to the evaluator only: they are neither verdict lines nor output for the worker.
 		const queue = monitor?.contract && queuePaths ? queueRun(raw, monitor.contract, queuePaths, top) : undefined;
 		const output = queue ? raw.split(/\\r?\\n/).filter((line) => !line.startsWith(observationTag)).join("\\n") : raw;
-		const text = compiled + output;
+		// REL3-A6 D2: the verdict reads the output unaltered; only the reported text loses any AB_OVERLAP evidence the bench printed.
+		const text = withoutOverlapMarks(compiled + output);
 		const attach = (result) => queue ? { ...result, queue } : result;
 		// REL3-A6: a bench that runs out of time after an edit is evidence about the design (it stalls), not a missing tool.
 		if (sim.error && sim.error.code === "ETIMEDOUT") return attach({ ok: false, kind: "timeout", text, reason: "the bench did not reach $finish within " + seconds + " s" + note + ": the design may stall, for example a handshake or flag that never changes" });
@@ -285,7 +286,7 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		// REL3-A6: a bench whose first verdict line says INCONCLUSIVE (its own coverage was not reached, for example) gives
 		// no evidence about the design, so no worker is asked to change it.
 		const verdictLine = output.split(/\\r?\\n/).find((line) => /\\bINCONCLUSIVE:/.test(line) || /\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(line.replace(/^FATAL: .*?:\\d+: (?=INCONCLUSIVE:)/, "")));
-		if (verdictLine && /\\bINCONCLUSIVE:/.test(verdictLine)) return attach({ ok: false, kind: "inconclusive", text, reason: verdictLine.slice(verdictLine.indexOf("INCONCLUSIVE:") + 13).trim() });
+		if (verdictLine && /\\bINCONCLUSIVE:/.test(verdictLine)) return attach({ ok: false, kind: "inconclusive", text, reason: withoutOverlapMarks(verdictLine.slice(verdictLine.indexOf("INCONCLUSIVE:") + 13).trim()) });
 		// Failure evidence wins over any success line.
 		if (/\\b(?:FAIL(?:ED|URE)?|ERROR|FATAL|MISMATCH)\\b/i.test(output)) return attach({ ok: false, kind: "mismatch", text, reason: "the bench reported a failure" });
 		if (sim.status !== 0) return attach({ ok: false, kind: "invalid", text, reason: "simulation exited with " + sim.status + " without reporting a failure" });
@@ -367,11 +368,25 @@ function notLinked(queue, contract) {
 function acceptGate(queue, contract) {
 	const v = queue?.verdict;
 	if (!v) return "INCONCLUSIVE: the harness observed no samples of " + contract.module + ", so the " + contract.requirement.id + " requirement is not judged";
-	if (v.kind === "mismatch") return v.text;
+	if (v.kind === "mismatch") return withOverlap(v);
 	if (v.kind !== "pass") return "INCONCLUSIVE: the " + contract.requirement.id + " requirement is not judged (" + v.kind + ": " + v.reason + ")";
 	const lacking = v.missing.filter((item) => DECISIVE.includes(item));
 	if (lacking.length) return "INCONCLUSIVE: the bench passes but never exercised " + lacking.join(", ") + ", so the " + contract.requirement.id + " requirement is not shown to hold";
 	return undefined;
+}
+// REL3-A6 D2: on candidate acceptance only, the evaluator's first valid overlap before its mismatch follows the mismatch on
+// one line of its own. Evidence for the review, not a verdict; a bench never supplies it (see withoutOverlapMarks).
+function withOverlap(v) {
+	const o = v.overlap;
+	if (!o) return v.text;
+	const bits = (side) => Object.entries(side).map(([port, bit]) => port + ":" + bit).join(",");
+	return v.text + "\\nAB_OVERLAP cycle=" + o.cycle + " occupancy=" + o.occupancy + " clock=" + o.clock + " write=" + bits(o.write) + " read=" + bits(o.read);
+}
+// Bench-printed text only: a well-formed marker's payload is dropped and every remaining sentinel becomes inert. Anything
+// else on the line, a failure word included, is kept. A payload holding a failure word is kept too, without its sentinel.
+const overlapPayload = /AB_OVERLAP(?: cycle=\\S*)?(?: occupancy=\\S*)?(?: clock=\\S*)?(?: write=\\S*)?(?: read=\\S*)?/g;
+function withoutOverlapMarks(text) {
+	return text.split(/(\\r?\\n)/).map((line) => line.startsWith(observationTag) ? line : line.replace(overlapPayload, (m) => FAILURE.test(m) ? m : "AB_OVERLAP").replaceAll("AB_OVERLAP", "(bench overlap)")).join("");
 }
 function normalized(value) {
 	return value.replace(/^\\d*'[sS]?[bBoOdDhH]/, "").replace(/^0[xX]/, "").replace(/_/g, "").replace(/^0+(?=.)/, "").toLowerCase();
@@ -552,7 +567,7 @@ function acceptReused(evidence) {
 	show({ stdout: result.text });
 	if (result.kind === "unavailable") return failResult(result);
 	if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + evidence.top + ": " + result.reason);
-	if (contract && result.queue?.verdict.kind === "mismatch") return fail(result.queue.verdict.text);
+	if (contract && result.queue?.verdict.kind === "mismatch") return fail(withOverlap(result.queue.verdict));
 	if (!result.ok) return fail(evidence.top + ": " + result.reason);
 	const gate = contract ? acceptGate(result.queue, contract) : undefined;
 	if (gate) return fail(gate);
@@ -618,7 +633,7 @@ for (const each of tops) {
 		// A debug task's baseline: a project bench that already fails with a reported mismatch on the unmodified design
 		// is recorded, not a stop. It must pass after the repair like every other project bench.
 		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); texts[each] = result.text; queues[each] = result.queue; continue; }
-		if (!result.ok && check.contract && result.queue?.verdict.kind === "mismatch") return fail(result.queue.verdict.text);
+		if (!result.ok && check.contract && result.queue?.verdict.kind === "mismatch") return fail(check.baseline ? result.queue.verdict.text : withOverlap(result.queue.verdict));
 		if (!result.ok) return fail((tops.length > 1 ? each + ": " : "") + result.reason);
 		const gate = check.contract && !check.baseline ? acceptGate(result.queue, check.contract) : undefined;
 		if (gate) return fail(gate);
