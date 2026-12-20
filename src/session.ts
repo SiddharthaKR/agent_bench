@@ -108,8 +108,8 @@ export interface SessionOptions {
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
 	/** Prepares an automatic factory task without running it, for the approval card. */
-	previewWorkflow?: (request: { task: string; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[] }>;
-	runWorkflow?: (request: { workflow: string; task: string; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
+	previewWorkflow?: (request: { task: string; project?: string; target?: string; findings?: import("./shared/handoff.ts").HandoffFindings }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[]; choice?: "project" | "target" }>;
+	runWorkflow?: (request: { workflow: string; task: string; project?: string; target?: string; findings?: import("./shared/handoff.ts").HandoffFindings; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
@@ -334,6 +334,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					{ name: "workflow", type: "string", required: false, help: "Saved workflow id. Omit for a factory task from the open Vivado project." },
 					{ name: "task", type: "string", required: true, help: "Task text for {task}" },
 					{ name: "project", type: "string", required: false, help: "Vivado .xpr path the user chose when the folder holds several" },
+					{ name: "target", type: "string", required: false, help: "The wrapper or child instance path the user chose to change, when asked" },
 					{ name: "fromStep", type: "string", required: false, help: "Optional step id or 1-based index to start from" },
 					{ name: "toStep", type: "string", required: false, help: "Optional step id or 1-based index to stop after" },
 				],
@@ -343,6 +344,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					workflow: String(args.workflow ?? ""),
 					task: String(args.task ?? ""),
 					...(typeof args.project === "string" && args.project.trim() ? { project: args.project } : {}),
+					...(typeof args.target === "string" && args.target.trim() ? { target: args.target.trim() } : {}),
 					...requestFindings(args),
 					...takeApprovedPlan(args),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
@@ -361,7 +363,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		};
 		// The fingerprint of each approved factory plan, keyed by the call's task and project.
 		const approvedPlans = new Map<string, string>();
-		const planKey = (args: Record<string, unknown>) => JSON.stringify([String(args.task ?? ""), String(args.project ?? "").trim()]);
+		const planKey = (args: Record<string, unknown>) => JSON.stringify([String(args.task ?? ""), String(args.project ?? "").trim(), String(args.target ?? "").trim()]);
 		const takeApprovedPlan = (args: Record<string, unknown>) => {
 			const fingerprint = approvedPlans.get(planKey(args));
 			approvedPlans.delete(planKey(args));
@@ -498,7 +500,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		/** The request whose first reply the harness wrote as a run_workflow call; once per request. */
 		let factoryRoutedFor: string | undefined;
 		// A factory task waiting for the user to pick one of these Vivado projects; only the next request may continue it, once.
-		let pendingProject: { turn: number; task: string; candidates: string[] } | undefined;
+		let pendingProject: { turn: number; task: string; candidates: string[]; choice: "project" | "target"; project?: string } | undefined;
 		const cancelledRequests = new WeakSet<AgentMessage>();
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
@@ -743,6 +745,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				// depending on the model choosing it (measured with qwen3:8b). The call carries the user's exact words and
 				// passes the same owner, preview, approval and once-per-request gates; the model still writes the reply.
 				const owner = activeRequest;
+				// REL3-A6 A: the user's reply to "which definition?" names one offered target; the pending task continues with it.
+				const choice = options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
+					&& pendingProject?.choice === "target" && pendingProject.turn === owner.turn - 1 ? chosenTarget(owner.request, pendingProject.candidates) : undefined;
+				if (choice && owner) {
+					factoryRoutedFor = owner.id;
+					trace.write({ type: "note", text: `Factory request continued with the target the user named: ${choice}.` });
+					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: pendingProject!.task, target: choice, ...(pendingProject!.project ? { project: pendingProject!.project } : {}) } });
+				}
 				if (options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
 					&& (["modify", "debug", "verify"].includes(operationOf(owner.request)) || continuationOf(owner.request) || retryOf(owner.request))) {
 					factoryRoutedFor = owner.id;
@@ -927,7 +937,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						if (!pending || pending.turn !== owner.turn - 1 || ending(task) !== ending(pending.task)) {
 							return block("Pass the user's current request verbatim as task: copy their latest message exactly as they wrote it. An earlier request cannot be started again from a later one.");
 						}
-						if (!pending.candidates.includes(project)) return block(`${project || "That"} is not one of the Vivado projects offered: ${pending.candidates.join(", ")}. Ask the user which one to use.`);
+						if (pending.choice === "target") {
+							// REL3-A6 A: the scope is the user's choice: the chosen target must be one offered and named in their reply.
+							const target = typeof typed.target === "string" ? typed.target.trim() : "";
+							if (!pending.candidates.includes(target)) return block(`${target || "That"} is not one of the targets offered: ${pending.candidates.join(", ")}. Ask the user which one to change.`);
+							const said = (word: string) => new RegExp(`(?:^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^A-Za-z0-9_])`, "i").test(owner.request);
+							if (!said(target) && !said(target.split(".").pop()!)) return block(`The user's reply does not name ${target}. Ask the user which to change: ${pending.candidates.join(" or ")}.`);
+							if ((pending.project ?? "") !== project) return block(`Keep the project chosen earlier: ${pending.project ?? "none"}.`);
+						} else if (!pending.candidates.includes(project)) return block(`${project || "That"} is not one of the Vivado projects offered: ${pending.candidates.join(", ")}. Ask the user which one to use.`);
 						continuing = true;
 						typed.task = pending.task;
 					}
@@ -941,10 +958,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return { block: true, reason: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Call run_workflow without fromStep or toStep." };
 					}
 					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
-					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}), ...requestFindings(typed) });
+					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}), ...(typeof typed.target === "string" && typed.target.trim() ? { target: typed.target.trim() } : {}), ...requestFindings(typed) });
 					if (!preview.ok) {
 						// The run reports why nothing can start. A list of projects is remembered for the user's answer.
-						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates };
+						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates, choice: preview.choice ?? "project", ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project.trim() } : {}) };
 						return undefined;
 					}
 					const accepted = await requestApproval({
@@ -1497,4 +1514,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		await mcp?.close();
 		throw error;
 	}
+}
+
+/** REL3-A6 A: the one offered target a reply names (its path or instance name); a child path wins over its wrapper. */
+export function chosenTarget(reply: string, candidates: readonly string[]): string | undefined {
+	const said = (word: string) => new RegExp(`(?:^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^A-Za-z0-9_.]|\\.(?![A-Za-z0-9_]))`, "i").test(reply);
+	const named = candidates.filter((c) => said(c) || (c.includes(".") && said(c.split(".").pop()!)));
+	const children = named.filter((c) => c.includes("."));
+	const picked = children.length ? children : named;
+	return picked.length === 1 ? picked[0] : undefined;
 }

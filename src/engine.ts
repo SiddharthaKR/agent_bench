@@ -267,8 +267,8 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						const next = await continuation(req.task);
 						return next.ok ? { ok: true, text: next.text, fingerprint: next.fingerprint } : { ok: false };
 					}
-					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project, ...(req.findings ? { findings: await checkHandoffFindings(workspace, req.findings) } : {}) });
-					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false, ...(auto.reason === "ambiguous-project" && auto.candidates ? { candidates: auto.candidates } : {}) };
+					const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project, ...(req.target ? { target: req.target } : {}), ...(req.findings ? { findings: await checkHandoffFindings(workspace, req.findings) } : {}) });
+					return auto.ok ? { ok: true, text: describeAutoFactoryPlan(auto.plan), fingerprint: fingerprintAutoFactory(auto) } : { ok: false, ...((auto.reason === "ambiguous-project" || auto.choice === "target") && auto.candidates ? { candidates: auto.candidates, choice: auto.choice === "target" ? "target" as const : "project" as const } : {}) };
 				},
 				runWorkflow: async (req, signal, hooks) => {
 					let workflow: Workflow | undefined;
@@ -291,7 +291,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						planText = `${next.text}\n\n`;
 					} else if (!req.workflow.trim()) {
 						// REL3-A1: an explicitly requested factory task, prepared from the open project without saved setup files.
-						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project, ...(req.findings ? { findings: await checkHandoffFindings(workspace, req.findings) } : {}) });
+						const auto = await prepareAutoFactory(workspace, req.task, { xpr: req.project, ...(req.target ? { target: req.target } : {}), ...(req.findings ? { findings: await checkHandoffFindings(workspace, req.findings) } : {}) });
 						if (!auto.ok) return { ok: false, text: auto.text };
 						// REL3-H1: the range is the approved plan's, from the user's words; a different one is never run.
 						if (req.fromStep !== undefined || req.toStep !== undefined) return { ok: false, text: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Nothing ran." };
@@ -538,7 +538,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 			const errorHints = switches?.errorLibraryHints ?? (workflow.factory ? workflow.factory.errorHints !== false : false);
 			if (workflow.id === AUTO_WORKFLOW_ID && workflow.factory && !generated && !runOptions?.restore) {
 				// A saved automatic task (Past runs, Workflows) re-runs by preparing its inputs again from the same request and project.
-				const again = await prepareAutoFactory(workspace, task, { xpr: workflow.vars.xpr });
+				const again = await prepareAutoFactory(workspace, task, { xpr: workflow.vars.xpr, ...(workflow.vars.target ? { target: workflow.vars.target } : {}) });
 				// REL3-J: findings belong to the handoff that sent them, never to a later re-run.
 				workflow = withoutFindings(workflow);
 				if (!again.ok || autoWorkflowShape(again.workflow) !== autoWorkflowShape(workflow)) {

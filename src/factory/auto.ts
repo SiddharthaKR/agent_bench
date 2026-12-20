@@ -16,6 +16,8 @@ import { lintBackendOf } from "../tools/rtl_lint.ts";
 import { SEALED_ORIGINAL_DIR } from "../tools/edit_compile.ts";
 import { HANDOFF_FINDINGS_LIMIT } from "../shared/handoff.ts";
 import { shapes } from "./hdl_shape.ts";
+import { childCandidates, hierarchyText, parameterOnlyRequest, resolveTargetChoice, type TargetSelection } from "./hierarchy.ts";
+import { resolveQueueContract, type QueueContract } from "./queue-contract.ts";
 import { benchFrame, benchHeaders, clockEdgeSource, renderReproducerBench, resetPortOf, type HarnessSubset } from "../tbgen.ts";
 import { AUTO_BUILD_TCL, AUTO_CONFIG_PATH, AUTO_DRIVER_PATH, AUTO_EVIDENCE_PATH, AUTO_DRIVER_SOURCE, AUTO_INTEGRATE_TCL, buildTcl, integrationTcl } from "./auto-driver.ts";
 
@@ -59,11 +61,15 @@ export interface AutoFactoryPlan {
 	notRun?: string[];
 	/** REL3-J: whether earlier Agent findings reach the repair worker, and why not. */
 	context?: string;
+	/** REL3-A6 A: the child definition the user chose under a wrapper; the wrapper stays the build top. */
+	scope?: { path: string; buildTop: string; hierarchy: string; siblings: string[] };
+	/** REL3-A6 B: what a reproducer or acceptance bench must demonstrate, when the target is a resolved queue. */
+	contract?: string;
 }
 
 export type AutoFactoryResult =
 	| { ok: true; plan: AutoFactoryPlan; workflow: Workflow; files: Record<string, string>; inputs: string[] }
-	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "contradictory-stop" | "ambiguous-simulation" | "ambiguous-instance" | "unsupported"; text: string; candidates?: string[] };
+	| { ok: false; reason: "read-only" | "unclear" | "configured" | "no-project" | "ambiguous-project" | "no-target" | "ambiguous-target" | "protected-bench" | "contradictory-stop" | "ambiguous-simulation" | "ambiguous-instance" | "unsupported"; text: string; candidates?: string[]; /** REL3-A6 A: the candidates are run_workflow target choices. */ choice?: "target" };
 
 const SIM_HDL = /\.(?:sv|v)$/i;
 const HEADER = /\.(?:svh|vh)$/i;
@@ -210,6 +216,8 @@ export function operationOf(request: string): AutoIntent {
 export interface AutoFactoryOptions {
 	/** Workspace-relative .xpr the user chose when the folder holds several. */
 	xpr?: string;
+	/** REL3-A6 A: the wrapper, or a child instance path under it, the user chose to change (stream_top.u_fifo). */
+	target?: string;
 	/** REL3-J: checked findings from an FPGA Agent session, or why they were withheld. Context only: never scope. */
 	findings?: { title: string; text: string } | { title: string; rejected: string };
 }
@@ -416,7 +424,28 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	if (definitions.length !== 1) {
 		return { ok: false, reason: "ambiguous-target", candidates: definitions.map((m) => m.file), text: `Module ${matched[0]} is defined in more than one source file: ${definitions.map((m) => m.file).join(", ")}.` };
 	}
-	const target = definitions[0]!;
+	let target = definitions[0]!;
+	// REL3-A6 A (s2-3, s2-4-ja): a request about a wrapper may describe a child definition (the FIFO in stream_top). The
+	// harness never widens wrapper-only scope by itself: the user chooses the wrapper or the child path, and the plan card
+	// then shows the scope for approval. A parameter the wrapper sets on that child stays a wrapper change.
+	let selection: TargetSelection | undefined;
+	if (operation !== "verify" && !added.length) {
+		const mods = modules.map((m) => ({ name: m.name, file: m.file, instances: m.instances }));
+		const choice = options.target?.trim();
+		if (choice) {
+			const resolved = resolveTargetChoice(choice, target.name, mods);
+			if (!resolved.ok) return { ok: false, reason: "ambiguous-target", choice: "target", text: `${resolved.reason} Nothing was started. Ask the user again which definition to change.` };
+			selection = resolved.selection;
+			if (selection.scope === "child") target = modules.find((m) => m.name === selection!.module)!;
+		} else {
+			const paramWords = /深さ|幅|サイズ|ビット幅/.test(request) && /\d/.test(request);
+			const kids = childCandidates(request, target.name, mods).filter((c) => !parameterOnlyRequest(request, c) && !(paramWords && Object.keys(c.params).length));
+			if (kids.length) {
+				const lines = kids.map((c) => `- ${c.path}: ${hierarchyText(c, target.name)}${Object.keys(c.params).length ? `, parameters ${Object.entries(c.params).map(([k, v]) => `${k}=${v}`).join(", ")}` : ""}${c.sharedWith.length ? `. The same definition is also used by ${c.sharedWith.join(", ")}, which a change to it affects too` : ""}`);
+				return { ok: false, reason: "ambiguous-target", choice: "target", candidates: [target.name, ...kids.map((c) => c.path)], text: `The request names ${target.name}, and describes a module instantiated inside it:\n${lines.join("\n")}\nNothing was started. Ask the user which to change: ${target.name} only (its own file ${target.file}), or the child definition. Then call run_workflow again with the same task and target set to the chosen one (${[target.name, ...kids.map((c) => c.path)].join(" or ")}). The earlier investigation is advisory; a named child is not necessarily the cause.` };
+			}
+		}
+	}
 	const allOfTarget = allInstances.filter((i) => i.module === target.name).map((i) => ({ parent: i.parent, name: i.name, file: i.file, ...(i.params ? { params: i.params } : {}) }));
 	const verify = operation === "verify";
 	// REL3-H lint: a lint-only check needs no bench, simulator or worker. The harness lints the target and the modules beneath it.
@@ -473,13 +502,15 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	}
 	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
 	// REL3-B1: an instance change edits only that instance's override; a shared definition change needs the user to say so.
-	const scoped = allOfTarget.filter((i) => namedInstances.some((n) => n.parent === i.parent && n.name === i.name));
+	const chosen = selection?.scope === "child" ? selection.path!.split(".").slice(-2) : undefined;
+	const scoped = chosen ? allOfTarget.filter((i) => i.parent === chosen[0] && i.name === chosen[1]) : allOfTarget.filter((i) => namedInstances.some((n) => n.parent === i.parent && n.name === i.name));
 	const every = /\b(?:every|all|each)\s+(?:(?:of\s+the\s+)?[\w.]+\s+)?instances?\b/i.test(request) || /すべての|全ての|全インスタンス|全部の/.test(request);
 	if (!verify && !added.length && !scoped.length && !every && allOfTarget.length > 1) {
 		return { ok: false, reason: "ambiguous-instance", candidates: allOfTarget.map(label), text: `${target.name} has ${allOfTarget.length} instances:\n${allOfTarget.map((i) => `- ${instanceText(i)}`).join("\n")}\nAsk the user which instance to change, or whether the change applies to every instance.` };
 	}
 	const instances = scoped.length && !verify ? scoped : allOfTarget;
-	const editable = verify ? [] : scoped.length && !added.length ? [...new Set(scoped.map((i) => i.file))] : [...new Set([...added.map((a) => a.file), target.file, ...instances.map((i) => i.file)])];
+	// REL3-A6 A: a chosen child changes its own definition only; the wrapper keeps its file and stays the build top.
+	const editable = verify ? [] : chosen ? [target.file] : scoped.length && !added.length ? [...new Set(scoped.map((i) => i.file))] : [...new Set([...added.map((a) => a.file), target.file, ...instances.map((i) => i.file)])];
 	designFiles.push(...added.map((a) => a.file));
 
 	// REL3-H4: a Vivado stage runs the project's own runs on the candidate copy. IP and block designs need output
@@ -503,12 +534,14 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	}
 	const limitations: string[] = [];
 	const others = allOfTarget.filter((i) => !instances.includes(i));
-	if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
+	if (chosen) limitations.push(`The user chose the child definition ${target.name} (${selection!.path}); only ${target.file} may change. ${selection!.buildTop} stays the build top${selection!.siblings.length ? `. The same definition is also used by ${selection!.siblings.map((s) => s.path).join(", ")}, which this change affects` : ""}.`);
+	else if (!verify && scoped.length && !added.length) limitations.push(`Only the override of ${scoped.map(label).join(", ")} may change. ${[target.name, ...others.map(label)].join(" and ")} keep their values.`);
 	else if (!verify && allOfTarget.length > 1) limitations.push(`Changing ${target.name} affects every instance: ${allOfTarget.map(label).join(", ")}.`);
 	const checks: AutoFactoryPlan["checks"] = [];
+	let contract: QueueContract | undefined;
 	// REL3-A6 S1: "use existing evidence only" rules out a written reproducer; the baseline must supply it.
 	const existingOnly = operation === "debug" && existingEvidenceOnly(request);
-	const checkConfig: Record<string, { top?: string; tops?: string[]; baseline?: boolean; inputs?: string[]; ports?: string[]; reset?: { name: string; activeLow: boolean }; reported?: string[]; unknowns?: boolean; only?: boolean; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
+	const checkConfig: Record<string, { top?: string; tops?: string[]; baseline?: boolean; inputs?: string[]; ports?: string[]; reset?: { name: string; activeLow: boolean }; reported?: string[]; unknowns?: boolean; only?: boolean; contract?: QueueContract; files: string[]; seconds: number; adaptive?: typeof REGRESSION_ADAPTIVE; control?: boolean; reproduce?: boolean; target?: string; modules?: string[]; build?: { script: string; xpr: string; stage: VivadoStage; excluded: VivadoStage[]; seconds: number }; integration?: { mode: "add" | "check"; script: string; xpr: string; add: string[]; top: string; modules: string[]; seconds: number } }> = {};
 	// REL3-A6 V2: every self-checking bench in the active simulation set runs, its recorded top first. A bench module is
 	// one defined in the set's files that nothing instantiates; Vivado records only one of them as the top.
 	const instantiated = new Set(facts.modules.flatMap((m) => m.instances.map((i) => i.module)));
@@ -542,12 +575,22 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		const inputs = ports.filter((p) => p.direction === "input" && !/clk|clock/i.test(p.name)).map((p) => p.name);
 		const reported = ports.map((p) => p.name).filter((name) => nameAppears(request, name));
 		const reset = resetPortOf(ports.filter((p) => p.direction === "input").map((p) => p.name));
-		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request) };
+		// REL3-A6 B: when the target is a synchronous bounded queue and the request or its parameters give the intended
+		// capacity, the harness monitor's observations, judged by an independent reference, decide whether a bench shows the
+		// reported problem. An unresolved contract adds nothing: the existing rules apply.
+		const instance = instances.length === 1 ? instances[0] : undefined;
+		const resolved = instance ? resolveQueueContract({ request, module: target.name, ports, params: instance.params ?? {}, ...(selection?.scope === "child" ? { instancePath: selection.path! } : {}), sources: { [target.file]: await readFile(path.join(root, target.file), "utf8") } }) : undefined;
+		contract = resolved?.ok ? resolved.contract : undefined;
+		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request), ...(contract ? { contract } : {}) };
+		if (contract) {
+			checkConfig.acceptance = { ...checkConfig.acceptance!, contract };
+			limitations.push(`Contract: ${target.name} must hold ${contract.capacity} words (${contract.capacitySource === "request" ? "from the request" : "from its parameters"}). A bench shows the reported problem only if the harness monitor's samples of ${target.name}, judged by an independent reference queue, disagree with that capacity before the bench's own failure. A bench that drains the queue or contradicts the contract goes back to the bench writer; no RTL is changed.`);
+		}
 		// A project bench that already fails on the unmodified design is recorded at the baseline, not a stop.
 		// REL3-A6 S1: the baseline also judges it by the reproducer's rules; one that shows the reported problem replaces
 		// the written reproducer and becomes the acceptance check.
 		if (existingOnly && !checkConfig.regression) return { ok: false, reason: "unsupported", text: `The request allows existing evidence only, but ${facts.xpr} has no self-checking simulation bench to supply it. Nothing was started. Ask the user whether a separate worker may write a reproducer.` };
-		if (checkConfig.regression) checkConfig.baseline = { ...checkConfig.regression, baseline: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request), ...(existingOnly ? { only: true } : {}) };
+		if (checkConfig.regression) checkConfig.baseline = { ...checkConfig.regression, baseline: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request), ...(existingOnly ? { only: true } : {}), ...(contract ? { contract } : {}) };
 		if (checkConfig.regression) limitations.push("A project bench that already fails on the unmodified design is recorded at the baseline and must pass after the repair.");
 		if (checkConfig.regression) limitations.push(existingOnly
 			? "The request allows existing evidence only: no reproducer is written. A project bench must show the reported problem on the unmodified design at the baseline, by the same rules as a reproducer, or the task stops before any edit. That bench then decides acceptance."
@@ -584,7 +627,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	const contextLine = !options.findings ? undefined
 		: usedFindings ? `findings from "${usedFindings.title}" go to the repair worker only, as unconfirmed context. They do not change what may be edited, the checks or approvals.`
 		: `earlier findings not used: ${"rejected" in options.findings ? options.findings.rejected : "a verification task edits nothing"}.`;
-	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations, ...(contextLine ? { context: contextLine } : {}) };
+	const plan: AutoFactoryPlan = { sourceRoot: root, xpr: facts.xpr, ...(facts.part ? { part: facts.part } : {}), factsHash: facts.hash, request, operation, software, added, target: { module: target.name, file: target.file, instances }, editable, checks, limitations, ...(contextLine ? { context: contextLine } : {}),
+		...(chosen ? { scope: { path: selection!.path!, buildTop: selection!.buildTop, hierarchy: [selection!.buildTop, ...selection!.path!.split(".").slice(1), target.name].join(" → "), siblings: selection!.siblings.map((s) => s.path) } } : {}),
+		...(contract ? { contract: `${contract.module} holds ${contract.capacity} words (${contract.capacitySource}); requirement ${contract.requirement.id}` } : {}) };
 	const goal = {
 		goalChecks: checks.map((c) => c.id),
 		requirements: verify ? [{ id: "request", text: request, checks: checks.map((c) => c.id) }] : [
@@ -700,7 +745,7 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		description: `Prepared automatically from ${facts.xpr}.`,
 		factory: { version: 1, goal: AUTO_GOAL_PATH, mode: "checkpointed", ...(verify ? { promote: false } : {}) },
 		task: request,
-		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH, xpr: facts.xpr },
+		vars: { rtl: target.file, testbench: AUTO_ACCEPTANCE_PATH, xpr: facts.xpr, ...(selection ? { target: options.target!.trim() } : {}) },
 		protect: [...benchFiles, "project.json", "checks", AUTO_GOAL_PATH, ...(operation === "debug" ? [AUTO_EVIDENCE_PATH] : [])],
 		steps,
 	};
@@ -746,6 +791,7 @@ export function describeAutoFactoryPlan(plan: AutoFactoryPlan): string {
 	return [
 		`Project: ${plan.sourceRoot}`,
 		`Vivado project: ${plan.xpr}${plan.part ? ` (part ${plan.part})` : ""}`,
+		...(plan.scope ? [`Scope: the child definition chosen by the user, ${plan.scope.hierarchy}. ${plan.scope.buildTop} stays the build top.${plan.scope.siblings.length ? ` Also used by ${plan.scope.siblings.join(", ")}.` : ""}`] : []),
 		`Target: ${plan.target.module} in ${plan.target.file}${plan.target.instances.length ? `; instances ${plan.target.instances.map(instanceText).join(", ")}` : ""}`,
 		plan.operation === "verify" ? "May change: nothing (verification only)" : `May change: ${plan.editable.join(", ")}`,
 		`Checks: ${plan.checks.map((c) => `${c.id} — ${c.description}`).join(" ")}`,
