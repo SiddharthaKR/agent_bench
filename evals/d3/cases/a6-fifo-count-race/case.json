@@ -1,0 +1,14 @@
+{
+	"id": "a6-fifo-count-race",
+	"family": "fifo",
+	"split": "overlap",
+	"top": "sync_fifo",
+	"editable": ["rtl/sync_fifo.sv"],
+	"report": {
+		"en": "A count-based synchronous FIFO loses track of its occupancy. After a cycle that reads and writes at the same time, the stored-word count is one too low, so the FIFO later reports empty while data is still stored, and words are never read out.",
+		"ja": "カウンタ方式の同期FIFOが格納数を見失います。読み出しと書き込みが同じサイクルで起きると格納数が1つ少なくなり、データが残っているのにemptyと報告され、そのワードが読み出されません。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["lost-update", "conflicting-nba"]
+}

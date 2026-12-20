@@ -1,0 +1,14 @@
+{
+	"id": "pipeline-last",
+	"family": "ready-valid",
+	"split": "unseen",
+	"top": "data_pipe",
+	"editable": ["rtl/data_pipe.sv"],
+	"report": {
+		"en": "After a refactor of the packet pipeline, out_last is always unknown (x) in simulation. Valid and data arrive correctly, but the end-of-packet marker never reaches the output, so the receiver cannot find packet boundaries.",
+		"ja": "パケットパイプラインをリファクタリングした後、シミュレーションでout_lastが常に不定(x)になります。validとdataは正しく届きますが、パケット終端の印が出力に届かず、受信側がパケットの境界を見つけられません。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["undriven", "removed-assignment"]
+}

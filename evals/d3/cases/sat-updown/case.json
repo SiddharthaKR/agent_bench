@@ -1,0 +1,14 @@
+{
+	"id": "sat-updown",
+	"family": "arith",
+	"split": "unseen",
+	"top": "sat_updown",
+	"editable": ["rtl/sat_updown.sv"],
+	"report": {
+		"en": "The saturating up/down counter does not saturate when counting up. Adding a large step near the top makes the 6-bit count wrap around to a small number instead of staying at 63. Counting down to zero looks correct.",
+		"ja": "飽和アップダウンカウンタが加算時に飽和しません。上限付近で大きなステップを加えると、6ビットのカウントが63に留まらず小さな値に折り返します。0までの減算は正しく見えます。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["width", "truncation", "saturation"]
+}

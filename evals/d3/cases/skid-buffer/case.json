@@ -1,0 +1,14 @@
+{
+	"id": "skid-buffer",
+	"family": "ready-valid",
+	"split": "unseen",
+	"top": "skid_buf",
+	"editable": ["rtl/skid_buf.sv"],
+	"report": {
+		"en": "The ready/valid skid buffer loses data when the downstream side stops accepting. After the output stalls for a cycle or two, some words that were accepted on the input never appear on the output, and later words show up in their place.",
+		"ja": "レディ/バリッドのスキッドバッファで、下流が受け付けを止めるとデータが失われます。出力が1、2サイクル停止すると、入力で受け付けたワードの一部が出力に現れず、代わりに後のワードが出てきます。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["stall", "data-loss", "ready-valid"]
+}
