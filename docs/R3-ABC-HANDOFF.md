@@ -13,7 +13,7 @@ Use alongside the active R3 checkout's execution queue. Inspect current jobs, br
 
 ## D2 — Offline simultaneous-transfer replay
 
-Live d-1 (`8e1aa1c`) delivered the hint and drew a relevant edit but ended 0/1. The third candidate wrote the counter in separate nonblocking statements, so simultaneous transfers lost increments. Plan only; no implementation or trial yet.
+Live d-1 (`8e1aa1c`) delivered the hint and drew a relevant edit but ended 0/1. The third candidate wrote the counter in separate nonblocking statements, so simultaneous transfers lost increments. Implemented offline at `28582d4` and `9d9f020`: the replay localizes candidate 3 (1/1) with 0/3 false positives. Live d2-1 and d2-2 stopped on LM Studio infrastructure; see the evidence log.
 
 1. Build a synthetic replay of a simultaneous read and write on the saved d-1 failure. Prove with Icarus, in EN and JA, that the later nonblocking assignment wins.
 2. Put the first divergence (cycle, signal, expected and actual, occupancy, changed lines) in the failed-candidate review.
