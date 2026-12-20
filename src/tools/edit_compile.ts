@@ -82,6 +82,16 @@ async function readDefinitions(workspace: string, files: string[]): Promise<Defi
 	return found;
 }
 
+/** Actionable lines compileFiles attached to a successful compile (driver conflicts, out-of-range selects, lint, interface). The warning count is noise. */
+export function passHints(text: string, max = 3): string[] {
+	const hints: string[] = [];
+	for (const line of text.split("\n").slice(1)) {
+		const trimmed = line.trim();
+		if (/^Hint:/.test(trimmed) && !hints.includes(trimmed)) hints.push(trimmed);
+	}
+	return hints.slice(0, max);
+}
+
 /** Modules and packages a source file instantiates or imports, restricted to names defined in the project. */
 function usedNames(source: string, known: Definitions, self: string): string[] {
 	const used: string[] = [];
@@ -264,7 +274,7 @@ export async function compileAfterEdit(
 			};
 		}
 		observeCompile([...design, ...used], ctx, outcome);
-		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
+		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes, ...passHints(outcome.text)].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
 	}
 	if (unresolved.size > 0 && otherErrors(outcome.errorLines ?? []).length === 0) {
 		const names = [...unresolved.keys()];

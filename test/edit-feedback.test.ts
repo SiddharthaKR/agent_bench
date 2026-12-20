@@ -7,6 +7,8 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { runAgent } from "../src/agent.ts";
 import type { ChatMessage } from "../src/model.ts";
 import type { Exec } from "../src/types.ts";
+import { detectEngine } from "../src/tools/edit_lint.ts";
+import { realExec } from "../src/tools/index.ts";
 
 const replay = path.join(import.meta.dirname, "..", "evals", "d3", "replay");
 const okExec: Exec = async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false });
@@ -14,7 +16,7 @@ let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "edit-feedback-")); });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-async function replayEdit(options: { editIntegrity?: boolean }) {
+async function replayEdit(options: { editIntegrity?: boolean; editLint?: boolean }, exec: Exec = okExec) {
 	const agentDir = path.join(root, "agents", "fpga");
 	const workspace = path.join(root, "work");
 	await mkdir(agentDir, { recursive: true });
@@ -32,7 +34,7 @@ async function replayEdit(options: { editIntegrity?: boolean }) {
 		requests.push(body);
 		return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: replies[requests.length - 1] ?? "Done." }, finish_reason: "stop" }] }), { status: 200, headers: { "content-type": "application/json" } });
 	}) as unknown as typeof fetch;
-	const result = await runAgent({ agentDir, workspace, task: "Fix full.", server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), exec: okExec, fetchFn, ...options });
+	const result = await runAgent({ agentDir, workspace, task: "Fix full.", server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [], lint: ["verilator", "--lint-only", "-Wall", "{files}"] } as never, runsDir: path.join(root, "runs"), exec, fetchFn, ...options });
 	const after = await readFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), "utf8");
 	return { result, toolResult: requests[1]!.messages.at(-1)!.content, after };
 }
@@ -49,5 +51,14 @@ it("tells the worker in the same turn that its edit deleted the rd_data driver (
 it("adds nothing when the switch is off", async () => {
 	const off = await replayEdit({});
 	expect(off.toolResult).not.toMatch(/had a driver|Removed and not re-added/);
-	expect(off.result.features?.editIntegrity).toEqual({ enabled: false, findings: 0 });
+	expect(off.result.features?.editIntegrity).toBeUndefined();
 });
+
+const engine = await detectEngine(realExec, os.tmpdir());
+it.skipIf(engine.engine === "builtin")("adds the new Verilator UNDRIVEN warning for rd_data when lint is on", async () => {
+	const on = await replayEdit({ editLint: true }, realExec);
+	expect(on.toolResult).toMatch(/Lint: .*%Warning-UNDRIVEN: .*rd_data/);
+	expect(on.result.features?.editLint?.enabled).toBe(true);
+	expect(on.result.features?.editLint?.findings).toBeGreaterThan(0);
+	expect(on.toolResult).not.toMatch(/Integrity:/);
+}, 60_000);

@@ -44,6 +44,7 @@ import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { editIntegrity } from "./tools/edit_integrity.ts";
+import { editLintFindings } from "./tools/edit_lint.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
 import type { AgentContextEvidence, WorkflowRepairEdit } from "./shared/api.ts";
@@ -73,6 +74,8 @@ export interface AgentFile {
 export interface RunOptions {
 	/** REL3-A6 D3b: after an RTL edit, report lost drivers, lost operational updates, removed assignments and interface changes. */
 	editIntegrity?: boolean;
+	/** REL3-A6 D3a: after an RTL edit, report Verilator warnings the edit introduced (new relative to the pre-edit text). */
+	editLint?: boolean;
 	/** Called with the trace folder as soon as it exists, before the first request is sent. */
 	onTrace?: (traceDir: string) => void;
 	captureEdits?: boolean;
@@ -179,7 +182,7 @@ export interface RunResult {
 	error?: string;
 	modelCalls: number;
 	/** What the switches actually delivered during this run. */
-	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number }; editIntegrity?: { enabled: boolean; findings: number } };
+	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number }; editIntegrity?: { enabled: boolean; findings: number }; editLint?: { enabled: boolean; findings: number } };
 	/** Engineering tools that ran; the synthetic invalid_call for an unusable reply is not one. */
 	toolCalls: number;
 	toolErrors: number;
@@ -508,6 +511,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let reminded = 0;
 		const editsBefore = new Map<string, { rel: string; text: string | undefined }>();
 		let integrityFindings = 0;
+		let lintFindings = 0;
+		let lintLimitedNoted = false;
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
@@ -579,17 +584,30 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 						if (compiled.ok) compiledByEdit.set(toolCall.id, compiled.compiledFiles);
 					}
 				}
-				// REL3-A6 D3b: the edit's own before/after text, in the same turn, before any simulation.
-				if (options.editIntegrity && !isError && ["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
-					const before = editsBefore.get(toolCall.id);
-					if (before && /\.s?v$/i.test(before.rel)) {
-						const after = readEditTarget(ctx.workspace, before.rel).text;
-						const integrity = after === undefined ? undefined : editIntegrity({ path: before.rel, before: before.text, after });
-						if (integrity?.text) {
-							integrityFindings += integrity.findings.length;
-							text = `${text}\n${integrity.findings.map((line) => `Integrity: ${line}`).join("\n")}`;
-							changed = true;
-						}
+				// REL3-A6 D3a/D3b: the edit's own before/after text, in the same turn, before any simulation.
+				const rtlEdit = !isError && ["write_file", "replace_lines", "edit_text"].includes(toolCall.name) ? editsBefore.get(toolCall.id) : undefined;
+				const rtlAfter = rtlEdit && /\.s?v$/i.test(rtlEdit.rel) && (options.editLint || options.editIntegrity) ? readEditTarget(ctx.workspace, rtlEdit.rel).text : undefined;
+				if (options.editLint && rtlEdit && rtlAfter !== undefined) {
+					const lint = await editLintFindings({ workspace: ctx.workspace, rel: rtlEdit.rel, before: rtlEdit.text, after: rtlAfter, exec: ctx.exec, lintCommand: (options.commands as CommandConfig & { lint?: string[] }).lint, signal: options.signal }).catch(() => undefined);
+					// Drop a lint error compile already printed in this result.
+					const fresh = (lint?.findings ?? []).filter((f) => !/%Error/.test(f) || !text.includes(f.replace(/^Lint: [^:]+:\d+: %Error[^:]*: /, "").split("\n")[0]!));
+					if (fresh.length) {
+						lintFindings += fresh.length;
+						text = `${text}\n${fresh.join("\n")}`;
+						changed = true;
+					} else if (lint && lint.engine !== "verilator" && lint.engine !== "verilator-wsl" && lint.text && !lintLimitedNoted) {
+						// Say once per run that lint coverage is limited; never imply a clean lint.
+						lintLimitedNoted = true;
+						text = `${text}\n${lint.text}`;
+						changed = true;
+					}
+				}
+				if (options.editIntegrity && rtlEdit && rtlAfter !== undefined) {
+					const integrity = editIntegrity({ path: rtlEdit.rel, before: rtlEdit.text, after: rtlAfter });
+					if (integrity.text) {
+						integrityFindings += integrity.findings.length;
+						text = `${text}\n${integrity.findings.map((line) => `Integrity: ${line}`).join("\n")}`;
+						changed = true;
 					}
 				}
 				hintsDelivered += text.split(PROVENANCE).length - 1;
@@ -788,7 +806,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			...(error ? { error } : {}),
 			...(reason === "error" && last?.stopReason === "error" && isModelServerFailure(last.errorMessage) ? { serverFailure: true as const } : {}),
 			modelCalls,
-			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks }, editIntegrity: { enabled: options.editIntegrity === true, findings: integrityFindings } },
+			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks }, ...(options.editIntegrity ? { editIntegrity: { enabled: true, findings: integrityFindings } } : {}), ...(options.editLint ? { editLint: { enabled: true, findings: lintFindings } } : {}) },
 			toolCalls,
 			toolErrors,
 			invalidCalls,
