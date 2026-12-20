@@ -181,12 +181,30 @@ export function vivadoStageOf(request: string): VivadoStage | undefined {
 	return stageScopeOf(request).stage;
 }
 
-export function operationOf(request: string): AutoIntent {
-	// A stopping point is a boundary, not the task: "stop after the edit" does not make a verification a change.
-	const text = request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
-	const noEdit = /\b(?:do not|don't|dont|never|without|no)\s+(?:edit|editing|edits|modify|modifying|change|changing|touch|touching|changes)(?:\s+(?:anything|any\s+files?|the\s+(?:code|design|files?|project|rtl|sources?)|files?|it))?\s*(?:[.!?]|$)/im.test(text)
+/** An explicit instruction not to change anything ("do not edit any files", "read-only", 編集しないで). */
+function noEditOf(text: string): boolean {
+	return /\b(?:do not|don't|dont|never|without|no)\s+(?:edit|editing|edits|modify|modifying|change|changing|touch|touching|changes)(?:\s+(?:anything|any\s+files?|the\s+(?:code|design|files?|project|rtl|sources?)|files?|it))?\s*(?:[.!?]|$)/im.test(text)
 		|| /\bread[- ]only\b/i.test(text)
 		|| /編集(?:せず|しない|しないで|なし)|何も(?:変更|修正)し|(?:ファイル|コード|設計|ソース)(?:を|は)(?:変更|修正)(?:せず|しない)|(?:^|[。．、！!\s])(?:変更|修正|編集)(?:は|を)?(?:しない|せず)/.test(text);
+}
+
+const quotedOrStop = (request: string) => request.replace(/"[^"]*"|“[^”]*”|「[^」]*」|`[^`]*`/g, " ").replace(STOP_EDIT, " ").replace(STOP_SIMULATION, " ").trim();
+
+/**
+ * REL3-A6 K1: what a Work turn may do, from the user's own request (never handoff text or project context).
+ * "explain": a question or explanation request; only inspection tools. "no-edit": an explicit instruction not to
+ * change anything; checks may run, files and workflows may not. "any": the ordinary permissions.
+ */
+export type TurnScope = "explain" | "no-edit" | "any";
+export function turnScopeOf(request: string): TurnScope {
+	if (noEditOf(quotedOrStop(request))) return "no-edit";
+	return operationOf(request) === "read-only" ? "explain" : "any";
+}
+
+export function operationOf(request: string): AutoIntent {
+	// A stopping point is a boundary, not the task: "stop after the edit" does not make a verification a change.
+	const text = quotedOrStop(request);
+	const noEdit = noEditOf(text);
 	if (noEdit) return "verify";
 	const change = /\b(?:change|add|fix|modify|edit|implement|increase|decrease|replace|remove|update|set|make|rewrite|refactor|repair|create|rename|insert|instantiate|resize|improve|optimi[sz]e)\b/i.test(text)
 		|| /変更|追加|修正|編集|書き換|実装|削除|置き換|直し|作成|増や|減ら|改善|最適化|を[^。、？?]{1,40}に(?:して|する|設定)/.test(text);

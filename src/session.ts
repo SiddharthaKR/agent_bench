@@ -24,7 +24,7 @@ import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedTextStream, scriptedToolCallStream } from "./model.ts";
-import { continuationOf, operationOf, retryOf } from "./factory/auto.ts";
+import { continuationOf, operationOf, retryOf, turnScopeOf, type TurnScope } from "./factory/auto.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
 import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
@@ -448,10 +448,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			+ "\n\n## Plan mode (on now)\nThe user wants a plan first, not the change. Writing and command tools are switched off on purpose, so do not try to call them and do not say you cannot do the task."
 			+ " Read files if you need to, then reply in plain text with a numbered task list: each step names the file to create or change, what to put in it, and the check to run afterwards (build, lint or simulation)."
 			+ " The user approves the plan, and then you carry it out with all tools.";
+		// REL3-A6 K1: what this accepted turn may do, from the user's own request.
+		let turnScope: TurnScope = "any";
+		// REL3-A6 K1: an explanation turn is told only its inspection tools, as plan mode is; a no-edit turn, its checks.
+		const scopedPrompt = (allowed: typeof actSpecs, note: string) => systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(allowed)).replace(actPromptBody, () => promptFor(new Set(allowed.map((spec) => spec.name)))) + note;
+		const explainSystemPrompt = scopedPrompt(planSpecs, "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Suggest any change in words only.");
+		const noEditSystemPrompt = scopedPrompt(actSpecs.filter((spec) => !EDIT_TOOLS.has(spec.name) && spec.name !== "run_workflow"), "\n\n## This turn: no changes\nThe user asked you not to change anything. File-writing and workflow tools are off for this turn. Run checks if they help, then report what you found.");
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => {
-			const prompt = mode === "plan" ? planSystemPrompt : actSystemPrompt;
+			const prompt = mode === "plan" ? planSystemPrompt : turnScope === "explain" ? explainSystemPrompt : turnScope === "no-edit" ? noEditSystemPrompt : actSystemPrompt;
 			return initialProjectProfile ? prompt.replace(initialProjectProfile, () => projectProfile) : prompt;
 		};
 		const hostManager = new HostManager(path.resolve(options.workspace));
@@ -857,6 +863,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					refused.set(toolCall.id, "blocked");
 					return { block: true, reason: "Plan mode is read-only; switch to Act mode to change files or run commands." };
 				}
+				if (mode !== "plan" && toolCall.name !== INVALID_CALL && !scopeAllows(toolCall.name)) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: `turn scope ${turnScope}` });
+					return { block: true, reason: turnScope === "explain"
+						? "The user asked for an explanation, not a change. Nothing was written. Answer from what you have read, cite the file and line, and say what is still unknown. Suggest a change in words only."
+						: "The user asked you not to change anything. Nothing was written. Report what you found instead." };
+				}
 				const verdict = guard.check({ name: toolCall.name, args: typed });
 				if (!verdict.allow) {
 					refused.set(toolCall.id, "blocked");
@@ -1064,6 +1077,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					activeTurn = owner.turn;
 					turnPrompt = owner.text;
 					activeRequest = { id: owner.userEventId, turn: owner.turn, request: owner.request ?? owner.text };
+					turnScope = options.factory ? "any" : turnScopeOf(owner.request ?? owner.text);
+					applyMode(mode);
 					await pendingCheckpointInit;
 					// The agent has just appended this exact request. Capture its real
 					// history boundary, not the shorter history at acceptance time.
@@ -1098,7 +1113,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				} else if (message.stopReason !== "aborted") {
 					// REL3-A6: a request that rules out edits ("do not edit anything", 何も変更しないで) is answered, not saved: quoting
 					// the faulty line is the finding (l-oss10/11/12).
-					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message) && operationOf(turnPrompt) !== "verify") {
+					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message) && turnScope === "any" && operationOf(turnPrompt) !== "verify") {
 						reminded = true;
 						trace.write({ type: "guard", reason: SAVE_REMINDER, stop: false });
 						guardNote(SAVE_REMINDER, "返信にコードがありますが保存されていないため、保存してテストするようモデルに求めました。");
@@ -1222,6 +1237,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const useIpPins = acceptedTurn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
 					const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
 					if (!requestMessage || !cancelledRequests.has(requestMessage)) {
+						// REL3-A6 K1: the agent loop takes its tool list when it starts, so the scope is set before it starts.
+						const starting = requestMessage ? requestOwners.get(requestMessage) : undefined;
+						turnScope = options.factory ? "any" : turnScopeOf(starting?.request ?? starting?.text ?? text);
+						applyMode(mode);
 						if (requestMessage) { requestMessage.content = promptText; await agent.prompt(requestMessage); }
 						else await agent.prompt(promptText);
 					}
@@ -1269,9 +1288,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		emit({ type: "status", state: "idle" });
 
+		/** REL3-A6 K1: an explanation turn gets inspection tools only; a no-edit turn keeps checks but no writes or workflows. */
+		const scopeAllows = (name: string) => turnScope === "any" ? true
+			: turnScope === "explain" ? READ_ONLY_TOOLS.has(name)
+			: !EDIT_TOOLS.has(name) && name !== "run_workflow";
 		const applyMode = (next: SessionMode) => {
 			mode = next;
-			const nextSpecs = mode === "plan" ? planSpecs : actSpecs;
+			const nextSpecs = mode === "plan" ? planSpecs : actSpecs.filter((spec) => scopeAllows(spec.name));
 			activeSpecs.splice(0, activeSpecs.length, ...nextSpecs);
 			agent.state.tools = [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool];
 		};
