@@ -1,6 +1,6 @@
 // REL3-A6 D3d: lightweight RTL repair-loop runner. Real runAgent + FPGA agent edit tools, no workflow, no Factory, no Vivado.
 // Usage: tsx evals/d3/run.ts --model <id> --server lmstudio|ollama --configs A,B,C,D,E --cases <ids|all> --lang en|ja --repeat N --out runs/d3/<tag>
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,27 +15,33 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 export const CONTEXT = 16384;
 export const MAX_ATTEMPTS = 3;
 
-export type ConfigId = "A" | "B" | "C" | "D" | "E";
-/** A existing baseline; B +edit lint; C +edit integrity; D +references in the task; E +run_sim for the worker. */
-export const CONFIGS: Record<ConfigId, { editLint: boolean; editIntegrity: boolean; refs: boolean; runSim: boolean }> = {
+export type ConfigId = "A" | "B" | "C" | "D" | "D0" | "E";
+/** A existing baseline; B +edit lint; C +edit integrity; D +references in the task; D0 = D with the original 0808918 retrieval (frozen copy, original query, no dedup); E +run_sim for the worker. */
+export const CONFIGS: Record<ConfigId, { editLint: boolean; editIntegrity: boolean; refs: boolean; runSim: boolean; frozenRefs?: boolean }> = {
 	A: { editLint: false, editIntegrity: false, refs: false, runSim: false },
 	B: { editLint: true, editIntegrity: false, refs: false, runSim: false },
 	C: { editLint: true, editIntegrity: true, refs: false, runSim: false },
 	D: { editLint: true, editIntegrity: true, refs: true, runSim: false },
+	D0: { editLint: true, editIntegrity: true, refs: true, runSim: false, frozenRefs: true },
 	E: { editLint: true, editIntegrity: true, refs: true, runSim: true },
 };
 export const EDIT_TOOLS = ["read_file", "write_file", "replace_lines", "edit_text", "search_code", "compile"];
 
 export interface CaseJson { id: string; family: string; split: "overlap" | "unseen"; top: string; editable: string[]; report: { en: string; ja: string }; publicBench: string; publicTop: string; defects: string[] }
 export interface JudgeResult { verdict: "pass" | "fail" | "infra"; firstFailure?: string; detail?: string; ms: number }
-export interface PublicResult { pass: boolean; firstFailure?: string; output: string; ms: number }
+/** `infra: true` marks an explicit simulator/infrastructure loss; it is never read as a design failure. */
+export interface PublicResult { pass: boolean; infra?: boolean; firstFailure?: string; output: string; ms: number }
 export type RefLike = Record<string, unknown>;
 
 export interface Deps {
 	runAgent: (o: RunOptions) => Promise<RunResult>;
 	judge: (caseId: string, workspace: string) => Promise<JudgeResult>;
 	runPublic: (caseId: string, workspace: string) => Promise<PublicResult>;
-	retrieve?: (q: { text: string; source?: string }, o: { limit?: number; maxTokens?: number }) => RefLike[];
+	/** `excludeIds`: references already delivered this task on the same public failure. The runner filters the result too. */
+	retrieve?: (q: { text: string; source?: string }, o: { limit?: number; maxTokens?: number; excludeIds?: string[] }) => RefLike[];
+	/** D0 only: the frozen 0808918 retriever and formatter (evals/d3/frozen-0808918). */
+	retrieveFrozen?: (q: { text: string; source?: string }, o: { limit?: number; maxTokens?: number }) => RefLike[];
+	formatFrozen?: (refs: RefLike[]) => string;
 	format?: (refs: RefLike[]) => string;
 	/** Context check before each task; undefined = skip (tests). */
 	checkContext?: (server: ServerConfig) => Promise<{ ok: boolean; loaded?: number }>;
@@ -45,14 +51,32 @@ export interface Deps {
 export interface Row {
 	case: string; family: string; split: string; config: string; lang: string; repeat: number; model: string;
 	verdict: "pass" | "fail" | "infra"; attemptsUsed: number; firstJudgePassAttempt: number | null; firstAttemptSuccess: boolean;
-	publicPass: boolean; publicPassLost: boolean; compileCalls: number; simCalls: number; lintFindings: number; integrityFindings: number;
+	publicPass: boolean; publicPassLost: boolean; compileCalls: number; simCalls: number; interactiveSimRequests: number; interactiveSimMs: number; simGuardSkips: number; publicMs: number; judgeMs: number; lintFindings: number; integrityFindings: number;
 	refsDelivered: number; refsUsed: number; refIds: string[]; modelCalls: number; promptTokensFirst: number; promptTokensLast: number; outputTokens: number;
 	ms: number; edits: number; wholeFileRewrites: number; linesChanged: number; infra: boolean; infraReason?: string; attempts: AttemptRow[];
+	/** refsUsed is a text-match heuristic, not proof of use. */
+	refsUsedMethod: "text-match-heuristic";
+	/** Harness-side public reproduction on the starting design (refs configs only); not counted in simCalls or attempts. */
+	reproduction?: { simCalls: number; ms: number; pass: boolean; infra: boolean };
 }
 export interface AttemptRow {
-	attempt: number; judge: string; publicPass: boolean; stop: string; serverFailure: boolean; modelCalls: number; toolCalls: number; compileCalls: number; simCalls: number;
+	attempt: number; judge: string; publicPass: boolean; stop: string; serverFailure: boolean; modelCalls: number; toolCalls: number; compileCalls: number; simCalls: number; interactiveSimRequests: number; interactiveSimMs: number; simGuardSkips: number; publicMs: number; judgeMs: number;
 	lintFindings: number; integrityFindings: number; refIds: string[]; refScores: number[]; refsUsed: number; edits: number; wholeFileRewrites: number; linesChanged: number;
 	promptTokensFirst: number; promptTokensLast: number; outputTokens: number; ms: number; traceDir: string;
+	/** refIds/refScores are only references actually placed in this attempt's prompt. */
+	refReason: RefReason; refEvidence: "public-failure" | "none"; refsSuppressed: string[];
+	/** The sealed judge passed while the public bench failed: not counted as a pass. */
+	judgePassPublicFail: boolean;
+}
+export type RefReason = "off" | "delivered" | "none-retrieved" | "repeat-suppressed";
+
+/** Identity keeps signal names and expected/observed values; only workspace location and volatile cycle/time counters vary. */
+export function failureIdentity(firstFailure: string | undefined): string {
+	return (firstFailure ?? "")
+		.replace(/(?:[A-Za-z]:)?(?:[/\\][^\s:]+)*[/\\]workspace[/\\]/gi, "workspace/")
+		.replace(/\b(?:cycle|cycles|time|timestamp)\s*[:=]?\s*\d+(?:\.\d+)?\b/gi, "")
+		.replace(/(?:サイクル|時刻|時間)\s*[:=]?\s*\d+(?:\.\d+)?/g, "")
+		.replace(/[\\/]+/g, "/").replace(/\s+/g, " ").trim();
 }
 
 /** Findings are counted from tool results in the trace: lines the lint and integrity feedback start with. */
@@ -65,23 +89,31 @@ async function readTrace(traceDir: string): Promise<Array<Record<string, unknown
 	try { return (await readFile(path.join(traceDir, "trace.jsonl"), "utf8")).split("\n").filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as Record<string, unknown>]; } catch { return []; } }); } catch { return []; }
 }
 
-export interface TraceCounts { compileTool: number; simTool: number; lint: number; integrity: number; edits: number; rewrites: number; workerText: string }
+export interface TraceCounts { compileTool: number; simTool: number; simRequests: number; simMs: number; simGuardSkips: number; lint: number; integrity: number; edits: number; rewrites: number; workerText: string }
 export function countTrace(events: Array<Record<string, unknown>>, editable: string[]): TraceCounts {
-	const c: TraceCounts = { compileTool: 0, simTool: 0, lint: 0, integrity: 0, edits: 0, rewrites: 0, workerText: "" };
+	const c: TraceCounts = { compileTool: 0, simTool: 0, simRequests: 0, simMs: 0, simGuardSkips: 0, lint: 0, integrity: 0, edits: 0, rewrites: 0, workerText: "" };
 	const norm = (p: unknown) => String(p ?? "").replace(/\\/g, "/");
 	const names = new Set(editable.map(norm));
 	const calls: string[] = [];
+	const pendingWrites: Array<{ id: string; path: string }> = [];
 	for (const e of events) {
 		if (e.type === "tool_call") {
 			if (e.tool === "compile") c.compileTool++;
-			if (e.tool === "run_sim") c.simTool++;
-			if (e.tool === "write_file" && names.has(norm((e.args as Record<string, unknown> | undefined)?.path))) c.rewrites++;
+			if (e.tool === "run_sim") { c.simTool++; c.simRequests++; }
+			if (e.tool === "write_file") pendingWrites.push({ id: String(e.id ?? ""), path: norm((e.args as Record<string, unknown> | undefined)?.path) });
 			calls.push(JSON.stringify(e.args ?? {}), typeof e.content === "string" ? e.content : "");
 		} else if (e.type === "tool_result") {
+			if (e.tool === "run_sim") c.simMs += Number(e.ms ?? 0);
+			const writeIndex = pendingWrites.findIndex((w) => (e.id ? w.id === String(e.id) : e.tool === "write_file"));
+			if (writeIndex >= 0 && e.tool === "write_file") {
+				const [write] = pendingWrites.splice(writeIndex, 1);
+				if (e.ok === true && Boolean(e.edit) && names.has(write!.path)) c.rewrites++;
+			}
 			const text = String(e.text ?? "");
 			for (const line of text.split("\n")) { if (LINT_LINE.test(line)) c.lint++; if (INTEGRITY_LINE.test(line)) c.integrity++; }
 			if (e.ok && e.edit && ["write_file", "replace_lines", "edit_text"].includes(String(e.tool))) c.edits++;
 		}
+		if (e.type === "guard" && e.tool === "run_sim" && e.blocked === true) c.simGuardSkips++;
 	}
 	c.workerText = calls.join("\n");
 	return c;
@@ -160,7 +192,7 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 	const c = loadCaseJson(a.caseDir);
 	const cfg = CONFIGS[a.config];
 	const maxAttempts = a.maxAttempts ?? MAX_ATTEMPTS;
-	const base: Row = { case: c.id, family: c.family, split: c.split, config: a.config, lang: a.lang, repeat: a.repeat, model: a.model, verdict: "fail", attemptsUsed: 0, firstJudgePassAttempt: null, firstAttemptSuccess: false, publicPass: false, publicPassLost: false, compileCalls: 0, simCalls: 0, lintFindings: 0, integrityFindings: 0, refsDelivered: 0, refsUsed: 0, refIds: [], modelCalls: 0, promptTokensFirst: 0, promptTokensLast: 0, outputTokens: 0, ms: 0, edits: 0, wholeFileRewrites: 0, linesChanged: 0, infra: false, attempts: [] };
+	const base: Row = { case: c.id, family: c.family, split: c.split, config: a.config, lang: a.lang, repeat: a.repeat, model: a.model, verdict: "fail", attemptsUsed: 0, firstJudgePassAttempt: null, firstAttemptSuccess: false, publicPass: false, publicPassLost: false, compileCalls: 0, simCalls: 0, interactiveSimRequests: 0, interactiveSimMs: 0, simGuardSkips: 0, publicMs: 0, judgeMs: 0, lintFindings: 0, integrityFindings: 0, refsDelivered: 0, refsUsed: 0, refIds: [], modelCalls: 0, promptTokensFirst: 0, promptTokensLast: 0, outputTokens: 0, ms: 0, edits: 0, wholeFileRewrites: 0, linesChanged: 0, infra: false, attempts: [], refsUsedMethod: "text-match-heuristic" };
 	const t0 = Date.now();
 	const infra = (reason: string): Row => ({ ...base, verdict: "infra", infra: true, infraReason: reason, ms: Date.now() - t0 });
 	if (a.deps.checkContext) {
@@ -179,15 +211,44 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 		let publicEverPassed = false;
 		// Retrieval sees what Factory's reproduce step sees: the public bench's first failure on the starting design.
 		// Harness-side, so it is not counted as a solver sim call. Needed for Japanese reports, whose words do not match the English index.
-		const reproduced = cfg.refs && a.deps.retrieve ? (await a.deps.runPublic(c.id, ws)).firstFailure : undefined;
+		let reproduced: string | undefined;
+		if (cfg.refs && (cfg.frozenRefs ? a.deps.retrieveFrozen : a.deps.retrieve)) {
+			const r = await a.deps.runPublic(c.id, ws);
+			base.reproduction = { simCalls: 1, ms: r.ms, pass: r.pass, infra: Boolean(r.infra) };
+			if (r.infra) return infra(`public bench infrastructure (reproduction): ${r.firstFailure ?? ""}`.slice(0, 200));
+			if (!r.pass) reproduced = r.firstFailure;
+		}
+		// Per task: delivered reference ids grouped by public failure identity. Each task starts empty.
+		const delivered = new Map<string, Set<string>>();
+		const refId = (r: RefLike) => String(r.id ?? r.module ?? "?");
 		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 			const before = await snapshot(ws, c.editable);
 			let text = prompt;
 			let refs: RefLike[] = [];
-			if (cfg.refs && a.deps.retrieve && a.deps.format) {
+			let refReason: RefReason = "off";
+			let excludeIds: string[] = [];
+			// Current public evidence only: after a public pass there is no failure line, never the stale initial one.
+			const evidence = prev ? (prev.publicPass ? undefined : prev.firstFailure) : reproduced;
+			if (cfg.frozenRefs && a.deps.retrieveFrozen && a.deps.formatFrozen) {
+				// Original 0808918 behavior: query = report + last failure (or the reproduction), no per-task dedup.
 				const source = [...before.values()].join("\n");
-				refs = a.deps.retrieve({ text: `${c.report[a.lang]}\n${prev?.firstFailure ?? reproduced ?? ""}`, source }, { limit: 3, maxTokens: 500 });
-				if (refs.length) text += `\n\n${a.deps.format(refs)}`;
+				refs = a.deps.retrieveFrozen({ text: `${c.report[a.lang]}\n${prev?.firstFailure ?? reproduced ?? ""}`, source }, { limit: 3, maxTokens: 500 });
+				refReason = refs.length ? "delivered" : "none-retrieved";
+				if (refs.length) text += `\n\n${a.deps.formatFrozen(refs)}`;
+			} else if (cfg.refs && a.deps.retrieve && a.deps.format) {
+				const source = [...before.values()].join("\n");
+				const key = failureIdentity(evidence);
+				const seen = delivered.get(key) ?? new Set<string>();
+				excludeIds = [...seen];
+				refs = a.deps.retrieve({ text: `${c.report[a.lang]}\n${evidence ?? ""}`, source }, { limit: 3, maxTokens: 500, excludeIds }).filter((r) => !seen.has(refId(r)));
+				const block = refs.length ? a.deps.format(refs) : "";
+				if (!block) refs = [];
+				refReason = refs.length ? "delivered" : excludeIds.length ? "repeat-suppressed" : "none-retrieved";
+				if (refs.length) {
+					text += `\n\n${block}`;
+					for (const r of refs) seen.add(refId(r));
+					delivered.set(key, seen);
+				}
 			}
 			const options: RunOptions & { editLint?: boolean; editIntegrity?: boolean } = {
 				agentDir: path.join(REPO, "agents", "fpga"), workspace: ws, task: text, server: a.server, serverName: a.serverName, commands: a.commands, runsDir,
@@ -203,23 +264,26 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 			const serverFail = Boolean(res.serverFailure);
 			const ar: AttemptRow = {
 				attempt, judge: judged.verdict, publicPass: pub.pass, stop: res.reason, serverFailure: serverFail, modelCalls: res.modelCalls, toolCalls: res.toolCalls,
-				compileCalls: (res.features?.compileAfterEdit.checks ?? 0) + tc.compileTool, simCalls: tc.simTool + 1, lintFindings: tc.lint, integrityFindings: tc.integrity,
-				refIds: refs.map((r) => String(r.id ?? r.module ?? "?")), refScores: refs.map((r) => Number(r.score ?? 0)), refsUsed: refUsed(refs, tc.workerText, res.finalText),
+				compileCalls: (res.features?.compileAfterEdit.checks ?? 0) + tc.compileTool, simCalls: tc.simTool + 1, interactiveSimRequests: tc.simRequests, interactiveSimMs: tc.simMs, simGuardSkips: tc.simGuardSkips, publicMs: pub.ms, judgeMs: judged.ms, lintFindings: tc.lint, integrityFindings: tc.integrity,
+				refIds: refs.map(refId), refScores: refs.map((r) => Number(r.score ?? 0)), refsUsed: refUsed(refs, tc.workerText, res.finalText),
 				edits: tc.edits, wholeFileRewrites: tc.rewrites, linesChanged: changedLines(before, after), promptTokensFirst: res.firstPromptTokens, promptTokensLast: res.lastPromptTokens,
 				outputTokens: res.outputTokens, ms: res.ms, traceDir: res.traceDir,
+				refReason, refEvidence: evidence ? "public-failure" : "none", refsSuppressed: excludeIds, judgePassPublicFail: judged.verdict === "pass" && !pub.pass && !pub.infra,
 			};
 			base.attempts.push(ar);
 			base.attemptsUsed = attempt;
-			base.compileCalls += ar.compileCalls; base.simCalls += ar.simCalls; base.lintFindings += ar.lintFindings; base.integrityFindings += ar.integrityFindings;
+			base.compileCalls += ar.compileCalls; base.simCalls += ar.simCalls; base.interactiveSimRequests += ar.interactiveSimRequests; base.interactiveSimMs += ar.interactiveSimMs; base.simGuardSkips += ar.simGuardSkips; base.publicMs += ar.publicMs; base.judgeMs += ar.judgeMs; base.lintFindings += ar.lintFindings; base.integrityFindings += ar.integrityFindings;
 			base.refsDelivered += refs.length; base.refsUsed += ar.refsUsed; base.refIds.push(...ar.refIds); base.modelCalls += ar.modelCalls;
 			base.promptTokensFirst += ar.promptTokensFirst; base.promptTokensLast += ar.promptTokensLast; base.outputTokens += ar.outputTokens;
 			base.edits += ar.edits; base.wholeFileRewrites += ar.wholeFileRewrites; base.linesChanged += ar.linesChanged; base.publicPass = pub.pass;
 			if (pub.pass) publicEverPassed = true;
 			else if (publicEverPassed) base.publicPassLost = true;
 			if (serverFail) { return { ...base, verdict: "infra", infra: true, infraReason: `model server failure: ${res.error ?? res.reason}`, ms: Date.now() - t0 }; }
+			if (pub.infra) return { ...base, verdict: "infra", infra: true, infraReason: `public bench infrastructure: ${pub.firstFailure ?? ""}`.slice(0, 200), ms: Date.now() - t0 };
 			if (judged.verdict === "infra") return { ...base, verdict: "infra", infra: true, infraReason: `judge infrastructure: ${judged.detail ?? judged.firstFailure ?? ""}`.slice(0, 200), ms: Date.now() - t0 };
-			if (judged.verdict === "pass") { base.verdict = "pass"; base.firstJudgePassAttempt = attempt; base.firstAttemptSuccess = attempt === 1; break; }
-			prev = { publicPass: pub.pass, firstFailure: pub.firstFailure };
+			// Success needs both the sealed judge and the public bench; a judge-only pass is a false-pass risk.
+			if (judged.verdict === "pass" && pub.pass) { base.verdict = "pass"; base.firstJudgePassAttempt = attempt; base.firstAttemptSuccess = attempt === 1; break; }
+			prev = { publicPass: pub.pass, firstFailure: pub.pass ? undefined : pub.firstFailure };
 			prompt = retryPrompt(c, a.lang, prev, compactDiff(before, after));
 		}
 		return { ...base, ms: Date.now() - t0 };
@@ -228,14 +292,42 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 	}
 }
 
+export interface MatrixTask { label: string; run: () => Promise<Row> }
+export const STOP_FILE = "STOP";
+
+/** Refuses an existing nonempty outDir before any work, so results.jsonl never mixes invocations. */
+export function assertFreshOutDir(outDir: string): void {
+	if (existsSync(outDir) && readdirSync(outDir).length) throw new Error(`output folder is not empty: ${outDir} (choose a new --out; nothing was run or overwritten)`);
+}
+
+/** Strictly sequential. Checks <outDir>/STOP before each task and rewrites summary.md after each, so a stop keeps the partial summary. No resume. */
+export async function runMatrix(m: { outDir: string; tasks: MatrixTask[]; log?: (s: string) => void }): Promise<{ rows: Row[]; stopped: boolean }> {
+	assertFreshOutDir(m.outDir);
+	mkdirSync(m.outDir, { recursive: true });
+	const rows: Row[] = [];
+	let stopped = false;
+	const write = () => writeFileSync(path.join(m.outDir, "summary.md"), summaryTable(rows) + (stopped ? `\nStopped by outDir/${STOP_FILE} after ${rows.length}/${m.tasks.length} tasks.\n` : ""));
+	for (const t of m.tasks) {
+		if (existsSync(path.join(m.outDir, STOP_FILE))) { stopped = true; break; }
+		const row = await t.run();
+		rows.push(row);
+		m.log?.(`${t.label}: ${row.verdict}${row.infra ? ` (${row.infraReason})` : ""} attempts=${row.attemptsUsed} calls=${row.modelCalls}`);
+		write();
+	}
+	write();
+	return { rows, stopped };
+}
+
 export function summaryTable(rows: Row[]): string {
-	const lines = ["| config | tasks | pass | first-attempt | infra | public pass | compile | sim | lint | integrity | refs delivered/used | model calls | prompt tok (last) | out tok | ms | edits | rewrites | lines | public lost |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"];
+	const lines = ["| config | tasks | pass | first-attempt | infra | public pass | compile | sim calls | interactive sim requests/ms | public/judge ms | sim guard skips | lint | integrity | refs delivered/used (heuristic) | model calls | prompt tok (last) | out tok | ms | edits | rewrites | lines | public lost |", "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"];
 	for (const cfg of [...new Set(rows.map((r) => r.config))].sort()) {
 		const rs = rows.filter((r) => r.config === cfg);
 		const live = rs.filter((r) => !r.infra);
 		const sum = (f: (r: Row) => number) => rs.reduce((s, r) => s + f(r), 0);
-		lines.push(`| ${cfg} | ${live.length}${rs.length !== live.length ? `+${rs.length - live.length} infra` : ""} | ${live.filter((r) => r.verdict === "pass").length} | ${live.filter((r) => r.firstAttemptSuccess).length} | ${rs.length - live.length} | ${live.filter((r) => r.publicPass).length} | ${sum((r) => r.compileCalls)} | ${sum((r) => r.simCalls)} | ${sum((r) => r.lintFindings)} | ${sum((r) => r.integrityFindings)} | ${sum((r) => r.refsDelivered)}/${sum((r) => r.refsUsed)} | ${sum((r) => r.modelCalls)} | ${sum((r) => r.promptTokensLast)} | ${sum((r) => r.outputTokens)} | ${sum((r) => r.ms)} | ${sum((r) => r.edits)} | ${sum((r) => r.wholeFileRewrites)} | ${sum((r) => r.linesChanged)} | ${live.filter((r) => r.publicPassLost).length} |`);
+		lines.push(`| ${cfg} | ${live.length}${rs.length !== live.length ? `+${rs.length - live.length} infra` : ""} | ${live.filter((r) => r.verdict === "pass").length} | ${live.filter((r) => r.firstAttemptSuccess).length} | ${rs.length - live.length} | ${live.filter((r) => r.publicPass).length} | ${sum((r) => r.compileCalls)} | ${sum((r) => r.simCalls)} | ${sum((r) => r.interactiveSimRequests)}/${sum((r) => r.interactiveSimMs)} | ${sum((r) => r.publicMs)}/${sum((r) => r.judgeMs)} | ${sum((r) => r.simGuardSkips)} | ${sum((r) => r.lintFindings)} | ${sum((r) => r.integrityFindings)} | ${sum((r) => r.refsDelivered)}/${sum((r) => r.refsUsed)} | ${sum((r) => r.modelCalls)} | ${sum((r) => r.promptTokensLast)} | ${sum((r) => r.outputTokens)} | ${sum((r) => r.ms)} | ${sum((r) => r.edits)} | ${sum((r) => r.wholeFileRewrites)} | ${sum((r) => r.linesChanged)} | ${live.filter((r) => r.publicPassLost).length} |`);
 	}
+	const repro = rows.filter((r) => r.reproduction);
+	if (repro.length) lines.push("", `Harness public reproductions (not in sim or attempts): ${repro.length}, ${repro.reduce((s, r) => s + r.reproduction!.ms, 0)} ms.`);
 	lines.push("", "| case | split | config | lang | rep | verdict | first judge pass | attempts | public |", "|---|---|---|---|---|---|---|---|---|");
 	for (const r of rows) lines.push(`| ${r.case} | ${r.split} | ${r.config} | ${r.lang} | ${r.repeat} | ${r.verdict}${r.infra ? ` (${r.infraReason ?? "infra"})` : ""} | ${r.firstJudgePassAttempt ?? "-"} | ${r.attemptsUsed} | ${r.publicPass ? "pass" : "fail"} |`);
 	return lines.join("\n") + "\n";
@@ -262,12 +354,15 @@ async function main(): Promise<void> {
 	const lang = (o.lang ?? "en") as "en" | "ja";
 	const repeat = Number(o.repeat ?? 1);
 	const outDir = path.resolve(REPO, o.out ?? `runs/d3/${Date.now()}`);
-	mkdirSync(outDir, { recursive: true });
+	assertFreshOutDir(outDir);
 
 	const cases = await import(pathToFileURL(path.join(REPO, "evals/d3/cases.ts")).href).catch((e) => { throw new Error(`evals/d3/cases.ts is not available: ${e.message}`); }) as { listCases: () => Array<{ id: string }>; caseDir: (id: string) => string };
 	const judgeMod = await import(pathToFileURL(path.join(REPO, "evals/d3/judge.ts")).href).catch((e) => { throw new Error(`evals/d3/judge.ts is not available: ${e.message}`); }) as { judge: Deps["judge"] };
 	const publicMod = await import(pathToFileURL(path.join(REPO, "evals/d3/public.ts")).href).catch((e) => { throw new Error(`evals/d3/public.ts is not available: ${e.message}`); }) as { runPublic: Deps["runPublic"] };
-	const refsMod = configs.some((c) => CONFIGS[c].refs)
+	const frozenMod = configs.some((c) => CONFIGS[c].frozenRefs)
+		? await import(pathToFileURL(path.join(REPO, "evals/d3/frozen-0808918/rtl-refs.ts")).href) as { retrieveRtlReferences: Deps["retrieveFrozen"]; formatRtlReferences: Deps["formatFrozen"] }
+		: undefined;
+	const refsMod = configs.some((c) => CONFIGS[c].refs && !CONFIGS[c].frozenRefs)
 		? await import(pathToFileURL(path.join(REPO, "src/knowledge/rtl-refs.ts")).href).catch((e) => { throw new Error(`src/knowledge/rtl-refs.ts is not available: ${e.message}`); }) as { retrieveRtlReferences: Deps["retrieve"]; formatRtlReferences: Deps["format"] }
 		: undefined;
 
@@ -278,18 +373,17 @@ async function main(): Promise<void> {
 	for (const [k, v] of Object.entries(env)) if (typeof v === "string" && process.env[k] !== v) process.env[k] = v;
 	const server = serverFor(kind, model);
 	const deps: Deps = {
-		runAgent, judge: judgeMod.judge, runPublic: publicMod.runPublic, retrieve: refsMod?.retrieveRtlReferences, format: refsMod?.formatRtlReferences,
+		runAgent, judge: judgeMod.judge, runPublic: publicMod.runPublic, retrieve: refsMod?.retrieveRtlReferences, format: refsMod?.formatRtlReferences, retrieveFrozen: frozenMod?.retrieveRtlReferences, formatFrozen: frozenMod?.formatRtlReferences,
 		checkContext: async (s) => { const loaded = await fetchLoadedContextTokens({ ...s, contextTokens: undefined }); return { ok: loaded === CONTEXT || o["skip-context-check"] === "true", loaded }; },
 	};
-	const rows: Row[] = [];
 	// Strictly sequential: repeat, case, config.
+	const tasks: MatrixTask[] = [];
 	for (let rep = 1; rep <= repeat; rep++) for (const id of ids) for (const config of configs) {
-		const row = await runTask({ caseDir: cases.caseDir(id), config, lang, repeat: rep, model, server, serverName: kind, outDir, commands: cfgJson.commands, deps });
-		rows.push(row);
-		console.log(`${id} ${config} ${lang} #${rep}: ${row.verdict}${row.infra ? ` (${row.infraReason})` : ""} attempts=${row.attemptsUsed} calls=${row.modelCalls}`);
+		tasks.push({ label: `${id} ${config} ${lang} #${rep}`, run: () => runTask({ caseDir: cases.caseDir(id), config, lang, repeat: rep, model, server, serverName: kind, outDir, commands: cfgJson.commands, deps }) });
 	}
-	writeFileSync(path.join(outDir, "summary.md"), summaryTable(rows));
+	const { rows, stopped } = await runMatrix({ outDir, tasks, log: (s) => console.log(s) });
 	console.log(summaryTable(rows));
+	if (stopped) console.log(`Stopped by ${path.join(outDir, STOP_FILE)} after ${rows.length}/${tasks.length} tasks.`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

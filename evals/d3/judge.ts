@@ -2,7 +2,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { caseDir, firstCompileError, listCases, parseVerdict, simulate } from "./cases.ts";
+import { benchVerdict, caseDir, listCases, simulate } from "./cases.ts";
 
 export interface JudgeResult { verdict: "pass" | "fail" | "infra"; firstFailure?: string; detail?: string; ms: number }
 
@@ -29,10 +29,11 @@ export async function judge(caseId: string, candidateWorkspace: string): Promise
 		const sim = await simulate([...svFiles(rtl), bench], "judge_tb", scratch);
 		const ms = Date.now() - start;
 		if (sim.kind === "infra") return { verdict: "infra", detail: sim.output, ms };
-		if (sim.kind === "compile-error") return { verdict: "fail", firstFailure: firstCompileError(sim.output), detail: "compile", ms };
-		if (sim.kind === "timeout") return { verdict: "fail", firstFailure: "timeout", detail: sim.output.slice(-400), ms };
-		const parsed = parseVerdict(sim.output);
-		return parsed.pass ? { verdict: "pass", ms } : { verdict: "fail", firstFailure: parsed.firstFailure, ms };
+		const parsed = benchVerdict(sim);
+		if (parsed.pass) return { verdict: "pass", ms };
+		if (sim.kind === "compile-error") return { verdict: "fail", firstFailure: parsed.firstFailure, detail: "compile", ms };
+		if (sim.kind === "timeout") return { verdict: "fail", firstFailure: parsed.firstFailure, detail: sim.output.slice(-400), ms };
+		return { verdict: "fail", firstFailure: parsed.firstFailure, ms };
 	} finally {
 		rmSync(scratch, { recursive: true, force: true });
 	}
