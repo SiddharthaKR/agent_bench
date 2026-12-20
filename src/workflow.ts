@@ -20,6 +20,8 @@ import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { totalHintLines } from "./hint-delivery.ts";
 import { repairWidthHint } from "./factory/repair-width.ts";
+import { repairOverlapHint } from "./factory/repair-overlap.ts";
+import { AUTO_DRIVER_PATH } from "./factory/auto-driver.ts";
 import { commandSimHints } from "./tools/sim_hints.ts";
 import { parseMismatches } from "./error-library/timing.ts";
 import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
@@ -43,6 +45,22 @@ import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervis
 
 /** Editable HDL files up to this size are shown whole to the factory worker that may change them (the whole-file rewrite limit). */
 const SMALL_HDL_LINES = 150;
+
+/**
+ * REL3-A6 D2: the factory driver's independent queue verdict, followed by its one overlap line. Only the driver's own
+ * final two output lines are trusted (runCommand); any other AB_OVERLAP line is dropped. Evidence only, not a verdict.
+ */
+const DRIVER_OVERLAP = /^FAIL: cycle \d+: \S+ expected \S+ observed \S+ with \d+ stored \(capacity \d+\)\nAB_OVERLAP cycle=\d+ occupancy=\d+ clock=\S+ write=\S+ read=\S+$/m;
+const OVERLAP_LINE = /^AB_OVERLAP /;
+/** The trusted verdict and overlap pair in a check's text, if any. */
+function driverOverlap(text: string): string | undefined {
+	return text.replace(/\r\n/g, "\n").match(DRIVER_OVERLAP)?.[0];
+}
+/** A cut that lost the pair gets it back, so a later truncation cannot drop the driver's overlap line. */
+function keepOverlap(cut: string, full: string): string {
+	const pair = driverOverlap(full);
+	return pair && !driverOverlap(cut) ? `${cut}\n${pair}` : cut;
+}
 
 /** Validate all selections before any step runs, and apply run-wide additions. */
 
@@ -369,6 +387,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	}
 	let seconds = (step.timeoutSec ?? 120) * (deps.timeScale ?? 1);
 	let exitCodeOnly = false;
+	let driver = false;
 	let vcdPath = step.vcd;
 	let output;
 	const execute = async (program: string, args: string[]) => {
@@ -389,6 +408,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		if (!cmd) return { ok: false, text: `Missing project.json command: ${name}` };
 		seconds = (step.timeoutSec ?? cmd.seconds) * (deps.timeScale ?? 1);
 		exitCodeOnly = cmd.exitCodeOnly === true;
+		driver = new RegExp(`^node ${AUTO_DRIVER_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} [\\w-]+$`).test(cmd.run.trim());
 		vcdPath ??= cmd.vcd;
 		if (job && deps.factoryJobsDir) {
 			if (!deps.resolveFactoryCommand) throw new Error("Factory project command resolver unavailable.");
@@ -409,7 +429,10 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	}
 	if (output.timedOut) { const text = `Timed out after ${seconds} s.`; return { ok: false, text, failureEvidence: { message: text, kind: "timeout" } }; }
 	if (output.code === null) { const text = "The command was cancelled or terminated before it completed."; return { ok: false, text, failureEvidence: { message: text, kind: "infrastructure" } }; }
-	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
+	// REL3-A6 D2: an overlap line counts only as the driver's own last output, right after its queue verdict.
+	const out = output.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	const overlap = driver && output.code !== 0 && out.length >= 2 ? driverOverlap(out.slice(-2).join("\n")) : undefined;
+	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter((line) => line && !OVERLAP_LINE.test(line));
 	const allFailures = lines.filter(isFailureLine);
 	const normalOk = output.code === 0 && (exitCodeOnly || allFailures.length === 0);
 	// The statement a JavaScript runtime echoes next to its error only repeats the message; leave it out of what the model reads.
@@ -425,6 +448,12 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		: diagnostics.length ? diagnostics.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");
 	if (!normalOk && lines.length > selected.length) text += `\n(${lines.length - selected.length} more lines not shown)`;
+	if (overlap && !normalOk) {
+		const [verdict, marker] = overlap.split("\n") as [string, string];
+		const shown = text.split("\n");
+		const at = shown.indexOf(verdict);
+		text = at >= 0 ? [...shown.slice(0, at + 1), marker, ...shown.slice(at + 1)].join("\n") : `${text}\n${overlap}`;
+	}
 	const printedText = text;
 	if (step.expectFailure) {
 		text = normalOk
@@ -459,6 +488,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			.catch(() => undefined);
 		if (waveform) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${waveform}` };
 	}
+	if (failureEvidence && overlap && !normalOk && !driverOverlap(failureEvidence.message) && failureEvidence.message.split(/\r?\n/)[0] === overlap.split("\n")[0]) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${overlap.split("\n")[1]}` };
 	if (failureEvidence && !normalOk) failureEvidence = { ...failureEvidence, kind: classifyCommandFailure({ lines: [firstFailure ?? "", ...lines].filter(Boolean) }).kind };
 	// REL3-A6 V1/V2: a check that reports its tool unavailable gives no evidence about the work; no worker is sent back.
 	const unavailable = !ok ? lines.find((line) => /^FAIL: (?:UNAVAILABLE|INCONCLUSIVE): /.test(line)) : undefined;
@@ -698,7 +728,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const report = evidence ? failureContext(evidence) : outcome.text;
 		// Output that begins with the message (printed mismatch rows) adds only what follows it, such as hints.
 		const output = evidence && outcome.text.startsWith(evidence.message) && /expected|got/i.test(evidence.message) ? outcome.text.slice(evidence.message.length).trim() : outcome.text;
-		const rawText = evidence && evidence.message !== outcome.text && output ? `${report}\n\nCheck output:\n${output.slice(0, 1600)}` : report;
+		const rawText = evidence && evidence.message !== outcome.text && output ? `${report}\n\nCheck output:\n${keepOverlap(output.slice(0, 1600), output)}` : report;
 		const text = workflow.factory ? compactFailure(rawText) : rawText;
 		const key = diagnosticKey(outcome);
 		const seen = diagnosisCount.get(step.id) ?? new Map<string, number>();
@@ -889,7 +919,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const diagnostic: typeof failure = failedCheck && failedRun ? recorded ?? (() => {
 					const report = failedRun.failureEvidence ? failureContext(failedRun.failureEvidence) : failedRun.text;
 					// The result text carries the hints; keep it beside the evidence, as rememberFailure does.
-					const text = failedRun.failureEvidence && failedRun.failureEvidence.message !== failedRun.text && failedRun.text ? `${report}\n\nCheck output:\n${failedRun.text.slice(0, 1600)}` : report;
+					const text = failedRun.failureEvidence && failedRun.failureEvidence.message !== failedRun.text && failedRun.text ? `${report}\n\nCheck output:\n${keepOverlap(failedRun.text.slice(0, 1600), failedRun.text)}` : report;
 					return { stepId: failedCheck.id, name: failedCheck.name, round: failedRun.round, text, hinted: totalHintLines(text) };
 				})() : ownsRepair ? failure : undefined;
 				let settings = step;
@@ -926,7 +956,9 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						if (deps.errorLibrary?.hints && diagnostic && !diagnostic.delivered && saved?.round === diagnostic.round
 							&& text && lines && lines.length <= SMALL_HDL_LINES && /\.sv$/i.test(port.path!)
 							&& saved.edited?.path === port.path && saved.edited?.text === text) {
-							widthHint = repairWidthHint(text, diagnostic.text.split("\nNearby code")[0]!);
+							// REL3-A6 D2: the driver's overlap evidence first; a command check's output is the only trusted source.
+							const pair = workflow.steps.find((each) => each.id === diagnostic.stepId)?.type === "command" ? driverOverlap(diagnostic.text) : undefined;
+							widthHint = (pair ? repairOverlapHint(text, pair) : undefined) ?? repairWidthHint(text, diagnostic.text.split("\nNearby code")[0]!);
 						}
 					}
 				}

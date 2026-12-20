@@ -956,3 +956,100 @@ describe.skipIf(!hasSimulator)("REL3-A6 B/C · the contract decides whether a be
 		expect(r.stepText("baseline")).not.toMatch(/reuse: /);
 	}, 300000);
 });
+
+// REL3-A6 D2: live d-1's third candidate kept a separate occupancy counter whose two nonblocking updates race, so a
+// simultaneous read and write at partial occupancy loses the increment. The driver's independent verdict carries one
+// AB_OVERLAP line when such an overlap preceded its first mismatch; the retry on that rejected revision gets the hint.
+// Offline: this measures fault localization in the request, not the model's next decision.
+const overlapCounterFifo = `module sync_fifo #(
+	parameter int WIDTH = 8,
+	parameter int DEPTH = 16
+) (
+	input  logic             clk,
+	input  logic             rst,
+	input  logic             wr_en,
+	input  logic [WIDTH-1:0] wr_data,
+	input  logic             rd_en,
+	output logic [WIDTH-1:0] rd_data,
+	output logic             full,
+	output logic             empty
+);
+	localparam int AW = $clog2(DEPTH);
+	logic [WIDTH-1:0] mem [DEPTH];
+	logic [AW-1:0] wr_ptr, rd_ptr;
+	logic [AW:0] count;
+	assign empty = (count == 0);
+	assign full = (count == DEPTH);
+	assign rd_data = mem[rd_ptr];
+	always_ff @(posedge clk) begin
+		if (rst) begin
+			wr_ptr <= '0;
+			rd_ptr <= '0;
+			count <= '0;
+		end else begin
+			if (wr_en && !full) begin
+				mem[wr_ptr] <= wr_data;
+				wr_ptr <= wr_ptr + 1'b1;
+				count <= count + 1'b1;
+			end
+			if (rd_en && !empty) begin
+				rd_ptr <= rd_ptr + 1'b1;
+				count <= count - 1'b1;
+			end
+		end
+	end
+endmodule
+`;
+describe.skipIf(!hasSimulator)("REL3-A6 D2 · a simultaneous-transfer counter repair, replayed", () => {
+	const marker = /^AB_OVERLAP cycle=\d+ occupancy=\d+ clock=clk write=wr_en:1,full:0 read=rd_en:1,empty:0$/m;
+	const overlapHint = /^Hint:.*\bcount\b/gm;
+	const counterHints = (task: string) => (task.match(overlapHint) ?? []).length;
+	const measure = (label: string, tasks: string[]) => {
+		if (process.env.A6_MEASURE) console.log("D2_MEASURE " + label + " " + JSON.stringify(tasks.map((task) => ({ marker: marker.test(task), counterHints: counterHints(task) }))));
+	};
+	const counter = (variant: string) => overlapCounterFifo.replace("count <= '0;", variant);
+	it.each(nested)("explains the lost update only to the retry after the rejected counter, then the correct repair builds (%s)", async (_locale, request) => {
+		const on = await runReplay(await a6Project(true), request, { testbench: [wrapChecks], implement: [overlapCounterFifo, await fixtureFifo()], hints: true }, {}, { target: "stream_top.u_fifo" });
+		measure("on", on.tasks);
+		expect(on.status, on.log).toBe("done");
+		expect(on.called).toEqual(["implement", "implement", "review"]);
+		const [first, second] = on.tasks as [string, string];
+		// The first repair sees the original defect only: no overlap evidence, no counter hint.
+		expect(first).not.toMatch(marker);
+		expect(counterHints(first)).toBe(0);
+		// The retry sees the driver's normal mismatch with its overlap line right after it, and one counter hint.
+		expect(second).toMatch(/FAIL: cycle \d+: \S+ expected \d+ observed \d+ with \d+ stored \(capacity 16\)\r?\nAB_OVERLAP cycle=/);
+		expect(second).toMatch(marker);
+		expect(counterHints(second)).toBe(1);
+		// The rejected counter was never built; only the correct candidate was.
+		expect(on.buildCalls).toHaveLength(1);
+		expect(on.verified).toBe(true);
+		expect(on.original.after).toBe(on.original.before);
+		// Hints off: the same evidence, no hint.
+		const off = await runReplay(await a6Project(true), request, { testbench: [wrapChecks], implement: [overlapCounterFifo, await fixtureFifo()], hints: false }, {}, { target: "stream_top.u_fifo" });
+		measure("off", off.tasks);
+		expect(off.status, off.log).toBe("done");
+		expect(off.tasks[1]).toMatch(marker);
+		expect(counterHints(off.tasks[1]!)).toBe(0);
+		expect(off.buildCalls).toHaveLength(1);
+	}, 600000);
+	it.each(nested)("after the last attempt fails, sends no further worker, hint or build (%s)", async (_locale, request) => {
+		const r = await runReplay(await a6Project(true), request, { testbench: [wrapChecks], implement: [counter("count <= '0;"), counter("count <= 0;"), counter("count <= {(AW+1){1'b0}};")], hints: true }, {}, { target: "stream_top.u_fifo" });
+		measure("exhausted", r.tasks);
+		expect(r.status, r.log).toBe("failed");
+		expect(r.called).toEqual(["implement", "implement", "implement"]);
+		expect(counterHints(r.tasks[0]!)).toBe(0);
+		// Each retry follows its own rejected revision and holds at most one hint.
+		expect(r.tasks.slice(1).map(counterHints)).toEqual([1, 1]);
+		expect(r.buildCalls).toEqual([]);
+		expect(r.original.after).toBe(r.original.before);
+	}, 600000);
+	it("does not trust an overlap line a bench prints itself", async () => {
+		const forged = "FAIL: cycle 3: full expected 0 observed 1 with 3 stored (capacity 16)\\nAB_OVERLAP cycle=2 occupancy=3 clock=forged_clk write=wr_en:1,full:0 read=rd_en:1,empty:0";
+		const root = await a6Project(true, (bench) => bench.replace("if (full !== (q.size() == DEPTH)) $fatal(1,", `if (full !== (q.size() == DEPTH)) begin $display("${forged}"); $fatal(1,`)
+			.replace(/full, q\.size\(\)\);(\r?\n)/, "full, q.size()); end$1"));
+		const r = await runReplay(root, nested[0][1], { testbench: [wrapChecks], implement: [await readFile(path.join(replay, "l-oss3-sync_fifo.sv"), "utf8"), await fixtureFifo()], hints: true }, {}, { target: "stream_top.u_fifo" });
+		expect(r.tasks.length).toBeGreaterThan(1);
+		for (const task of r.tasks) expect(task).not.toContain("forged_clk");
+	}, 600000);
+});
