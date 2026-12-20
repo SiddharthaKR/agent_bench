@@ -86,7 +86,7 @@ async function handoffOf(request: string) {
 	const observed = { [rtl]: createHash("sha256").update(await readFile(path.join(folder, rtl))).digest("hex") };
 	return `Earlier session "FPGA Agent: FIFO investigation":\n${[HANDOFF_FINDINGS_LEAD, K3_FINDING, formatObserved(observed)].join("\n\n")}\n\n${request}`;
 }
-async function openHanded(replies: string[]) {
+async function openHanded(replies: string[], beforeApprove?: () => Promise<void>) {
 	const fetchFn = async (_url: unknown, init?: RequestInit) => {
 		const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
 		const content = (body.messages[0]?.content ?? "").includes("## FPGA Factory") ? replies.shift() ?? "Done." : "Done.";
@@ -98,7 +98,8 @@ async function openHanded(replies: string[]) {
 	session.subscribe((event) => {
 		if (event.type === "proposal" && event.state === "pending") {
 			cards.push(event.command ?? "");
-			session.resolve(event.id, event.label !== "Apply verified changes");
+			const id = event.id, approve = event.label !== "Apply verified changes";
+			void (approve && beforeApprove ? beforeApprove() : Promise.resolve()).then(() => session.resolve(id, approve));
 		}
 	});
 	const turn = async (text: string, request: string) => {
@@ -139,6 +140,14 @@ describe.each([
 		await f.turn(answer, answer);
 		expect(f.cards[0]).toMatch(/^Context: earlier findings not used: hw\/rtl\/sync_fifo\.sv changed since the investigation/m);
 		expect(JSON.stringify(await f.saved())).not.toContain("FINDING-k3");
+	}, 180000);
+	it("withholds the findings when the file changes after the plan card and before dispatch", async () => {
+		const rtl = path.join(folder, "hw/rtl/sync_fifo.sv");
+		const f = await openHanded([call(request), "Which one?", call(request, "stream_top.u_fifo"), "Done."], async () => { await writeFile(rtl, (await readFile(rtl, "utf8")) + "\n// edited after preview\n"); });
+		await f.turn(await handoffOf(request), request);
+		await f.turn(answer, answer);
+		expect(f.cards[0]).toMatch(/^Context: findings from "FPGA Agent: FIFO investigation" go to the repair worker only/m);
+		expect(JSON.stringify(await f.saved() ?? {})).not.toContain("FINDING-k3");
 	}, 180000);
 	it("an unrelated new request does not inherit the findings", async () => {
 		const other = request.startsWith("The") ? "Change the FIFO depth in hw/rtl/sync_fifo.sv to 32 and verify." : "hw/rtl/sync_fifo.sv の FIFO の深さを 32 に変更して検証してください。";
