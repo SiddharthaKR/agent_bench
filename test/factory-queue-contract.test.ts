@@ -63,6 +63,22 @@ describe("queue contract resolution", () => {
 		expect(!ja.ok && ja.question).toMatch(/[\u3040-\u30ff]/);
 	});
 
+	it.each([
+		"sync_fifo accepts only 15 words: full asserts one entry early, so the 16th write is refused.",
+		"sync_fifo accepts only 15 words: full asserts 1 entry early, so the 16th write is refused.",
+		"sync_fifo が 15 ワードしか受け付けません。full が 1 エントリ早く立つため、16 番目の書き込みが拒否されます。",
+	])("does not read a relative offset as the capacity of a 16-word FIFO: %s", (request) => {
+		const r = resolveQueueContract({ request, module: "sync_fifo", ports: fifoPorts, params: { DEPTH: "16" } });
+		expect(r.ok && r.contract.capacity).toBe(16);
+	});
+
+	it.each([
+		"The FIFO should hold 15 words; full asserts 1 entry early.",
+		"FIFO は 15 ワードを保持すべきです。full が 1 エントリ早く立ちます。",
+	])("still asks when an explicit intended depth conflicts with the parameter: %s", (request) => {
+		expect(resolveQueueContract({ request, module: "sync_fifo", ports: fifoPorts, params: { DEPTH: "16" } })).toMatchObject({ ok: false, kind: "unresolved" });
+	});
+
 	it("is unresolved with no number and no depth parameter, and not-a-queue for other modules", () => {
 		expect(resolveQueueContract({ request: "The FIFO refuses writes too early.", module: "sync_fifo", ports: fifoPorts, params: {} })).toMatchObject({ ok: false, kind: "unresolved" });
 		const counter = [port("clk", "input"), port("rst", "input"), port("en", "input"), port("count", "output", 8)];
@@ -75,7 +91,7 @@ describe("queue contract resolution", () => {
 function model(steps: [number, number][], opts: { fullAt?: number; swap?: boolean; unknownWrite?: boolean } = {}): QueueObservation[] {
 	const cap = 16, fullAt = opts.fullAt ?? 16;
 	const q: number[] = [];
-	const out: QueueObservation[] = [];
+	const out: QueueObservation[] = [{ cycle: 1, values: { rst: "1" } }];
 	const bin = (n: number) => (n & 255).toString(2).padStart(8, "0");
 	steps.forEach(([w, r], i) => {
 		const full = q.length >= fullAt, empty = q.length === 0;
@@ -93,6 +109,63 @@ const rep = (n: number, s: [number, number]): [number, number][] => Array.from({
 describe("queue evaluator on synthetic observations", () => {
 	const c = contractFor();
 	const noDrain = rep(18, [1, 0]);
+
+	it("checks a final snapshot but never counts it as a transfer or a blocked write", () => {
+		const trace = model(rep(17, [1, 0]));
+		trace.at(-1)!.end = true;
+		expect(evaluateQueue(c, trace)).toMatchObject({ kind: "pass", coverage: { reachedFull: true, blockedWritesAtFull: 0 } });
+		trace.at(-1)!.values.full = "0";
+		expect(evaluateQueue(c, trace)).toMatchObject({ kind: "mismatch", signal: "full" });
+		trace.pop();
+		trace.at(-1)!.end = true;
+		expect(evaluateQueue(c, trace).kind).toBe("inconclusive");
+	});
+
+	it.each([EN, JA])("requires a judged full sample after the last write for %s", (request) => {
+		const trace = model([...rep(16, [1, 0]), [0, 1]]);
+		trace.at(-1)!.values.full = "0";
+		expect(evaluateQueue(contractFor(fifoPorts, request), trace)).toMatchObject({ kind: "inconclusive" });
+	});
+
+	it("does not count unjudged writes at full as blocked", () => {
+		const trace = model([...rep(16, [1, 0]), [1, 1], [1, 0], [0, 0]]);
+		expect(evaluateQueue(c, trace)).toMatchObject({ kind: "pass", coverage: { blockedWritesAtFull: 0, simultaneousAtFullUnjudged: 1 } });
+	});
+
+	it("proves full from a settled snapshot taken at capacity before a concurrent read, without counting a transfer", () => {
+		for (const request of [EN, JA]) {
+			const contract = contractFor(fifoPorts, request);
+			// 16 writes, then a write with a concurrent read at full: no clocked sample alone proves full.
+			const base = model([...rep(16, [1, 0]), [1, 1]]);
+			expect(evaluateQueue(contract, base)).toMatchObject({ kind: "inconclusive", reason: expect.stringContaining("reachedFull") });
+			const withSettled = (values: Record<string, string>) => [...base.slice(0, -1), { cycle: base.at(-1)!.cycle, settled: true, values: { rst: "0", wr_en: "1", rd_en: "0", full: "1", empty: "0", ...values } }, base.at(-1)!];
+			expect(evaluateQueue(contract, withSettled({}))).toMatchObject({ kind: "pass", coverage: { reachedFull: true, maxOccupancy: 16, wraps: 1, blockedWritesAtFull: 0, simultaneousAtFullUnjudged: 1 } });
+			// A concurrent read, unknown or incorrect readiness in that snapshot gives no coverage.
+			const rows: Record<string, string>[] = [{ rd_en: "1" }, { full: "x" }, { full: "0" }];
+			for (const values of rows) {
+				expect(evaluateQueue(contract, withSettled(values))).toMatchObject({ kind: "inconclusive", reason: expect.stringContaining("reachedFull") });
+			}
+		}
+	});
+
+	it.each([["full", "x"], ["empty", "z"], ["rd_data", "0000000X"]])("does not attribute an unknown %s to a functional mismatch", (signal, value) => {
+		const trace = model(noDrain);
+		trace[16]!.values[signal] = value;
+		expect(evaluateQueue(c, trace)).toMatchObject({ kind: "inconclusive", reason: expect.stringContaining(signal) });
+	});
+
+	it("requires reset when declared, including active low", () => {
+		expect(evaluateQueue(c, model(noDrain, { fullAt: 15 }).slice(1))).toMatchObject({ kind: "invalid", reason: expect.stringContaining("reset") });
+		const low = contractFor(fifoPorts.map(p => p.name === "rst" ? port("rst_n", "input") : p));
+		const trace = model(noDrain).map(o => ({ ...o, values: { ...o.values, rst_n: o.values.rst === "1" ? "0" : "1" } }));
+		expect(evaluateQueue(low, trace.slice(1)).kind).toBe("invalid");
+		expect(evaluateQueue(low, trace).kind).toBe("pass");
+	});
+
+	it("does not join partial wraps or count reset as draining a full queue", () => {
+		const trace = [...model(noDrain), ...model(rep(15, [1, 0])), ...model([[0, 0], ...rep(15, [1, 0])])].map((o, cycle) => ({ ...o, cycle }));
+		expect(evaluateQueue(c, trace)).toMatchObject({ kind: "pass", coverage: { wraps: 1, drainedFromFull: false } });
+	});
 
 	it("exposes plain JavaScript source", () => {
 		expect(QUEUE_EVALUATOR_SOURCE).toContain("function evaluateQueue(contract, observations)");
@@ -230,10 +303,14 @@ describe.skipIf(!hasIcarus)("queue evaluator on real Icarus controls", () => {
 	});
 
 	it("fill-drain-wrap: mismatch on the wrong-wrap repair, pass with wrap coverage on the correct FIFO", () => {
-		const good = evaluateQueue(c, observe(goodFifo, wrap));
+		// The original sequence begins draining immediately, so it cannot judge full.
+		expect(evaluateQueue(c, observe(goodFifo, wrap)).kind).toBe("inconclusive");
+		const observedFull: [number, number][] = [...rep(16, [1, 0]), [0, 0], ...wrap.slice(16)];
+		const good = evaluateQueue(c, observe(goodFifo, observedFull));
 		expect(good.kind).toBe("pass");
 		expect(good.kind === "pass" && good.coverage).toMatchObject({ reachedFull: true, drainedFromFull: true, ordered: true });
 		expect(good.kind === "pass" && good.coverage.wraps).toBeGreaterThanOrEqual(3);
 		expect(evaluateQueue(c, observe(wrongWrap, wrap)).kind).toBe("mismatch");
+		expect(evaluateQueue(c, observe(wrongWrap, observedFull)).kind).toBe("mismatch");
 	});
 });

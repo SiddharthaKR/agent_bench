@@ -4,7 +4,10 @@
  */
 export interface InstanceNode { path: string; name: string; module: string; file: string; parentModule: string; parentFile: string; params: Record<string, string> }
 export interface ChildChoice { path: string; module: string; file: string; params: Record<string, string>; siblings: InstanceNode[]; sharedWith: string[] }
-export interface TargetSelection { scope: "wrapper" | "child"; buildTop: string; path?: string; module: string; file: string; params: Record<string, string>; siblings: InstanceNode[] }
+export type TargetSelection = { buildTop: string; siblings: InstanceNode[] } & (
+	| { scope: "wrapper"; path: string; module: string; file: string; params: Record<string, string> }
+	| ({ scope: "child" } & InstanceNode)
+);
 export type Mod = { name: string; file: string; instances: readonly { name: string; module: string; params?: Record<string, string> }[] };
 
 const DEFAULT_DEPTH = 12;
@@ -72,7 +75,7 @@ export function resolveTargetChoice(choice: string, wrapper: string, modules: re
 	if (!root) return { ok: false, reason: duplicates.has(wrapper) ? `${wrapper} is defined in more than one file, so the target is ambiguous.` : `${wrapper} was not found in the project sources.` };
 	if (wanted === wrapper) return { ok: true, selection: { scope: "wrapper", buildTop: wrapper, path: wrapper, module: root.name, file: root.file, params: {}, siblings: [] } };
 	const { nodes, unresolved } = reachableInstances(modules, wrapper);
-	const child = (node: InstanceNode): { ok: true; selection: TargetSelection } => ({ ok: true, selection: { scope: "child", buildTop: wrapper, path: node.path, module: node.module, file: node.file, params: node.params, siblings: withSiblings(node, nodes).siblings } });
+	const child = (node: InstanceNode): { ok: true; selection: TargetSelection } => ({ ok: true, selection: { scope: "child", buildTop: wrapper, ...node, siblings: withSiblings(node, nodes).siblings } });
 	const byPath = nodes.find((n) => n.path === wanted);
 	if (byPath) return child(byPath);
 	const bad = unresolved.find((u) => u.path === wanted);

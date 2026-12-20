@@ -39,12 +39,16 @@ export interface QueueContract {
 
 export type QueueContractResult =
 	| { ok: true; contract: QueueContract }
-	| { ok: false; kind: "not-a-queue" | "unresolved"; reason: string; question?: string };
+	| { ok: false; kind: "not-a-queue" | "unresolved"; reason: string; question?: string; capacityQuestion?: boolean };
 
 /** One sample from the harness monitor: the raw binary value of each role port, by port name. */
 export interface QueueObservation {
 	cycle: number;
 	values: Record<string, string>;
+	/** Settled state at simulation end. No clock edge, hence no transfers. */
+	end?: boolean;
+	/** Post-NBA boundary observation only, never a transfer. */
+	settled?: boolean;
 }
 
 export type QueueVerdict =
@@ -142,6 +146,8 @@ function requestCapacity(request: string): { value?: number; ambiguous?: boolean
 		const before = request.slice(Math.max(0, m.index - 6), m.index).toLowerCase();
 		const after = request.slice(m.index + m[0].length, m.index + m[0].length + 4);
 		if (/only\s*$|just\s*$/.test(before) || after.startsWith("しか")) continue;
+		// Relative offsets ("1 entry early", "1 エントリ早く") are not capacities.
+		if (/^\s*(?:too\s+)?(?:early|late|sooner|later|before|after)\b/i.test(request.slice(m.index + m[0].length)) || /^\s*(?:早く|遅く|早め|遅れ|前|後)/.test(after)) continue;
 		found.add(Number(m[1]));
 	}
 	if (found.size > 1) return { ambiguous: true };
@@ -175,7 +181,7 @@ export function resolveQueueContract(input: {
 	const resolved = resolveRoles(input.ports);
 	if ("error" in resolved) return notQueue(`${input.module} is not a synchronous bounded queue: ${resolved.error}`);
 	const ja = isJapanese(input.request);
-	const ask = (reason: string, en: string, jp: string): QueueContractResult => ({ ok: false, kind: "unresolved", reason, question: ja ? jp : en });
+	const ask = (reason: string, en: string, jp: string): QueueContractResult => ({ ok: false, kind: "unresolved", reason, question: ja ? jp : en, capacityQuestion: capacityRequest(input.request) });
 	if (!capacityRequest(input.request)) return ask("the request is not about capacity, the only supported requirement", "Which queue behavior should the test demonstrate? Only capacity (how many words it holds) is supported.", "テストで確認する動作はどれですか。現在は容量（保持できるワード数）のみ対応しています。");
 	const stated = requestCapacity(input.request);
 	const param = paramCapacity(input.params);
@@ -216,9 +222,12 @@ export function queueMonitorPorts(contract: QueueContract): string[] {
 export const QUEUE_EVALUATOR_SOURCE = `
 function evaluateQueue(contract, observations) {
 	var r = contract.roles, cap = contract.capacity, policy = contract.simultaneousAtFull;
-	function unknown(s) { return s === undefined || /[xzXZ?]/.test(s); }
-	function bit(s) { return /^[01]*$/.test(s) && s.length ? (/1/.test(s) ? 1 : 0) : -1; }
-	var occ = 0, q = [], judged = 0, totalIn = 0, maxOcc = 0, wasFull = false;
+	function unknown(s) { return typeof s !== "string" || !/^[01]+$/.test(s); }
+	function unknownOutput(ob, name) {
+		return { kind: "inconclusive", reason: "cycle " + ob.cycle + ": missing or unknown " + name + " cannot establish queue behavior" };
+	}
+	function bit(s) { return /1/.test(s) ? 1 : 0; }
+	var occ = 0, q = [], judged = 0, totalIn = 0, maxOcc = 0, wasFull = false, initialized = !r.reset;
 	var cov = { maxOccupancy: 0, reachedCapacityMinus1WithWrite: false, reachedFull: false, blockedWritesAtFull: 0, drainedFromFull: false, simultaneousPartial: false, wraps: 0, ordered: false };
 	var hasData = !!(r.inData && r.outData);
 	function mismatch(ob, signal, expected, observed, concerns, label) {
@@ -227,63 +236,85 @@ function evaluateQueue(contract, observations) {
 	}
 	for (var i = 0; i < observations.length; i++) {
 		var ob = observations[i], v = ob.values || {};
+		if (ob.settled) {
+			// A falling-edge bench may start draining immediately after checking full.
+			// Use only the settled no-read flag for positive boundary coverage.
+			if (initialized && occ === cap && v[r.outReady] === "0" && v[r.inReady.name] === (r.inReady.inverted ? "1" : "0")) {
+				cov.reachedFull = true; wasFull = true;
+			}
+			continue;
+		}
+		if (ob.end && i !== observations.length - 1) return { kind: "invalid", reason: "samples follow the final snapshot" };
 		if (r.reset) {
 			var rv = v[r.reset.name];
 			if (unknown(rv)) return { kind: "invalid", reason: "cycle " + ob.cycle + ": the bench drives unknown values on reset (" + r.reset.name + ")" };
 			var active = bit(rv) === (r.reset.activeLow ? 0 : 1);
-			if (active) { occ = 0; q = []; continue; }
+			if (active) {
+				if (!ob.end) initialized = true;
+				occ = 0; q = []; totalIn = 0; wasFull = false;
+				continue;
+			}
+			if (!initialized) continue;
 		}
 		if (unknown(v[r.inValid]) || unknown(v[r.outReady])) return { kind: "invalid", reason: "cycle " + ob.cycle + ": the bench drives unknown values on " + (unknown(v[r.inValid]) ? r.inValid : r.outReady) + " outside reset" };
 		var inValid = bit(v[r.inValid]) === 1, outReady = bit(v[r.outReady]) === 1;
-		if (inValid && hasData && unknown(v[r.inData])) return { kind: "invalid", reason: "cycle " + ob.cycle + ": the bench drives unknown values on " + r.inData + " while offering a write" };
+		if (!ob.end && inValid && hasData && unknown(v[r.inData])) return { kind: "invalid", reason: "cycle " + ob.cycle + ": the bench drives unknown values on " + r.inData + " while offering a write" };
 		judged++;
 		var atFull = occ === cap, outOffered = occ > 0 && outReady;
 		// Readiness: expected from occupancy alone. At full with a read offered the policy decides; unresolved is not judged.
 		var judgeReady = !(atFull && outOffered && policy === "unresolved");
 		var expReady = atFull ? (outOffered && policy === "accepted") : true;
-		var raw = v[r.inReady.name], rb = unknown(raw) ? -1 : bit(raw);
-		var obsReady = rb < 0 ? -1 : (r.inReady.inverted ? 1 - rb : rb);
+		var raw = v[r.inReady.name];
+		if (unknown(raw)) return unknownOutput(ob, r.inReady.name);
+		var obsReady = r.inReady.inverted ? 1 - bit(raw) : bit(raw);
 		if (judgeReady) {
 			if (obsReady !== (expReady ? 1 : 0)) {
 				var expRaw = r.inReady.inverted ? (expReady ? 0 : 1) : (expReady ? 1 : 0);
-				return mismatch(ob, r.inReady.name, String(expRaw), raw === undefined ? "missing" : raw, "capacity");
+				return mismatch(ob, r.inReady.name, String(expRaw), raw, "capacity");
 			}
 		}
 		var expValid = occ > 0;
-		var vraw = v[r.outValid.name], vb = unknown(vraw) ? -1 : bit(vraw);
-		var obsValid = vb < 0 ? -1 : (r.outValid.inverted ? 1 - vb : vb);
+		var vraw = v[r.outValid.name];
+		if (unknown(vraw)) return unknownOutput(ob, r.outValid.name);
+		var obsValid = r.outValid.inverted ? 1 - bit(vraw) : bit(vraw);
 		if (obsValid !== (expValid ? 1 : 0)) {
-			return mismatch(ob, r.outValid.name, String(r.outValid.inverted ? (expValid ? 0 : 1) : (expValid ? 1 : 0)), vraw === undefined ? "missing" : vraw, "other");
+			return mismatch(ob, r.outValid.name, String(r.outValid.inverted ? (expValid ? 0 : 1) : (expValid ? 1 : 0)), vraw, "other");
 		}
 		if (hasData && occ > 0) {
 			var d = v[r.outData];
-			if (d === undefined || d.toLowerCase() !== q[0]) return mismatch(ob, r.outData, q[0], d === undefined ? "missing" : d, "other");
+			if (unknown(d)) return unknownOutput(ob, r.outData);
+			if (d !== q[0]) return mismatch(ob, r.outData, q[0], d, "other");
 			cov.ordered = true;
 		}
-		// Judged sample: coverage.
+		// A read at full may allow the next write. Require separate evidence that the queue
+		// actually refuses a write with no read. A terminal snapshot can show the flag only.
+		if (atFull && !outOffered) { cov.reachedFull = true; wasFull = true; }
+		if (ob.end) break;
 		if (occ === cap - 1 && inValid) cov.reachedCapacityMinus1WithWrite = true;
-		if (atFull) { cov.reachedFull = true; wasFull = true; if (inValid && !(outOffered && policy === "accepted")) cov.blockedWritesAtFull++; }
+		if (atFull && inValid && judgeReady && !expReady) cov.blockedWritesAtFull++;
 		if (inValid && outReady && occ > 0 && occ < cap) cov.simultaneousPartial = true;
 		// An unresolved policy is not judged: at that one sample the reference follows the design's own defined choice and
 		// keeps judging everything after it. An unknown readiness there gives no choice to follow.
 		var dontCare = atFull && inValid && outOffered && policy === "unresolved";
-		if (dontCare && obsReady < 0) {
-			return { kind: "inconclusive", reason: "cycle " + ob.cycle + ": a write and a read are offered together at full, the request does not say whether the write is accepted, and " + r.inReady.name + " is unknown" };
-		}
 		if (dontCare) cov.simultaneousAtFullUnjudged = (cov.simultaneousAtFullUnjudged || 0) + 1;
 		var expIn = inValid && (occ < cap || (outOffered && policy === "accepted") || (dontCare && obsReady === 1));
 		var expOut = outOffered;
 		if (expOut) { occ--; if (hasData) q.shift(); }
-		if (expIn) { occ++; totalIn++; if (hasData) q.push(v[r.inData].toLowerCase()); }
+		if (expIn) {
+			occ++; totalIn++;
+			cov.wraps = Math.max(cov.wraps, Math.floor(totalIn / cap));
+			if (hasData) q.push(v[r.inData]);
+		}
 		if (occ > maxOcc) maxOcc = occ;
 		if (wasFull && occ === 0) cov.drainedFromFull = true;
 	}
+	if (!initialized) return { kind: "invalid", reason: "the monitor never observed an active reset on " + r.reset.name + " at a clock edge" };
 	if (judged === 0) return { kind: "invalid", reason: "the monitor produced no samples after reset" };
 	cov.maxOccupancy = maxOcc;
-	cov.wraps = Math.floor(totalIn / cap);
 	if (!cov.reachedCapacityMinus1WithWrite) {
 		return { kind: "inconclusive", reason: "the queue never held " + (cap - 1) + " words with a write offered (maximum " + maxOcc + "); the stimulus drains it or stops early" };
 	}
+	if (!cov.reachedFull) return { kind: "inconclusive", reason: "no full sample without a concurrent read (reachedFull)" };
 	var missing = [];
 	for (var k in cov) { if (cov[k] === false || cov[k] === 0) missing.push(k); }
 	return { kind: "pass", coverage: cov, missing: missing };

@@ -113,8 +113,8 @@ export function timingVerdict(lines: string[], evidence: TimingEvidence = {}): T
 	const rows = [...bySignal.values()].sort((a, b) => b.length - a.length)[0] ?? [];
 	if (!rows.length) return undefined;
 	const first = rows[0]!;
-	// Stuck needs repeated results (the entry's cause): one wrong value is not "every result" (REL3-A6, l-oss9).
-	if (rows.length >= 2 && rows.every((row) => row.got === first.got)) return { kind: "stuck", value: first.got };
+	// The library requires changing expectations. Two monitors can report the same mismatch at different cycle offsets.
+	if (rows.some(row => row.expected !== first.expected) && rows.every(row => row.got === first.got)) return { kind: "stuck", value: first.got };
 	const basis = consecutiveEdges(rows, evidence);
 	const late = shifted(rows, 1);
 	if (late) return { kind: "late", ...late, ...(basis ? { cycles: late.rowShift, basis } : {}), rows: rows.length, first };

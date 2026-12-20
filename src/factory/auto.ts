@@ -502,8 +502,9 @@ export async function prepareAutoFactory(folder: string, request: string, option
 	}
 	const label = (i: { parent: string; name: string }) => `${i.parent}.${i.name}`;
 	// REL3-B1: an instance change edits only that instance's override; a shared definition change needs the user to say so.
-	const chosen = selection?.scope === "child" ? selection.path!.split(".").slice(-2) : undefined;
-	const scoped = chosen ? allOfTarget.filter((i) => i.parent === chosen[0] && i.name === chosen[1]) : allOfTarget.filter((i) => namedInstances.some((n) => n.parent === i.parent && n.name === i.name));
+	// A nested path names parent instances, while the source index uses the parent module definition.
+	const chosen = selection?.scope === "child" ? selection : undefined;
+	const scoped = chosen ? allOfTarget.filter((i) => i.parent === chosen.parentModule && i.name === chosen.name) : allOfTarget.filter((i) => namedInstances.some((n) => n.parent === i.parent && n.name === i.name));
 	const every = /\b(?:every|all|each)\s+(?:(?:of\s+the\s+)?[\w.]+\s+)?instances?\b/i.test(request) || /すべての|全ての|全インスタンス|全部の/.test(request);
 	if (!verify && !added.length && !scoped.length && !every && allOfTarget.length > 1) {
 		return { ok: false, reason: "ambiguous-instance", candidates: allOfTarget.map(label), text: `${target.name} has ${allOfTarget.length} instances:\n${allOfTarget.map((i) => `- ${instanceText(i)}`).join("\n")}\nAsk the user which instance to change, or whether the change applies to every instance.` };
@@ -577,9 +578,10 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		const reset = resetPortOf(ports.filter((p) => p.direction === "input").map((p) => p.name));
 		// REL3-A6 B: when the target is a synchronous bounded queue and the request or its parameters give the intended
 		// capacity, the harness monitor's observations, judged by an independent reference, decide whether a bench shows the
-		// reported problem. An unresolved contract adds nothing: the existing rules apply.
+		// reported problem. Ask about ambiguous capacity before any work. Other tasks keep their normal checks.
 		const instance = instances.length === 1 ? instances[0] : undefined;
 		const resolved = instance ? resolveQueueContract({ request, module: target.name, ports, params: instance.params ?? {}, ...(selection?.scope === "child" ? { instancePath: selection.path! } : {}), sources: { [target.file]: await readFile(path.join(root, target.file), "utf8") } }) : undefined;
+		if (resolved && !resolved.ok && resolved.capacityQuestion && resolved.question) return { ok: false, reason: "unclear", text: resolved.question };
 		contract = resolved?.ok ? resolved.contract : undefined;
 		checkConfig.reproduce = { files: [AUTO_ACCEPTANCE_PATH], seconds: 300, reproduce: true, target: target.name, inputs, ports: ports.map((p) => p.name), ...(reset ? { reset } : {}), reported, unknowns: reportsUnknowns(request), ...(contract ? { contract } : {}) };
 		if (contract) {

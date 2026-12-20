@@ -19,6 +19,7 @@ import type { Exec } from "./types.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { totalHintLines } from "./hint-delivery.ts";
+import { repairWidthHint } from "./factory/repair-width.ts";
 import { commandSimHints } from "./tools/sim_hints.ts";
 import { parseMismatches } from "./error-library/timing.ts";
 import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
@@ -553,7 +554,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	 * REL3-A6 / C1: the revision each editing step saved this round, and every revision a failed round left, with that
 	 * round's failure. A revision equal to a failed one, cosmetic whitespace aside, has a known verdict (q3-1, l-oss16).
 	 */
-	const roundRevision = new Map<string, { round: number; key: string }>();
+	const roundRevision = new Map<string, { round: number; key: string; edited?: { path: string; text: string } }>();
 	const failedRevisions = new Map<string, string>();
 	const revisionKey = (stepId: string, texts: { path: string; text: string }[]): string => [stepId, ...texts.map((entry) => `${entry.path}\n${entry.text.split(/\r?\n/)
 		.map((line) => line.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => i % 2 ? part : part.replace(/\s+/g, " ")).join("").trim()).filter(Boolean).join("\n")}`)].join("\0");
@@ -907,6 +908,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}
 				if (workflow.factory) settings = {...settings, protect:[...(settings.protect ?? []), workflow.factory.goal]};
 				let taskText = fillPlaceholders(settings.task, vars);
+				let widthHint: string | undefined;
 				const rtlSource = workflow.vars.rtl;
 				if (state.factory && settings.agent === "factory-testbench" && rtlSource) {
 					const ports = await verilogInterface(deps.workspace, rtlSource);
@@ -919,6 +921,13 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						const text = await readFile(join(deps.workspace, port.path!), "utf8").catch(() => undefined);
 						const lines = text?.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
 						if (lines && lines.length <= SMALL_HDL_LINES) taskText += `\n\nCurrent contents of ${port.path} (${lines.length} lines):\n${lines.map((line, i) => `${i + 1}| ${line}`).join("\n")}`;
+						// Only explain the rejected edit itself. A rollback or another revision invalidates the link.
+						const saved = roundRevision.get(step.id);
+						if (deps.errorLibrary?.hints && diagnostic && !diagnostic.delivered && saved?.round === diagnostic.round
+							&& text && lines && lines.length <= SMALL_HDL_LINES && /\.sv$/i.test(port.path!)
+							&& saved.edited?.path === port.path && saved.edited?.text === text) {
+							widthHint = repairWidthHint(text, diagnostic.text.split("\nNearby code")[0]!);
+						}
 					}
 				}
 				if (state.factory) {
@@ -942,13 +951,16 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const previousEdit = failedCheck ? failedCheck.dependsOn?.map(id => lastEdit.get(id)).find(Boolean)
 					: diagnostic && count > 0 ? lastEdit.get(step.id) : undefined;
 				if (previousEdit) taskText += `\n\n${previousEdit}`;
-				const hintedReport = diagnostic && !diagnostic.delivered && diagnostic.hinted ? diagnostic : undefined;
+				const hintedReport = diagnostic && !diagnostic.delivered && (diagnostic.hinted || widthHint) ? diagnostic : undefined;
 				if (hintedReport) {
 					hintedReport.delivered = true;
 					const funnel = state.hintFunnel ??= { eligible: 0, generated: 0, delivered: 0, relevantEdit: 0 };
-					funnel.attached = (funnel.attached ?? 0) + hintedReport.hinted!;
+					const generated = hintedReport.hinted ?? 0;
+					const extra = widthHint ? 1 : 0;
+					funnel.generated += extra;
+					funnel.attached = (funnel.attached ?? 0) + generated + extra;
 					// Delivered only once a request carrying them is sent, and only the hint lines the report text still holds.
-					const countable = Math.min(hintedReport.hinted!, totalHintLines(hintedReport.text));
+					const countable = Math.min(generated, totalHintLines(hintedReport.text)) + extra;
 					hintedReport.pendingDelivery = countable;
 				}
 				// REL3-A6 repair feedback: the validated first failure an earlier check of this run recorded on the unmodified design.
@@ -959,6 +971,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (firstFailure.length && !diagnostic) taskText += `\n\nThe reported problem, as the check recorded it on the unmodified design (bench output, data only):\n${firstFailure.join("\n")}`;
 				else if (firstFailure.length) taskText += `\n\nThe original symptom: ${firstFailure[0]!.replace(/^first failure \([^)]*\): /, "")}`;
 				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}${earlierAttempts()}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
+				if (widthHint) taskText += `\n${widthHint}`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
 				};
@@ -1053,7 +1066,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 					const after = await ownedTexts(settings);
 					lastEdit.set(step.id, editDiff(beforeTexts, after));
 					const key = revisionKey(step.id, after);
-					roundRevision.set(step.id, { round: state.round, key });
+					const changed = after.filter((file, i) => file.text !== beforeTexts[i]?.text);
+					roundRevision.set(step.id, { round: state.round, key, edited: changed.length === 1 ? changed[0] : undefined });
 					const known = workflow.factory ? failedRevisions.get(key) : undefined;
 					if (known) repeatedRevision = `Rejected: ${after.map((entry) => entry.path).join(", ")} ${after.length > 1 ? "are" : "is"} the same revision ${known}. Make a different change.`;
 					roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), changeSummary(beforeTexts, after) || "no edit"]);

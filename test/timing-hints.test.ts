@@ -65,6 +65,8 @@ describe("timingVerdict", () => {
 		// expected values change. In l-oss9 one "full expected 1 observed 0" drew "every result is 0 … never updates".
 		expect(timingVerdict(rows([[5, 0]]))).toBeUndefined();
 		expect(timingVerdict(rows([[5, 3]]))).toBeUndefined();
+		// A scoreboard and an independent monitor can name the same failure using different cycle origins.
+		expect(timingVerdict(["random cycle 301: flag expected 1 observed 0", "cycle 304: flag expected 1 observed 0"])).toBeUndefined();
 	});
 	it("gives no stuck hint for the single l-oss9 scoreboard mismatch", () => {
 		const out = ["hw/tb/tb_sync_fifo_scoreboard.sv:24: FAIL: random cycle 301: full expected 1 observed 0", "FAIL: tb_sync_fifo_scoreboard: the bench reported a failure"];

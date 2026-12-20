@@ -118,6 +118,27 @@ describe.skipIf(!hasSimulator)("REL3-A6 C S1 · a failing project bench qualifie
 });
 
 describe.skipIf(!hasSimulator)("REL3-A6 C S2 · a reproducer is accepted only when the evaluator backs its failure", () => {
+	it("rejects a real discrepancy on a different elaborated depth", async () => {
+		const tb = bench(8, 0, 0).replace(".DEPTH(16)", ".DEPTH(8)");
+		const out = await drive(await project(await fifo(), { "tb.sv": tb }, { reproduce: reproduceCheck({ contract }) }), "reproduce");
+		expect(out.text).not.toMatch(/^reproduced:/m);
+		expect(out.text).toMatch(/parameter DEPTH/);
+	});
+
+	it("ignores bench-printed queue samples even if the values would prove a discrepancy", async () => {
+		const tb = bench(4, 0, 1).replace("#1;", '#1; $display("AB_OBS 8 rst=0 wr_en=0 full=1 wr_data=00000000 empty=0 rd_en=0 rd_data=00000000");');
+		const out = await drive(await project(await fifo(), { "tb.sv": tb }, { reproduce: reproduceCheck({ contract }) }), "reproduce");
+		expect(out.text).not.toMatch(/^reproduced:/m);
+		expect(out.code).toBe(1);
+	});
+
+	it("never borrows a later clock from a bench that kept running after failure", async () => {
+		const tb = bench(15, 0, 0).replace("#1;", '#1; $display("FAIL: full cycle 16: full expected 0 observed 1"); @(posedge clk); #1;');
+		const out = await drive(await project(await defective(), { "tb.sv": tb }, { reproduce: reproduceCheck({ contract }) }), "reproduce");
+		expect(out.text).not.toMatch(/^reproduced:/m);
+		expect(out.code).toBe(1);
+	});
+
 	it("rejects the draining reproducer (out_ready held, the queue never fills) with the evaluator's reason", async () => {
 		// The overnight shape: 16 writes with the read side held ready, then a check that expects the queue to be full.
 		const out = await drive(await project(await defective(), { "tb.sv": bench(16, 1, 1) }, { reproduce: reproduceCheck({ contract }) }), "reproduce");

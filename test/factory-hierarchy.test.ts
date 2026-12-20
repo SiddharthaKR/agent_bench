@@ -1,4 +1,7 @@
+import { cp, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { prepareAutoFactory } from "../src/factory/auto.ts";
 import { describe, expect, it } from "vitest";
 import { collectProjectFacts } from "../src/fpga/project-facts.ts";
 import { childCandidates, hierarchyText, parameterOnlyRequest, reachableInstances, resolveTargetChoice } from "../src/factory/hierarchy.ts";
@@ -12,6 +15,37 @@ const simple = [
 ];
 
 describe("factory hierarchy", () => {
+	it.each([en, ja])("uses the selected nested instance's parent definition for %s", async (request) => {
+		const root = await mkdtemp(path.join(tmpdir(), "nested-target-"));
+		try {
+			await cp(path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-active-srcset"), root, { recursive: true });
+			await writeFile(path.join(root, "hw/rtl/stream_top.sv"), `
+module stream_top();
+	core_a u_left();
+	core_b u_right();
+endmodule
+module core_a();
+	sync_fifo #(.WIDTH(8), .DEPTH(64)) u_fifo();
+endmodule
+module core_b();
+	sync_fifo #(.WIDTH(8), .DEPTH(16)) u_fifo();
+endmodule
+`);
+			const target = "stream_top.u_right.u_fifo";
+			const sibling = "stream_top.u_left.u_fifo";
+			expect(await prepareAutoFactory(root, request)).toMatchObject({ ok: false, reason: "ambiguous-target", candidates: expect.arrayContaining([sibling, target]) });
+			const result = await prepareAutoFactory(root, request, { target });
+			if (!result.ok) throw new Error(result.text);
+			expect(result.plan.scope).toMatchObject({ path: target, buildTop: "stream_top", siblings: [sibling] });
+			expect(result.plan.editable).toEqual(["hw/rtl/sync_fifo.sv"]);
+			expect(result.plan.target.instances).toMatchObject([{ parent: "core_b", name: "u_fifo", params: { DEPTH: "16" } }]);
+			const conflict = await prepareAutoFactory(root, request, { target: sibling });
+			expect(conflict).toMatchObject({ ok: false, reason: "unclear", text: expect.stringMatching(request === en ? /16.*64.*which/i : /16.*64.*どちら/) });
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+
 	it("offers the child of the real fixture for English and Japanese requests", async () => {
 		const facts = await collectProjectFacts(path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-active-srcset"));
 		for (const request of [en, ja]) {

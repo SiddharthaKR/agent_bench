@@ -114,7 +114,7 @@ export function integrationTcl(xpr: string, add: string[], top: string, modules:
 }
 
 export const AUTO_DRIVER_SOURCE = `import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -183,7 +183,8 @@ function monitorSource(paths, inputs, ports, reset) {
 }
 // REL3-A6 C: a harness-owned queue monitor, compiled as one more top and bound to the contract's one instance. It samples every
 // role port just before each rising clock edge and prints one AB_OBS line per sample (plus one AB_OBS_END sample of the values
-// standing when the simulation stops, which is the next edge's sample). B's evaluator judges those lines, never the bench's labels.
+// standing when the simulation stops, without a transfer). Only accept samples tagged by this invocation.
+const observationTag = "AB_" + randomUUID().replaceAll("-", "") + "_";
 function queuePorts(contract) {
 	const r = contract.roles;
 	return [...new Set([r.reset?.name, r.inValid, r.inReady?.name, r.inData, r.outValid?.name, r.outReady, r.outData].filter(Boolean))];
@@ -191,27 +192,39 @@ function queuePorts(contract) {
 function queueMonitorSource(p, contract) {
 	const ports = queuePorts(contract);
 	const show = (tag) => "$display(\\"" + tag + " %0d" + ports.map((port) => " " + port + "=%b").join("") + "\\", n" + ports.map((port) => ", " + p + "." + port).join("") + ");";
-	return ["module ab_queue_monitor;", "\\tint n = 0;", "\\talways @(posedge " + p + "." + contract.roles.clock + ") begin " + show("AB_OBS") + " n++; end", "\\tfinal " + show("AB_OBS_END"), "endmodule", ""].join("\\n");
+	const params = Object.keys(contract.params).filter((name) => /^[a-zA-Z_]\\w*$/.test(name));
+	const init = params.map((name) => 'initial $display("' + observationTag + 'PARAM ' + name + ' %0d", ' + p + '.' + name + ');');
+	const flags = [contract.roles.outReady, contract.roles.inReady.name];
+	const settled = '$strobe("' + observationTag + 'SETTLED %0d' + flags.map(name => ' ' + name + '=%b').join('') + '", n, ' + flags.map(name => p + '.' + name).join(', ') + ');';
+	return ["module ab_queue_monitor;", "\\tint n = 0;", ...init, "\\talways @(posedge " + p + "." + contract.roles.clock + ") begin " + show(observationTag + "OBS") + " n++; " + settled + " end", "\\tfinal " + show(observationTag + "OBS_END"), "endmodule", ""].join("\\n");
 }
-// The observations of a finished run. When the bench reported a failure, only the samples up to that failure count, plus the one
-// sample of the values standing at it, so a discrepancy found later cannot excuse an invalid bench.
+// A fatal stop may supply the settled state between edges. A continuing bench cannot supply later evidence.
 function queueRun(raw, contract, paths, top) {
 	if (paths.length !== 1) return { verdict: { kind: "inconclusive", reason: "the contract's instance " + contract.module + " is not unique in " + top + " (" + paths.length + " found)" } };
 	const lines = raw.split(/\\r?\\n/);
+	const observed = new Map(lines.filter((line) => line.startsWith(observationTag + "PARAM ")).map((line) => line.split(" ").slice(1)));
+	for (const [name, value] of Object.entries(contract.params)) {
+		const expected = String(value).trim();
+		if (!/^\\d+$/.test(expected) || !/^\\d+$/.test(observed.get(name) ?? "") || BigInt(observed.get(name)) !== BigInt(expected))
+			return { verdict: { kind: "inconclusive", reason: "parameter " + name + " expected " + expected + " observed " + (observed.get(name) ?? "unknown") + " on " + paths[0] } };
+	}
 	const first = lines.findIndex((line) => FAILURE.test(line) && !/^AB_/.test(line));
 	const sample = (line) => {
-		const m = /^(AB_OBS(?:_END)?) (\\d+)((?: \\S+=\\S+)*)$/.exec(line);
-		return m ? { end: m[1] === "AB_OBS_END", cycle: Number(m[2]), values: Object.fromEntries([...m[3].matchAll(/ (\\S+?)=(\\S+)/g)].map((v) => [v[1], v[2]])) } : undefined;
+		if (!line.startsWith(observationTag)) return undefined;
+		line = "AB_" + line.slice(observationTag.length);
+		const m = /^(AB_OBS(?:_END)?|AB_SETTLED) (\\d+)((?: \\S+=\\S+)*)$/.exec(line);
+		return m ? { end: m[1] === "AB_OBS_END", settled: m[1] === "AB_SETTLED", cycle: Number(m[2]), values: Object.fromEntries([...m[3].matchAll(/ (\\S+?)=(\\S+)/g)].map((v) => [v[1], v[2]])) } : undefined;
 	};
 	const all = lines.map((line, index) => ({ index, s: sample(line) })).filter((x) => x.s);
 	let kept = all.filter((x) => !x.s.end);
 	const end = all.find((x) => x.s.end);
 	if (first >= 0) {
-		const after = kept.find((x) => x.index > first) ?? end;
-		kept = [...kept.filter((x) => x.index < first), ...(after ? [after] : [])];
+		const stopped = /^FATAL:/i.test(lines[first]) && !kept.some((x) => x.index > first);
+		kept = kept.filter((x) => x.index < first);
+		if (stopped && end) kept.push(end);
 	} else if (end) kept.push(end); // a passing bench's final state (full after its last write) is observed too
 	try {
-		return { verdict: evaluateQueue(contract, kept.map((x) => ({ cycle: x.s.cycle, values: x.s.values }))), failed: first >= 0 };
+		return { verdict: evaluateQueue(contract, kept.map((x) => x.s)), failed: first >= 0 };
 	} catch (error) {
 		return { verdict: { kind: "inconclusive", reason: "the queue evaluator failed: " + (error?.message ?? error) } };
 	}
@@ -259,7 +272,7 @@ function simulate(files, top, seconds, target, note = "", monitor = undefined) {
 		const raw = (sim.stdout ?? "") + (sim.stderr ?? "");
 		// The per-cycle samples go to the evaluator only: they are neither verdict lines nor output for the worker.
 		const queue = monitor?.contract && queuePaths ? queueRun(raw, monitor.contract, queuePaths, top) : undefined;
-		const output = queue ? raw.split(/\\r?\\n/).filter((line) => !/^AB_OBS(?:_END)? /.test(line)).join("\\n") : raw;
+		const output = queue ? raw.split(/\\r?\\n/).filter((line) => !line.startsWith(observationTag)).join("\\n") : raw;
 		const text = compiled + output;
 		const attach = (result) => queue ? { ...result, queue } : result;
 		// REL3-A6: a bench that runs out of time after an edit is evidence about the design (it stalls), not a missing tool.

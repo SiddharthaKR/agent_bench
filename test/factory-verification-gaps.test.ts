@@ -15,6 +15,7 @@ import type { ToolContext } from "../src/types.ts";
 import { factoryCandidateChanges, factoryToolSelection, prepareFactoryCandidate } from "../src/factory/candidate.ts";
 import { realExec } from "../src/tools/exec.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
+import { makeLibraryContext } from "../src/error-library/match.ts";
 
 const base = path.resolve(import.meta.dirname, "fixtures", "projects", "fifo-active-srcset");
 const replay = path.resolve(import.meta.dirname, "fixtures", "a6-replay");
@@ -128,7 +129,7 @@ interface Replay {
 }
 
 /** Runs the prepared A6 debug task with scripted workers. Each worker list is consumed in order; the last entry repeats. */
-async function runReplay(root: string, request: string, workers: { testbench: string[]; implement: string[] }, build: { touch?: "reports" | "source"; freeForm?: boolean } = {}, options: Parameters<typeof prepareAutoFactory>[2] = {}): Promise<Replay> {
+async function runReplay(root: string, request: string, workers: { testbench: string[]; implement: string[]; hints?: boolean }, build: { touch?: "reports" | "source"; freeForm?: boolean } = {}, options: Parameters<typeof prepareAutoFactory>[2] = {}): Promise<Replay> {
 	const before = await treeHash(root);
 	const result = await prepareAutoFactory(root, request, options);
 	if (!result.ok) throw new Error(result.text);
@@ -160,6 +161,7 @@ async function runReplay(root: string, request: string, workers: { testbench: st
 	const used = { testbench: 0, implement: 0 };
 	const run = createWorkflowRun("a6", result.workflow, request, {
 		...candidate, exec: realExec, knownServers: ["a"], defaultServer: "a",
+		errorLibrary: makeLibraryContext({ hints: workers.hints, runId: "a6" }),
 		runAgent: async (step, task) => {
 			called.push(step.id);
 			tasks.push(task);
@@ -763,6 +765,14 @@ describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · the l-oss9 repairs, r
 		return replays.get(request)!;
 	};
 
+	it.each(requests)("grounds a width hint only in the rejected candidate's measured mismatch (%s)", async (_locale, request) => {
+		const [first, second] = (await runReplay(await a6Project(true), request, { testbench: [wrapChecks], implement: [await round(1), await fixtureFifo()], hints: true })).tasks;
+		expect(first).not.toContain("Hint: full compares");
+		expect(second).toContain("Hint: full compares unsigned wr_ptr - rd_ptr (both [AW:0])");
+		expect(second).toContain("at least 32 bits");
+		expect(second).not.toContain("every result is 0");
+	}, 600000);
+
 	it.each(requests)("delivers each candidate's own first failure once, without the candidate's path (%s)", async (_locale, request) => {
 		const r = await l9(request);
 		expect(r.status, r.log).toBe("failed");
@@ -778,6 +788,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · the l-oss9 repairs, r
 		expect(second).toContain("hw/tb/tb_sync_fifo_scoreboard.sv:24");
 		expect(second).not.toMatch(/[A-Za-z]:\\[^\s]*candidate/);
 		expect(second).toContain("The original symptom: fill cycle 15: full expected 0 observed 1 with 15 stored");
+		expect(second).not.toContain("Hint: full compares");
 		expect(third).toMatch(/did not reach \$finish within 30 s/);
 		expect(count(third, "did not reach $finish")).toBe(1);
 		expect(third).not.toMatch(/timeout[^\n]*expected \d/);
@@ -795,7 +806,7 @@ describe.skipIf(!hasSimulator)("REL3-A6 repair feedback · the l-oss9 repairs, r
 	it.each(requests)("delivers the reproducer's recorded first failure to the first repair on the harness-bench route (%s)", async (_locale, request) => {
 		const root = await a6Project(false);
 		const r = await runReplay(root, request, { testbench: [wrapChecks], implement: [await fixtureFifo()] });
-		expect(r.status, r.log).toBe("done");
+		expect(r.status, r.log + "\n" + r.stepText("acceptance")).toBe("done");
 		const repair = r.tasks[1]!;
 		expect(count(repair, "full expected 0 observed 1")).toBe(1);
 		expect(repair).toMatch(/first failure \(ab_reproducer_tb\): full cycle \d+: full expected 0 observed 1/);
