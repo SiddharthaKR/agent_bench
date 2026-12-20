@@ -5,6 +5,7 @@ import { isFailureLine } from "./fpga/tool-output.ts";
 import { LoopGuard, type FailureFingerprint } from "./guard.ts";
 export { fingerprintKey, type FailureFingerprint } from "./guard.ts";
 import { looksLikeTestbench } from "./tools/edit_policy.ts";
+import { portMismatches } from "./tools/port_mismatch.ts";
 import { waveformFailureContext } from "./wave/failure.ts";
 
 
@@ -28,7 +29,7 @@ export function fingerprintSimFailure(text: string, files: string[]): FailureFin
 }
 
 
-export type FailureKind = "rtl-defect" | "bench-defect" | "unknown";
+export type FailureKind = "rtl-defect" | "bench-defect" | "interface-mismatch" | "unknown";
 
 export interface ClassifyInput {
 	status: "failed" | "compile-error";
@@ -41,16 +42,23 @@ export interface ClassifyInput {
 	/** Result of running the bench against a known-good reference design, when one is given. */
 	reference?: "passes" | "fails";
 	protectedFiles?: string[];
+	/** Files edited since the previous run, as context for an interface mismatch. */
+	editedFiles?: string[];
 }
 
 export interface FailureVerdict { kind: FailureKind; evidence: string; advice: string }
 
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "").toLowerCase();
+const protectedPathMatches = (protectedPath: string, file: string) => {
+	const protectedNorm = norm(protectedPath);
+	const fileNorm = norm(file);
+	return fileNorm === protectedNorm || (protectedNorm.endsWith("/") && fileNorm.startsWith(protectedNorm));
+};
 
 /** Decide from evidence only; with none the answer is unknown. */
 export function classifyFailure(input: ClassifyInput): FailureVerdict {
 	const benches = new Set(input.benchFiles.map(norm));
-	const isProtected = input.benchFiles.some((f) => (input.protectedFiles ?? []).map(norm).includes(norm(f)));
+	const isProtected = input.benchFiles.some((f) => (input.protectedFiles ?? []).some((p) => protectedPathMatches(p, f)));
 	const protectedAdvice = "The bench is protected: do not edit it. Report the conflict to the user and keep the design unchanged.";
 	const benchAdvice = isProtected
 		? protectedAdvice
@@ -60,6 +68,22 @@ export function classifyFailure(input: ClassifyInput): FailureVerdict {
 	const rtl = (evidence: string): FailureVerdict => ({ kind: "rtl-defect", evidence, advice: rtlAdvice });
 
 	if (input.status === "compile-error") {
+		// A missing named port is reported at the instance; its cause may be an edit to the module header.
+		const mismatches = portMismatches(input.output.split(/\r?\n/));
+		if (mismatches.length) {
+			const ports = [...new Set(mismatches.map((m) => m.port))].join(", ");
+			const locked = mismatches.map((m) => m.file).filter((f) => (input.protectedFiles ?? []).some((p) => protectedPathMatches(p, f)) || (isProtected && benches.has(norm(f))));
+			const edited = (input.editedFiles ?? []).filter((f) => !benches.has(norm(f)));
+			return {
+				kind: "interface-mismatch",
+				evidence: `a compile error names a port the instantiated module does not declare: ${mismatches[0]!.message}`,
+				advice: [
+					`Before editing, compare the design's current ports with the existing interface (the instance and the specification); if an edit renamed or removed ${ports}, restore the existing name in the design.`,
+					...(edited.length ? [`Edited since the last run: ${edited.join(", ")}.`] : []),
+					locked.length ? `${[...new Set(locked)].join(", ")} is protected: do not edit it; report the conflict if the interface itself is wrong.` : "Change the instance only if the existing interface itself is wrong.",
+				].join(" "),
+			};
+		}
 		const located = [...input.output.matchAll(/^(.+?):\d+(?::\d+)?:\s*(?:error|syntax error)/gim)].map((m) => norm(m[1]!.trim().split("/").at(-1)!));
 		const names = (set: Set<string>) => located.filter((f) => [...set].some((b) => b === f || b.endsWith(`/${f}`)));
 		if (names(benches).length) return { kind: "bench-defect", evidence: "a compile error is located in the bench file", advice: isProtected ? protectedAdvice : "Fix only the testbench's compile error, without changing its expected values or deleting checks." };
@@ -146,7 +170,7 @@ export class FailureDebugger {
 			if (wave) parts.push(wave.length > MAX_WAVE_CHARS ? `${wave.slice(0, MAX_WAVE_CHARS)}\n(waveform trimmed)` : wave);
 		}
 		const refResult = input.runReference ? await input.runReference().then((p) => (p ? "passes" : "fails") as "passes" | "fails").catch(() => undefined) : undefined;
-		const verdict = classifyFailure({ status: input.status as "failed" | "compile-error", output: input.text, ...(fp ? { fingerprint: fp } : {}), benchFiles: Object.keys(texts), benchText: texts, ...(refResult ? { reference: refResult } : {}), protectedFiles: input.protectedFiles ?? [] });
+		const verdict = classifyFailure({ status: input.status as "failed" | "compile-error", output: input.text, ...(fp ? { fingerprint: fp } : {}), benchFiles: Object.keys(texts), benchText: texts, ...(refResult ? { reference: refResult } : {}), protectedFiles: input.protectedFiles ?? [], editedFiles: edited });
 		if (verdict.kind !== "unknown" || diagnosis) parts.push(`Diagnosis: ${verdict.kind} (${verdict.evidence}). ${verdict.advice}`);
 		if (diagnosis) parts.push(diagnosis);
 		return { text: parts.join("\n"), diagnosed: diagnosis !== undefined };

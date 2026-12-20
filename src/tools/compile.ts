@@ -6,6 +6,7 @@ import { splitLines, trimLine } from "./util.ts";
 import { lintVerilog, qualityLint } from "./lint.ts";
 import { checkInterface, isTestbench } from "./interface.ts";
 import { checkRegisters } from "./register_check.ts";
+import { interfaceMismatchText, isProtectedPath, portMismatches } from "./port_mismatch.ts";
 import { compileRuleHint, libraryHints, lineRuleHint, observeCheck, diagnosticRuleHint } from "../error-library/index.ts";
 
 export const OUT_PATH = ".build/sim.out";
@@ -148,9 +149,10 @@ async function compileCore(filesArg: unknown, ctx: ToolContext & { smallFileLine
 			} catch { /* Keep the normal diagnostic if the source disappeared. */ }
 		}
 	}
-	const shown = await withSource(lines.slice(0, SHOWN), rels, ctx.workspace, ctx.smallFileLines ?? 150, lines, 2 - interfaces.length);
+	const protect = (ctx as ToolContext & { protect?: string[] }).protect ?? [];
+	const shown = await withSource(lines.slice(0, SHOWN), rels, ctx.workspace, ctx.smallFileLines ?? 150, lines, 2 - interfaces.length, protect);
 	let text = `Compile failed, ${lines.length} message lines.\n${shown.join("\n")}`;
-	const attribution = await failureLocation(lines, rels, ctx.workspace);
+	const attribution = await failureLocation(lines, rels, ctx.workspace, protect);
 	if (attribution) text = `${attribution}\n${text}`;
 	if (lines.length > SHOWN) text += `\n(${lines.length - SHOWN} more lines not shown)`;
 	const remaining = 2 - interfaces.length - shown.filter(line => line.startsWith("Hint: ")).length;
@@ -169,7 +171,7 @@ function location(message: string, workspace: string): { rel: string; line: numb
 	return resolved.ok ? { rel: resolved.rel, line: Number(match[2]) } : undefined;
 }
 
-async function failureLocation(messages: string[], rels: string[], workspace: string): Promise<string | undefined> {
+async function failureLocation(messages: string[], rels: string[], workspace: string, protect: string[]): Promise<string | undefined> {
 	const files = new Set<string>();
 	for (const message of messages) {
 		if (/\bwarning\b/i.test(message)) continue;
@@ -179,13 +181,23 @@ async function failureLocation(messages: string[], rels: string[], workspace: st
 			files.add(found.rel);
 		}
 	}
-	if (!files.size) return undefined;
+	// Where a missing-port error is reported is not where its cause must be: say both, and blame neither file.
+	const mismatches = portMismatches(messages).map(m => ({ ...m, file: location(`${m.file}:${m.line}:`, workspace)?.rel ?? m.file }));
+	if (mismatches.some(m => !rels.includes(m.file))) return undefined;
+	if (!files.size && !mismatches.length) return undefined;
 	try {
-		const kinds = await Promise.all(rels.map(async rel => ({ rel, tb: isTestbench(await fs.readFile(path.join(workspace, rel), "utf8")) })));
-		if (!kinds.some(file => file.tb) || !kinds.some(file => !file.tb)) return undefined;
+		const kinds = await Promise.all(rels.map(async rel => {
+			const text = await fs.readFile(path.join(workspace, rel), "utf8");
+			return { rel, text, testbench: isTestbench(text), protected: isProtectedPath(workspace, rel, protect) };
+		}));
+		if (mismatches.length) return interfaceMismatchText(mismatches, kinds);
+		if (!kinds.some(file => file.testbench) || !kinds.some(file => !file.testbench)) return undefined;
 		const failing = kinds.filter(file => files.has(file.rel));
-		if (failing.every(file => file.tb)) return `The design compiled; the errors are in the testbench ${failing.map(file => file.rel).join(", ")}. Fix only the testbench.`;
-		if (failing.every(file => !file.tb)) return `The testbench compiled; the errors are in the design ${failing.map(file => file.rel).join(", ")}. Fix only the design.`;
+		// A protected file stays unedited even when the error is genuinely its own.
+		const locked = failing.filter(file => file.protected).map(file => file.rel);
+		const fix = (what: string) => locked.length ? `${locked.join(", ")} ${locked.length > 1 ? "are" : "is"} protected: do not edit it; report the conflict.` : `Fix only the ${what}.`;
+		if (failing.every(file => file.testbench)) return `The design compiled; the errors are in the testbench ${failing.map(file => file.rel).join(", ")}. ${fix("testbench")}`;
+		if (failing.every(file => !file.testbench)) return `The testbench compiled; the errors are in the design ${failing.map(file => file.rel).join(", ")}. ${fix("design")}`;
 	} catch { /* Advice must not change the compile result. */ }
 	return undefined;
 }
@@ -225,7 +237,7 @@ export async function lintFiles(files: string[], workspace: string): Promise<str
  * Puts the offending source line under a message like `rtl/gain.v:45: syntax error`,
  * so the model can fix the right line without reading the file again.
  */
-async function withSource(messages: string[], rels: string[], workspace: string, limit: number, allMessages: string[], maxHints: number): Promise<string[]> {
+async function withSource(messages: string[], rels: string[], workspace: string, limit: number, allMessages: string[], maxHints: number, protect: string[] = []): Promise<string[]> {
 	const out: string[] = [];
 	const seen = new Set<string>();
 	const cache = new Map<string, string[]>();
@@ -250,7 +262,9 @@ async function withSource(messages: string[], rels: string[], workspace: string,
 		if (line === undefined || line.trim() === "") continue;
 		seen.add(key);
 		out.push(`    ${lineNo}| ${trimLine(line)}`);
-		const hint = compileHint(message, line, source.slice(0, lineNo - 1).join("\n"), isTestbench(source.join("\n")));
+		// A hint to change the instance in a protected file would be unauthorized advice.
+		const locked = portMismatches([message]).length > 0 && isProtectedPath(workspace, rel, protect);
+		const hint = locked ? undefined : compileHint(message, line, source.slice(0, lineNo - 1).join("\n"), isTestbench(source.join("\n")));
 		if (hint && hints < maxHints) {
 			out.push(`Hint: ${hint}`);
 			hints++;
