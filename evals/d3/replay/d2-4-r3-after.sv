@@ -16,7 +16,7 @@ module sync_fifo #(
 	logic [WIDTH-1:0] mem [DEPTH];
 	logic [AW:0] wr_ptr, rd_ptr;
 	assign empty = wr_ptr == rd_ptr;
-assign full = (wr_ptr[AW] != rd_ptr[AW]) && (wr_ptr[AW-1:0] == rd_ptr[AW-1:0]);
+	assign full = (wr_ptr[AW] != rd_ptr[AW]) && (wr_ptr[AW-1:0] == rd_ptr[AW-1:0]);
 	always_ff @(posedge clk) begin
 		if (rst) begin
 			wr_ptr <= '0;

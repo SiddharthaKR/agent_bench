@@ -14,10 +14,10 @@ module sync_fifo #(
 );
 	localparam int AW = $clog2(DEPTH);
 
-logic [WIDTH-1:0] mem [DEPTH];
-assign empty = wr_ptr == rd_ptr;
-assign full = (wr_ptr - rd_ptr) >= DEPTH-1;
-assign rd_data = mem[rd_ptr[AW:0]];
+	logic [WIDTH-1:0] mem [DEPTH];
+	assign empty = wr_ptr == rd_ptr;
+	assign full = (wr_ptr - rd_ptr) >= DEPTH-1;
+	assign rd_data = mem[rd_ptr[AW:0]];
 	always_ff @(posedge clk) begin
 		if (rst) begin
 			wr_ptr <= '0;
