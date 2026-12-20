@@ -149,6 +149,24 @@ describe.each([
 		expect(f.cards[0]).toMatch(/^Context: findings from "FPGA Agent: FIFO investigation" go to the repair worker only/m);
 		expect(JSON.stringify(await f.saved() ?? {})).not.toContain("FINDING-k3");
 	}, 180000);
+	it("project then child: the findings survive both questions and reach only the repair worker once", async () => {
+		const xpr = "hw/vivado/demo_prj/demo_prj.xpr";
+		await mkdir(path.join(folder, "alt", "b"), { recursive: true });
+		await writeFile(path.join(folder, "alt", "b", "b.xpr"), "<Project/>");
+		const withProject = `@tool run_workflow\ntask: ${request}\nproject: ${xpr}\n@end`;
+		const f = await openHanded([call(request), "Which project?", withProject, "Which one?", "Done."]);
+		await f.turn(await handoffOf(request), request);
+		const useProject = request.startsWith("The") ? `Use ${xpr}.` : `${xpr} を使ってください。`;
+		await f.turn(useProject, useProject);
+		expect(f.cards).toHaveLength(0);
+		await f.turn(answer, answer);
+		expect(f.cards).toHaveLength(1);
+		expect(f.cards[0]).toContain(`Vivado project: ${xpr}`);
+		expect(f.cards[0]).toMatch(/^Context: findings from "FPGA Agent: FIFO investigation" go to the repair worker only/m);
+		const wf = await f.saved();
+		expect(count(taskOf(wf, "implement"), "FINDING-k3")).toBe(1);
+		for (const step of wf!.steps.filter((s) => s.id !== "implement")) expect(JSON.stringify(step)).not.toContain("FINDING-k3");
+	}, 180000);
 	it("an unrelated new request does not inherit the findings", async () => {
 		const other = request.startsWith("The") ? "Change the FIFO depth in hw/rtl/sync_fifo.sv to 32 and verify." : "hw/rtl/sync_fifo.sv の FIFO の深さを 32 に変更して検証してください。";
 		const f = await openHanded([call(request), "Which one?", call(other), "Done."]);
