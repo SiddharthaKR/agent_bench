@@ -7,13 +7,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SAVE_REMINDER } from "../src/agent.ts";
-import { createSession } from "../src/session.ts";
+import { BENCH_EVIDENCE_REMINDER, createSession } from "../src/session.ts";
 
 const RTL = "module sync_fifo #(parameter DEPTH = 16) (input logic clk);\n\tassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\nendmodule\n";
 const REPLACE = "@tool replace_lines\npath: hw/rtl/sync_fifo.sv\nfrom: 2\nto: 2\n---\n\tassign full = wr_ptr[4] != rd_ptr[4] && wr_ptr[3:0] == rd_ptr[3:0];\n@end";
 const WRITE = "@tool write_file\npath: hw/rtl/sync_fifo.sv\n---\nmodule sync_fifo; endmodule\n@end";
 const QUOTE = "The full flag fires early:\n\n```systemverilog\nassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\n```\n\nIt asserts at 15 stored words.";
 const READ = "@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end";
+const BENCH = "module tb_sync_fifo_scoreboard;\n\t// full must stay low until 16 words are stored\n\tinitial if (count < 16 && full) $error(\"full expected 0\");\nendmodule\n";
+const READ_BENCH = "@tool read_file\npath: hw/tb/tb_sync_fifo_scoreboard.sv\n@end";
 
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "k1-scope-")); });
@@ -23,6 +25,8 @@ async function start(replies: string[]) {
 	const workspace = path.join(root, "work");
 	await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
 	await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), RTL);
+	await mkdir(path.join(workspace, "hw", "tb"), { recursive: true });
+	await writeFile(path.join(workspace, "hw", "tb", "tb_sync_fifo_scoreboard.sv"), BENCH);
 	const agentDir = path.join(root, "agents", "fpga");
 	await mkdir(agentDir, { recursive: true });
 	await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "FPGA", tools: ["read_file", "repo_map", "search_code", "write_file", "replace_lines", "run_workflow"], smallFileLines: 0 }));
@@ -120,6 +124,44 @@ describe("K1 · an explanation turn stays read-only", () => {
 			expect(proposals(k.events).length).toBe(1);
 			expect(await k.hash()).not.toBe(before);
 			expect(String(k.requests.at(-1)?.messages[0]?.content)).toContain("- replace_lines: ");
+		});
+	}
+});
+
+// REL3-A6 K2: a reply that says what a bench expects or shows needs that bench read (or a check run) in this turn.
+// One bounded reminder asks for the targeted read; the unsupported answer is dropped from the history.
+describe("K2 · claims about a bench need evidence from this turn", () => {
+	const sent = (requests: { messages: { role: string; content: unknown }[] }[]) =>
+		requests.filter((r) => { const last = r.messages.at(-1); return last?.role === "user" && String(last.content).includes(BENCH_EVIDENCE_REMINDER); }).length;
+	const cases = [
+		["en", "Why does the FIFO in stream_top hold only 15 words instead of 16?", "One slot stays unused by design; this matches the testbench expectations.", "The scoreboard in hw/tb/tb_sync_fifo_scoreboard.sv line 3 requires full to stay low below 16 words, so DEPTH - 1 at hw/rtl/sync_fifo.sv line 2 is early."],
+		["ja", "なぜ15語しか入らないのですか？", "1 つの空きは意図的で、テストベンチの期待どおりです。", "hw/tb/tb_sync_fifo_scoreboard.sv の 3 行目は 16 語未満で full が 0 であることを要求するので、hw/rtl/sync_fifo.sv の 2 行目の DEPTH - 1 は早すぎます。"],
+	] as const;
+	for (const [lang, question, unsupported, grounded] of cases) {
+		it(`[${lang}] an unread bench claim gets one targeted-read reminder; the grounded answer replaces it`, async () => {
+			const k = await start([READ, unsupported, READ_BENCH, grounded]);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(1);
+			expect(k.events.some((e) => e.type === "step" && e.tool === "read_file" && String(e.target).includes("tb_sync_fifo_scoreboard"))).toBe(true);
+			expect(k.events.filter((e) => e.type === "agent").at(-1)?.text).toBe(grounded);
+			// The rejected answer does not stay in the history that the model sees next.
+			expect(JSON.stringify(k.requests.at(-1)?.messages)).not.toContain(unsupported);
+		});
+		it(`[${lang}] a bench claim after reading the bench passes without a reminder`, async () => {
+			const k = await start([READ, READ_BENCH, grounded]);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(0);
+		});
+		it(`[${lang}] an answer that makes no bench claim gets no reminder`, async () => {
+			const k = await start([READ, lang === "en" ? "The threshold DEPTH - 1 at line 2 asserts full at 15 words." : "2 行目の DEPTH - 1 により 15 語で full になります。"]);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(0);
+		});
+		it(`[${lang}] the reminder is bounded: a repeated claim is delivered, not looped`, async () => {
+			const k = await start([READ, unsupported, unsupported, "extra"]);
+			await k.turn(question);
+			expect(sent(k.requests)).toBe(1);
+			expect(k.requests.length).toBe(3);
 		});
 	}
 });

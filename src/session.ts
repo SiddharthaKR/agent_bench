@@ -199,6 +199,13 @@ function hdlStems(folder: string): string[] {
 
 export const READ_BEFORE_ANSWER_REMINDER = "You answered without reading the project files this question refers to. Use read_file on each file it names, then answer from what you read. Do not change any files unless asked.";
 
+/** REL3-A6 K2: sent once when an answer says what a bench expects or shows without reading or running one this turn. */
+export const BENCH_EVIDENCE_REMINDER = "Your answer says what a testbench expects or shows, but no bench was read or run in this turn. Find the bench that checks this behavior (search_code or repo_map give leads only), read it with read_file, then answer again citing its file and line. If there is none, say that no bench was read and that its expectation is unknown.";
+/** A reply that describes a bench, its expectation or its result. */
+const BENCH_CLAIM = /\b(?:test\s*-?\s*benche?s?|benche?s?|scoreboards?|self-checking)\b|テストベンチ|スコアボード|ベンチ/i;
+/** A project file that is a bench: in a tb, test, sim or verification folder, or named like one. */
+const BENCH_PATH = /(?:^|[\\/])(?:tb|tbs|tests?|sim|verif(?:ication)?)[\\/]|(?:^|[\\/])tb_[^\\/]*$|_tb\.[^\\/]*$|testbench|scoreboard/i;
+
 export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
 const MEMORY_CAP = 6000;
 
@@ -456,7 +463,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let turnScope: TurnScope = "any";
 		// REL3-A6 K1: an explanation turn is told only its inspection tools, as plan mode is; a no-edit turn, its checks.
 		const scopedPrompt = (allowed: typeof actSpecs, note: string) => systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(allowed)).replace(actPromptBody, () => promptFor(new Set(allowed.map((spec) => spec.name)))) + note;
-		const explainSystemPrompt = scopedPrompt(planSpecs, "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Suggest any change in words only.");
+		const explainSystemPrompt = scopedPrompt(planSpecs, "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Do not say what a testbench expects or shows unless you read or ran it in this turn. Suggest any change in words only.");
 		const noEditSystemPrompt = scopedPrompt(actSpecs.filter((spec) => !EDIT_TOOLS.has(spec.name) && spec.name !== "run_workflow"), "\n\n## This turn: no changes\nThe user asked you not to change anything. File-writing and workflow tools are off for this turn. Run checks if they help, then report what you found.");
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
@@ -527,6 +534,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let reminded = false;
 		let verificationReminded = false;
 		let readReminded = false;
+		let benchReminded = false;
 		const unreadAnswers = new WeakSet<AgentMessage>();
 		let turnPrompt = "";
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
@@ -1097,7 +1105,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					executionGenerationMs = 0;
 					executionUsageEstimated = false;
 					publishExecution(activeTurn, null, true);
-					saved = reminded = verificationReminded = readReminded = false;
+					saved = reminded = verificationReminded = readReminded = benchReminded = false;
 				}
 			}
 			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
@@ -1137,6 +1145,21 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						guardNote(READ_BEFORE_ANSWER_REMINDER, "回答がプロジェクトのファイルを読まずに書かれていたため、ファイルを読んでから答えるようモデルに求めました。");
 						agent.followUp({ role: "user", content: READ_BEFORE_ANSWER_REMINDER, timestamp: Date.now() });
 						return;
+					}
+					// REL3-A6 K2: a claim about what a bench expects needs that bench read, or a check run, in this turn. A map
+					// or search hit is a lead, not evidence. One bounded reminder; the unsupported answer leaves the history.
+					if (!options.factory && !benchReminded && specs.some((spec) => spec.name === "read_file") && BENCH_CLAIM.test(text.join("\n"))) {
+						const turnSteps = events.slice(currentTurnStart).filter((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.status !== "error");
+						const evidence = turnSteps.some((e) => (e.tool === "read_file" && BENCH_PATH.test(e.target ?? "")) || projectToolNames.has(e.tool) || /^(?:run_sim|simulate|run_tests?|cocotb\w*)$/.test(e.tool));
+						if (!evidence) {
+							benchReminded = true;
+							unreadAnswers.add(message);
+							agent.state.messages = agent.state.messages.filter(item => item !== message);
+							trace.write({ type: "guard", reason: BENCH_EVIDENCE_REMINDER, stop: false });
+							guardNote(BENCH_EVIDENCE_REMINDER, "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。");
+							agent.followUp({ role: "user", content: BENCH_EVIDENCE_REMINDER, timestamp: Date.now() });
+							return;
+						}
 					}
 					if (mode !== "plan" && options.verifyAfterEdit === true && !verificationReminded) {
 						// Same function as the walkthrough card, over this turn's events so far.
@@ -1223,6 +1246,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			reminded = false;
 			verificationReminded = false;
 			readReminded = false;
+			benchReminded = false;
 			turnPrompt = text;
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
