@@ -177,13 +177,16 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 		let prompt = firstPrompt(c, a.lang);
 		let prev: { publicPass: boolean; firstFailure?: string } | undefined;
 		let publicEverPassed = false;
+		// Retrieval sees what Factory's reproduce step sees: the public bench's first failure on the starting design.
+		// Harness-side, so it is not counted as a solver sim call. Needed for Japanese reports, whose words do not match the English index.
+		const reproduced = cfg.refs && a.deps.retrieve ? (await a.deps.runPublic(c.id, ws)).firstFailure : undefined;
 		for (let attempt = 1; attempt <= maxAttempts; attempt++) {
 			const before = await snapshot(ws, c.editable);
 			let text = prompt;
 			let refs: RefLike[] = [];
 			if (cfg.refs && a.deps.retrieve && a.deps.format) {
 				const source = [...before.values()].join("\n");
-				refs = a.deps.retrieve({ text: `${c.report[a.lang]}\n${prev?.firstFailure ?? ""}`, source }, { limit: 3, maxTokens: 500 });
+				refs = a.deps.retrieve({ text: `${c.report[a.lang]}\n${prev?.firstFailure ?? reproduced ?? ""}`, source }, { limit: 3, maxTokens: 500 });
 				if (refs.length) text += `\n\n${a.deps.format(refs)}`;
 			}
 			const options: RunOptions & { editLint?: boolean; editIntegrity?: boolean } = {
