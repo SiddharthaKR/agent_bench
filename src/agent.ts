@@ -27,7 +27,7 @@ import { NO_TESTBENCH, looksLikeTestbench, taskWantsTestbench, protectedRefusal,
 import type { HostConfig } from "./config.ts";
 import type { HostManager, HostToolContext } from "./tools/hosts/index.ts";
 import type { ServerConfig } from "./model.ts";
-import { createStreamFn, makeModel } from "./model.ts";
+import { createStreamFn, isModelServerFailure, makeModel } from "./model.ts";
 import { CUT_OFF_SUFFIX, EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { createCloudTool } from "./cloud/tool.ts";
 import type { CloudConfig } from "./shared/cloud.ts";
@@ -166,6 +166,8 @@ export interface RunResult {
 	questions?: number;
 	unanswered?: number;
 	reason: EndReason;
+	/** REL3-A6: the run ended because the model server failed, not because of the worker. */
+	serverFailure?: true;
 	/** Server key and model that finished the run. */
 	server?: string;
 	model?: string;
@@ -767,6 +769,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			model: currentServer.model,
 			finalText,
 			...(error ? { error } : {}),
+			...(reason === "error" && last?.stopReason === "error" && isModelServerFailure(last.errorMessage) ? { serverFailure: true as const } : {}),
 			modelCalls,
 			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks } },
 			toolCalls,

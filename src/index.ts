@@ -145,6 +145,7 @@ export async function prepareWorkflowRun(options: RunWorkflowOptions) {
 				ok: result.reason === "done",
 				text: result.finalText || result.error || `The agent ended with: ${result.reason}.`,
 				limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
+				...(result.serverFailure ? { stop: "model_server" as const } : {}),
 				server: result.server ?? stepServerId,
 				model: result.model ?? stepServer.model,
 				modelCalls: result.modelCalls,

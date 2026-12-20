@@ -71,6 +71,12 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
  */
 export const LOCAL_OLLAMA_REPLY_CAP = 4096;
 
+/** REL3-A6: an error this module reports when the server itself failed (unreachable, crashed engine, 5xx), as opposed to a
+ * request the server refused. Matches only the harness's own messages below, never model text. */
+export function isModelServerFailure(errorMessage: string | undefined): boolean {
+	return /^(?:Could not reach the model server\b|Model server reported an error:|Model server answered 5\d\d:)/.test(errorMessage ?? "");
+}
+
 /** An Ollama server, by host name or its default port. */
 export function isOllamaServer(server: Pick<ServerConfig, "baseUrl" | "lmStudio">): boolean {
 	// An explicit LM Studio profile is never treated as Ollama, whatever its URL says.

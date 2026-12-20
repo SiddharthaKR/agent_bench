@@ -486,6 +486,19 @@ describe("runAgent with a scripted model", () => {
 		});
 		expect(result.reason).toBe("error");
 		expect(result.error).toContain("Could not reach the model server");
+		expect(result.serverFailure).toBe(true);
+	});
+
+	// REL3-A6 d2-2: the LM Studio engine terminated mid-run; the failure is the server's, not the worker's.
+	it.each([
+		["a stream error", () => new Response("data: {\"error\":\"Engine protocol predict request failed: fetch failed\"}\n\n", { headers: { "content-type": "text/event-stream" } }), true],
+		["a 503 answer", () => new Response("engine unavailable", { status: 503 }), true],
+		["a 400 answer", () => new Response("bad request: context length exceeded", { status: 400 }), false],
+	])("marks %s as a model-server failure only when the server itself failed", async (_name, respond, expected) => {
+		const fetchFn = (async () => respond()) as unknown as typeof fetch;
+		const result = await runAgent({ agentDir, workspace, task: "x", server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir, exec: okExec, fetchFn });
+		expect(result.reason).toBe("error");
+		expect(result.serverFailure === true).toBe(expected);
 	});
 });
 

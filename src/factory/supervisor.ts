@@ -152,7 +152,11 @@ export function beginAttempt(state: FactoryRunState, step: AgentStep, task: stri
 }
 
 export interface DispatchHooks { onTrace(traceDir: string): void }
-interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns"; stop?: "reply_limit" }
+interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns"; stop?: "reply_limit" | "model_server" }
+
+function serverStop(base: AgentStep, result: AgentResult): AgentResult {
+	return {...result, ok:false, text:`Model server failed during ${base.name}; no further repair attempts were made. ${result.text}`};
+}
 
 export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string, hooks?: DispatchHooks) => Promise<T>): Promise<T | AgentResult> {
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
@@ -178,6 +182,7 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		if (cheap.modelCalls !== undefined) attempt.modelCalls = cheap.modelCalls;
 		recordRequests(attempt); sumRequests(factory); changed();
 		if (cheap.ok || cheap.limit) return cheap;
+		if (cheap.stop === "model_server") { attempt.failureClass = "infrastructure"; changed(); return serverStop(base, cheap); }
 		start = 1;
 	}
 	let last = previous.at(-1)?.message ?? "";
@@ -222,10 +227,12 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		attempt.traceDir = result.agentContext?.traceDir ?? attempt.traceDir;
 		if (result.modelCalls !== undefined) attempt.modelCalls = result.modelCalls;
 		recordRequests(attempt); sumRequests(factory);
-		if (!result.ok) attempt.failureClass = classifyFailure(result.text);
+		if (!result.ok) attempt.failureClass = result.stop === "model_server" ? "infrastructure" : classifyFailure(result.text);
 		changed();
 		last = attempt.message;
 		if ((result.ok || result.limit) && !diagnosis) return result as T;
+		// REL3-A6 d2-1/d2-2: a failed model server would fail every rung the same way and is no evidence about the work.
+		if (result.stop === "model_server") return serverStop(base, result);
 		// REL3-A6: replies that ran out of output tokens would recur in a fresh worker on the same model and
 		// settings. Go straight to a configured alternate model as its own attempt, or stop with the diagnostic.
 		if (result.stop === "reply_limit") {

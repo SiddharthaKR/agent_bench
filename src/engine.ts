@@ -676,6 +676,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 						ok: result.reason === "done",
 						text: result.finalText || result.error || `The agent ended with: ${result.reason}.`,
 						limit: result.reason === "time" ? "time" : result.reason === "limit" ? "turns" : undefined,
+						...(result.serverFailure ? { stop: "model_server" as const } : {}),
 						...(result.reason === "reply_limit" ? { stop: "reply_limit" as const } : {}),
 						server: result.server ?? serverId,
 						model: result.model ?? stepServer.model,
