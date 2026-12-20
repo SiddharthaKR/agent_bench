@@ -1850,6 +1850,8 @@ Use unknown for missing data and N/A for zero denominators. Predeclare the budge
 
 ## Evidence log
 
+**Checkpoint 6, final (06:05 IST, R3 `8a0e8da`).** No job running and no model loaded (`ollama ps` and `lms ps` empty; both models still installed). No Codex feedback at any checkpoint: master plan unchanged since 21:03, no new handoff files. The other session's `test/factory-session.test.ts` hunk and two untracked handoffs are untouched. Overnight result: 7 fixes with failing-first EN/JA tests (`448c840`, `3a805b1`, `898929e`, `a1b6ffe`, `4554bf7`, `a113079`, `e564ea7`); broad regression 1524/1525 at `8c67af0` (only the known `edit-policy-arms` hash). Bitstream milestone passed (b1), with the RTL from the offline replay. Live repairs: GPT-OSS 0/4 and Qwen3 0/2, all on the same wrap arithmetic; H6 stays gated. Open user decisions: S2 edit scope, S2 reproducer soundness, whether repairs see Agent findings, the simulation-set picker. Next: those decisions, then one matched GPT-OSS comparison at the new revision; no identical repeats.
+
 **Checkpoint 5 (04:05 IST, R3 `ec5fca8`).** No job running, no model loaded, nothing stalled. No new Codex feedback: master plan unchanged since 21:03, no new handoff files. The tree is clean apart from the other session's `test/factory-session.test.ts` hunk and its two untracked handoffs. No new long trial started: every remaining A6 trial would repeat a measured condition, and the open items (S2 scope, reproducer soundness, findings in repairs, simulation-set picker) need user decisions.
 
 **Checkpoint 4 and broad regression · R3 `8c67af0` (03:05–03:10 IST).**
