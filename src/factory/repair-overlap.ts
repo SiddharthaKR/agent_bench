@@ -31,7 +31,7 @@ function tokenize(code: string): Tok[] | undefined {
 const isIdent = (t: string | undefined) => !!t && /^[A-Za-z_]\w*$/.test(t) && !KEYWORDS.has(t);
 /** Conventional reset names only, matched per underscore-separated token (rst, arst_n, rst_ni, sys_reset), never as a substring (burst). */
 const RESET_TOKEN = /^(?:[ans]?rst[bn]?|[ans]?reset[bn]?)$/i;
-const isResetName = (t: string) => t.split("_").some(part => RESET_TOKEN.test(part));
+export const isResetName = (t: string) => t.split("_").some(part => RESET_TOKEN.test(part));
 
 /** Recursive-descent parser for the few statement forms this helper understands; anything else throws. */
 function parser(toks: Tok[]) {

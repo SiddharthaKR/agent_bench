@@ -43,6 +43,7 @@ import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
+import { editIntegrity } from "./tools/edit_integrity.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
 import type { AgentContextEvidence, WorkflowRepairEdit } from "./shared/api.ts";
@@ -70,6 +71,8 @@ export interface AgentFile {
 }
 
 export interface RunOptions {
+	/** REL3-A6 D3b: after an RTL edit, report lost drivers, lost operational updates, removed assignments and interface changes. */
+	editIntegrity?: boolean;
 	/** Called with the trace folder as soon as it exists, before the first request is sent. */
 	onTrace?: (traceDir: string) => void;
 	captureEdits?: boolean;
@@ -176,7 +179,7 @@ export interface RunResult {
 	error?: string;
 	modelCalls: number;
 	/** What the switches actually delivered during this run. */
-	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number } };
+	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number }; editIntegrity?: { enabled: boolean; findings: number } };
 	/** Engineering tools that ran; the synthetic invalid_call for an unusable reply is not one. */
 	toolCalls: number;
 	toolErrors: number;
@@ -504,6 +507,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit, options.factoryOutputs);
 		let reminded = 0;
 		const editsBefore = new Map<string, { rel: string; text: string | undefined }>();
+		let integrityFindings = 0;
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
@@ -573,6 +577,19 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 						text = `${text}\n${compiled.text}`;
 						changed = true;
 						if (compiled.ok) compiledByEdit.set(toolCall.id, compiled.compiledFiles);
+					}
+				}
+				// REL3-A6 D3b: the edit's own before/after text, in the same turn, before any simulation.
+				if (options.editIntegrity && !isError && ["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
+					const before = editsBefore.get(toolCall.id);
+					if (before && /\.s?v$/i.test(before.rel)) {
+						const after = readEditTarget(ctx.workspace, before.rel).text;
+						const integrity = after === undefined ? undefined : editIntegrity({ path: before.rel, before: before.text, after });
+						if (integrity?.text) {
+							integrityFindings += integrity.findings.length;
+							text = `${text}\n${integrity.findings.map((line) => `Integrity: ${line}`).join("\n")}`;
+							changed = true;
+						}
 					}
 				}
 				hintsDelivered += text.split(PROVENANCE).length - 1;
@@ -771,7 +788,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			...(error ? { error } : {}),
 			...(reason === "error" && last?.stopReason === "error" && isModelServerFailure(last.errorMessage) ? { serverFailure: true as const } : {}),
 			modelCalls,
-			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks } },
+			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks }, editIntegrity: { enabled: options.editIntegrity === true, findings: integrityFindings } },
 			toolCalls,
 			toolErrors,
 			invalidCalls,
