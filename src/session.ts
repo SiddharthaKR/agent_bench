@@ -357,7 +357,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		// REL3-J: Agent findings sent before the user's request reach the factory task only for that same request, never
 		// from a model argument. The engine checks them against the current files; they never change scope or approval.
 		const requestFindings = (args: Record<string, unknown>) => {
-			if (!activeRequest || String(args.task ?? "").replace(/\r\n/g, "\n").trim() !== activeRequest.request.replace(/\r\n/g, "\n").trim()) return {};
+			const asked = String(args.task ?? "").replace(/\r\n/g, "\n").trim();
+			// K3: a task the user's answer continued keeps the copy captured with the original request; the engine
+			// rechecks its file revisions at preview and at dispatch, so a file changed meanwhile withholds it.
+			if (activeRequest && carriedFindings?.owner === activeRequest.id && carriedFindings.task === asked) return carriedFindings.findings ? { findings: carriedFindings.findings } : {};
+			if (!activeRequest || asked !== activeRequest.request.replace(/\r\n/g, "\n").trim()) return {};
 			const findings = handoffFindingsOf(turnPrompt, activeRequest.request);
 			return findings ? { findings } : {};
 		};
@@ -506,7 +510,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		/** The request whose first reply the harness wrote as a run_workflow call; once per request. */
 		let factoryRoutedFor: string | undefined;
 		// A factory task waiting for the user to pick one of these Vivado projects; only the next request may continue it, once.
-		let pendingProject: { turn: number; task: string; candidates: string[]; choice: "project" | "target"; project?: string } | undefined;
+		let pendingProject: { turn: number; task: string; candidates: string[]; choice: "project" | "target"; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings } | undefined;
+		// REL3-A6 K3: the reviewed findings of a task continued by the user's validated answer, for that answer's request only.
+		let carriedFindings: { owner: string; task: string; findings?: import("./shared/handoff.ts").HandoffFindings } | undefined;
 		const cancelledRequests = new WeakSet<AgentMessage>();
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
@@ -960,6 +966,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						} else if (!pending.candidates.includes(project)) return block(`${project || "That"} is not one of the Vivado projects offered: ${pending.candidates.join(", ")}. Ask the user which one to use.`);
 						continuing = true;
 						typed.task = pending.task;
+						carriedFindings = { owner: owner.id, task: pending.task, ...(pending.findings ? { findings: pending.findings } : {}) };
 					}
 					if (factoryDispatchedFor === owner.id) return block("A factory task already started for this message. Report its result instead of starting it again.");
 					factoryOwner = { id: owner.id, continuing };
@@ -974,7 +981,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}), ...(typeof typed.target === "string" && typed.target.trim() ? { target: typed.target.trim() } : {}), ...requestFindings(typed) });
 					if (!preview.ok) {
 						// The run reports why nothing can start. A list of projects is remembered for the user's answer.
-						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates, choice: preview.choice ?? "project", ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project.trim() } : {}) };
+						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates, choice: preview.choice ?? "project", ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project.trim() } : {}), ...structuredClone(requestFindings(typed)) };
 						return undefined;
 					}
 					const accepted = await requestApproval({
@@ -1310,6 +1317,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				activeTurn = turn;
 				activeRequest = undefined;
 				pendingProject = undefined;
+				carriedFindings = undefined;
 				events.length = 0;
 				replaying = true;
 				for (const event of snapshot.events) {
@@ -1374,6 +1382,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					activeTurn = turn;
 					activeRequest = undefined;
 					pendingProject = undefined;
+					carriedFindings = undefined;
 					currentTurnStart = events.length;
 					await removeCheckpointsFrom(cpDir, targetTurn);
 				}
@@ -1480,6 +1489,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			stop() {
 				pendingProject = undefined;
+				carriedFindings = undefined;
 				afterFinalization.length = 0;
 				agent.clearAllQueues();
 				const undispatched = queued.splice(0);
