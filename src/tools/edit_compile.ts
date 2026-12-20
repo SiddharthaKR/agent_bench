@@ -300,8 +300,9 @@ export async function compileAfterEdit(
 		}
 		observeCompile([...design, ...used], ctx, outcome);
 		ctx.specTexts ??= new Map();
-		let seen = lifetimeSeen.get(ctx.specTexts);
-		if (!seen) { seen = new Set(); lifetimeSeen.set(ctx.specTexts, seen); }
+		const scope = ctx.warningScope ?? ctx.specTexts;
+		let seen = lifetimeSeen.get(scope);
+		if (!seen) { seen = new Set(); lifetimeSeen.set(scope, seen); }
 		const lifetime = outcome.warningLines?.length ? lifetimeWarnings(outcome.warningLines, resolved.rel, ctx.workspace, known.text.get(resolved.rel) ?? "", seen) : [];
 		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes, ...lifetime, ...passHints(outcome.text)].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
 	}

@@ -1192,6 +1192,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const requestMessage = queued.find(m => requestOwners.get(m)?.turn === acceptedTurn);
 			busy = true;
 			activeTurn = acceptedTurn;
+			// Each accepted turn is a fresh task for per-task warning deduplication; specTexts and approvals stay.
+			ctx.warningScope = {};
 			finalizing = false;
 			let finishedTurn = acceptedTurn;
 			let turnEventEnd: number | undefined;
