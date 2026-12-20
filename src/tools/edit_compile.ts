@@ -92,6 +92,31 @@ export function passHints(text: string, max = 3): string[] {
 	return hints.slice(0, max);
 }
 
+const LIFETIME = /^(.+?):(\d+):\s*(warning: Static variable initialization requires explicit lifetime\b.*)$/;
+const lifetimeSeen = new WeakMap<object, Set<string>>();
+
+/**
+ * Icarus's static-lifetime warning for the edited file, kept on a passing compile: an initializer on a
+ * declaration inside a procedural block runs once, not on every pass. Verbatim and located, at most `max`
+ * per result. Identical evidence (file, line and that line's text) is not repeated within one task.
+ */
+export function lifetimeWarnings(lines: readonly string[], rel: string, workspace: string, source: string, seen: Set<string>, max = 2): string[] {
+	const out: string[] = [];
+	const text = source.split(/\r?\n/);
+	for (const line of lines) {
+		const m = LIFETIME.exec(line.trim());
+		if (!m) continue;
+		const file = (path.isAbsolute(m[1]!) ? path.relative(workspace, m[1]!) : m[1]!).replace(/\\/g, "/");
+		if (file !== rel) continue;
+		const key = `${rel}:${m[2]}:${(text[Number(m[2]) - 1] ?? "").trim()}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(`${rel}:${m[2]}: ${m[3]}`);
+		if (out.length >= max) break;
+	}
+	return out;
+}
+
 /** Modules and packages a source file instantiates or imports, restricted to names defined in the project. */
 function usedNames(source: string, known: Definitions, self: string): string[] {
 	const used: string[] = [];
@@ -274,7 +299,11 @@ export async function compileAfterEdit(
 			};
 		}
 		observeCompile([...design, ...used], ctx, outcome);
-		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes, ...passHints(outcome.text)].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
+		ctx.specTexts ??= new Map();
+		let seen = lifetimeSeen.get(ctx.specTexts);
+		if (!seen) { seen = new Set(); lifetimeSeen.set(ctx.specTexts, seen); }
+		const lifetime = outcome.warningLines?.length ? lifetimeWarnings(outcome.warningLines, resolved.rel, ctx.workspace, known.text.get(resolved.rel) ?? "", seen) : [];
+		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes, ...lifetime, ...passHints(outcome.text)].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
 	}
 	if (unresolved.size > 0 && otherErrors(outcome.errorLines ?? []).length === 0) {
 		const names = [...unresolved.keys()];

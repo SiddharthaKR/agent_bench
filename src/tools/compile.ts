@@ -39,7 +39,8 @@ export function outputLines(...parts: string[]): string[] {
 }
 
 /** `errorLines` holds the compiler message lines when the compile itself failed. */
-export type CompileOutcome = ToolOutput & { files: string[]; errorLines?: string[]; unavailable?: boolean };
+/** `warningLines`: every compiler output line of a successful compile, before the one-line summary truncates them. */
+export type CompileOutcome = ToolOutput & { files: string[]; errorLines?: string[]; warningLines?: string[]; unavailable?: boolean };
 
 function parseFileArgs(filesArg: unknown): string[] {
 	if (Array.isArray(filesArg)) {
@@ -135,7 +136,7 @@ async function compileCore(filesArg: unknown, ctx: ToolContext & { smallFileLine
 		const hints = [...interfaces, ...findings, ...await lintFiles(rels, ctx.workspace)].slice(0, 3);
 		for (const [file, hint] of conflicts) if (hints.includes(hint)) hintedFiles.add(file);
 		if (hints.length > 0) text += `\n${hints.join("\n")}`;
-		return { ok: true, text: text + registerText, files: rels };
+		return { ok: true, text: text + registerText, files: rels, ...(lines.length ? { warningLines: lines } : {}) };
 	}
 	if (lines.length === 0) return failed("Compile failed with no messages.");
 	if (diagnosticsOnly) {
