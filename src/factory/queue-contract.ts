@@ -241,9 +241,9 @@ function evaluateQueue(contract, observations) {
 		// Readiness: expected from occupancy alone. At full with a read offered the policy decides; unresolved is not judged.
 		var judgeReady = !(atFull && outOffered && policy === "unresolved");
 		var expReady = atFull ? (outOffered && policy === "accepted") : true;
+		var raw = v[r.inReady.name], rb = unknown(raw) ? -1 : bit(raw);
+		var obsReady = rb < 0 ? -1 : (r.inReady.inverted ? 1 - rb : rb);
 		if (judgeReady) {
-			var raw = v[r.inReady.name], rb = unknown(raw) ? -1 : bit(raw);
-			var obsReady = rb < 0 ? -1 : (r.inReady.inverted ? 1 - rb : rb);
 			if (obsReady !== (expReady ? 1 : 0)) {
 				var expRaw = r.inReady.inverted ? (expReady ? 0 : 1) : (expReady ? 1 : 0);
 				return mismatch(ob, r.inReady.name, String(expRaw), raw === undefined ? "missing" : raw, "capacity");
@@ -264,10 +264,14 @@ function evaluateQueue(contract, observations) {
 		if (occ === cap - 1 && inValid) cov.reachedCapacityMinus1WithWrite = true;
 		if (atFull) { cov.reachedFull = true; wasFull = true; if (inValid && !(outOffered && policy === "accepted")) cov.blockedWritesAtFull++; }
 		if (inValid && outReady && occ > 0 && occ < cap) cov.simultaneousPartial = true;
-		if (atFull && inValid && outOffered && policy === "unresolved") {
-			return { kind: "inconclusive", reason: "cycle " + ob.cycle + ": a write and a read are offered together at full and the request does not say whether the write is accepted; the reference cannot continue" };
+		// An unresolved policy is not judged: at that one sample the reference follows the design's own defined choice and
+		// keeps judging everything after it. An unknown readiness there gives no choice to follow.
+		var dontCare = atFull && inValid && outOffered && policy === "unresolved";
+		if (dontCare && obsReady < 0) {
+			return { kind: "inconclusive", reason: "cycle " + ob.cycle + ": a write and a read are offered together at full, the request does not say whether the write is accepted, and " + r.inReady.name + " is unknown" };
 		}
-		var expIn = inValid && (occ < cap || (outOffered && policy === "accepted"));
+		if (dontCare) cov.simultaneousAtFullUnjudged = (cov.simultaneousAtFullUnjudged || 0) + 1;
+		var expIn = inValid && (occ < cap || (outOffered && policy === "accepted") || (dontCare && obsReady === 1));
 		var expOut = outOffered;
 		if (expOut) { occ--; if (hasData) q.shift(); }
 		if (expIn) { occ++; totalIn++; if (hasData) q.push(v[r.inData].toLowerCase()); }

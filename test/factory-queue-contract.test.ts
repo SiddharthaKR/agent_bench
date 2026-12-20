@@ -140,9 +140,12 @@ describe("queue evaluator on synthetic observations", () => {
 
 	it("does not judge a simultaneous write and read at full when the policy is unresolved", () => {
 		const steps: [number, number][] = [...rep(16, [1, 0]), [1, 1], ...rep(3, [1, 0])];
+		// The design's own choice is followed at that sample and counted as unjudged; everything after it is still judged.
 		const v: QueueVerdict = evaluateQueue(c, model(steps));
-		expect(v.kind).toBe("inconclusive");
-		expect((v as { reason: string }).reason).toMatch(/does not say whether the write is accepted/);
+		expect(v.kind).toBe("pass");
+		expect((v as { coverage: Record<string, unknown> }).coverage.simultaneousAtFullUnjudged).toBe(1);
+		// A premature-full design is still caught before that sample.
+		expect(evaluateQueue(c, model(steps, { fullAt: 15 })).kind).not.toBe("pass");
 	});
 
 	it("judges the stated policy when the request resolves it", () => {
