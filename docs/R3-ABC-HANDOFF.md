@@ -1,0 +1,41 @@
+# R3 handoff for Claude — target selection, verification contracts and independent checks
+
+Use alongside the active R3 checkout's execution queue. Baseline `5958de1` recorded no active job at 06:05 IST. Check again before starting. Preserve other sessions' files and results. This assignment covers A, B and C only.
+
+## Outcome to demonstrate
+
+Open a nested Vivado project and request “The FIFO in stream_top holds only 15 words instead of 16. Fix it and run synthesis only.” Also replay 「stream_top の FIFO が 16 ワードではなく 15 ワードしか保持しません。修正して、合成のみ実行してください。」. The approved child definition can be repaired while the wrapper remains the integration top. A bad generated test cannot justify editing RTL. A correct repair must pass independent simulation before real synthesis. Decline apply. No implementation, bitstream or hardware action for these tests.
+
+## Divide the work
+
+Claude leads integration. Spawn three subagents for A, B and C. First agree on the data passed between them. Work in isolated worktrees or non-overlapping files. Only the lead edits shared planner, driver, workflow, Work UI, shared APIs, integration tests and plan. Let each subagent own a focused helper and its tests only where existing code needs extending. Reuse existing types and mechanisms. Do not create a new framework. Share failing controls before coding. Run real model and Vivado jobs serially.
+
+### A — Identify and authorize the repair target
+
+- Reproduce the scope problem in `s2-3` and `s2-4-ja`. Inspect `src/factory/auto.ts`, project facts, existing instance matching, `trace_drivers` and the plan preview. Wrapper clock discovery and the S2 writer tool fix already exist.
+- Resolve reachable instance paths from the selected XPR, design fileset and top. Keep verification top, instance path, module definition, source location and resolved parameter overrides separate. Use actual connectivity and independently failing checks to narrow choices. Preserve ambiguity for generated, encrypted, external or unresolved modules.
+- For the public case show `stream_top → u_fifo → sync_fifo`, the affected source and other instantiations of that definition. Offer an explicit child-definition choice on the existing approval card. Do not silently expand wrapper-only permission. Keep parent-only parameter edits working. If sharing a definition changes siblings, explain the impact and require approval for that scope. Findings are advisory. A named child is not automatically the cause.
+- Bind the selection to the reviewed project revision and revalidate on execution, retry and resume. Reject stale selections before dispatch. Test one and multiple children, duplicate names, shared definitions, different parameter overrides, wrong project, changed hierarchy, cancellation and read-only mode. Assert only the approved file is editable and the wrapper remains the build top.
+
+### B — Establish what the test must demonstrate
+
+- Reuse the protected goal, simulation configuration and project evidence. For the first slice support one synchronous bounded queue with explicit semantics. Resolve a contract from a trusted project check or approved specification. Include the instance and parameters from A, requirement or assertion identity, capacity, ports, reset, sampling point, transfer policy and source revisions. If a necessary fact is missing, ask a narrow question or classify it as unresolved. Do not infer capacity policy from the faulty implementation.
+- Agree with C on a minimal per-cycle observation from a harness-owned monitor. Record cycle, reset, offered input, actual input acceptance, actual output transfer and observed flags at the defined sampling point. The evaluator owns expected readiness, occupancy and transfer order. Keep those independent of the model and DUT's proposed expected values. Distinguish the reference's expected transfer from the DUT's actual transfer. Stop at the first discrepancy.
+- Reproduce the failing overnight stimulus. Holding the sink ready while valid output drains can leave the queue nearly empty. Sixteen offered writes alone do not prove it is full. On a capacity-16, no-drain control, present word 16 after 15 stored. A premature refusal is a real defect. Do not require 16 successful writes to prove that failure. Check full-boundary and simultaneous behavior against the stated policy.
+- Return demonstrated mismatch, pass with coverage, or inconclusive with reason. Separate invalid benches and infrastructure failures. Check reset, idle, drain, stalls, overlap, unknowns, wrong parameters and insufficient stimulus. Prove invalid expectations on a known-good public control offline. Never give the solver a golden solution or require a golden DUT in real projects.
+
+### C — Execute independent verification
+
+- Inspect `judgeReproduction`, `acceptReused` and baseline selection in `src/factory/auto-driver.ts`. Reuse the protected public scoreboard in `test/fixtures/a6-replay/` unchanged. First prove that a uniquely mapped failing project assertion can qualify S1 even when no exact port was typed. Require a traceable link from the requested behavior to A's target and B's requirement. A lone failing bench or keyword match is insufficient.
+- When no qualifying check exists, test S2 on a separate disposable control. Keep the harness scaffold and restricted `tb_checks` worker. Collect observations for B independently of worker-printed labels. A failure on the original is insufficient if the stimulus contradicts the claim. Reject or return an invalid bench only to the bounded writer. Stop inconclusive when the contract cannot be resolved. Do not charge RTL attempts or build in either case.
+- Freeze the validated checks, dependencies, target and parameters. Recheck the candidate with the same applicable checks and project regression. Exercise capacity, blocked transfers, ordering, simultaneous operations and repeated wrap. Preserve the wrong-wrap negative control. Only fresh passing evidence for the exact candidate permits requested synthesis. Distinguish diagnostic, coverage, timeout and infrastructure outcomes.
+- Start with existing Icarus and project checks. Defer additional cocotb, formal, Yosys, DSP and model-prompt work. Do not weaken existing checks, tune fixtures, expose hidden evaluation inputs or add a mandatory dependency.
+
+## Lead integration and exit tests
+
+1. Capture failing-first replays in the nearest existing suites, particularly `test/factory-auto.test.ts` and `test/factory-verification-gaps.test.ts`. Use separate files for new isolated helper tests. Avoid editing another session's pending tests. Check the real Work request and tool permissions, including English and Japanese previews.
+2. Assert actual worker and build counts. A mapped scoreboard skips the writer and reproduction. An unmapped request cannot silently reuse unrelated evidence. Draining and contradictory benches trigger zero RTL and build calls. An ambiguous target or rejected scope triggers zero writes. Changing a protected input blocks stale execution.
+3. Replay good controls, original failure, wrong wrap repair and correct repair through the runner with scripted workers and real Icarus. Both known-bad reproducer examples must be rejected as evidence for premature full. Explicitly test that the corrected design passes the trusted contract. Report missed legitimate defects as well as false alarms.
+4. Run focused Windows regressions with `npm run test:windows -- <files>`, both typechecks and relevant UI tests. Record pre-existing failures separately. Report each route exercised, approval outcome, script and revision identities, checks, guard outcomes and original hashes.
+5. After offline acceptance, freeze the revision and run one fresh, separately labelled public Work trial with real Vivado synthesis only if independent checks pass. Preserve the same model budget and do not preload the fix. Report whether S1 or S2 actually ran. A scripted repair, verify-only build or offline replay earns no live repair credit. Stop identical attempts at the first blocker.
+6. Update the R3 queue and evidence with results, remaining uncertainty and one next action. Commit scoped changes separately. No push, merge, edits to personal projects or unrequested deployment.
