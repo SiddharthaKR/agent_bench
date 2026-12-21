@@ -8,6 +8,7 @@ import { factoryTextJa } from "./factory/text-ja.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
 import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
 import { reportCitationProblems, reportCitationRefusal } from "./report-citations.ts";
+import { checkVivadoClaims, VIVADO_EVIDENCE_REMINDER, withholdVivadoClaims } from "./vivado-claims.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync, readdirSync } from "node:fs";
@@ -1273,19 +1274,25 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
 						for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
 						const claims = checkBenchClaims(text.join("\n"), [...latest.values()]);
-						if (claims.some((c) => c.verdict !== "supported")) {
+						const vivado = checkVivadoClaims(text.join("\n"), [...latest.values()]);
+						const benchOut = claims.some((c) => c.verdict !== "supported"), vivadoOut = vivado.some((c) => !c.supported);
+						if (benchOut || vivadoOut) {
 							{
 								if (!benchReminded) {
 									benchReminded = true;
 									unreadAnswers.add(message);
 									agent.state.messages = agent.state.messages.filter(item => item !== message);
-									trace.write({ type: "guard", reason: BENCH_EVIDENCE_REMINDER, stop: false });
-									guardNote(BENCH_EVIDENCE_REMINDER, "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。");
-									agent.followUp({ role: "user", content: BENCH_EVIDENCE_REMINDER, timestamp: Date.now() });
+									const reminder = [benchOut ? BENCH_EVIDENCE_REMINDER : "", vivadoOut ? VIVADO_EVIDENCE_REMINDER : ""].filter(Boolean).join("\n\n");
+									trace.write({ type: "guard", reason: reminder, stop: false });
+									guardNote(reminder, [
+										benchOut ? "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。" : "",
+										vivadoOut ? "回答が Vivado での検証・保存・ビルドの結果に触れていましたが、このターンで Vivado は実行されていなかったため、書いた内容と未実行であることを答えるようモデルに求めました。" : "",
+									].filter(Boolean).join("\n"));
+									agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
 									return;
 								}
-								withheld = withholdBenchClaims(text.join("\n").trim(), claims, options.responseLanguage === "ja");
-								trace.write({ type: "guard", reason: "unsupported bench claim withheld", stop: false, withheld: claims.filter((c) => c.verdict !== "supported") });
+								withheld = withholdVivadoClaims(benchOut ? withholdBenchClaims(text.join("\n").trim(), claims, options.responseLanguage === "ja") : text.join("\n").trim(), vivado, options.responseLanguage === "ja");
+								trace.write({ type: "guard", reason: "unsupported claim withheld", stop: false, withheld: [...claims.filter((c) => c.verdict !== "supported"), ...vivado.filter((c) => !c.supported)] });
 								const blocks = message.content.filter((b) => b.type !== "text");
 								message.content = [{ type: "text", text: withheld }, ...blocks] as typeof message.content;
 							}

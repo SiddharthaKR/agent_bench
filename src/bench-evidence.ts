@@ -8,18 +8,18 @@ export interface BenchClaim { sentence: string; verdict: BenchVerdict }
 
 const BENCH_NOUN = /\b(?:test\s*-?\s*benche?s?|benche?s?|scoreboards?|self-checking)\b|テストベンチ|スコアボード|ベンチ/i;
 /** Says the bench was not read or its expectation is unknown: an honest statement, not a claim. */
-const UNCERTAIN = /\b(?:not\s+(?:yet\s+)?(?:read|seen|opened|checked|run|verified|confirmed)|(?:haven't|have\s+not|did\s+not|didn't|could\s+not|couldn't)\s+(?:yet\s+)?(?:read|see|open|check|run|find|verify|confirm)|unknown|unverified|unconfirmed|no\s+(?:test\s*)?bench\s+was\s+(?:read|run|found)|no\s+mention\s+of|no\s+(?:test\s*-?\s*)?benche?s?(?:\s+files?)?\s+(?:was|were|is|are)\s+(?:found|seen|mentioned|inspected|listed|present|identified)|not\s+(?:evident|clear|apparent|identified)|(?:cannot|can't|can\s+not|unable\s+to)\s+(?:confirm|tell|say|determine|verify)|would\s+(?:be\s+)?(?:need(?:ed)?|necessary|required)|needs?\s+to\s+be\s+(?:read|inspected|checked|run))\b|読んでいない|読んでいません|読めていない|未確認|不明|確認していない|確認していません|確認できません|確認できない|実行していない|実行していません|見つからな|見当たりません|見当たらない|記述はありません|調べる必要|読む必要|確認する必要/i;
+export const UNCERTAIN = /\b(?:not\s+(?:yet\s+)?(?:read|seen|opened|checked|run|verified|confirmed)|(?:haven't|have\s+not|did\s+not|didn't|could\s+not|couldn't)\s+(?:yet\s+)?(?:read|see|open|check|run|find|verify|confirm)|unknown|unverified|unconfirmed|no\s+(?:test\s*)?bench\s+was\s+(?:read|run|found)|no\s+mention\s+of|no\s+(?:test\s*-?\s*)?benche?s?(?:\s+files?)?\s+(?:was|were|is|are)\s+(?:found|seen|mentioned|inspected|listed|present|identified)|not\s+(?:evident|clear|apparent|identified)|(?:cannot|can't|can\s+not|unable\s+to)\s+(?:confirm|tell|say|determine|verify)|would\s+(?:be\s+)?(?:need(?:ed)?|necessary|required)|needs?\s+to\s+be\s+(?:read|inspected|checked|run))\b|読んでいない|読んでいません|読めていない|未確認|不明|確認していない|確認していません|確認できません|確認できない|実行していない|実行していません|見つからな|見当たりません|見当たらない|記述はありません|調べる必要|読む必要|確認する必要/i;
 const PASS = /\b(?:pass(?:es|ed|ing)?|succeed(?:s|ed)?|green)\b|合格|パス|成功|通る|通り|通った/i;
 const FAIL = /\b(?:fail(?:s|ed|ing|ure)?|errors?\s+out|reports?\s+(?:an?\s+)?(?:error|mismatch)|red)\b|失敗|落ちる|エラーにな|不合格/i;
 /** Clause boundaries: uncertainty in one clause does not cover an assertion in the next. */
-const CLAUSE = /,?\s*\b(?:but|however|although|though|yet|whereas)\b|;|が、|けど|しかし|ですが|ものの/i;
+export const CLAUSE = /,?\s*\b(?:but|however|although|though|yet|whereas)\b|;|が、|けど|しかし|ですが|ものの/i;
 /** A bench source file: an HDL or test source in a bench folder or named like a bench. Not a README or other notes. */
 const BENCH_FILE = /(?:(?:^|[\\/])(?:tb|tbs|tests?|sim|verif(?:ication)?)[\\/](?:.*[\\/])?[^\\/]+|(?:^|[\\/])(?:tb_[^\\/]*|[^\\/]*_tb|[^\\/]*testbench[^\\/]*|[^\\/]*scoreboard[^\\/]*|test_[^\\/]*))\.(?:sv|svh|v|vh|vhd|vhdl|py|cpp)$/i;
 const SIM_TOOLS = /^(?:run_sim|simulate|run_tests?|cocotb\w*)$/;
-const EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text", "apply_patch", "delete_file", "rename_file"]);
+export const EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text", "apply_patch", "delete_file", "rename_file"]);
 
 /** Sentences end at . ! ? followed by space or the end, so a filename such as tb_fifo.sv stays inside its sentence. */
-const sentencesOf = (text: string) => text.split(/(?<=[.!?])(?=\s|$)|(?<=[。！？])|\n+/).map((s) => s.trim()).filter(Boolean);
+export const sentencesOf = (text: string) => text.split(/(?<=[.!?])(?=\s|$)|(?<=[。！？])|\n+/).map((s) => s.trim()).filter(Boolean);
 const isClaim = (sentence: string) => BENCH_NOUN.test(sentence) && sentence.split(CLAUSE).some((clause) => clause.trim() && !UNCERTAIN.test(clause));
 const basename = (file: string) => file.replace(/\\/g, "/").split("/").pop() ?? file;
 /** Modules declared in the design sources read this turn: the subject a relevant bench must exercise. */

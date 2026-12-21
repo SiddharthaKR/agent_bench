@@ -815,7 +815,7 @@ describe("session", () => {
 		});
 	});
 
-	describe("RFSoC board live: reports need this turn's evidence", () => {
+	describe("RFSoC board live: reports and Vivado claims need this turn's evidence", () => {
 		const report = "@tool write_file\npath: REPORT.md\n---\n# Report\n- base.py lines 24-35: defines the class.\n@end";
 		for (const [locale, ja] of [["English", false], ["Japanese", true]] as const) {
 			it(`refuses a report that cites unread lines, then writes it after the read (${locale})`, async () => {
@@ -832,7 +832,39 @@ describe("session", () => {
 				expect(await readFile(path.join(workspace, "REPORT.md"), "utf8")).toContain("base.py lines 24-35");
 			});
 
+			it(`withholds a 'validated and saved' claim after only writing Tcl (${locale})`, async () => {
+				const tcl = "@tool write_file\npath: add_ila.tcl\n---\ncreate_bd_cell -type ip -vlnv xilinx.com:ip:ila:6.2 ila_ab\nvalidate_bd_design\nsave_bd_design\n@end";
+				const claim = ja ? "ILA をブロックデザインに追加しました。ブロックデザインは検証され保存されました。" : "The ILA IP has been successfully added to the block design. The block design has been validated and saved.";
+				const model = fakeModel([tcl, claim, claim]);
+				const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: false, fetchFn: model.fetchFn, exec: okExec, ...(ja ? { responseLanguage: "ja" as const } : {}) });
+				const done = idleAfterWork(session);
+				session.send(ja ? "add_ila.tcl に ILA を追加するスクリプトを書いて" : "Write add_ila.tcl that adds an ILA.");
+				await done;
+				const answer = (session.events.filter((e) => e.type === "agent").at(-1) as { text: string }).text;
+				expect(answer).not.toContain(ja ? "保存されました" : "validated and saved");
+				expect(answer).toContain(ja ? "未確認" : "Not confirmed");
+				expect(model.requests).toHaveLength(3);
+				expect(JSON.stringify(model.requests[2])).toContain("Writing a script does not run it");
+			});
 		}
+
+		it("keeps a Vivado result claim only after a successful Vivado run", async () => {
+			await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "FPGA agent", tools: ["read_file", "write_file", "run_shell"] }));
+			const claim = "The block design has been validated and saved.";
+			const answerAfter = async (command: string) => {
+				const model = fakeModel([`@tool run_shell\ncommand: ${command}\n@end`, claim, claim]);
+				const session = await open(model, false);
+				const done = idleAfterWork(session);
+				session.send("Run add_ila.tcl in Vivado.");
+				await done;
+				return (session.events.filter((e) => e.type === "agent").at(-1) as { text: string }).text;
+			};
+			// A run that mentions Vivado and succeeds supports the claim.
+			expect(await answerAfter("echo vivado -mode batch -source add_ila.tcl")).toBe(claim);
+			// A failed Vivado run, or a successful command that is not Vivado, does not.
+			expect(await answerAfter("vivado-not-installed-xyz -mode batch -source add_ila.tcl")).toContain("Not confirmed");
+			expect(await answerAfter("echo hello")).toContain("Not confirmed");
+		});
 	});
 
 	it("passes a message sent while it is working to the model as steering", async () => {
