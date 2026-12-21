@@ -32,6 +32,15 @@ describe("report citations", () => {
 		expect(check("README.md lines 3-5: the base design.", [], "Use these excerpts. README.md lines 3-5: RFSoC-PYNQ base design.")).toEqual([]);
 	});
 
+	it.each([
+		["en", "First use read_file on these exact workspace-relative paths: README.md lines 1-8, ip_before.rpt lines 10-15.", "Use these excerpts. README.md lines 1-8: the base design. ip_before.rpt lines 10-15: 94 IP."],
+		["ja", "まず README.md の 1-8 行目と ip_before.rpt の 10-15 行目を読んでください。", "次の抜粋を使ってください。README.md の 1-8 行目: ベースデザイン。ip_before.rpt の 10-15 行目: 94 IP。"],
+	])("[%s] a request to read lines is not an excerpt of them (Codex REPORT.md)", (_lang, readRequest, excerpts) => {
+		const report = "- README.md lines 1-8: overview.\n- ip_before.rpt lines 10-15: IP count.\n";
+		expect(check(report, [], readRequest).map((p) => p.cite)).toEqual(["README.md lines 1-8", "ip_before.rpt lines 10-15"]);
+		expect(check(report, [], excerpts)).toEqual([]);
+	});
+
 	it("a read of other lines or a failed read does not support a citation", () => {
 		const partial = step("read_file", "boards/rfsoc/base/base.py", "ok", "boards/rfsoc/base/base.py, lines 1-20 of 138\n 1| #");
 		expect(check("boards/rfsoc/base/base.py:26 defines the class.", [partial]).map((p) => p.cite)).toEqual(["boards/rfsoc/base/base.py:26"]);
@@ -45,6 +54,20 @@ describe("report citations", () => {
 		expect(problems[0]!.reason).toMatch(/exists/);
 		// A file that really is absent may be reported missing.
 		expect(check("The file `docs/missing.md` was not found.", [])).toEqual([]);
+	});
+
+	it("a statement about a file needs that file read, searched or mapped this turn (live reruns wrote with no reads)", () => {
+		const prompt = "Write PROJECT_REVIEW.md. First read README.md lines 1-10. Use search_code in boards/rfsoc/base/base.tcl; check boards/rfsoc/base/base.py for the overlay class.";
+		// Branch rerun fix-2: no step at all, then facts about base.py.
+		const fix2 = "## Python Entry Point\nThe Python entry point for the project is located in the file `boards/rfsoc/base/base.py`. This file contains the `Overlay` class.\n";
+		expect(check(fix2, [], prompt).map((p) => p.cite)).toEqual(["boards/rfsoc/base/base.py"]);
+		// The same statement after reading the file, or searching it, is fine.
+		expect(check(fix2, [BASE_PY], prompt)).toEqual([]);
+		expect(check(fix2, [step("search_code", "boards/rfsoc/base", "ok", "boards/rfsoc/base/base.py:26: class BaseOverlay(pynq.Overlay):")], prompt)).toEqual([]);
+		// Listing an unread file as unverified is honest.
+		expect(check("## Unverified Items\n- `boards/rfsoc/base/base.tcl`: not read, so the block design is unverified.\n", [], prompt)).toEqual([]);
+		// A bare name resolves through the request's own paths.
+		expect(check("The `base.py` file contains the overlay class.", [], prompt).map((p) => p.cite)).toEqual(["boards/rfsoc/base/base.py"]);
 	});
 
 	it("only documents are checked, and paths in code fences are quoted text", () => {

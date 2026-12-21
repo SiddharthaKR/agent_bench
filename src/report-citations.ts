@@ -5,6 +5,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { SessionEvent } from "./shared/api.ts";
+import { UNCERTAIN } from "./bench-evidence.ts";
 
 type Step = Extract<SessionEvent, { type: "step" }>;
 export interface CitationProblem { cite: string; reason: string }
@@ -15,6 +16,7 @@ const PATH = String.raw`[A-Za-z0-9_\-./\\]*[A-Za-z0-9_\-]\.[A-Za-z][A-Za-z0-9]{0
 const CITE = new RegExp(String.raw`(${PATH}):(\d+)(?:\s*[-–]\s*(\d+))?|(${PATH})\x60?\s*(?:,\s*|\(\s*)?lines?\s+(\d+)(?:\s*[-–]\s*(\d+))?|(${PATH})\x60?\s*の\s*(\d+)(?:\s*[-–〜~]\s*(\d+))?\s*行目?`, "g");
 const MISSING = /\b(?:is|was|are|were)\s+(?:missing|not\s+found|absent|not\s+present)\b|\b(?:does|do)\s*(?:not|n't)\s+exist\b|\b(?:could|can)\s*(?:not|n't)\s+be\s+found\b|見つかりません|見つからない|存在しません|存在しない/i;
 const PATH_TOKEN = new RegExp(PATH, "g");
+const READ_REQUEST = /\b(?:read|read_file|search|search_code|open|check|inspect|look\s+at)\b|読んで|読み|読む|検索|開いて|確認して/i;
 
 interface Cite { cite: string; file: string; from: number; to: number }
 
@@ -62,7 +64,8 @@ export function reportCitationProblems(input: { path: string; content: string; s
 	if (!DOCUMENT.test(input.path)) return [];
 	const prose = input.content.replace(/(```|~~~)[\s\S]*?\1/g, " ");
 	const seen = seenLines(input.steps);
-	const supplied = citesIn(input.prompt);
+	// A citation the user quoted is evidence; one the user asks to read or search is not (Codex REPORT.md: "use read_file on README.md lines 1-8").
+	const supplied = input.prompt.split(/(?<=[.!?])\s+|(?<=[。！？])|\n+/).filter((sentence) => !READ_REQUEST.test(sentence)).flatMap(citesIn);
 	const problems: CitationProblem[] = [];
 	for (const cite of citesIn(prose)) {
 		if (covered(cite, seen)) continue;
@@ -78,6 +81,26 @@ export function reportCitationProblems(input: { path: string; content: string; s
 			const full = path.resolve(input.workspace, rel);
 			if (!full.startsWith(path.resolve(input.workspace)) || !fs.existsSync(full) || !fs.statSync(full).isFile()) continue;
 			problems.push({ cite: rel, reason: `it exists at ${rel}` });
+		}
+	}
+	// A statement about a workspace file needs that file in this turn's evidence: a read, a search hit or a map line, or a
+	// line citation in the user's request. Saying the file is unverified is honest (live reruns wrote with no reads).
+	const evidenced = (rel: string) => input.steps.some((s) => s.status === "ok" && (s.tool === "read_file" || s.tool === "search_code" || s.tool === "repo_map")
+		&& (samePath(String(s.target ?? ""), rel) && s.tool === "read_file" || String(s.result ?? "").replace(/\\/g, "/").toLowerCase().includes(norm(rel))))
+		|| supplied.some((s) => samePath(s.file, rel));
+	const requestPaths = (input.prompt.match(PATH_TOKEN) ?? []).map((p) => p.replace(/\\/g, "/"));
+	const resolve = (token: string): string | undefined => {
+		const rel = token.replace(/\\/g, "/").replace(/^\.\//, "");
+		const isFile = (r: string) => { const full = path.resolve(input.workspace, r); return full.startsWith(path.resolve(input.workspace)) && fs.existsSync(full) && fs.statSync(full).isFile(); };
+		if (isFile(rel)) return rel;
+		return requestPaths.find((p) => p.toLowerCase().endsWith(`/${rel.toLowerCase()}`) && isFile(p));
+	};
+	for (const sentence of prose.split(/(?<=[.!?。])\s+|\n+/)) {
+		if (UNCERTAIN.test(sentence) || MISSING.test(sentence)) continue;
+		for (const token of sentence.match(PATH_TOKEN) ?? []) {
+			const rel = resolve(token);
+			if (!rel || evidenced(rel) || problems.some((p) => samePath(p.cite.replace(/(?::\d.*|\s+lines?\s.*|\s*の\s*\d.*)$/, ""), rel))) continue;
+			problems.push({ cite: rel, reason: "this turn did not read, search or map it" });
 		}
 	}
 	return problems;
