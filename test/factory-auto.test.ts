@@ -707,6 +707,20 @@ endmodule
 		expect(out.text).toMatch(reason);
 	}, 60000);
 
+	// UI check 2026-12-21: GPT-OSS benches that did not compile or never finished went back to the RTL worker, which
+	// could not edit them. Only a fault in the bench itself is marked for the bench writer; a mismatch never is.
+	it.skipIf(!hasSimulator).each([
+		["a bench with a syntax error", depthBench("PASS: depth 32").replace("int n = 0;", "int n = 0\n\tint i;"), true, false, true],
+		["a silent bench", "module quiet_tb; initial $finish; endmodule\n", true, false, true],
+		["a known-bad implementation (depth left at 16)", depthBench("PASS: depth 32"), false, false, false],
+		["an RTL syntax error under a valid bench", depthBench("PASS: depth 32"), true, true, false],
+	])("marks %s as a bench fault only when the bench itself is at fault", async (_name, bench, changeDepth, breakRtl, invalid) => {
+		const out = await acceptance(bench, changeDepth, breakRtl);
+		expect(out.code).not.toBe(0);
+		if (invalid) expect(out.text.split(/\r?\n/)[0]).toMatch(/^FAIL: BENCH INVALID: /);
+		else expect(out.text).not.toContain("BENCH INVALID");
+	}, 60000);
+
 	it.skipIf(!hasSimulator)("runs a verification-only task without any editing worker or promotion", async () => {
 		const root = await copyFixture();
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
@@ -1029,7 +1043,7 @@ endmodule
 		}
 	}, 120000);
 
-	async function acceptance(bench: string, changeDepth: boolean) {
+	async function acceptance(bench: string, changeDepth: boolean, breakRtl = false) {
 		const root = await copyFixture();
 		const runs = await mkdtemp(path.join(tmpdir(), "factory-auto-runs-"));
 		dirs.push(runs);
@@ -1042,6 +1056,10 @@ endmodule
 			if (changeDepth) {
 				const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
 				await writeFile(top, (await readFile(top, "utf8")).replace(".DEPTH(16)", ".DEPTH(32)"));
+			}
+			if (breakRtl) {
+				const top = path.join(candidate.workspace, "hw", "rtl", "stream_top.sv");
+				await writeFile(top, (await readFile(top, "utf8")).replace("endmodule", "\tassign = ;\nendmodule"));
 			}
 			await mkdir(path.join(candidate.workspace, "factory", "tests"), { recursive: true });
 			await writeFile(path.join(candidate.workspace, "factory", "tests", "acceptance_tb.sv"), bench);

@@ -739,7 +739,8 @@ export async function prepareAutoFactory(folder: string, request: string, option
 		// The .xpr change comes before the checks, so every check passes on the same final revision. Idempotent on repair rounds.
 		...(checkConfig.integrate ? [command("integrate", "Add the new file to the Vivado project")] : []),
 		...(checkConfig.regression ? [gated(command("regression", "Repeat the project's bench", { goTo: "implement", maxRounds: 3 }))] : []),
-		gated(command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3 })),
+		// UI check 2026-12-21: a bench that is itself broken goes back to its writer; a mismatch still goes to the implementer.
+		gated(command("acceptance", "Check the requested change", { goTo: "implement", maxRounds: 3, ...(!existingOnly ? { routes: [{ output: "FAIL: BENCH INVALID: ", goTo: "testbench" }] } : {}) })),
 		...(checkConfig.elaboration ? [command("elaboration", "Check the added module is in the design", { goTo: "implement", maxRounds: 3 })] : []),
 		// No repair loop: a missing or failing Vivado is not something the implementer can fix.
 		...(checkConfig.integration ? [command("integration", "Check the new file in the Vivado project")] : []),

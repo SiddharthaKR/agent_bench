@@ -4,6 +4,7 @@
  * the screen can show, and edits can wait for the user's yes or no.
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
+import { factoryTextJa } from "./factory/text-ja.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
 import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
@@ -165,7 +166,7 @@ export function factoryFinalText(final: import("./types.ts").FactoryFinal, ja = 
 			: final.verified
 				? (ja ? `ファクトリー実行 ${final.run}: 検証済みです。適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, not applied. The open project is unchanged.`)
 				: (ja ? `ファクトリー実行 ${final.run}: ${FACTORY_STATUS_JA[final.status] ?? final.status}。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: ${final.status}, not verified. Nothing was applied; the open project is unchanged.`);
-	return `${lead}\n\n${final.text}`;
+	return `${lead}\n\n${ja ? factoryTextJa(final.text) : final.text}`;
 }
 
 const PROJECT_FILE_RE = /[\w./\\-]+\.(?:v|sv|vh|svh|vhd|vhdl|xdc|tcl|py|ts|json|md)\b/i;
@@ -992,9 +993,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates, choice: preview.choice ?? "project", ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project.trim() } : {}), ...structuredClone(requestFindings(typed)) };
 						return undefined;
 					}
+					// The card is in the session language; the model and the run record keep the English plan.
+					const shownPlan = options.responseLanguage === "ja" ? factoryTextJa(preview.text) : preview.text;
 					const accepted = await requestApproval({
 						type: "proposal", id: toolCall.id, path: "run_workflow: factory task", kind: "command", label: "Run factory task",
-						command: preview.text, isNew: true, diff: lineDiff("", preview.text),
+						command: shownPlan, isNew: true, diff: lineDiff("", shownPlan),
 					// A run the harness routed (not chosen by the model) always waits for the user's approval of its plan.
 					}, askFirst || toolCall.id.startsWith("factory-route-"));
 					if (!accepted) {

@@ -438,7 +438,7 @@ it.each([
 ])("stops after the RTL edit when the user asks (%s)", async (_locale, request, language) => {
 	const { model, cards, steps, runs } = await factoryTurn(["Stopped as asked."], request, { language });
 	expect(cards.map((c) => c.label)).toEqual(["Run factory task"]);
-	expect(cards[0]!.command).toContain("Stops after: Change sync_fifo (implement).");
+	expect(cards[0]!.command).toContain(language ? "停止位置: Change sync_fifo（implement）の後。" : "Stops after: Change sync_fifo (implement).");
 	expect(runs).toHaveLength(1);
 	const saved = JSON.parse(await readFile(path.join(root, "runs", "workflow-runs", runs[0]!, "run.json"), "utf8")) as { state: { status: string; stoppedAtStep?: number; verifiedCandidate?: unknown; steps: { stepId: string; status: string }[] } };
 	expect(saved.state.status).toBe("stopped");

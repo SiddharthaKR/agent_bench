@@ -270,6 +270,10 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 			if (step.onFail.routeByOutput !== undefined && (step.type !== "command" || typeof step.onFail.routeByOutput !== "boolean" || hasRepairStep(step, workflow.steps))) {
 				problems.push(`Step "${step.id}" can route by output only as a command with a backward retry.`);
 			}
+			if (step.onFail.routes !== undefined && (step.type !== "command" || !Array.isArray(step.onFail.routes)
+				|| !step.onFail.routes.every((route) => typeof route?.output === "string" && route.output !== "" && seen.has(route.goTo)))) {
+				problems.push(`Step "${step.id}" can route a failure only back to an earlier step.`);
+			}
 		}
 		if (step.type === "agent" && step.failureFrom !== undefined && (!Array.isArray(step.failureFrom)
 			|| !step.failureFrom.every((id) => typeof id === "string" && workflow.steps.slice(0, stepIndex).some((earlier) => earlier.id === id)))) {
@@ -773,7 +777,11 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	};
 	// Every failure route (sequential, parallel group, graph loop, resume) asks here, so the strict range is enforced once.
 	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, fallback: number): number => {
-		const target = routeRepair(failedIndex, outcome, fallback);
+		// A declared route (a broken acceptance bench goes to its writer, not the RTL worker) wins over the default.
+		const said = `${outcome.text}\n${outcome.failureEvidence?.message ?? ""}`;
+		const route = workflow.steps[failedIndex]!.onFail?.routes?.find((r) => said.includes(r.output));
+		const routed = route ? workflow.steps.findIndex((step, index) => index < failedIndex && step.id === route.goTo && step.enabled !== false) : -1;
+		const target = routed >= 0 ? routed : routeRepair(failedIndex, outcome, fallback);
 		if (options?.strict && target >= 0 && target < range.fromIndex) {
 			state.log.push(`${workflow.steps[failedIndex]!.name} failed. A repair would go back to ${workflow.steps[target]!.name}, outside the approved steps, so the run stopped.`);
 			return -1;

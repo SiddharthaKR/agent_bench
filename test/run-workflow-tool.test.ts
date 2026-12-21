@@ -317,7 +317,8 @@ it.each([
 	session.send(request);
 	await idle;
 	expect(cards.map((c) => c.label)).toEqual(["Run factory task"]);
-	expect(cards[0]!.command).toContain("May change: nothing (verification only)");
+	// The card is in the session language; the run record the model reads keeps the English plan.
+	expect(cards[0]!.command).toContain(language ? "変更してよいファイル: なし（検証のみ）" : "May change: nothing (verification only)");
 	const step = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
 	expect(step?.result).toContain("May change: nothing (verification only)");
 	expect(step?.result).toContain("Changed files: none");
@@ -355,8 +356,10 @@ it.each([
 	const { step, cards, calls } = await withApproval(folder, request, async () => false, language);
 	expect(cards).toHaveLength(1);
 	expect(cards[0]).toMatchObject({ kind: "command", label: "Run factory task" });
-	expect(cards[0]!.command).toContain("Target: sync_fifo in hw/rtl/sync_fifo.sv");
-	expect(cards[0]!.command).toContain("May change: hw/rtl/sync_fifo.sv, hw/rtl/stream_top.sv");
+	// UI check 2026-12-21: the Japanese card was English; names and paths stay verbatim.
+	expect(cards[0]!.command).toContain(language ? "対象: hw/rtl/sync_fifo.sv の sync_fifo" : "Target: sync_fifo in hw/rtl/sync_fifo.sv");
+	expect(cards[0]!.command).toContain(language ? "変更してよいファイル: hw/rtl/sync_fifo.sv, hw/rtl/stream_top.sv" : "May change: hw/rtl/sync_fifo.sv, hw/rtl/stream_top.sv");
+	if (language) expect(cards[0]!.command).not.toMatch(/^(?:Target|May change|Checks|Limit):/m);
 	expect(step?.status).toBe("rejected");
 	expect(calls).toBe(2);
 	await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
@@ -475,8 +478,8 @@ describe.skipIf(!hasIcarus)("applying a verified factory change from chat", () =
 		["apply refused after the project changed", true, { beforeApply: async () => { await writeFile(path.join(folder, "hw", "rtl", "stream_top.sv"), "// changed by the user\n"); } }, /^Factory run \S+: verified, but the apply was refused\. The open project is unchanged\./, "Apply refused:"],
 		["checks failed", false, { depth: "24" }, /^Factory run \S+: failed, not verified\. Nothing was applied; the open project is unchanged\./, "First failure ("],
 		// REL3-A6 Qwen3 LM4 Factory probe: the Japanese lead kept the English status word ("failed。").
-		["checks failed, in Japanese", false, { depth: "24", japanese: true }, /^ファクトリー実行 \S+: 失敗しました。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。/, "First failure ("],
-		["verified, apply declined, in Japanese", false, { japanese: true }, /^ファクトリー実行 \S+: 検証済みです。適用していません。開いているプロジェクトは変更されていません。/, "Not applied to the open project."],
+		["checks failed, in Japanese", false, { depth: "24", japanese: true }, /^ファクトリー実行 \S+: 失敗しました。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。/, "最初の失敗（"],
+		["verified, apply declined, in Japanese", false, { japanese: true }, /^ファクトリー実行 \S+: 検証済みです。適用していません。開いているプロジェクトは変更されていません。/, "開いているプロジェクトには適用していません。"],
 	] as const)("ends the turn with the recorded result when %s", async (_name, accept, options, lead, line) => {
 		const { reply, afterResult, session, replies, top } = await verifiedFactoryChat(accept, undefined, { ...options, claim });
 		expect(reply).toMatch(lead);

@@ -132,6 +132,18 @@ function fail(message) {
 function failResult(result) {
 	return fail((result.kind === "unavailable" ? "UNAVAILABLE: " : result.kind === "inconclusive" ? "INCONCLUSIVE: " : "") + result.reason);
 }
+// UI check 2026-12-21: a broken acceptance bench goes back to its writer; the RTL worker cannot edit it. A compile
+// failure counts only when every error names a bench file: an RTL error, or a port the RTL changed, stays with the RTL.
+function benchFault(result) {
+	if (result.ok || result.kind !== "invalid" || (check.contract && result.queue?.verdict.kind === "mismatch")) return false;
+	if (!/^compilation failed/.test(result.reason)) return true;
+	const benches = check.files.map((file) => path.resolve(file).toLowerCase());
+	const errors = result.text.split(/\\r?\\n/).filter((line) => /:\\d+:/.test(line) && !/:\\d+:\\s*warning\\b/i.test(line));
+	return errors.length > 0 && errors.every((line) => {
+		const at = /^(.*?\\.(?:sv|svh|v|vh)):\\d+:/i.exec(line.trim());
+		return !!at && benches.includes(path.resolve(at[1]).toLowerCase()) && !/\\b(?:port|Unknown module type|Unable to bind)\\b/i.test(line);
+	});
+}
 function show(result) {
 	const text = (result.stdout ?? "") + (result.stderr ?? "");
 	if (text) process.stdout.write(text.endsWith("\\n") ? text : text + "\\n");
@@ -627,6 +639,9 @@ for (const each of tops) {
 			const watch = check.baseline && check.target ? { inputs: check.inputs ?? [], ports: check.ports ?? [], reset: check.reset, optional: true, contract: check.contract }
 				: check.contract ? { inputs: [], ports: [], contract: check.contract } : undefined;
 			result = simulate(files, each, limit.seconds, watch ? (check.target ?? check.contract?.module) : undefined, limit.note, watch);
+		// First line, so the workflow's failure text always carries it.
+		const benchAtFault = name === "acceptance" && benchFault(result);
+		if (benchAtFault) fail("BENCH INVALID: " + (tops.length > 1 ? each + ": " : "") + result.reason);
 		show({ stdout: result.text });
 		if (result.kind === "unavailable") return failResult(result);
 		if (result.kind === "inconclusive") return fail("INCONCLUSIVE: " + each + ": " + result.reason);
@@ -634,7 +649,7 @@ for (const each of tops) {
 		// is recorded, not a stop. It must pass after the repair like every other project bench.
 		if (!result.ok && check.baseline && result.kind === "mismatch") { failing.push(each); texts[each] = result.text; queues[each] = result.queue; continue; }
 		if (!result.ok && check.contract && result.queue?.verdict.kind === "mismatch") return fail(check.baseline ? result.queue.verdict.text : withOverlap(result.queue.verdict));
-		if (!result.ok) return fail((tops.length > 1 ? each + ": " : "") + result.reason);
+		if (!result.ok) return benchAtFault ? undefined : fail((tops.length > 1 ? each + ": " : "") + result.reason);
 		const gate = check.contract && !check.baseline ? acceptGate(result.queue, check.contract) : undefined;
 		if (gate) return fail(gate);
 		if (check.contract && !check.baseline) console.log("independent check (" + each + "): no " + check.contract.requirement.id + " discrepancy in " + check.contract.module + (result.queue.verdict.missing.length ? "; not exercised: " + result.queue.verdict.missing.join(", ") : ""));

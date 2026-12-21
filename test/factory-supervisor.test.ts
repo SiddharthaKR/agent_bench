@@ -364,6 +364,32 @@ it("rejects a comment-only re-edit of a failed revision without rerunning its ch
 	expect(result.log.join("\n")).toContain("saved a revision an earlier round failed with");
 });
 
+// UI check 2026-12-21: a broken acceptance bench went back to the RTL worker three times; it could not edit the bench.
+it.each([
+	["a bench fault goes to the bench writer only", "FAIL: BENCH INVALID: compilation failed for acceptance_tb\ntb.sv:3: syntax error", ["fix", "bench", "bench"]],
+	["a design mismatch still goes to the RTL worker", "FAIL: in_ready depth check: accepted words expected 32 observed 16", ["fix", "bench", "fix", "bench"]],
+])("routes %s", async (_name, diagnostic, expected) => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
+	await writeFile(join(workspace, "tb.sv"), "module tb; endmodule\n");
+	const calls: string[] = [];
+	let n = 0;
+	const sim: WorkflowStep = { ...check, onFail: { goTo: "fix", maxRounds: 3, routes: [{ output: "FAIL: BENCH INVALID: ", goTo: "bench" }] } };
+	const run = create([owned("fix", "rtl.sv"), owned("bench", "tb.sv"), sim], async step => {
+		calls.push(step.id);
+		const file = step.id === "fix" ? "rtl.sv" : "tb.sv";
+		await writeFile(join(workspace, file), `module ${step.id}; wire w${++n}; endmodule\n`);
+		return { ok: true, text: "saved" };
+	}, failing(1, () => diagnostic));
+	const result = await finish(run);
+	expect(result.status, result.log.join("\n")).toBe("done");
+	expect(calls.filter((id) => id !== "review")).toEqual(expected);
+});
+
+it("rejects a failure route that does not go back to an earlier step", () => {
+	const steps: WorkflowStep[] = [owned("fix", "rtl.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 2, routes: [{ output: "X", goTo: "later" }] } }, owned("later", "b.sv")];
+	expect(validateWorkflow({ id: "w", name: "W", task: "t", vars: {}, steps })).toContain('Step "sim" can route a failure only back to an earlier step.');
+});
+
 it("gives a routed board step one attempt after repeated RTL failures used the round budget", async () => {
 	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
 	await writeFile(join(workspace, "wrapper.sv"), "module w; endmodule\n");

@@ -186,6 +186,8 @@ export interface OnFail {
 	maxRounds: number;
 	/** On a command failure, prefer the earlier agent that owns the reported file. */
 	routeByOutput?: boolean;
+	/** On a command failure whose output contains `output` verbatim, go back to `goTo` instead (first match wins). */
+	routes?: { output: string; goTo: string }[];
 }
 
 /** Structured result of one simulation run. Only "passed" with checks above zero proves functional success. */

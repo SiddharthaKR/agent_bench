@@ -27,6 +27,10 @@ beforeEach(async () => {
 afterEach(async () => { await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); });
 
 const SENTINEL = "FINDING-7f3a: the full comparison on line 19 uses DEPTH - 1.";
+// The plan card is shown in the session language; only the label changes, the context text stays verbatim.
+const contextLabel = (language?: "ja") => (language === "ja" ? "参考情報: " : "Context: ");
+const contextLine = (language: "ja" | undefined, rest: RegExp) => new RegExp("^" + contextLabel(language) + rest.source, "m");
+
 const requests = [
 	["English", "Change the FIFO depth to 32, preserve latency and verify.", undefined],
 	["Japanese", "FIFO の深さを 32 に変更し、レイテンシを保って検証してください。", "ja" as const],
@@ -95,8 +99,10 @@ describe("REL3-J handoff findings reach the repair worker", () => {
 		// Same editable files, tools, protections, checks and stages; the plan says the findings are used.
 		expect(autoWorkflowShape(handed.saved!.workflow)).toBe(plainShape);
 		const handedPlan = handed.cards[0]!.command!;
-		expect(handedPlan.split("\n").filter((l) => !l.startsWith("Context:"))).toEqual(plainPlan.split("\n").filter((l) => !l.startsWith("Context:")));
-		expect(handedPlan).toMatch(/^Context: findings from "FPGA Agent: FIFO investigation" go to the repair worker only/m);
+		expect(handedPlan.split("\n").filter((l) => !l.startsWith(contextLabel(language)))).toEqual(plainPlan.split("\n").filter((l) => !l.startsWith(contextLabel(language))));
+		expect(handedPlan).toMatch(language === "ja"
+			? contextLine(language, /「FPGA Agent: FIFO investigation」の調査結果は未確認の参考情報として修正ワーカーにだけ渡します/)
+			: contextLine(language, /findings from "FPGA Agent: FIFO investigation" go to the repair worker only/));
 	}, 120000);
 
 	it.each(requests)("withholds findings whose files changed since the plan was sent, or that record no revisions (%s)", async (_locale, request, language) => {
@@ -104,12 +110,12 @@ describe("REL3-J handoff findings reach the repair worker", () => {
 		const observed = await observedNow(files);
 		await writeFile(path.join(folder, files[0]!), (await readFile(path.join(folder, files[0]!), "utf8")) + "\n// edited after the investigation\n");
 		const stale = await factoryTurn(handoffMessage(request, SENTINEL, observed), request, { language });
-		expect(stale.cards[0]!.command).toMatch(/^Context: earlier findings not used: hw\/rtl\/sync_fifo\.sv changed since the investigation/m);
+		expect(stale.cards[0]!.command).toMatch(contextLine(language, /earlier findings not used: hw\/rtl\/sync_fifo\.sv changed since the investigation/));
 		expect(stale.workers.some((w) => w.text.includes("FINDING-7f3a"))).toBe(false);
 		await rm(path.join(root, "runs"), { recursive: true, force: true });
 
 		const unrevisioned = await factoryTurn(handoffMessage(request, SENTINEL, {}), request, { language });
-		expect(unrevisioned.cards[0]!.command).toMatch(/^Context: earlier findings not used: .*no file revisions/m);
+		expect(unrevisioned.cards[0]!.command).toMatch(contextLine(language, /earlier findings not used: .*no file revisions/));
 		expect(unrevisioned.workers.some((w) => w.text.includes("FINDING-7f3a"))).toBe(false);
 	}, 120000);
 
@@ -186,7 +192,7 @@ describe("REL3-A6/J3 handoff coverage and read-time revisions", () => {
 		// The record says two files were read; only one revision survived.
 		const summary = [HANDOFF_FINDINGS_LEAD, SENTINEL, formatObserved(first, 2)].join("\n\n");
 		const turn = await factoryTurn(`Earlier session "FPGA Agent: FIFO investigation":\n${summary}\n\n${request}`, request, { language });
-		expect(turn.cards[0]!.command).toMatch(/^Context: earlier findings not used: the handoff records 1 of 2 file revisions/m);
+		expect(turn.cards[0]!.command).toMatch(contextLine(language, /earlier findings not used: the handoff records 1 of 2 file revisions/));
 		expect(turn.workers.some((w) => w.text.includes("FINDING-7f3a"))).toBe(false);
 		// Complete, both unchanged: used.
 		await rm(path.join(root, "runs"), { recursive: true, force: true });
