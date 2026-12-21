@@ -815,6 +815,26 @@ describe("session", () => {
 		});
 	});
 
+	describe("RFSoC board live: reports need this turn's evidence", () => {
+		const report = "@tool write_file\npath: REPORT.md\n---\n# Report\n- base.py lines 24-35: defines the class.\n@end";
+		for (const [locale, ja] of [["English", false], ["Japanese", true]] as const) {
+			it(`refuses a report that cites unread lines, then writes it after the read (${locale})`, async () => {
+				await writeFile(path.join(workspace, "base.py"), Array.from({ length: 40 }, (_, i) => `# line ${i + 1}`).join("\n") + "\n");
+				const model = fakeModel([report, "@tool read_file\npath: base.py\n@end", report, "Saved REPORT.md."]);
+				const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: false, fetchFn: model.fetchFn, exec: okExec, ...(ja ? { responseLanguage: "ja" as const } : {}) });
+				const done = idleAfterWork(session);
+				session.send(ja ? "REPORT.md にレポートを書いて" : "Write a report to REPORT.md.");
+				await done;
+				const steps = session.events.filter((e) => e.type === "step" && e.status !== "running") as Extract<SessionEvent, { type: "step" }>[];
+				expect(steps.map((s) => `${s.tool}:${s.status}`)).toEqual(["write_file:blocked", "read_file:ok", "write_file:ok"]);
+				expect(String(steps[0]!.result)).toContain(ja ? "根拠がない参照" : "Nothing was written to REPORT.md");
+				expect(String(steps[0]!.result)).toContain("base.py lines 24-35");
+				expect(await readFile(path.join(workspace, "REPORT.md"), "utf8")).toContain("base.py lines 24-35");
+			});
+
+		}
+	});
+
 	it("passes a message sent while it is working to the model as steering", async () => {
 		const model = fakeModel([WRITE, "Done."]);
 		const session = await open(model, true);

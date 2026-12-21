@@ -7,6 +7,7 @@ import { createQuestionHandler } from "./tools/ask_user.ts";
 import { factoryTextJa } from "./factory/text-ja.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
 import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
+import { reportCitationProblems, reportCitationRefusal } from "./report-citations.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync, readdirSync } from "node:fs";
@@ -980,6 +981,22 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (refusal) {
 					refused.set(toolCall.id, "blocked");
 					return { block: true, reason: refusal };
+				}
+				// A report cites path and line only from this turn's reads, search hits or the user's own excerpts, and does not call
+				// an existing file missing (live RFSoC board reports). Nothing is written; the model is told what to read or drop.
+				if (toolCall.name === "write_file" || toolCall.name === "replace_lines" || toolCall.name === "edit_text") {
+					const file = String(typed.path ?? "");
+					const body = toolCall.name === "edit_text"
+						? String(typed.new_text ?? String(typed.content ?? "").split(/\n={5,}\s*\n/).slice(1).join("\n"))
+						: String(typed.content ?? "");
+					const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+					for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
+					const problems = reportCitationProblems({ path: file, content: body, steps: [...latest.values()], prompt: turnPrompt, workspace: ctx.workspace });
+					if (problems.length) {
+						refused.set(toolCall.id, "blocked");
+						trace.write({ type: "guard", tool: toolCall.name, reason: "report cites unsupported evidence", problems });
+						return { block: true, reason: reportCitationRefusal(file, problems, options.responseLanguage === "ja") };
+					}
 				}
 				if (toolCall.name === "host_run" || toolCall.name === "host_start") {
 					const hostName = String(typed.host ?? "").trim();
