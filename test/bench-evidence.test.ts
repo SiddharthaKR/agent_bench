@@ -59,6 +59,24 @@ describe("K2 per-claim bench evidence", () => {
 		expect(verdicts(honest, [RTL])).toEqual([]);
 	});
 
+	it.each([
+		["en", [
+			// Live RFSoC board overview, qwen3-8b, 2026-12-21: these sentences made the guard replace a grounded overview.
+			"There is no mention of testbenches or simulation scripts in the current inspection, which are crucial for verifying the design.",
+			"Further inspection of the IP core source files and testbenches would be needed to fully understand the design's functionality and integration.",
+			"I cannot confirm what a testbench expects or shows without reading or running it.",
+			"No testbench was found in the files inspected.",
+		], "The testbench has no check for overflow, so it passes."],
+		["ja", [
+			"今回の調査ではテストベンチやシミュレーションスクリプトの記述は見当たりません。",
+			"機能を理解するには IP のソースとテストベンチをさらに調べる必要があります。",
+			"テストベンチの期待は確認できません。",
+		], "テストベンチにはオーバーフローのチェックがないので合格します。"],
+	])("[%s] saying no bench was seen or that one still needs reading is not a bench claim", (_lang, honest, claim) => {
+		for (const sentence of honest) expect(verdicts(sentence, [RTL])).toEqual([]);
+		expect(verdicts(claim, [RTL])).toEqual(["missing"]);
+	});
+
 	it("withholding keeps grounded sentences and their filenames, and says whether evidence was missing or contrary", () => {
 		const answer = "Line 2 of hw/rtl/sync_fifo.sv compares against DEPTH - 1. The testbench tb_fifo.sv passed.";
 		const claims = checkBenchClaims(answer, [RTL]);
