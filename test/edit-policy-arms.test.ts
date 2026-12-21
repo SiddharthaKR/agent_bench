@@ -35,13 +35,50 @@ const prompt = async (tools: readonly string[] | undefined, editPolicy?: EditPol
 const beforeExampleChange = (text: string) => text
 	.replace("\nReplace each <name> with a real value from your task or an earlier result.", "")
 	.replace(/^(\w+): <\1>$/gm, (_line, name: string) => `${name}: ${name === "from" || name === "to" ? "1" : "notes.txt"}`);
+/**
+ * Since DEFAULT_PROFILE_HASH the full profile gained exactly two tool-help changes: the rtl_lint tool (REL3-H) and
+ * search_code's literal=true option with its longer summary. Each must appear exactly once, word for word, and is mapped
+ * back to the earlier shape; any other change to the default prompt still fails the hash.
+ */
+const RTL_LINT_SECTION = [
+	"- rtl_lint: Lint RTL without editing, compiling, simulating, synthesizing or implementing. checks=auto (default) uses the native Vivado RTL linter (synth_design -lint) on an isolated copy of the open Vivado project, else Verilator. checks=vivado, verilator or builtin chooses an engine; a requested engine that cannot run is reported, never replaced by another.",
+	"    files (optional, text): project-relative RTL files for verilator or builtin, separated by spaces or commas",
+	"    checks (optional, text): auto (default), vivado, verilator or builtin",
+	"    top (optional, text): module to lint with Vivado; default: the project's top",
+].join("\n");
+const SEARCH_CODE_ARGS = [
+	"    pattern (required, text): regular expression; plain text if it is not a valid regex",
+	"    path (optional, text): folder or file to search, default the whole project",
+	"    glob (optional, text): only files matching this, for example *.sv or src/**/*.ts",
+	"    ignore_case (optional, text): true to ignore upper/lower case",
+];
+const SEARCH_CODE_SECTION = {
+	now: [
+		"- search_code: Search the project's text files for a regex, or exact text with literal=true. Prints path:line: text. Generated Vivado folders (.Xil, *.runs, *.cache, *.sim) are searched only when named as path.",
+		...SEARCH_CODE_ARGS,
+		"    literal (optional, text): true to search the pattern as exact text, for example data[7]",
+	].join("\n"),
+	before: ["- search_code: Search the project's text files for a regex (or literal text). Prints path:line: text.", ...SEARCH_CODE_ARGS].join("\n"),
+};
+const replaceOnce = (text: string, from: string, to: string) => {
+	expect(text.split(from).length - 1, from).toBe(1);
+	return text.replace(from, () => to);
+};
+const beforeProfileAdditions = (text: string) => {
+	let out = replaceOnce(text, `\n${RTL_LINT_SECTION}\n- `, "\n- ");
+	out = replaceOnce(out, `\n${SEARCH_CODE_SECTION.now}\n- `, `\n${SEARCH_CODE_SECTION.before}\n- `);
+	expect(out).not.toContain("rtl_lint");
+	expect(out).not.toContain("literal=true");
+	expect(out).not.toMatch(/^ {4}literal \(/m);
+	return out;
+};
 
 describe("prompt for the unset policy is byte-identical to before the change", () => {
 	it.each(Object.entries(BEFORE))("%s", async (_name, { tools, hash }) => {
 		expect(sha(beforeExampleChange(await prompt(tools)))).toBe(hash);
 		expect(sha(beforeExampleChange(await prompt(tools, "rewrite")))).toBe(hash);
 	});
-	it("full default profile", async () => { expect(sha(beforeExampleChange(await prompt(undefined)))).toBe(DEFAULT_PROFILE_HASH); });
+	it("full default profile", async () => { expect(sha(beforeProfileAdditions(beforeExampleChange(await prompt(undefined))))).toBe(DEFAULT_PROFILE_HASH); });
 	it("keeps the 150-line rewrite rule and write_file save line for the factory worker", async () => {
 		const text = await prompt(BEFORE.factory.tools);
 		expect(text).toContain("- For files of at most 150 lines, rewrite the whole file with write_file instead of replace_lines.");

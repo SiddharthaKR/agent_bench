@@ -86,6 +86,8 @@ it.each([
 			id: "repair", name: "Repair", type: "agent", agent: "fpga", task: "{task}", model: "small",
 			maxSeconds: 0.4, retry: { ...retry, maxSeconds: 5 },
 			outputs: [{ name: "design", kind: "hdl_source", path: "counter.sv", required: true }], takeover: "default",
+			// A timeout with no saved change fails the step without running checks (af9fcc6); the step retries itself on the fallback.
+			onFail: { goTo: "repair", maxRounds: 2 },
 		};
 		const state = await runWorkflow({
 			root, folder, task: "Drive the count output.", fetchFn,
@@ -95,13 +97,16 @@ it.each([
 			},
 		});
 		expect(state.status, state.log.join("\n")).toBe("done");
+		expect(state.log).toContain("Repair: no change saved to its output files.");
+		expect(state.log).toContain("Repair: recovered code from the reply into counter.sv.");
 		expect(requests[0]).toEqual({ url: primaryUrl + "/chat/completions", model: "small" });
 		expect(requests.length).toBeGreaterThan(1);
 		for (const request of requests.slice(1)) {
 			expect(request).toEqual({ url: (server === "local" ? primaryUrl : backupUrl) + "/chat/completions", model });
 		}
 		expect(state.factory?.attempts.map(attempt => [attempt.server, attempt.model])).toEqual([["local", "small"], [server, model]]);
-		expect(state.factory?.checks.map(check => check.passed)).toEqual([false, true]);
+		// No check runs on the unchanged timed-out design; acceptance runs once, on the fallback's saved change.
+		expect(state.factory?.checks.map(check => check.passed)).toEqual([true]);
 		expect(state.verifiedCandidate?.checkStepIds).toEqual(["acceptance"]);
 	} finally {
 		await rm(root, { recursive: true, force: true });
