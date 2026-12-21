@@ -38,7 +38,12 @@ const failWith = (...messages: string[]): WorkflowDeps["exec"] => {
 	};
 };
 let edits = 0;
-const touch = async (file: string) => writeFile(join(workspace, file), (await readFile(join(workspace, file), "utf8")) + `// edit ${++edits}\n`);
+// Each edit changes code, not only a comment: a comment-only edit is the same revision to the dedup fingerprint (REL3-A6 K7).
+const touch = async (file: string) => {
+	const n = ++edits;
+	const text = await readFile(join(workspace, file), "utf8");
+	await writeFile(join(workspace, file), text.replace(/endmodule\n$/, `wire edit_${n}; // edit ${n}\nendmodule\n`));
+};
 const record = (calls: { step: AgentStep; prompt: string }[], file?: Record<string, string>) => async (step: AgentStep, prompt: string) => {
 	calls.push({ step, prompt });
 	const path = file?.[step.id];

@@ -34,7 +34,15 @@ export class RepairStall {
 	private readonly edits = new Map<string, number>();
 	private sim?: { key: string; count: number; evidence: string[]; refused: number };
 
-	constructor(private readonly workspace: string, private readonly tools: ReadonlySet<string>, private readonly ja: boolean) {}
+	private readonly workspace: string;
+	private readonly tools: ReadonlySet<string>;
+	private readonly ja: boolean;
+
+	constructor(workspace: string, tools: ReadonlySet<string>, ja: boolean) {
+		this.workspace = workspace;
+		this.tools = tools;
+		this.ja = ja;
+	}
 
 	/** Before a run_sim: refuse to rerun byte-identical input that already failed on the same port mismatch after the cue. */
 	beforeSim(files: unknown): StallNote | undefined {

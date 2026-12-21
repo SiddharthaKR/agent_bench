@@ -322,7 +322,7 @@ it("moves the next repair to the fallback server if a timed-out worker saved an 
 	const worker = owned("fix", "rtl.sv", { server: "primary", model: "small", retry: { server: "backup" } });
 	const run = create([worker, { ...check, onFail: { goTo: "fix", maxRounds: 2 } }], async step => {
 		attempts.push(step);
-		await writeFile(join(workspace, "rtl.sv"), `module a; // attempt ${attempts.length}\nendmodule\n`);
+		await writeFile(join(workspace, "rtl.sv"), `module a; wire attempt_${attempts.length}; // attempt ${attempts.length}\nendmodule\n`);
 		return attempts.length === 1 ? { ok: false, text: "Time limit", limit: "time" } : { ok: true, text: "Repaired" };
 	}, failing(1, () => "rtl.sv:1: error: incomplete edit"));
 	const result = await finish(run);
@@ -337,7 +337,8 @@ it("treats an identical diagnostic from the previous round as no progress even w
 	let edits = 0;
 	const run = create([owned("fix", "rtl.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 3 } }], async (_step, prompt) => {
 		prompts.push(prompt);
-		await writeFile(join(workspace, "rtl.sv"), `module a; // edit ${++edits}\nendmodule\n`);
+		const n = ++edits;
+		await writeFile(join(workspace, "rtl.sv"), `module a; wire edit_${n}; // edit ${n}\nendmodule\n`);
 		return { ok: true, text: "edited" };
 	}, failing(2, () => "rtl.sv:1: error: same"));
 	const result = await finish(run);
@@ -346,6 +347,21 @@ it("treats an identical diagnostic from the previous round as no progress even w
 	expect(result.log.join("\n")).toContain("same failure repeated");
 	expect(prompts.map(prompt => prompt.includes("same failure repeated"))).toEqual([false, false, true]);
 	expect(prompts[2]).toContain("rtl.sv:1: error: same");
+});
+
+it("rejects a comment-only re-edit of a failed revision without rerunning its checks", async () => {
+	await writeFile(join(workspace, "rtl.sv"), "module a; wire w; endmodule\n");
+	let edits = 0;
+	let checks = 0;
+	const run = create([owned("fix", "rtl.sv"), { ...check, onFail: { goTo: "fix", maxRounds: 3 } }], async () => {
+		const n = ++edits;
+		await writeFile(join(workspace, "rtl.sv"), `module a; wire w; // attempt ${n}\nendmodule\n`);
+		return { ok: true, text: "edited" };
+	}, async () => ({ code: ++checks === 1 ? 1 : 0, stdout: "", stderr: checks === 1 ? "rtl.sv:1: error: bad" : "", timedOut: false, notFound: false }));
+	const result = await finish(run);
+	expect(result.status).toBe("failed");
+	expect(checks).toBe(1);
+	expect(result.log.join("\n")).toContain("saved a revision an earlier round failed with");
 });
 
 it("gives a routed board step one attempt after repeated RTL failures used the round budget", async () => {
@@ -362,7 +378,8 @@ it("gives a routed board step one attempt after repeated RTL failures used the r
 	expect(calls).toEqual(["fix", "integrate", "fix", "integrate"]);
 });
 
-const edit = (file = "rtl.sv") => { let n = 0; return () => writeFile(join(workspace, file), `module a; // edit ${++n}\nendmodule\n`); };
+// Each edit changes code, not only a comment: a comment-only edit is the same revision to the dedup fingerprint (REL3-A6 K7).
+const edit = (file = "rtl.sv") => { let n = 0; return () => { n++; return writeFile(join(workspace, file), `module a; wire edit_${n}; // edit ${n}\nendmodule\n`); }; };
 
 it("gives a routed owner a fresh attempt ladder each round instead of exhausting the whole-run cap", async () => {
 	await writeFile(join(workspace, "project.json"), JSON.stringify({factory:{servers:["alias","backup"], maxAttempts:2}}));

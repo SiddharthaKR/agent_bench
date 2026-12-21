@@ -20,7 +20,7 @@ describe("desktop package resources", () => {
 	});
 
 	it("is the preview version and the installer filename carries it", () => {
-		expect(manifest.version).toMatch(/^0\.2\.0-preview\.\d+$/);
+		expect(manifest.version).toMatch(/^0\.3\.0-preview\.1$/);
 		const config = createConfig("win32") as BuildConfig & { artifactName?: string };
 		expect(config.artifactName ?? "${productName} Setup ${version}.${ext}").toContain("${version}");
 	});

@@ -1150,7 +1150,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					// bench run gave needs that run. One bounded reminder; then the unsupported sentences are withheld from the
 					// answer, the history and so the handoff, with a localized note and no further model call.
 					let withheld: string | undefined;
-					if (!options.factory && specs.some((spec) => spec.name === "read_file")) {
+					// A harness-written reply (a Factory run's recorded result) states recorded evidence, not a model claim.
+					if (!options.factory && message.provider !== HARNESS_PROVIDER && specs.some((spec) => spec.name === "read_file")) {
 						const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
 						for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
 						const claims = checkBenchClaims(text.join("\n"), [...latest.values()]);
