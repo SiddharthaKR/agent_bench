@@ -228,6 +228,19 @@ function findUseSites(source: string, queryLower: string): string[] {
 	return hits;
 }
 
+const EXAMPLE_OR_BENCH = /(?:^|\/)(?:example_designs?|examples?|tb|tbs|tests?|sim|verif(?:ication)?)\/|(?:^|\/)(?:tb_[^/]*|[^/]*_tb\.[^/]+|[^/]*testbench[^/]*)$/i;
+const AUTHORED = /\.(?:sv|svh|v|vh|vhd|vhdl|xdc|sdc|tcl|py|c|cc|cpp|h|hpp)$/i;
+/**
+ * Default map order when the map is longer than its budget (live RFSoC-PYNQ root, 2026-12-21: alphabetical order showed
+ * only one IP's example designs). 0: the root README and Vivado project and block design files; 1: authored sources;
+ * 2: everything else; 3: example designs and testbenches. Ties stay alphabetical.
+ */
+function mapRole(rel: string): number {
+	if (EXAMPLE_OR_BENCH.test(rel)) return 3;
+	if (/^readme(?:\.[a-z]+)?$/i.test(rel) || /\.(?:xpr|bd)$/i.test(rel)) return 0;
+	return AUTHORED.test(rel) ? 1 : 2;
+}
+
 export async function buildRepoMap(folder: string, options: { recentFiles?: readonly string[]; query?: string } = {}): Promise<RepoMapResult> {
 	const root = path.resolve(folder);
 	let cache = fileCache.get(root);
@@ -275,6 +288,8 @@ export async function buildRepoMap(folder: string, options: { recentFiles?: read
 		if (ra !== undefined && rb !== undefined) return ra - rb;
 		if (ra !== undefined) return -1;
 		if (rb !== undefined) return 1;
+		const roleA = mapRole(a.rel), roleB = mapRole(b.rel);
+		if (roleA !== roleB) return roleA - roleB;
 		return a.rel.localeCompare(b.rel, undefined, { sensitivity: "base" });
 	};
 

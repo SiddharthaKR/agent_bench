@@ -143,6 +143,43 @@ describe("buildRepoMap", () => {
 		expect(map.text).toMatch(/… \d+ more files/);
 	});
 
+	it("puts the project's entry points before example designs and testbenches (live RFSoC-PYNQ root)", async () => {
+		// The alphabetical map of the RFSoC-PYNQ root showed 7 of 441 files, all from one IP's example_designs, and the
+		// model explained that example testbench instead of the board's block design.
+		const dir = await makeTempDir("rm-rank-");
+		const files: Record<string, string> = {
+			"LICENSE": "BSD\n",
+			"README.md": "# RFSoC-PYNQ\n",
+			"boards/ip/address_remap_1.0/example_designs/bfm_design/address_remap_v1_0_tb.sv": "module address_remap_v1_0_tb; endmodule\n",
+			"boards/ip/address_remap_1.0/example_designs/bfm_design/design.tcl": "# example\nproc create_ipi_design {} {}\n",
+			"boards/ip/address_remap_1.0/hdl/address_remap_v1_0.v": "module address_remap_v1_0(input a); endmodule\n",
+			"boards/rfsoc/base/base.py": "class BaseOverlay:\n\tpass\n",
+			"boards/rfsoc/base/base.tcl": "# block design\nproc create_root_design {} {}\n",
+			"boards/rfsoc/base/base/base.xpr": "<Project/>\n",
+			"boards/rfsoc/base/base/base.srcs/sources_1/bd/base/base.bd": "{}\n",
+			"boards/rfsoc/base/base/base.srcs/sources_1/bd/base/ip/base_x/base_x.xci": "{}\n",
+			"boards/rfsoc/base/base/base.srcs/constrs_1/base.xdc": "create_clock -period 10 [get_ports clk]\n",
+		};
+		for (const [rel, text] of Object.entries(files)) {
+			await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+			await writeFile(path.join(dir, rel), text);
+		}
+		const order = (await buildRepoMap(dir)).entries.map((e) => e.path);
+		const at = (rel: string) => order.indexOf(rel);
+		const entry = ["README.md", "boards/rfsoc/base/base/base.xpr", "boards/rfsoc/base/base/base.srcs/sources_1/bd/base/base.bd"];
+		expect(order.slice(0, 3).sort()).toEqual([...entry].sort());
+		for (const rel of ["boards/rfsoc/base/base.tcl", "boards/rfsoc/base/base.py", "boards/rfsoc/base/base/base.srcs/constrs_1/base.xdc", "boards/ip/address_remap_1.0/hdl/address_remap_v1_0.v"]) {
+			expect(at(rel)).toBeLessThan(at("LICENSE"));
+		}
+		expect(order.slice(-2).sort()).toEqual([
+			"boards/ip/address_remap_1.0/example_designs/bfm_design/address_remap_v1_0_tb.sv",
+			"boards/ip/address_remap_1.0/example_designs/bfm_design/design.tcl",
+		]);
+		// Recent files still come first.
+		const recent = (await buildRepoMap(dir, { recentFiles: ["LICENSE"] })).entries.map((e) => e.path);
+		expect(recent[0]).toBe("LICENSE");
+	});
+
 	it("puts recent files first and updates cache when files change", async () => {
 		const dir = await makeTempDir("rm-recent-");
 		await writeFile(path.join(dir, "a.v"), "module a(input x); endmodule\n");
