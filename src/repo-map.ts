@@ -1,6 +1,7 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { CHARS_PER_TOKEN } from "./context.ts";
+import { GENERATED_DIR } from "./tools/paths.ts";
 import type { ToolSpec } from "./types.ts";
 
 export const MAX_REPO_MAP_TOKENS = 1500;
@@ -11,7 +12,7 @@ const MAX_WALK_FILES = 5000;
 const SKIPPED_DIRS = new Set(["node_modules", ".git", "runs", "dist", ".Xil", "__pycache__", ".build"]);
 
 function isSkippedDir(name: string): boolean {
-	return SKIPPED_DIRS.has(name) || /\.(cache|runs|sim)$/i.test(name);
+	return SKIPPED_DIRS.has(name) || GENERATED_DIR.test(name);
 }
 
 const VERILOG_KEYWORDS = new Set([

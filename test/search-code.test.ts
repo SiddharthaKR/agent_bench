@@ -120,4 +120,41 @@ describe("search_code", () => {
 		expect((await search({ pattern: "tx_valid" })).text).toBe("rtl/top.sv:1: assign tx_valid = q;");
 		expect((await search({ pattern: "tx_valid", path: "proj/proj.runs" })).text).toBe("proj/proj.runs/synth_1/runme.log:1: tx_valid noise");
 	});
+	it("skips *.gen before the file budget so generated output cannot drown authored RTL", async () => {
+		const dir = path.join(ws, "proj/proj.gen/sources_1/bd/d/ipshared/hdl");
+		await fs.mkdir(dir, { recursive: true });
+		for (let i = 0; i < 5001; i++) await fs.writeFile(path.join(dir, `g${i}.v`), "wire tx_valid;\n");
+		await put("rtl/top.sv", "assign tx_valid = q;\n");
+		expect((await search({ pattern: "tx_valid" })).text).toBe("rtl/top.sv:1: assign tx_valid = q;");
+	}, 60_000);
+	it("leaves *.gen, *.ip_user_files, nested ipshared and hw_handoff out, but keeps authored .srcs and similar names", async () => {
+		await put("proj/proj.gen/sources_1/bd/d/hdl/d_wrapper.v", "tx_valid gen\n");
+		await put("proj/proj.ip_user_files/ipstatic/x.v", "tx_valid ipuser\n");
+		await put("proj/proj.srcs/sources_1/bd/d/ipshared/abcd/hdl/ip.v", "tx_valid ipshared\n");
+		await put("proj/proj.srcs/sources_1/bd/d/hw_handoff/d.hwh", "tx_valid hwh\n");
+		await put("proj/proj.srcs/sources_1/new/top.sv", "tx_valid srcs\n");
+		await put("synth/s.sv", "tx_valid synth\n");
+		await put("rtl/gen/g.sv", "tx_valid gen_dir\n");
+		await put("rtl/ipshared_fifo/f.sv", "tx_valid ipshared_like\n");
+		await put("rtl/hw_handoff.sv", "tx_valid hw_handoff_file\n");
+		await put("rtl/top.gen.sv", "tx_valid gen_file\n");
+		expect((await search({ pattern: "tx_valid" })).text).toBe([
+			"proj/proj.srcs/sources_1/new/top.sv:1: tx_valid srcs",
+			"rtl/gen/g.sv:1: tx_valid gen_dir",
+			"rtl/hw_handoff.sv:1: tx_valid hw_handoff_file",
+			"rtl/ipshared_fifo/f.sv:1: tx_valid ipshared_like",
+			"rtl/top.gen.sv:1: tx_valid gen_file",
+			"synth/s.sv:1: tx_valid synth",
+		].join("\n"));
+		expect((await search({ pattern: "tx_valid", path: "proj/proj.srcs" })).text).toBe("proj/proj.srcs/sources_1/new/top.sv:1: tx_valid srcs");
+	});
+	it("searches a generated folder or file when it is named as path", async () => {
+		await put("proj/proj.gen/sources_1/bd/d/ipshared/abcd/hdl/ip.v", "tx_valid gen_ipshared\n");
+		await put("proj/proj.ip_user_files/ipstatic/x.v", "tx_valid ipuser\n");
+		await put("proj/proj.srcs/sources_1/bd/d/hw_handoff/d.hwh", "tx_valid hwh\n");
+		expect((await search({ pattern: "tx_valid", path: "proj/proj.gen" })).text).toBe("proj/proj.gen/sources_1/bd/d/ipshared/abcd/hdl/ip.v:1: tx_valid gen_ipshared");
+		expect((await search({ pattern: "tx_valid", path: "proj/proj.ip_user_files" })).text).toBe("proj/proj.ip_user_files/ipstatic/x.v:1: tx_valid ipuser");
+		expect((await search({ pattern: "tx_valid", path: "proj/proj.srcs/sources_1/bd/d/hw_handoff" })).text).toBe("proj/proj.srcs/sources_1/bd/d/hw_handoff/d.hwh:1: tx_valid hwh");
+		expect((await search({ pattern: "tx_valid", path: "proj/proj.srcs/sources_1/bd/d/hw_handoff/d.hwh" })).text).toBe("proj/proj.srcs/sources_1/bd/d/hw_handoff/d.hwh:1: tx_valid hwh");
+	});
 });

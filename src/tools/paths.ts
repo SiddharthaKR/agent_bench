@@ -2,9 +2,19 @@ import { lstatSync, realpathSync } from "node:fs";
 import { mkdir, open, readdir, stat } from "node:fs/promises";
 import * as path from "node:path";
 
-/** Folders a project-wide scan skips. Vivado's generated run, cache and simulation folders are searched only when named. */
+/** Folders a project-wide scan skips. Vivado's generated folders (GENERATED_DIR) are searched only when named. */
 export const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".build", ".xil"]);
-export const GENERATED_DIR = /\.(runs|cache|sim)$/i;
+/**
+ * Vivado-generated folder names: <proj>.runs/.cache/.sim/.gen/.ip_user_files, and the block-design ipshared and
+ * hw_handoff folders nested in .srcs or .gen. Matches whole folder names only, so authored .srcs, synth/, gen/,
+ * ipshared_fifo/ and files such as top.gen.sv stay visible.
+ */
+export const GENERATED_DIR = /^(?:.*\.(?:runs|cache|sim|gen|ip_user_files)|ipshared|hw_handoff)$/i;
+
+/** True when a workspace-relative path names a generated folder or lies inside one. */
+export function inGeneratedDir(rel: string): boolean {
+	return rel.split(/[\\/]/).some((part) => GENERATED_DIR.test(part));
+}
 const SUGGEST_MAX_FILES = 5000;
 
 /**

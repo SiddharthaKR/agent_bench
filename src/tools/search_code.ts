@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { ToolSpec } from "../types.ts";
-import { GENERATED_DIR, resolveInWorkspace, SKIP_DIRS } from "./paths.ts";
+import { GENERATED_DIR, inGeneratedDir, resolveInWorkspace, SKIP_DIRS } from "./paths.ts";
 import { ripgrepCandidates, ripgrepNeedle } from "./ripgrep.ts";
 
 const MAX_MATCHES = 50;
@@ -56,6 +56,8 @@ export const searchCode: ToolSpec = {
 		const glob = String(args.glob ?? "").trim();
 		const globRe = glob ? globRegex(glob) : undefined;
 		const wholePath = glob.includes("/");
+		// A path naming a generated folder (or one inside it) searches everything under it.
+		const namedGenerated = inGeneratedDir(base);
 
 		let rootStat;
 		try { rootStat = await fs.stat(root); } catch { return { ok: false, text: `Not found: ${base || "."}` }; }
@@ -101,7 +103,7 @@ export const searchCode: ToolSpec = {
 				if (Date.now() > deadline) { stopped = `stopped after ${MAX_MS / 1000} s`; return; }
 				const childRel = rel ? `${rel}/${entry.name}` : entry.name;
 				if (entry.isDirectory()) {
-					if (!SKIP_DIRS.has(entry.name.toLowerCase()) && !GENERATED_DIR.test(entry.name)) await walk(path.join(abs, entry.name), childRel);
+					if (!SKIP_DIRS.has(entry.name.toLowerCase()) && (namedGenerated || !GENERATED_DIR.test(entry.name))) await walk(path.join(abs, entry.name), childRel);
 				} else if (entry.isFile() && (!globRe || globRe.test(wholePath ? childRel : path.basename(childRel)))) selected.push({ abs: path.join(abs, entry.name), rel: childRel, named: false });
 			}
 		}

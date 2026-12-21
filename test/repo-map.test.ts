@@ -98,6 +98,39 @@ describe("buildRepoMap", () => {
 		expect(map.text).not.toContain("ignored.v");
 	});
 
+	it("skips *.gen, *.ip_user_files, nested ipshared and hw_handoff but keeps authored .srcs and similar names", async () => {
+		const dir = await makeTempDir("rm-gen-");
+		const put = async (rel: string, text: string) => {
+			await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+			await writeFile(path.join(dir, rel), text);
+		};
+		await put("proj/proj.gen/sources_1/bd/d/hdl/d_wrapper.v", "module gen_wrapper(); endmodule\n");
+		await put("proj/proj.ip_user_files/ipstatic/x.v", "module ipuser(); endmodule\n");
+		await put("proj/proj.srcs/sources_1/bd/d/ipshared/abcd/hdl/ip.v", "module ipshared_core(); endmodule\n");
+		await put("proj/proj.srcs/sources_1/bd/d/hw_handoff/d.hwh", "hwh\n");
+		await put("proj/proj.srcs/sources_1/new/top.sv", "module top(input a); endmodule\n");
+		await put("synth/s.sv", "module s(); endmodule\n");
+		await put("rtl/gen/g.sv", "module g(); endmodule\n");
+		await put("rtl/ipshared_fifo/f.sv", "module f(); endmodule\n");
+		await put("rtl/top.gen.sv", "module tg(); endmodule\n");
+		const map = await buildRepoMap(dir);
+		expect(map.entries.map((e) => e.path).sort()).toEqual([
+			"proj/proj.srcs/sources_1/new/top.sv", "rtl/gen/g.sv", "rtl/ipshared_fifo/f.sv", "rtl/top.gen.sv", "synth/s.sv",
+		]);
+	});
+
+	it("skips *.gen before the walk budget so generated output cannot drown authored RTL", async () => {
+		const dir = await makeTempDir("rm-gen-budget-");
+		const gen = path.join(dir, "proj/proj.gen/sources_1/bd/d/ipshared/hdl");
+		await mkdir(gen, { recursive: true });
+		for (let i = 0; i < 5001; i++) await writeFile(path.join(gen, `g${i}.v`), "");
+		await mkdir(path.join(dir, "rtl"), { recursive: true });
+		await writeFile(path.join(dir, "rtl/top.sv"), "module top(input a); endmodule\n");
+		const map = await buildRepoMap(dir, { query: "top" });
+		expect(map.totalFiles).toBe(1);
+		expect(map.text).toContain("rtl/top.sv: top(a)");
+	}, 60_000);
+
 	it("never exceeds the 1500-token budget and counts remaining files", async () => {
 		const dir = await makeTempDir("rm-budget-");
 		await mkdir(path.join(dir, "src"), { recursive: true });

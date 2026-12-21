@@ -54,6 +54,7 @@ import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { buildProjectContext, CODING_WORKFLOW_GUIDANCE } from "./project-context.ts";
+import { isProjectOverview, ProjectOverview } from "./project-overview.ts";
 
 /** What a usage event reports about the server's limits, so the chat shows the budget actually used. */
 export function usageLimits(server: ServerConfig): { contextLimit: number; temperature?: number } {
@@ -114,6 +115,11 @@ export interface SessionOptions {
 	runWorkflow?: (request: { workflow: string; task: string; project?: string; target?: string; findings?: import("./shared/handoff.ts").HandoffFindings; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
+
+/** A request that rules out repo_map ("without repo_map", repo_mapを使わないで); the overview then does not route it. */
+const REPO_MAP_REFUSED = /\b(?:no|not|without|never|skip|avoid|don'?t\s+use)\s+(?:the\s+|a\s+)?repo[_ ]?map\b|repo[_ ]?map\s*(?:を|は)?\s*(?:使わ|使用しない|使用せず|なし|禁止)/i;
+
+const NO_OVERVIEW_TOOLS = /\b(?:no|without|never|do not|don['’]?t|avoid|skip)\s+(?:(?:use|using|calling|call)\s+)?(?:any\s+)?tools?\b|\b(?:without reading|do not read|don['’]?t read)\s+(?:any\s+)?files\b|ツール(?:を|は)?(?:使わ|使用せず|使用しない|なし|禁止)|ファイルを読ま(?:ず|ない)/i;
 
 /** Tools that change a file. Their calls can wait for the user. */
 const EDIT_TOOLS = FILE_EDIT_TOOLS;
@@ -459,6 +465,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			+ " The user approves the plan, and then you carry it out with all tools.";
 		// REL3-A6 K1: what this accepted turn may do, from the user's own request.
 		let turnScope: TurnScope = "any";
+		// A broad project-overview question in the fpga agent: one controller per accepted request, with a bounded tool budget.
+		const overviewMaxCalls = agentFile.maxTurns ?? 40;
+		let overview: { turn: number; controller: ProjectOverview; routed: boolean; final: "none" | "asked" | "done"; refusals: number; noTools: boolean } | undefined;
 		// REL3-A6 K1: an explanation turn is told only its inspection tools, as plan mode is; a no-edit turn, its checks.
 		const scopedPrompt = (allowed: typeof actSpecs, note: string) => systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(allowed)).replace(actPromptBody, () => promptFor(new Set(allowed.map((spec) => spec.name)))) + note;
 		const explainSystemPrompt = scopedPrompt(planSpecs, "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Do not say what a testbench expects or shows unless you read or ran it in this turn. Suggest any change in words only.");
@@ -467,8 +476,33 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => {
 			const prompt = mode === "plan" ? planSystemPrompt : turnScope === "explain" ? explainSystemPrompt : turnScope === "no-edit" ? noEditSystemPrompt : actSystemPrompt;
-			return initialProjectProfile ? prompt.replace(initialProjectProfile, () => projectProfile) : prompt;
+			return withProfile(overview ? prompt + "\n\n" + overview.controller.guidance : prompt);
 		};
+		function withProfile(prompt: string): string {
+			return initialProjectProfile ? prompt.replace(initialProjectProfile, () => projectProfile) : prompt;
+		}
+		/** A project overview: the fpga agent, a broad question about the open project, and no change asked for. */
+		const isOverviewTurn = (request: string): boolean => {
+			if (options.factory || path.basename(options.agentDir) !== "fpga" || !isProjectOverview(request)) return false;
+			const operation = operationOf(request);
+			return operation === "read-only" || operation === "unclear" || turnScopeOf(request) === "no-edit";
+		};
+		/** The scope of an accepted request; an overview gets a new controller once per request and explanation-only tools. */
+		const scopeFor = (owner: number, request: string): TurnScope => {
+			if (!isOverviewTurn(request)) {
+				overview = undefined;
+				return options.factory ? "any" : turnScopeOf(request);
+			}
+			if (overview?.turn !== owner) overview = {
+				turn: owner, controller: new ProjectOverview(overviewMaxCalls, options.responseLanguage === "ja"),
+				routed: false, final: "none", refusals: 0, noTools: NO_OVERVIEW_TOOLS.test(request),
+			};
+			return "explain";
+		};
+		/** The overview's tool budget is spent: the controller is done, the last slot is reserved, or calls keep being refused. */
+		const overviewSpent = (): boolean => !!overview && (overview.noTools || overview.controller.finish || guard.allowed >= Math.max(1, overviewMaxCalls - 1) || guard.blocked >= 2 || overview.refusals >= 2);
+		/** The final overview answer gets no further reminder model calls; K2 then withholds unsupported bench claims directly. */
+		const settleOverviewReminders = () => { reminded = readReminded = benchReminded = verificationReminded = true; };
 		const hostManager = new HostManager(path.resolve(options.workspace));
 		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number; hostCallApproved?: boolean; vivadoRoot?: string } = {
 			smallFileLines: agentFile.smallFileLines,
@@ -713,7 +747,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		runSubagent = createSubagentRunner({ ...options, task: "", onStep: (line) => note(line) }, trace,
 			() => deadline?.remaining());
 
-		const makeStream = (server: ServerConfig) => createStreamFn({
+		const makeStream = (server: ServerConfig, tools: typeof activeSpecs = activeSpecs) => createStreamFn({
 			server,
 			serverId: !escalated ? options.serverId : undefined,
 			speculativeDecoding: options.speculativeDecoding,
@@ -721,7 +755,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				emit({ type: "speculative", ...status });
 				if (status.statusLine) note(status.statusLine);
 			},
-			tools: activeSpecs,
+			tools,
 			trace: { ...trace, write(event) {
 				// Reuse the adapter's measured per-response generation intervals; wall
 				// time between tool calls and other requests is not generation time.
@@ -784,12 +818,35 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					trace.write({ type: "note", text: "Factory result reported by the harness." });
 					return scriptedTextStream(model, factoryFinalText(last.details.factoryFinal, options.responseLanguage === "ja"));
 				}
+				// Project overview: after the one summary call, anything further (it asked for a tool) is the evidence gathered so far.
+				if (overview && overview.final !== "none") {
+					overview.final = "done";
+					settleOverviewReminders();
+					trace.write({ type: "note", text: "Project overview: the final summary asked for a tool; the harness reported the evidence gathered." });
+					return scriptedTextStream(model, overview.controller.partial());
+				}
+				// Project overview: the request's first reply is one real repo_map call, through every tool gate.
+				if (overview && !overview.routed && !overviewSpent() && context.messages.at(-1)?.role === "user" && activeSpecs.some((spec) => spec.name === "repo_map")
+					&& !REPO_MAP_REFUSED.test(activeRequest?.request ?? turnPrompt)) {
+					overview.routed = true;
+					trace.write({ type: "note", text: "Project overview: repo_map routed by the harness." });
+					return scriptedToolCallStream(model, { id: `overview-map-${overview.turn}`, name: "repo_map", arguments: {} });
+				}
 				// The agent core records a tool-set change (plan mode, K1 turn scope) as an extra empty system message; only the
 				// first system message carries the prompt, so the prompt is sent once.
 				const firstSystem = context.messages.findIndex((m) => m.role === "system");
-				const messages = context.messages
-					.filter((m, i) => !(m.role === "system" && i !== firstSystem && !(typeof m.content === "string" ? m.content : "").trim()))
-					.map((m) => m.role === "system" ? { ...m, content: activePrompt() } : m);
+				const kept = context.messages.filter((m, i) => !(m.role === "system" && i !== firstSystem && !(typeof m.content === "string" ? m.content : "").trim()));
+				// Project overview: when the budget is spent, one real model call with no tools writes the answer from the evidence.
+				if (overview && overviewSpent()) {
+					overview.final = "asked";
+					settleOverviewReminders();
+					const reason = overview.noTools ? "tools declined" : overview.controller.finishReason ?? "guard or refusal limit";
+					trace.write({ type: "note", text: `Project overview: ${reason} after ${guard.allowed} calls; one final summary call without tools.` });
+					const finalPrompt = withProfile(scopedPrompt([], "\n\n" + overview.controller.finalInstruction));
+					const messages = kept.map((m) => m.role === "system" ? { ...m, content: finalPrompt } : m);
+					return makeStream(currentServer, [])(model, { ...context, messages }, streamOptions);
+				}
+				const messages = kept.map((m) => m.role === "system" ? { ...m, content: activePrompt() } : m);
 				return currentStreamFn(model, { ...context, messages }, streamOptions);
 			},
 			toolExecution: "sequential",
@@ -830,6 +887,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (before) actualChanges.set(toolCall.id, await changedSince(ctx, before));
 				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				let changed = false;
+				// Project overview: the controller sees every result once; a repeated successful read comes back as a short reference.
+				if (overview) {
+					const revision = (result.details as { revision?: { path: string; sha256: string } } | undefined)?.revision;
+					const repeated = overview.controller.observe(toolCall.name, text, !isError, revision);
+					if (repeated !== undefined) { text = repeated; changed = true; }
+				}
 				const notRestorable = notRestorableCalls.delete(toolCall.id);
 				if (notRestorable) {
 					const target = targetOf((args ?? {}) as Record<string, unknown>);
@@ -874,12 +937,23 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
 				const typed = (args ?? {}) as Record<string, string | number>;
+				// Project overview: nothing runs once the budget is spent or the final summary was asked for, including the rest
+				// of a multi-call reply and an unreadable call.
+				if (overview && (overview.final !== "none" || overviewSpent())) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: "project overview: tool budget spent" });
+					return { block: true, reason: options.responseLanguage === "ja"
+						? "概要調査の上限に達したため、実行しませんでした。確認済みの内容から回答してください。"
+						: "The tool budget for this overview is spent, so this call did not run. Answer from what you have already read." };
+				}
 				if (mode === "plan" && toolCall.name !== INVALID_CALL && !READ_ONLY_TOOLS.has(toolCall.name)) {
 					refused.set(toolCall.id, "blocked");
+					if (overview) overview.refusals++;
 					return { block: true, reason: "Plan mode is read-only; switch to Act mode to change files or run commands." };
 				}
 				if (mode !== "plan" && toolCall.name !== INVALID_CALL && !scopeAllows(toolCall.name)) {
 					refused.set(toolCall.id, "blocked");
+					if (overview) overview.refusals++;
 					trace.write({ type: "guard", tool: toolCall.name, reason: `turn scope ${turnScope}` });
 					return { block: true, reason: turnScope === "explain"
 						? "The user asked for an explanation, not a change. Nothing was written. Answer from what you have read, cite the file and line, and say what is still unknown. Suggest a change in words only."
@@ -1091,11 +1165,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						const previous = executionWalkthrough(activeTurn);
 						publishExecution(activeTurn, previous, true);
 						if (previous) emit({ ...previous, turn: activeTurn });
+						if (overview || isOverviewTurn(owner.request ?? owner.text)) guard = new LoopGuard({ maxCalls: overviewMaxCalls });
 					}
 					activeTurn = owner.turn;
 					turnPrompt = owner.text;
 					activeRequest = { id: owner.userEventId, turn: owner.turn, request: owner.request ?? owner.text };
-					turnScope = options.factory ? "any" : turnScopeOf(owner.request ?? owner.text);
+					turnScope = scopeFor(owner.turn, owner.request ?? owner.text);
 					applyMode(mode);
 					await pendingCheckpointInit;
 					// The agent has just appended this exact request. Capture its real
@@ -1124,6 +1199,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const reasoning = message.content.filter((b) => b.type === "thinking").map((b) => (b as { thinking: string }).thinking);
 				const text = message.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text);
 				const hasCall = message.content.some((b) => b.type === "toolCall");
+				// Project overview: the final summary is the answer. An empty or failed one is replaced by the evidence gathered,
+				// never invented; a cancelled one stays cancelled. A summary that asks for a tool is blocked and answered next.
+				if (overview?.final === "asked" && !hasCall && message.stopReason !== "aborted") {
+					overview.final = "done";
+					if (message.stopReason === "error" || !text.join("").trim()) {
+						if (message.stopReason === "error") note(message.errorMessage ?? "The model server reported an error.", "bad");
+						const partial = overview.controller.partial();
+						message.content = [{ type: "text", text: partial }, ...message.content.filter((b) => b.type !== "text")] as typeof message.content;
+						trace.write({ type: "note", text: "Project overview: the final summary was empty or failed; the harness reported the evidence gathered." });
+						emit({ type: "agent", id: nextId("a"), text: partial } as SessionEvent);
+						return;
+					}
+				}
 				if (hasCall) {
 					thinking = [...reasoning, ...text].join("\n\n").trim();
 				} else if (message.stopReason === "error") {
@@ -1285,7 +1373,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					if (!requestMessage || !cancelledRequests.has(requestMessage)) {
 						// REL3-A6 K1: the agent loop takes its tool list when it starts, so the scope is set before it starts.
 						const starting = requestMessage ? requestOwners.get(requestMessage) : undefined;
-						turnScope = options.factory ? "any" : turnScopeOf(starting?.request ?? starting?.text ?? text);
+						turnScope = scopeFor(starting?.turn ?? acceptedTurn, starting?.request ?? starting?.text ?? text);
 						applyMode(mode);
 						if (requestMessage) { requestMessage.content = promptText; await agent.prompt(requestMessage); }
 						else await agent.prompt(promptText);
