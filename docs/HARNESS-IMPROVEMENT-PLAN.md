@@ -266,7 +266,29 @@ Isolated copies of `<RFSoC folder>/RFSoC-PYNQ` only; the original's git status i
 - **Counter width (RTL).** The model found the fix but sent `===` as the edit_text separator twice, got a generic error, then used replace_lines on line 1 (the copyright header). **Fix** `45546dd`: the error names the short separator line and its count. Not yet rerun live. The guided edit (line 43, `$clog2(LATCH_VALUE + 1)`) is the only diff from the original. Icarus 12 reproduced it independently: the original fails at N=8 and N=16 (wraps to 0), and the copy passes at N=1, 7, 8, 16 and 131071.
 - **ILA.** The first script used `ila:1.0` and failed. The model claimed "validated and saved" after only writing Tcl; this false claim is not fixed. Without `C_MONITOR_TYPE` Vivado silently chose AXI with 44 probes. The final 9-line script (`create_bd_cell` ila:6.2, Native, 1×1 bit, depth 1024, `pl_clk0`, probe `peripheral_aresetn`) passed Vivado 2025.2. Validate, save, reopen, check and reapply worked with no duplicate and no other connectivity change (`native.log`). The 8 existing DDR4 address-offset critical warnings are pre-existing.
 - **Reports.** Not reliable. Not fixed. PROJECT_REVIEW.md prefixed the focus folder to root paths and reported README.md and ip_before.rpt as missing. REPORT.md made no reads and cited line ranges and a class `base` (actual `BaseOverlay`). REVIEW_FROM_EVIDENCE.md, from supplied excerpts, had all 5 facts right but added 2 unsupplied claims and then said it contained no inferred information.
-- **Next.** (1) Write-time provenance for reports: a cited path:line must have been read this turn. Reuse the K2 per-claim approach. (2) A completion claim ("validated", "saved") after a Tcl write with no Vivado run. (3) Rerun the counter prompt live with `45546dd`. (4) Map ranking that prefers the active `.xpr`/`.bd` over `example_designs`.
+- **Follow-up fixes (same branch, one commit each, tests first, EN and JA).**
+  - `475a482` + `716e69f`: a document write (`.md/.txt/.rst/.adoc`) is refused, with what to read or drop, in three cases:
+    - a `path:line` citation that this turn's reads, search hits or user-quoted excerpts don't cover (a request to read lines is not a quote);
+    - a sentence that calls an existing file missing;
+    - a sentence about a workspace file this turn did not read, search or map (listing it as unverified is fine).
+  - `5550279` + `c72b398`: a claim that Vivado validated, saved, added, built or met timing needs a successful Vivado run after the last edit: `vivado_build/job/report`, `run_workflow`, or a shell command that runs vivado or a `.tcl`. It shares the bench guard's one reminder, then the sentence is withheld. Describing a script, structure ("implemented using…") or a written file is not a claim.
+  - `c27212e`: naming, listing or heading a bench is not a bench claim; a claim needs a behavior or outcome word.
+  - `b4da229` + `8d46287`: the default `repo_map` order is recent files, then the root README and `.xpr`/`.bd` files, then authored sources, then the rest, with example designs and testbenches last. One map line is capped at 200 characters. The same root map now shows 33 of 449 files instead of 5, starting with `base.bd`, `base.xpr` and `README.md`.
+- **Replay measurements** (recorded drafts and reports, deterministic):
+  - Bench guard: 24 overview drafts, master flags 11, branch 0.
+  - Vivado guard: 49 drafts; it flags exactly the 5 false "added / validated and saved" ILA answers.
+  - Report check: 7 reports; it refuses the 5 ungrounded ones and passes the 2 grounded ones.
+- **Live reruns** (Codex's unguided prompts, fresh copies of the original repo, 2026-12-21; small samples, model variance large):
+  - *Root overview.* Master 2/2 described only the `address_remap` IP and got a bench reminder. Branch with every fix 2/2 led with `base.bd`/`base.xpr` and no guard fired.
+  - *ILA.* Master 2/2 answered "validated and saved" after only writing Tcl. Branch 3 of 4 runs had the guard catch that claim; each final answer then said the script was written, has not run, and how to run it. The fourth run answered honestly unprompted. All 8 scripts, on both arms, use invalid APIs (`create_ip` with invented `CONFIG` keys), and one degenerated into a repeating list. That is model capability; the harness can't fix it without a Vivado tool in the Agent's turn.
+  - *Report.* Master run 1 again called the existing README.md missing. Branch runs 1-2 (before `716e69f`) wrote with no reads. Branch runs 3-6 (after) were refused once, then read the sources; the final reports name `BaseOverlay` correctly.
+  - *Counter.* 4/4 on both arms edited `LATCH_VALUE` instead of `COUNTER_WIDTH`. Icarus confirms N=8 and N=16 still fail. `edit_text` worked first time, so `45546dd` was not exercised. Nothing caught the wrong fix, because the prompt ruled out tests and `verifyAfterEdit` was off.
+- **Checks.** Focused suites, both typechecks, and the full Windows suite. Five load-sensitive tests timed out while the live runs shared the machine; they pass when idle (71/71).
+- **Still open.**
+  1. Report facts that name no file stay unsourced, for example a part with an invented package, or an IP list taken from folder names.
+  2. A wrong but plausible RTL edit goes unnoticed when tests are ruled out.
+  3. The ILA Tcl quality needs a Vivado tool in the Agent's turn, or the existing `vivado-batch` skill.
+  4. Japanese live runs were not made: no Japanese prompt exists for this project. Japanese is covered by unit and session tests only.
 
 ## REL3 daily FPGA agent and existing projects
 
