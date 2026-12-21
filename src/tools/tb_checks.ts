@@ -4,6 +4,7 @@ import { resolveInWorkspace } from "./paths.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
 import { omittedContentRefusal } from "../omitted-content.ts";
+import { checkHarnessStatements, harnessSubset } from "../tbgen.ts";
 
 const BEGIN = "CHECKS BEGIN";
 const END = "CHECKS END";
@@ -30,9 +31,13 @@ export async function planTbChecks(args: Record<string, unknown>, ctx: ToolConte
 	const end = lines.findIndex((line) => line.includes(END));
 	if (begin === -1 || end === -1 || end <= begin) return { ok: false, text: `${target.rel} has no CHECKS BEGIN and CHECKS END lines. Create the testbench with tb_skeleton.` };
 	const fixed = autofixVerilog(body);
+	// REL3-A6 S2: a harness bench declares the only statements its section may hold; anything else is refused unwritten.
+	const subset = harnessSubset(lines.slice(0, begin).join("\n"));
+	const problem = subset && checkHarnessStatements(fixed.text, subset);
+	if (problem) return { ok: false, text: `Nothing was written to ${target.rel}. ${problem}` };
 	const section = fixed.text.replace(/\r\n/g, "\n").split("\n").filter((line, index, all) => !(line.trim() === "" && (index === 0 || index === all.length - 1))).map((line) => (line.trim() === "" ? "" : `\t\t${line.trim()}`));
 	const next = [...lines.slice(0, begin + 1), ...section, ...lines.slice(end)];
-	const checks = section.filter((line) => /\bcheck(?:_hex)?\s*\(/.test(line)).length;
+	const checks = section.filter((line) => (subset ? /\bcheck_\w+\s*\(/ : /\bcheck(?:_hex)?\s*\(/).test(line)).length;
 	const message = [`Wrote ${section.length} lines with ${checks} checks into ${target.rel}.`, ...fixed.notes, checks === 0 ? "There is no check(...) call yet; add checks." : ""].filter(Boolean).join("\n");
 	return { ok: true, rel: target.rel, abs: target.abs, before: text, after: next.join("\n"), text: message };
 }

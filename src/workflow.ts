@@ -19,6 +19,10 @@ import type { Exec } from "./types.ts";
 import type { HostConfig } from "./config.ts";
 import type { HostManager } from "./tools/hosts/index.ts";
 import { totalHintLines } from "./hint-delivery.ts";
+import { repairWidthHint } from "./factory/repair-width.ts";
+import { revisionFingerprint } from "./factory/revision-fingerprint.ts";
+import { repairOverlapHint } from "./factory/repair-overlap.ts";
+import { AUTO_DRIVER_PATH } from "./factory/auto-driver.ts";
 import { commandSimHints } from "./tools/sim_hints.ts";
 import { parseMismatches } from "./error-library/timing.ts";
 import { libraryHints, observeCheck, type LibraryContext } from "./error-library/index.ts";
@@ -40,7 +44,27 @@ import { guardCheck, guardRepair, restoreBlocked, saveBaseline } from "./factory
 import { FactoryPromotionError } from "./factory/candidate.ts";
 import { candidateRevision, initializeFactory, missingFactoryChecks, runSupervisedAgent, type DispatchHooks } from "./factory/supervisor.ts";
 
+/** Editable HDL files up to this size are shown whole to the factory worker that may change them (the whole-file rewrite limit). */
+const SMALL_HDL_LINES = 150;
+
+/**
+ * REL3-A6 D2: the factory driver's independent queue verdict, followed by its one overlap line. Only the driver's own
+ * final two output lines are trusted (runCommand); any other AB_OVERLAP line is dropped. Evidence only, not a verdict.
+ */
+const DRIVER_OVERLAP = /^FAIL: cycle \d+: \S+ expected \S+ observed \S+ with \d+ stored \(capacity \d+\)\nAB_OVERLAP cycle=\d+ occupancy=\d+ clock=\S+ write=\S+ read=\S+$/m;
+const OVERLAP_LINE = /^AB_OVERLAP /;
+/** The trusted verdict and overlap pair in a check's text, if any. */
+function driverOverlap(text: string): string | undefined {
+	return text.replace(/\r\n/g, "\n").match(DRIVER_OVERLAP)?.[0];
+}
+/** A cut that lost the pair gets it back, so a later truncation cannot drop the driver's overlap line. */
+function keepOverlap(cut: string, full: string): string {
+	const pair = driverOverlap(full);
+	return pair && !driverOverlap(cut) ? `${cut}\n${pair}` : cut;
+}
+
 /** Validate all selections before any step runs, and apply run-wide additions. */
+
 export async function prepareWorkflowSkills(workflow: Workflow, names: string[] | undefined, agentDirOf: (id: string) => Promise<string>, globalSkillDirs?: readonly string[]): Promise<Workflow> {
 	const prepared = structuredClone(workflow);
 	for (const step of prepared.steps) {
@@ -95,6 +119,8 @@ export interface WorkflowDeps {
 	/** Absolute project folder used by commands. */
 	workspace: string;
 	exec: Exec;
+	/** REL3-H lint: the trusted lint command (commands.lint) for the harness lint step. Never from the workflow. */
+	lintCommand?: string[];
 	checkProblem?: () => Promise<{ ok: boolean; text: string }>;
 	/** Error library switches and state for command steps; absent means no library hints and no candidates. */
 	errorLibrary?: LibraryContext;
@@ -106,7 +132,7 @@ export interface WorkflowDeps {
 	defaultServer?: string;
 	hosts?: Record<string, HostConfig>;
 	hostManager?: HostManager;
-	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean, hooks?: DispatchHooks): Promise<StepOutcome & { limit?: "time" | "turns" }>;
+	runAgent(step: AgentStep, task: string, signal: AbortSignal, onLine: (line: string) => void, onQuestion?: (question: Question) => Promise<string | undefined>, questionBudget?: { used: number }, captureEdits?: boolean, hooks?: DispatchHooks): Promise<StepOutcome & { limit?: "time" | "turns"; stop?: "reply_limit" | "model_server" }>;
 }
 
 export function fillPlaceholders(text: string, vars: Record<string, string>): string {
@@ -119,7 +145,7 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 	if (workflow.factory) {
 		if (workflow.factory.version !== 1 || !workflow.factory.goal?.trim() || !["checkpointed", "yolo"].includes(workflow.factory.mode ?? "checkpointed")) problems.push("Invalid factory version, goal path, or mode.");
 		const factory = workflow.factory;
-		for (const key of ["errorHints", "think"] as const) {
+		for (const key of ["errorHints", "think", "promote"] as const) {
 			if (factory[key] !== undefined && typeof factory[key] !== "boolean") problems.push(`Factory ${key} must be true or false.`);
 		}
 		if (factory.timeScale !== undefined && (typeof factory.timeScale !== "number" || !Number.isFinite(factory.timeScale) || factory.timeScale < 0.25)) problems.push("Factory time scale must be a number of at least 0.25.");
@@ -245,6 +271,16 @@ export function validateWorkflow(workflow: Workflow, knownServers?: readonly str
 				problems.push(`Step "${step.id}" can route by output only as a command with a backward retry.`);
 			}
 		}
+		if (step.type === "agent" && step.failureFrom !== undefined && (!Array.isArray(step.failureFrom)
+			|| !step.failureFrom.every((id) => typeof id === "string" && workflow.steps.slice(0, stepIndex).some((earlier) => earlier.id === id)))) {
+			problems.push(`Step "${step.id}" failureFrom must name earlier steps.`);
+		}
+		const evidence = step.evidence;
+		if (evidence !== undefined && (typeof evidence?.file !== "string" || typeof evidence.text !== "string" || typeof evidence.line !== "string" || !evidence.line || !evidence.file
+			|| isAbsolute(evidence.file) || evidence.file.split(/[\\/]/).includes("..") || (evidence.skip !== undefined && typeof evidence.skip !== "boolean")
+			|| !workflow.steps.slice(0, stepIndex).some((earlier) => earlier.id === evidence.step))) {
+			problems.push(`Step "${step.id}" evidence needs an earlier step, a line, a relative file inside the workspace and a text.`);
+		}
 		if (step.afterFailure && step.once) problems.push(`Step "${step.id}" cannot set both "afterFailure" and "once".`);
 		if (step.afterFailure && !workflow.steps.some((later, laterIndex) => laterIndex > stepIndex && later.onFail?.goTo === step.id)) {
 			problems.push(`Step "${step.id}" only runs after a check fails, but no step goes back to it.`);
@@ -272,6 +308,11 @@ async function verilogInterface(workspace: string, source: string): Promise<stri
 		const { bytesRead } = await handle.read(buffer);
 		return buffer.toString("utf8", 0, bytesRead).match(/^\s*(module\s+[\w$]+\b[^;]*\)\s*;)/m)?.[1];
 	} finally { await handle.close(); }
+}
+
+/** A check whose tool was unavailable, or that could not reach a verdict: its failure is not evidence a worker can act on. */
+function toolUnavailable(outcome: { failureEvidence?: { kind?: string; message?: string } }): boolean {
+	return outcome.failureEvidence?.kind === "infrastructure" && /^FAIL: (?:UNAVAILABLE|INCONCLUSIVE): /.test(outcome.failureEvidence.message ?? "");
 }
 
 function isFailureLine(line: string): boolean {
@@ -311,6 +352,18 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			if (deps.runSpecial) return deps.runSpecial({ id: step.id, type: "judge", name: step.name }, vars, signal);
 			return { ok: false, text: "A problem runner is required." };
 		}
+		if (step.command[0] === "rtl-lint-check") {
+			// REL3-H lint: the harness lints the files the approved plan named, on this workspace, with the shared check.
+			const { runRtlLint } = await import("./tools/rtl_lint.ts");
+			// The engine is the one the approved plan named; an unknown value runs nothing rather than a default engine.
+			const engine = vars.lintChecks;
+			if (engine !== "vivado" && engine !== "verilator" && engine !== "builtin") return { ok: false, text: `Unknown lint engine "${engine ?? ""}". Nothing was run.` };
+			return runRtlLint(deps.workspace, deps.exec, { lint: deps.lintCommand ?? [] }, vars.lintFiles ?? "", engine, { ...(engine === "vivado" ? { vivado: { xpr: vars.lintXpr ?? "", top: vars.lintTop ?? "" } } : {}), signal });
+		}
+		if (step.command[0] === "factory-timing-check") {
+			// REL3-H4: the routed timing of the factory's own build, from the reports it wrote under factory/reports/.
+			return checkTimingReport(join(deps.workspace, "factory"));
+		}
 		if (step.command[0] === "fpga-timing-check") {
 			return checkTimingReport(deps.workspace);
 		}
@@ -335,6 +388,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	}
 	let seconds = (step.timeoutSec ?? 120) * (deps.timeScale ?? 1);
 	let exitCodeOnly = false;
+	let driver = false;
 	let vcdPath = step.vcd;
 	let output;
 	const execute = async (program: string, args: string[]) => {
@@ -355,6 +409,7 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		if (!cmd) return { ok: false, text: `Missing project.json command: ${name}` };
 		seconds = (step.timeoutSec ?? cmd.seconds) * (deps.timeScale ?? 1);
 		exitCodeOnly = cmd.exitCodeOnly === true;
+		driver = new RegExp(`^node ${AUTO_DRIVER_PATH.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} [\\w-]+$`).test(cmd.run.trim());
 		vcdPath ??= cmd.vcd;
 		if (job && deps.factoryJobsDir) {
 			if (!deps.resolveFactoryCommand) throw new Error("Factory project command resolver unavailable.");
@@ -375,7 +430,10 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 	}
 	if (output.timedOut) { const text = `Timed out after ${seconds} s.`; return { ok: false, text, failureEvidence: { message: text, kind: "timeout" } }; }
 	if (output.code === null) { const text = "The command was cancelled or terminated before it completed."; return { ok: false, text, failureEvidence: { message: text, kind: "infrastructure" } }; }
-	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter(Boolean);
+	// REL3-A6 D2: an overlap line counts only as the driver's own last output, right after its queue verdict.
+	const out = output.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+	const overlap = driver && output.code !== 0 && out.length >= 2 ? driverOverlap(out.slice(-2).join("\n")) : undefined;
+	const lines = [output.stdout, output.stderr].flatMap((text) => text.split(/\r?\n/)).map((line) => line.trim()).filter((line) => line && !OVERLAP_LINE.test(line));
 	const allFailures = lines.filter(isFailureLine);
 	const normalOk = output.code === 0 && (exitCodeOnly || allFailures.length === 0);
 	// The statement a JavaScript runtime echoes next to its error only repeats the message; leave it out of what the model reads.
@@ -391,6 +449,12 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 		: diagnostics.length ? diagnostics.slice(0, 10) : lines.slice(-10);
 	let text = selected.map((line) => line.slice(0, 200)).join("\n");
 	if (!normalOk && lines.length > selected.length) text += `\n(${lines.length - selected.length} more lines not shown)`;
+	if (overlap && !normalOk) {
+		const [verdict, marker] = overlap.split("\n") as [string, string];
+		const shown = text.split("\n");
+		const at = shown.indexOf(verdict);
+		text = at >= 0 ? [...shown.slice(0, at + 1), marker, ...shown.slice(at + 1)].join("\n") : `${text}\n${overlap}`;
+	}
 	const printedText = text;
 	if (step.expectFailure) {
 		text = normalOk
@@ -425,7 +489,11 @@ async function runCommand(step: CommandStep, vars: Record<string, string>, deps:
 			.catch(() => undefined);
 		if (waveform) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${waveform}` };
 	}
+	if (failureEvidence && overlap && !normalOk && !driverOverlap(failureEvidence.message) && failureEvidence.message.split(/\r?\n/)[0] === overlap.split("\n")[0]) failureEvidence = { ...failureEvidence, message: `${failureEvidence.message}\n${overlap.split("\n")[1]}` };
 	if (failureEvidence && !normalOk) failureEvidence = { ...failureEvidence, kind: classifyCommandFailure({ lines: [firstFailure ?? "", ...lines].filter(Boolean) }).kind };
+	// REL3-A6 V1/V2: a check that reports its tool unavailable gives no evidence about the work; no worker is sent back.
+	const unavailable = !ok ? lines.find((line) => /^FAIL: (?:UNAVAILABLE|INCONCLUSIVE): /.test(line)) : undefined;
+	if (unavailable) failureEvidence = { message: unavailable, kind: "infrastructure" };
 	const pending = !normalOk && !step.expectFailure ? parsePendingPhase(lines) : undefined;
 	return { ok, text, ...(failureEvidence ? { failureEvidence } : {}), ...(hintStats ? { hintStats } : {}), ...(pending ? { pending } : {}) };
 }
@@ -434,6 +502,8 @@ export interface WorkflowRunOptions {
 	fromStep?: string | number;
 	toStep?: string | number;
 	restore?: WorkflowRunState;
+	/** REL3-H2: a scoped request. No step before fromStep runs, not even to repair a failure. */
+	strict?: boolean;
 }
 
 function resolveStepRef(steps: readonly WorkflowStep[], ref: string | number, label: string): number {
@@ -476,6 +546,9 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	const disabledResult = (stepId: string, round: number) => ({ stepId, status: "skipped" as const, round, text: "Skipped (disabled)", ms: 0 });
 	const vars = { ...workflow.vars, task };
 	const goalChecks = [...new Set(workflow.steps.filter(step => step.enabled !== false).flatMap(step => step.goalChecks ?? []))];
+	// REL3-H3: the user asked from chat to pause; the run pauses at the next step boundary, never inside a step.
+	let pauseRequested = false;
+	const pausedText = (stepNumber: number, name: string, configured: boolean) => configured ? `Paused after step ${stepNumber}, ${name}.` : `Paused after step ${stepNumber}, ${name}, as you asked.`;
 	const state: WorkflowRunState = options?.restore
 		? {
 			...structuredClone(options.restore),
@@ -494,6 +567,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		}
 	}
 	const lastAgent = new Map<number, string>();
+	/** REL3-A6 repair feedback: the actual change each agent saved in a round, from its before and after snapshots. */
+	const roundEdits = new Map<number, string[]>();
 	const attempts: string[] = [];
 	const agentRuns = new Map<string, number>();
 	let failure: { stepId: string; name: string; text: string; round: number; repeated?: boolean; repairStepId?: string; routed?: boolean; /** Hints in this report, and whether an agent has already been given it. */ hinted?: number; delivered?: boolean; /** Hints this report holds that count as delivered once a request carrying them is sent. */ pendingDelivery?: number } | undefined;
@@ -506,6 +581,31 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 	/** Steps whose last edit was rejected for damaging the best revision, with the full reason, and the retries each has had. */
 	const damaged = new Map<string, string>();
 	const damageRetries = new Map<string, number>();
+	/**
+	 * REL3-A6 / C1: the revision each editing step saved this round, and every revision a failed round left, with that
+	 * round's failure. A revision equal to a failed one, cosmetic whitespace aside, has a known verdict (q3-1, l-oss16).
+	 */
+	const roundRevision = new Map<string, { round: number; keys: string[]; edited?: { path: string; text: string } }>();
+	const failedRevisions = new Map<string, string>();
+	const revisionKey = (stepId: string, texts: { path: string; text: string }[]): string => [stepId, ...texts.map((entry) => `${entry.path}\n${entry.text.split(/\r?\n/)
+		.map((line) => line.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => i % 2 ? part : part.replace(/\s+/g, " ")).join("").trim()).filter(Boolean).join("\n")}`)].join("\0");
+	const rememberFailedRevisions = (summary: string): void => {
+		for (const { round, keys } of roundRevision.values()) if (round === state.round) for (const key of keys) if (!failedRevisions.has(key)) failedRevisions.set(key, `round ${round} saved, which failed ${summary}`);
+	};
+	/**
+	 * REL3-A6 K7: the keys a saved candidate is known by, both scoped to the files no step owns (a changed dependency makes an
+	 * earlier verdict not apply). The whitespace-normalized text is the exact key. When every owned file lexes with
+	 * confidence, a token fingerprint adds a second key that also ignores comments. A directive, pragma or lexing doubt
+	 * leaves only the exact key. Exact hashes elsewhere are unchanged.
+	 */
+	const revisionKeys = async (stepId: string, texts: { path: string; text: string }[]): Promise<string[]> => {
+		const owned = new Set(allOwned().map((path) => path.replace(/\\/g, "/").replace(/^\.\//, "")));
+		const external = await candidateRevision(deps.workspace, owned).catch(() => `unreadable ${Date.now()}${Math.random()}`);
+		const keys = [`exact\0${external}\0${revisionKey(stepId, texts)}`];
+		const tokens = texts.map((entry) => revisionFingerprint(entry.text));
+		if (tokens.every((token) => token !== undefined)) keys.push(`tokens\0${external}\0${[stepId, ...texts.map((entry, i) => `${entry.path}\n${tokens[i]}`)].join("\0")}`);
+		return keys;
+	};
 	/** A step that saved no change, or whose check reported the same diagnostic twice, must be retried differently. */
 	const ownedTexts = async (step: AgentStep): Promise<{ path: string; text: string }[]> => {
 		const texts: { path: string; text: string }[] = [];
@@ -521,13 +621,49 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const texts = await ownedTexts(step);
 		return texts.length ? texts.map(entry => entry.text).join("\u0000") : undefined;
 	};
+	/**
+	 * The changed lines of an edit, aligned in order on a whitespace-blind key (REL3-A6 harness 2). An aligned pair that
+	 * differs only in indentation or spacing is counted, not shown, so a reindented file still shows its real change
+	 * (l-oss12). A line is never cancelled against an identical line elsewhere, so a swap or a move stays visible. Spacing
+	 * inside string literals and preprocessor lines counts as a change. Only this retry display is affected.
+	 */
+	const meaningfulChanges = (old: string, text: string): { changes: { kind: string; text: string }[]; whitespace: number } => {
+		const split = (value: string) => value === "" ? [] : value.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+		const key = (line: string) => {
+			const trimmed = line.trim();
+			if (trimmed.startsWith("`")) return trimmed;
+			return trimmed.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => i % 2 ? part : part.replace(/\s+/g, " ")).join("");
+		};
+		const before = split(old);
+		const after = split(text);
+		const keysBefore = before.map(key).join("\n");
+		const keysAfter = after.map(key).join("\n");
+		// lineDiff returns nothing when no key changed: then every differing line is cosmetic.
+		if (keysBefore === keysAfter) return { changes: [], whitespace: before.filter((line, index) => line !== after[index]).length };
+		const aligned = lineDiff(keysBefore, keysAfter, Number.MAX_SAFE_INTEGER);
+		const changes: { kind: string; text: string }[] = [];
+		let whitespace = 0;
+		let i = 0;
+		let j = 0;
+		for (const line of aligned) {
+			if (line.kind === "same") {
+				if (before[i] !== after[j]) whitespace++;
+				i++;
+				j++;
+			} else if (line.kind === "add") changes.push({ kind: "add", text: after[j++] ?? "" });
+			else changes.push({ kind: "del", text: before[i++] ?? "" });
+		}
+		return { changes, whitespace };
+	};
 	/** The changed lines of an owner's last edit, so its next attempt sees exactly what did not work. */
 	const editDiff = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap(entry => {
 		const old = before.find(item => item.path === entry.path)?.text ?? "";
 		if (old === entry.text) return [];
-		const changes = lineDiff(old, entry.text, 0).filter(line => line.kind !== "same");
+		const { changes, whitespace } = meaningfulChanges(old, entry.text);
 		const shown = changes.slice(0, 30).map(line => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 200)}`);
-		return [`Your previous edit to ${entry.path}:\n${shown.join("\n")}${changes.length > shown.length ? `\n(${changes.length - shown.length} more changed lines)` : ""}`];
+		const more = changes.length > shown.length ? `\n(${changes.length - shown.length} more changed lines)` : "";
+		const spacing = whitespace ? `\n(${whitespace} more lines changed only in whitespace)` : "";
+		return [`Your previous edit to ${entry.path}:\n${shown.join("\n")}${more}${spacing}`];
 	}).join("\n");
 	/** Repairs may exceed maxRounds only to give each routed owner one retry beyond the budget, within a fixed extra allowance. */
 	const withinBudget = (failedStep: WorkflowStep, target: number): boolean => {
@@ -551,6 +687,67 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const rest = outcome.text.split(/\r?\n/).filter(line => line.trim() && !/^\(\d+ more lines? not shown\)$|^hint:/i.test(line.trim())).slice(0, 12).map(normalizedLine).join("\n");
 		return `${normalizedLine(raw)}@${evidence?.source?.path ?? ""}#${createHash("sha1").update(rest).digest("hex").slice(0, 12)}`;
 	};
+	/** The candidate's own paths, relative to it, in text shown to a worker. */
+	const workspaceRelative = (text: string): string => {
+		const root = resolve(deps.workspace);
+		const escaped = [root, root.replace(/\\/g, "/")].map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+		return text.replace(new RegExp(`(?:${escaped})[\\\\/]`, "gi"), "").replace(/\\(?=[\w.-]+(?:[\\/]|:\d))/g, "/");
+	};
+	/**
+	 * REL3-A6 repair feedback: the failure report once. Check-output lines that repeat a report line, or are a display-cut
+	 * prefix of one, are dropped; the raw log keeps every line.
+	 */
+	const compactFailure = (text: string): string => {
+		const relative = workspaceRelative(text);
+		const at = relative.indexOf("\n\nCheck output:\n");
+		if (at < 0) return relative;
+		const report = relative.slice(0, at);
+		const reportLines = report.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+		const rest = relative.slice(at + "\n\nCheck output:\n".length).split(/\r?\n/).filter((line) => {
+			const trimmed = line.trim();
+			return trimmed && !reportLines.some((shown) => shown === trimmed || (trimmed.length >= 40 && shown.startsWith(trimmed)));
+		});
+		return rest.some((line) => !/^\(\d+ more lines? not shown\)$/.test(line.trim())) ? `${report}\n\nCheck output:\n${rest.join("\n")}` : report;
+	};
+	/** The changed lines of an edit on one line per file, for an earlier attempt. */
+	const changeSummary = (before: { path: string; text: string }[], after: { path: string; text: string }[]): string => after.flatMap((entry) => {
+		const old = before.find((item) => item.path === entry.path)?.text ?? "";
+		if (old === entry.text) return [];
+		const { changes } = meaningfulChanges(old, entry.text);
+		const shown = changes.slice(0, 6).map((line) => `${line.kind === "add" ? "+" : "-"} ${line.text.slice(0, 120)}`);
+		return [`${entry.path}: ${shown.join(" ")}${changes.length > shown.length ? ` (${changes.length - shown.length} more changed lines)` : ""}`];
+	}).join("; ");
+	/** The first line of a check's failure, without the file prefix and FAIL word, for a one-line record. */
+	const firstFailureLine = (outcome: Pick<StepOutcome, "text" | "failureEvidence">): string => workspaceRelative((outcome.failureEvidence?.message ?? outcome.text).split(/\r?\n/).find((line) => line.trim()) ?? "")
+		.replace(/^FATAL: .*?:\d+: /, "").replace(/^FAIL(?:ED|URE)?:?\s*/i, "").slice(0, 160);
+	/**
+	 * One earlier attempt. In a factory run it pairs the change saved in this round with the first line of the result on
+	 * that candidate; elsewhere it keeps the worker's own summary.
+	 */
+	const attemptLine = (check: string, verdict: "failed" | "rejected", outcome?: Pick<StepOutcome, "text" | "failureEvidence">): string => {
+		if (!workflow.factory) return `- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${check} ${verdict}`;
+		const change = roundEdits.get(state.round)?.join("; ") ?? "no edit recorded in this round";
+		const first = outcome ? firstFailureLine(outcome) : "";
+		const rolledBack = outcome && /Rolled back to the best revision/.test(outcome.text) ? " (rolled back)" : "";
+		return `- round ${state.round}: ${change} -> ${check} ${verdict}${first ? `: ${first}` : ""}${rolledBack}`;
+	};
+	/** Earlier attempts for a retry. A factory run omits the latest one, whose diff and failure the task already shows. */
+	const earlierAttempts = (): string => {
+		const shown = workflow.factory ? attempts.slice(-3, -1) : attempts.slice(-3);
+		// REL3-A6 K7: a signal first reported 1 where 0 was expected, then 0 where 1 was expected, was moved past its boundary, not fixed. Only the actual reported directions are named.
+		const direction = new Map<string, { early?: number; late?: number }>();
+		if (workflow.factory) for (const line of attempts) {
+			const round = Number(/^- round (\d+):/.exec(line)?.[1]);
+			const m = /\b([A-Za-z_]\w{0,63}) expected ([01]) (?:observed|got) ([01])\b/.exec(line);
+			if (!m || m[2] === m[3] || !round) continue;
+			const seen = direction.get(m[1]!) ?? {};
+			direction.set(m[1]!, seen);
+			if (m[2] === "0") seen.early ??= round; else seen.late ??= round;
+		}
+		const opposing = [...direction].filter(([, seen]) => seen.early && seen.late).map(([name, seen]) => `${name} was 1 where 0 was expected in round ${seen.early} and 0 where 1 was expected in round ${seen.late}`);
+		const note = opposing.length ? `\nNote: ${opposing.join("; ")}. A change that only moves the boundary can swap one failure for the other.` : "";
+		return workflow.factory && !shown.length && !note ? "" : `\n\nEarlier attempts:\n${shown.join("\n")}${note}`;
+	};
 	const routedOwner = new Map<string, number>();
 	const switched = new Set<string>();
 	const rememberFailure = (step: WorkflowStep, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, target?: number) => {
@@ -558,7 +755,8 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const report = evidence ? failureContext(evidence) : outcome.text;
 		// Output that begins with the message (printed mismatch rows) adds only what follows it, such as hints.
 		const output = evidence && outcome.text.startsWith(evidence.message) && /expected|got/i.test(evidence.message) ? outcome.text.slice(evidence.message.length).trim() : outcome.text;
-		const text = evidence && evidence.message !== outcome.text && output ? `${report}\n\nCheck output:\n${output.slice(0, 1600)}` : report;
+		const rawText = evidence && evidence.message !== outcome.text && output ? `${report}\n\nCheck output:\n${keepOverlap(output.slice(0, 1600), output)}` : report;
+		const text = workflow.factory ? compactFailure(rawText) : rawText;
 		const key = diagnosticKey(outcome);
 		const seen = diagnosisCount.get(step.id) ?? new Map<string, number>();
 		diagnosisCount.set(step.id, seen);
@@ -573,7 +771,16 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 		const repairStepId = workflow.factory && step.onFail?.routeByOutput && repair?.type === "agent" ? repair.id : undefined;
 		failure = { stepId: step.id, name: step.name, text, round: state.round, repeated, repairStepId, routed: target !== undefined && routedOwner.get(step.id) === target, hinted: outcome.hintStats?.generated ?? 0 };
 	};
+	// Every failure route (sequential, parallel group, graph loop, resume) asks here, so the strict range is enforced once.
 	const repairTarget = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, fallback: number): number => {
+		const target = routeRepair(failedIndex, outcome, fallback);
+		if (options?.strict && target >= 0 && target < range.fromIndex) {
+			state.log.push(`${workflow.steps[failedIndex]!.name} failed. A repair would go back to ${workflow.steps[target]!.name}, outside the approved steps, so the run stopped.`);
+			return -1;
+		}
+		return target;
+	};
+	const routeRepair = (failedIndex: number, outcome: Pick<StepOutcome, "text" | "failureEvidence" | "hintStats">, fallback: number): number => {
 		const source = outcome.failureEvidence?.source;
 		const failed = workflow.steps[failedIndex]!;
 		if (!failed.onFail?.routeByOutput) return fallback;
@@ -693,6 +900,30 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 			emitState();
 			return { kept: true };
 		}
+		// REL3-A6 S1/R1: the route an earlier check selected in this run, from its recorded output (runner state, outside the
+		// candidate) and the digest it printed. A record that changed, vanished or was never selected stops the run here.
+		if (step.evidence) {
+			const ev = step.evidence;
+			const source = state.steps.find((result) => result.stepId === ev.step);
+			const prefix = ev.line;
+			const line = source?.status === "passed" ? source.text.split(/\r?\n/).find((text) => text.startsWith(prefix)) : undefined;
+			const recorded = line ? /\(record sha256 ([0-9a-f]{64})\)/.exec(line)?.[1] : undefined;
+			const actual = await readFile(resolve(deps.workspace, ev.file)).then((data) => createHash("sha256").update(data).digest("hex"), () => undefined);
+			if (recorded !== actual) {
+				const reason = recorded ? `${ev.file} is missing or changed since ${ev.step} recorded it in this run` : `${ev.file} exists, but ${ev.step} did not record it in this run`;
+				const message = `FAIL: INCONCLUSIVE: ${reason}, so it is not trusted. Nothing more was changed.`;
+				const failureEvidence = { message, kind: "infrastructure" } as NonNullable<StepRun["failureEvidence"]>;
+				state.steps[stepIndex] = { stepId: step.id, status: "failed", round: state.round, text: message, ms: 0, failureEvidence };
+				emitState();
+				return { kept: false, outcome: { ok: false, text: message, failureEvidence }, special: false };
+			}
+			if (recorded && ev.skip) {
+				state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: `Skipped: ${ev.text}`, ms: 0 };
+				state.log.push(`Round ${state.round}: Skipped ${step.name}: ${ev.text}`);
+				emitState();
+				return { kept: true };
+			}
+		}
 		if (step.afterFailure && !failure) {
 			state.steps[stepIndex] = { stepId: step.id, status: "skipped", round: state.round, text: "Skipped: nothing has failed yet.", ms: 0 };
 			emitState();
@@ -715,7 +946,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const diagnostic: typeof failure = failedCheck && failedRun ? recorded ?? (() => {
 					const report = failedRun.failureEvidence ? failureContext(failedRun.failureEvidence) : failedRun.text;
 					// The result text carries the hints; keep it beside the evidence, as rememberFailure does.
-					const text = failedRun.failureEvidence && failedRun.failureEvidence.message !== failedRun.text && failedRun.text ? `${report}\n\nCheck output:\n${failedRun.text.slice(0, 1600)}` : report;
+					const text = failedRun.failureEvidence && failedRun.failureEvidence.message !== failedRun.text && failedRun.text ? `${report}\n\nCheck output:\n${keepOverlap(failedRun.text.slice(0, 1600), failedRun.text)}` : report;
 					return { stepId: failedCheck.id, name: failedCheck.name, round: failedRun.round, text, hinted: totalHintLines(text) };
 				})() : ownsRepair ? failure : undefined;
 				let settings = step;
@@ -734,10 +965,29 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				}
 				if (workflow.factory) settings = {...settings, protect:[...(settings.protect ?? []), workflow.factory.goal]};
 				let taskText = fillPlaceholders(settings.task, vars);
+				let widthHint: string | undefined;
 				const rtlSource = workflow.vars.rtl;
 				if (state.factory && settings.agent === "factory-testbench" && rtlSource) {
 					const ports = await verilogInterface(deps.workspace, rtlSource);
 					if (ports) taskText += `\n\nDUT declaration read from ${rtlSource}. Use these exact port names, widths, and directions.\n${ports}`;
+				}
+				// REL3-A6: a factory worker that edits HDL sees the current revision of each small file it may change, read
+				// by the harness. Local models otherwise edited from invented port lists without reading the file first.
+				if (state.factory) {
+					for (const port of settings.outputs?.filter(output => output.kind === "hdl_source" && output.path) ?? []) {
+						const text = await readFile(join(deps.workspace, port.path!), "utf8").catch(() => undefined);
+						const lines = text?.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
+						if (lines && lines.length <= SMALL_HDL_LINES) taskText += `\n\nCurrent contents of ${port.path} (${lines.length} lines):\n${lines.map((line, i) => `${i + 1}| ${line}`).join("\n")}`;
+						// Only explain the rejected edit itself. A rollback or another revision invalidates the link.
+						const saved = roundRevision.get(step.id);
+						if (deps.errorLibrary?.hints && diagnostic && !diagnostic.delivered && saved?.round === diagnostic.round
+							&& text && lines && lines.length <= SMALL_HDL_LINES && /\.sv$/i.test(port.path!)
+							&& saved.edited?.path === port.path && saved.edited?.text === text) {
+							// REL3-A6 D2: the driver's overlap evidence first; a command check's output is the only trusted source.
+							const pair = workflow.steps.find((each) => each.id === diagnostic.stepId)?.type === "command" ? driverOverlap(diagnostic.text) : undefined;
+							widthHint = (pair ? repairOverlapHint(text, pair) : undefined) ?? repairWidthHint(text, diagnostic.text.split("\nNearby code")[0]!);
+						}
+					}
 				}
 				if (state.factory) {
 					const gateIds = settings.goalChecks ?? [];
@@ -760,16 +1010,27 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				const previousEdit = failedCheck ? failedCheck.dependsOn?.map(id => lastEdit.get(id)).find(Boolean)
 					: diagnostic && count > 0 ? lastEdit.get(step.id) : undefined;
 				if (previousEdit) taskText += `\n\n${previousEdit}`;
-				const hintedReport = diagnostic && !diagnostic.delivered && diagnostic.hinted ? diagnostic : undefined;
+				const hintedReport = diagnostic && !diagnostic.delivered && (diagnostic.hinted || widthHint) ? diagnostic : undefined;
 				if (hintedReport) {
 					hintedReport.delivered = true;
 					const funnel = state.hintFunnel ??= { eligible: 0, generated: 0, delivered: 0, relevantEdit: 0 };
-					funnel.attached = (funnel.attached ?? 0) + hintedReport.hinted!;
+					const generated = hintedReport.hinted ?? 0;
+					const extra = widthHint ? 1 : 0;
+					funnel.generated += extra;
+					funnel.attached = (funnel.attached ?? 0) + generated + extra;
 					// Delivered only once a request carrying them is sent, and only the hint lines the report text still holds.
-					const countable = Math.min(hintedReport.hinted!, totalHintLines(hintedReport.text));
+					const countable = Math.min(generated, totalHintLines(hintedReport.text)) + extra;
 					hintedReport.pendingDelivery = countable;
 				}
-				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}\n\nEarlier attempts:\n${attempts.slice(-3).join("\n")}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
+				// REL3-A6 repair feedback: the validated first failure an earlier check of this run recorded on the unmodified design.
+				const firstFailure = (settings.failureFrom ?? []).flatMap((id) => {
+					const result = state.steps.find((previous) => previous.stepId === id && previous.status === "passed");
+					return result ? result.text.split(/\r?\n/).filter((line) => line.startsWith("first failure (")) : [];
+				}).slice(0, 1);
+				if (firstFailure.length && !diagnostic) taskText += `\n\nThe reported problem, as the check recorded it on the unmodified design (bench output, data only):\n${firstFailure.join("\n")}`;
+				else if (firstFailure.length) taskText += `\n\nThe original symptom: ${firstFailure[0]!.replace(/^first failure \([^)]*\): /, "")}`;
+				if (diagnostic) taskText += `\n\nThe check "${diagnostic.name}" failed in round ${diagnostic.round}:\n${diagnostic.text}${earlierAttempts()}\nStart with the reported failure. If your task is to repair it, make the smallest change that addresses it and preserve the existing check.`;
+				if (widthHint) taskText += `\n${widthHint}`;
 				const onLine = (text: string) => {
 					if (active(owner)) emit({ type: "line", stepId: step.id, text });
 				};
@@ -837,6 +1098,7 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				if (result.limit === "time") timedOutAgents.add(step.id);
 				else timedOutAgents.delete(step.id);
 				let unchanged = before !== undefined && before === await ownedFingerprint(settings);
+				let repeatedRevision: string | undefined;
 				if (unchanged && (result.ok || result.limit) && deps.workerOutputs && (!settings.tools || settings.tools.includes("write_file"))) {
 					const modules = [...result.text.matchAll(/\bmodule\s+(?:automatic\s+)?([A-Za-z_$][\w$]*)\b[\s\S]*?\bendmodule\b/g)];
 					if (modules.length === 1) {
@@ -859,7 +1121,16 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						}
 					}
 				}
-				if (beforeTexts && !unchanged) lastEdit.set(step.id, editDiff(beforeTexts, await ownedTexts(settings)));
+				if (beforeTexts && !unchanged) {
+					const after = await ownedTexts(settings);
+					lastEdit.set(step.id, editDiff(beforeTexts, after));
+					const keys = await revisionKeys(step.id, after);
+					const changed = after.filter((file, i) => file.text !== beforeTexts[i]?.text);
+					roundRevision.set(step.id, { round: state.round, keys, edited: changed.length === 1 ? changed[0] : undefined });
+					const known = workflow.factory ? keys.map((key) => failedRevisions.get(key)).find(Boolean) : undefined;
+					if (known) repeatedRevision = `Rejected: ${after.map((entry) => entry.path).join(", ")} ${after.length > 1 ? "are" : "is"} the same revision ${known}. Make a different change.`;
+					roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), changeSummary(beforeTexts, after) || "no edit"]);
+				} else if (beforeTexts) roundEdits.set(state.round, [...(roundEdits.get(state.round) ?? []), "no edit"]);
 				if (unchanged) {
 					stalled.add(step.id);
 					const text = `${step.name}: no change saved to its output files.`;
@@ -868,13 +1139,19 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 				} else stalled.delete(step.id);
 				// A worker that was given a hinted report and then saved an edit to its outputs.
 				if (hintedReport && !unchanged && state.hintFunnel) state.hintFunnel.relevantEdit++;
-				const checksDecide = result.limit !== undefined && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
+				// REL3-A6: after a time or turn limit a saved edit may still be useful, so the later checks judge it. With
+				// declared outputs left unchanged there is nothing to judge: the step fails instead of passing on a later command.
+				const checksDecide = result.limit !== undefined && !unchanged && workflow.steps.slice(stepIndex + 1, range.toIndex + 1).some((next) => next.type === "command" && next.enabled !== false);
 				if (checksDecide) {
 					const text = "Stopped at the time limit; the checks decide.";
 					state.log.push(text);
 					emit({ type: "line", stepId: step.id, text });
 				}
 				outcome = { ...result, ok: result.ok || checksDecide } as StepOutcome;
+				if (result.limit !== undefined && !result.ok) {
+					const verdict = checksDecide ? "Timed out; checks pending: the later checks judge the saved change." : unchanged ? "Timed out with no change saved to its output files." : "Timed out.";
+					outcome = { ...outcome, text: `${verdict}\n${outcome.text}` };
+				}
 				if (state.factory) state.factory.revision = await candidateRevision(deps.workspace);
 				const owned = ownedFiles(settings);
 				if (state.factory && deps.factoryCheckpointDir && owned.length) {
@@ -888,6 +1165,12 @@ export function createWorkflowRun(id: string, workflow: Workflow, task: string, 
 						damaged.set(step.id, reason.slice(0, 1800));
 						outcome = { ...outcome, ok: false, text: reason };
 					} else damaged.delete(step.id);
+				}
+				if (repeatedRevision && !damaged.has(step.id)) {
+					// The checks already judged this revision: give its owner the earlier failure instead of running them again.
+					state.log.push(`Round ${state.round}: ${step.name} saved a revision an earlier round failed with; its checks are not run again.`);
+					damaged.set(step.id, repeatedRevision);
+					outcome = { ...outcome, ok: false, text: repeatedRevision };
 				}
 				lastAgent.set(state.round, (outcome.text.split(/\r?\n/)[0] ?? "").slice(0, 160));
 				outcome = { ...outcome, text: outcome.text.slice(0, 600) };
@@ -1101,7 +1384,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					continue;
 				}
 				unhandledFailure = { idx: settled.idx, text: settled.text };
-			} else if (settledStep.pause && workflow.factory?.mode !== "yolo" && !settled.kept) {
+			} else if ((settledStep.pause && workflow.factory?.mode !== "yolo" && !settled.kept) || pauseRequested) {
 				// "Pause for me after this step": let running lanes finish, then pause before the next waiting step.
 				await Promise.allSettled(inFlight.values());
 				inFlight.clear();
@@ -1110,7 +1393,8 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				if (nextIdx >= 0) {
 					state.status = "paused";
 					state.current = workflow.steps[nextIdx]!.id;
-					state.log.push(`Paused after step ${settled.idx + 1}, ${settledStep.name}.`);
+					state.log.push(pausedText(settled.idx + 1, settledStep.name, !pauseRequested));
+					pauseRequested = false;
 					emitState();
 					return;
 				}
@@ -1198,10 +1482,11 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				}
 				if (res.outcome.ok || res.special) {
 					const next = nextEnabled(index + 1);
-					if (step.pause && workflow.factory?.mode !== "yolo" && next <= range.toIndex) {
+					if (((step.pause && workflow.factory?.mode !== "yolo") || pauseRequested) && next <= range.toIndex) {
 						state.status = "paused";
 						state.current = workflow.steps[next]!.id;
-						state.log.push(`Paused after step ${index + 1}, ${step.name}.`);
+						state.log.push(pausedText(index + 1, step.name, !pauseRequested));
+						pauseRequested = false;
 						emitState();
 						return;
 					}
@@ -1215,19 +1500,20 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					damageRetries.set(step.id, (damageRetries.get(step.id) ?? 0) + 1);
 					const reason = damaged.get(step.id)!;
 					damaged.delete(step.id);
-					state.log.push(`Round ${state.round}: ${step.name} was rejected for damaging the best revision. Giving it the reason for one more attempt.`);
+					state.log.push(`Round ${state.round}: ${step.name} was rejected for ${reason.startsWith("Rejected: this edit damaged") ? "damaging the best revision" : "repeating a revision an earlier round failed with"}. Giving it the reason for one more attempt.`);
 					rememberFailure(step, { text: reason }, index);
-					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} rejected`);
+					attempts.push(attemptLine(step.name, "rejected", { text: reason }));
 					state.round++;
 					waiting(index);
 					emitState();
 				} else {
 					const fallback = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === step.onFail?.goTo));
 					const target = repairTarget(index, res.outcome, fallback);
-					if (step.onFail && target >= 0 && target <= index && withinBudget(step, target)) {
+					if (step.onFail && target >= 0 && target <= index && withinBudget(step, target) && !toolUnavailable(res.outcome)) {
 						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 						rememberFailure(step, res.outcome, target);
-						attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${step.name} failed`);
+						attempts.push(attemptLine(step.name, "failed", res.outcome));
+						rememberFailedRevisions(`${step.name}: ${firstFailureLine(res.outcome)}`);
 						state.round++;
 						index = target;
 						waiting(index);
@@ -1238,7 +1524,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 						index++;
 					} else {
 						state.status = "failed";
-						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Stopped and waiting for you.`);
+						state.log.push(`Round ${state.round}: step ${index + 1}, ${step.name}, failed. Stopped and waiting for you.${toolUnavailable(res.outcome) ? " The check reached no verdict (its tool was unavailable or it was inconclusive), so no worker was sent back to change the work." : ""}`);
 						emitState();
 						return;
 					}
@@ -1272,10 +1558,11 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 				}
 				const fallback = nextEnabled(workflow.steps.findIndex((candidate) => candidate.id === failedStep.onFail?.goTo));
 				const target = failedOutcome.kept ? fallback : repairTarget(failedIdx, failedOutcome.outcome, fallback);
-				if (failedStep.onFail && target >= 0 && target <= failedIdx && withinBudget(failedStep, target)) {
+				if (failedStep.onFail && target >= 0 && target <= failedIdx && withinBudget(failedStep, target) && (failedOutcome.kept || !toolUnavailable(failedOutcome.outcome))) {
 					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Going back to step ${target + 1}, ${workflow.steps[target]!.name}.`);
 					if (!failedOutcome.kept) rememberFailure(failedStep, failedOutcome.outcome, target);
-					attempts.push(`- round ${state.round}: ${lastAgent.get(state.round) ?? ""} -> ${failedStep.name} failed`);
+					attempts.push(attemptLine(failedStep.name, "failed", failedOutcome.kept ? undefined : failedOutcome.outcome));
+					if (!failedOutcome.kept) rememberFailedRevisions(`${failedStep.name}: ${firstFailureLine(failedOutcome.outcome)}`);
 					state.round++;
 					index = target;
 					waiting(index);
@@ -1286,17 +1573,19 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 					index = groupEnd + 1;
 				} else {
 					state.status = "failed";
-					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Stopped and waiting for you.`);
+					state.log.push(`Round ${state.round}: step ${failedIdx + 1}, ${failedStep.name}, failed. Stopped and waiting for you.${(!failedOutcome.kept && toolUnavailable(failedOutcome.outcome)) ? " The check reached no verdict (its tool was unavailable or it was inconclusive), so no worker was sent back to change the work." : ""}`);
 					emitState();
 					return;
 				}
 			} else {
 				const pauseIdx = indices.find((i, pos) => workflow.steps[i]!.pause && workflow.factory?.mode !== "yolo" && !results[pos]!.kept);
 				const next = nextEnabled(groupEnd + 1);
-				if (pauseIdx !== undefined && next <= range.toIndex) {
+				if ((pauseIdx !== undefined || pauseRequested) && next <= range.toIndex) {
+					const after = pauseIdx ?? indices.at(-1)!;
 					state.status = "paused";
 					state.current = workflow.steps[next]!.id;
-					state.log.push(`Paused after step ${pauseIdx + 1}, ${workflow.steps[pauseIdx]!.name}.`);
+					state.log.push(pausedText(after + 1, workflow.steps[after]!.name, !pauseRequested));
+					pauseRequested = false;
 					emitState();
 					return;
 				}
@@ -1379,7 +1668,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 		}
 		if (!missing.length) {
 			try {
-				if (deps.promoteFactoryCandidate) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
+				if (deps.promoteFactoryCandidate && workflow.factory.promote !== false) final.promotedWorkspace = await deps.promoteFactoryCandidate(final.revision);
 			} catch (error) {
 				if (error instanceof FactoryPromotionError && active(owner)) final.promotionFailure = error.message;
 				throw error;
@@ -1420,6 +1709,7 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			damaged.clear();
 			damageRetries.clear();
 			lastAgent.clear();
+			roundEdits.clear();
 			attempts.length = 0;
 			failure = undefined;
 			state.steps = workflow.steps.map((step, i) => step.enabled === false ? disabledResult(step.id, 1) : i < range.fromIndex
@@ -1442,8 +1732,20 @@ Rolled back to the best revision: this repair lost check ${verdict.lost}, which 
 			emitState();
 			if (!problems.length) void launch(range.fromIndex, owner);
 		},
+		requestPause() {
+			if (state.status !== "running" && state.status !== "waiting") return false;
+			if (!pauseRequested) {
+				pauseRequested = true;
+				state.log.push("Pause requested. The run pauses after the step that is working now.");
+				emitState();
+			}
+			return true;
+		},
 		resume(fromStepId) {
 			if (!["paused", "failed", "stopped"].includes(state.status)) return;
+			pauseRequested = false;
+			// A stop at a requested boundary belongs to the run that stopped there; the resumed run sets its own.
+			delete state.stoppedAtStep;
 			let index = workflow.steps.findIndex((step) => step.id === fromStepId);
 			if (index < 0 && state.pendingQuestions?.length) {
 				index = workflow.steps.findIndex(step => state.pendingQuestions?.some(question => question.stepId === step.id));

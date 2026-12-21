@@ -45,7 +45,7 @@ export async function prepareMessageWithSessionChips(
 		chips.map(async (chip) => ({ title: chip.title, summary: (await fetchSummary(chip.id)).summary })),
 	);
 	clearChips();
-	return withContext(text, { ...baseContext, sessions: summaries });
+	return withContext(text, { ...baseContext, sessions: [...(baseContext.sessions ?? []), ...summaries] });
 }
 
 function range(selection: EditorSelection): string {

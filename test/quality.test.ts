@@ -136,6 +136,35 @@ describe("quality report", () => {
 			expect(calls[1]).toContain("-Wall");
 		} finally { await rm(cwd, { recursive: true, force: true }); }
 	});
+	// REL3-H lint: an explicit check selection launches only the selected tools, and a selected tool that cannot run is unavailable, not a pass.
+	it("runs only the selected checks and reports a selected tool that cannot run", async () => {
+		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-select-"));
+		try {
+			await writeFile(path.join(cwd, "m.v"), "module m(input a, output y); always @* if(a) y=a; endmodule");
+			const calls: string[] = [];
+			const exec: Exec = async (command) => { calls.push(command); return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }; };
+			const commands = { lint: ["lint", "{files}"], synth: ["synth", "{files}"], compile: ["iverilog", "-o", "{out}", "{files}"] };
+			const lintOnly = await qualityReport(["m.v"], { cwd, exec, commands, checks: ["verilator"], print: () => {} });
+			expect(calls).toEqual(["lint"]);
+			expect(lintOnly.ran).toEqual(["verilator"]);
+			expect(lintOnly.findings.map(f => f.rule)).toContain("latch");
+
+			calls.length = 0;
+			const builtIn = await qualityReport(["m.v"], { cwd, exec, commands, checks: [], print: () => {} });
+			expect(calls).toEqual([]);
+			expect(builtIn.ran).toEqual([]);
+			expect(builtIn.text).toContain("Tools: built-in text checks only");
+
+			const missing: Exec = async () => ({ code: null, stdout: "", stderr: "", timedOut: false, notFound: true });
+			await writeFile(path.join(cwd, "ok.v"), "module ok(input a, output y); assign y=a; endmodule");
+			const unavailable = await qualityReport(["ok.v"], { cwd, exec: missing, commands, checks: ["verilator"], print: () => {} });
+			expect(unavailable.unavailable).toEqual(["verilator"]);
+			expect(unavailable.pass).toBe(false);
+			expect(unavailable.text).toContain("Unavailable: verilator");
+			const unconfigured = await qualityReport(["ok.v"], { cwd, exec, commands: { lint: [], synth: [] }, checks: ["verilator"], print: () => {} });
+			expect(unconfigured.unavailable).toEqual(["verilator"]);
+		} finally { await rm(cwd, { recursive: true, force: true }); }
+	});
 	it("skips absent tools and reports notes without failing", async () => {
 		const cwd = await mkdtemp(path.join(os.tmpdir(), "quality-missing-"));
 		try {

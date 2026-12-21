@@ -91,6 +91,27 @@ describe("project-aware compile after an edit (real Icarus, project fixtures)", 
 		expect(primitive).toBe("IBUFDS");
 	});
 
+	// REL3-A6 live finding: the Factory seals known-bad copies of the editable files under checks/original/. They are a
+	// control for the acceptance check, not design sources: compiling them beside the real files declared every module twice.
+	real("the Factory's sealed original copies are never compiled beside the design", async () => {
+		const workspace = await copyFixture("kcu116-press-counter-dev");
+		await mkdir(path.join(workspace, "checks", "original", "rtl"), { recursive: true });
+		await cp(path.join(workspace, "rtl", "press_counter.sv"), path.join(workspace, "checks", "original", "rtl", "press_counter.sv"));
+		await mkdir(path.join(workspace, "factory", "tests"), { recursive: true });
+		await writeFile(path.join(workspace, "factory", "tests", "acceptance_tb.sv"), [
+			"module acceptance_tb;", "  reg clk = 0, rst = 1, pressed = 0;", "  wire [3:0] count;",
+			"  press_counter #(.STABLE_CYCLES(2)) dut (.clk(clk), .rst(rst), .pressed(pressed), .count(count));",
+			"  initial begin $display(\"PASS\"); $finish; end", "endmodule", "",
+		].join("\n"));
+		const ctx = ctxFor(workspace, realExec, { factoryOutputs: ["factory/tests/acceptance_tb.sv", "rtl/press_counter.sv"] });
+		for (const file of ["factory/tests/acceptance_tb.sv", "rtl/press_counter.sv"]) {
+			const result = await compileAfterEdit("write_file", edit(file), false, ctx);
+			expect(result!.text).not.toMatch(/already been declared/);
+			expect(result!.compiledFiles.some((compiled) => compiled.startsWith("checks/original/"))).toBe(false);
+			expect(result).toMatchObject({ ok: true, status: "passed" });
+		}
+	});
+
 	real("a missing uppercase user module is incomplete even when the public model for another primitive exists", async () => {
 		const workspace = await copyFixture("kcu116-press-counter-dev");
 		const file = path.join(workspace, "rtl", "press_counter.sv");

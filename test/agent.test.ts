@@ -486,6 +486,19 @@ describe("runAgent with a scripted model", () => {
 		});
 		expect(result.reason).toBe("error");
 		expect(result.error).toContain("Could not reach the model server");
+		expect(result.serverFailure).toBe(true);
+	});
+
+	// REL3-A6 d2-2: the LM Studio engine terminated mid-run; the failure is the server's, not the worker's.
+	it.each([
+		["a stream error", () => new Response("data: {\"error\":\"Engine protocol predict request failed: fetch failed\"}\n\n", { headers: { "content-type": "text/event-stream" } }), true],
+		["a 503 answer", () => new Response("engine unavailable", { status: 503 }), true],
+		["a 400 answer", () => new Response("bad request: context length exceeded", { status: 400 }), false],
+	])("marks %s as a model-server failure only when the server itself failed", async (_name, respond, expected) => {
+		const fetchFn = (async () => respond()) as unknown as typeof fetch;
+		const result = await runAgent({ agentDir, workspace, task: "x", server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir, exec: okExec, fetchFn });
+		expect(result.reason).toBe("error");
+		expect(result.serverFailure === true).toBe(expected);
 	});
 });
 
@@ -515,6 +528,104 @@ it("uses the unavailable result without a code API hook", async () => {
 	const result = await run(model);
 	expect(model.requests[1]!.messages.at(-1)!.content).toContain("No one can answer now. Continue with your assumption and state it in your final summary.");
 	expect(JSON.parse(await readFile(path.join(result.traceDir, "summary.json"), "utf8"))).toMatchObject({ questions: 1, unanswered: 1 });
+});
+
+describe("REL3-A6 step 1: reply failures and real tool results are counted apart", () => {
+	it("separates reasoning-only replies at the output limit, malformed calls, blocked repeats, successful and failed tools", async () => {
+		await writeFile(path.join(workspace, "spec.md"), "Build a gain block.\n");
+		await writeFile(path.join(workspace, "m.v"), "module m; endmodule\n");
+		const script: { content: string; reasoning?: string; finish: string }[] = [
+			{ content: "", reasoning: "thinking ".repeat(50), finish: "length" },
+			{ content: "@tool read_file\npath: spec.md\n@end", finish: "stop" },
+			{ content: "", reasoning: "thinking ".repeat(50), finish: "length" },
+			{ content: "@tool compile\nfiles: m.v\n@end", finish: "stop" },
+			{ content: "@tool write_file\n---\nmodule m; endmodule\n@end", finish: "stop" },
+			{ content: "@tool write_file\n---\nmodule m; endmodule\n@end", finish: "stop" },
+			{ content: "@tool write_file\n---\nmodule m; endmodule\n@end", finish: "stop" },
+			{ content: "Done.", finish: "stop" },
+		];
+		let n = 0;
+		const fetchFn = (async () => {
+			const step = script[n++] ?? { content: "Done.", finish: "stop" };
+			return new Response(JSON.stringify({
+				choices: [{ message: { role: "assistant", content: step.content, ...(step.reasoning ? { reasoning: step.reasoning } : {}) }, finish_reason: step.finish }],
+				usage: { prompt_tokens: 100, completion_tokens: step.finish === "length" ? 4096 : 20, total_tokens: 120 },
+			}), { status: 200, headers: { "content-type": "application/json" } });
+		}) as unknown as typeof fetch;
+		const failingCompile: Exec = async () => ({ code: 1, stdout: "", stderr: "m.v:1: syntax error", timedOut: false, notFound: false });
+		const result = await runAgent({
+			agentDir, workspace, task: "Write a gain block.", server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] }, runsDir, exec: failingCompile, fetchFn,
+		});
+
+		// Executed engineering tools only: one read that worked and one compile that failed.
+		expect(result.toolCalls).toBe(2);
+		expect(result.toolErrors).toBe(1);
+		// Protocol failures: two reasoning-only replies at the limit (not in a row) and three identical malformed calls.
+		expect(result.invalidCalls).toBe(5);
+		expect(result.replyFailures).toEqual({ emptyAtLimit: 2, empty: 0, cutOff: 0, malformed: 3 });
+		// The loop guard blocked the third identical malformed call: still one reply failure, not two.
+		expect(result.blocked).toBe(1);
+		const summary = JSON.parse(await readFile(path.join(result.traceDir, "summary.json"), "utf8"));
+		expect(summary).toMatchObject({ toolCalls: 2, toolErrors: 1, invalidCalls: 5, replyFailures: { emptyAtLimit: 2, empty: 0, cutOff: 0, malformed: 3 }, blocked: 1 });
+	});
+});
+
+describe("REL3-A6 step 3: bounded recovery from replies cut at the output limit", () => {
+	type Step = { content: string; reasoning?: string; finish: string };
+	const capped: Step = { content: "", reasoning: "thinking ".repeat(50), finish: "length" };
+	const scripted = (script: Step[], stream: boolean) => {
+		const bodies: { messages: ChatMessage[] }[] = [];
+		let n = 0;
+		const fetchFn = (async (_url: unknown, init?: { body?: unknown }) => {
+			bodies.push(JSON.parse(String(init?.body)));
+			const step = script[n++] ?? { content: "Done.", finish: "stop" };
+			const usage = { prompt_tokens: 100, completion_tokens: step.finish === "length" ? 4096 : 20, total_tokens: 120 };
+			if (!stream) return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: step.content, ...(step.reasoning ? { reasoning: step.reasoning } : {}) }, finish_reason: step.finish }], usage }), { status: 200, headers: { "content-type": "application/json" } });
+			const events = [
+				...(step.reasoning ? [{ choices: [{ delta: { reasoning: step.reasoning } }] }] : []),
+				...(step.content ? [{ choices: [{ delta: { content: step.content } }] }] : []),
+				{ choices: [{ delta: {}, finish_reason: step.finish }] }, { choices: [], usage },
+			];
+			return new Response(events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+		}) as unknown as typeof fetch;
+		return { fetchFn, bodies };
+	};
+	const go = (fetchFn: typeof fetch) => runAgent({ agentDir, workspace, task: "Write a gain block.", server: { baseUrl: "http://fake/v1", model: "fake" },
+		commands: { compile: ["iverilog", "-o", "{out}", "{files}"], simulate: ["vvp", "{out}"] }, runsDir, exec: okExec, fetchFn });
+
+	for (const stream of [false, true]) {
+		const mode = stream ? "streaming" : "non-streaming";
+		it(`${mode}: one targeted retry, then a second capped reply stops the attempt with a diagnostic and writes nothing`, async () => {
+			const model = scripted([capped, capped, { content: "@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end", finish: "stop" }], stream);
+			const result = await go(model.fetchFn);
+			expect(model.bodies).toHaveLength(2);
+			expect(model.bodies[1]!.messages.at(-1)!.content).toContain("reached the output limit");
+			expect(result.reason).toBe("reply_limit");
+			expect(result.error).toMatch(/2 replies in a row reached the output limit/);
+			expect(result.replyFailures).toEqual({ emptyAtLimit: 2, empty: 0, cutOff: 0, malformed: 0 });
+			expect(result.toolCalls).toBe(0);
+			await expect(readFile(path.join(workspace, "a.v"), "utf8")).rejects.toThrow();
+		});
+
+		it(`${mode}: a call cut by the limit followed by a capped reply also stops; the cut call never runs`, async () => {
+			const cut: Step = { content: "@tool write_file\npath: a.v\n---\nmodule a;\n  wire x;", finish: "length" };
+			const model = scripted([cut, capped], stream);
+			const result = await go(model.fetchFn);
+			expect(result.reason).toBe("reply_limit");
+			expect(result.replyFailures).toEqual({ emptyAtLimit: 1, empty: 0, cutOff: 1, malformed: 0 });
+			await expect(readFile(path.join(workspace, "a.v"), "utf8")).rejects.toThrow();
+		});
+
+		it(`${mode}: a capped reply then a valid call runs that call exactly once and continues`, async () => {
+			const model = scripted([capped, { content: "@tool write_file\npath: a.v\n---\nmodule a; endmodule\n@end", finish: "stop" }, { content: "Done.", finish: "stop" }], stream);
+			const result = await go(model.fetchFn);
+			expect(result.reason).toBe("done");
+			expect(result.toolCalls).toBe(1);
+			expect(await readFile(path.join(workspace, "a.v"), "utf8")).toBe("module a; endmodule\n");
+			expect(result.replyFailures.emptyAtLimit).toBe(1);
+		});
+	}
 });
 
 describe("trace streaming metrics and stopReason", () => {

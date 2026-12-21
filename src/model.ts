@@ -10,7 +10,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import { recoverNativeCall } from "./native-calls.ts";
 import { longFetch } from "./long-fetch.ts";
 import { estimateTokens } from "./context.ts";
-import { INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
+import { CUT_OFF_SUFFIX, EMPTY_AT_LIMIT_PROBLEM, EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, parseReply, renderCall, renderResult } from "./protocol.ts";
 import { probeSpeculativeDecoding } from "./speculative.ts";
 import type { ParsedCall, ToolHelp, TraceWriter } from "./types.ts";
 
@@ -70,6 +70,29 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
  * parse error, which the bounded native_tool_parse retry handles.
  */
 export const LOCAL_OLLAMA_REPLY_CAP = 4096;
+
+/** REL3-A6: an error this module reports when the server itself failed (unreachable, crashed engine, 5xx), as opposed to a
+ * request the server refused. Matches only the harness's own messages below, never model text. */
+export function isModelServerFailure(errorMessage: string | undefined): boolean {
+	return /^(?:Could not reach the model server\b|Model server reported an error:|Model server answered 5\d\d:)/.test(errorMessage ?? "");
+}
+
+/** An Ollama server, by host name or its default port. */
+export function isOllamaServer(server: Pick<ServerConfig, "baseUrl" | "lmStudio">): boolean {
+	// An explicit LM Studio profile is never treated as Ollama, whatever its URL says.
+	if (server.lmStudio === true) return false;
+	return /ollama|:11434\b/i.test(server.baseUrl.trim());
+}
+
+/**
+ * Request fields that turn reasoning off for a profile with `think: false`. Ollama's OpenAI-compatible
+ * endpoint ignores `think` (REL3-A6 probe: qwen3 still reasoned) and honours `reasoning_effort: "none"`,
+ * so Ollama gets both. An explicit `extra.reasoning_effort` wins. Other servers keep `think: false` only.
+ */
+function thinkingOff(server: ServerConfig): Record<string, unknown> {
+	if (server.think !== false) return {};
+	return isOllamaServer(server) && server.extra?.reasoning_effort === undefined ? { think: false, reasoning_effort: "none" } : { think: false };
+}
 const MAX_PARSE_RETRIES = 2;
 const TOOL_PARSE_ERROR = /in tool call|in call to tool|expected '[^']*' prefix/;
 export function replyTokenLimit(server: ServerConfig): unknown {
@@ -409,6 +432,42 @@ export function nativeToolList(server: ServerConfig, tools: ToolHelp[]): unknown
 	}));
 }
 
+/** Provider of a reply the harness wrote itself (REL3-G routing): not a model call, so it is not counted as one. */
+export const HARNESS_PROVIDER = "harness";
+
+/** A reply that is exactly one tool call chosen by the harness, streamed like a model reply so every tool gate applies. */
+export function scriptedToolCallStream(model: Parameters<StreamFn>[0], call: { id: string; name: string; arguments: Record<string, string> }) {
+	const stream = createAssistantMessageEventStream();
+	const block = { type: "toolCall" as const, ...call };
+	const message: AssistantMessage = {
+		role: "assistant", content: [block], api: model.api, provider: HARNESS_PROVIDER, model: model.id,
+		usage: usageOf(undefined), stopReason: "toolUse", timestamp: Date.now(),
+	};
+	stream.push({ type: "start", partial: { ...message, content: [] } });
+	stream.push({ type: "toolcall_start", contentIndex: 0, partial: message });
+	stream.push({ type: "toolcall_end", contentIndex: 0, toolCall: block, partial: message });
+	stream.push({ type: "done", reason: "toolUse", message });
+	stream.end();
+	return stream;
+}
+
+/** A text reply the harness wrote itself, streamed like a model reply; not a model call. */
+export function scriptedTextStream(model: Parameters<StreamFn>[0], text: string) {
+	const stream = createAssistantMessageEventStream();
+	const block = { type: "text" as const, text };
+	const message: AssistantMessage = {
+		role: "assistant", content: [block], api: model.api, provider: HARNESS_PROVIDER, model: model.id,
+		usage: usageOf(undefined), stopReason: "stop", timestamp: Date.now(),
+	};
+	stream.push({ type: "start", partial: { ...message, content: [] } });
+	stream.push({ type: "text_start", contentIndex: 0, partial: message });
+	stream.push({ type: "text_delta", contentIndex: 0, delta: text, partial: message });
+	stream.push({ type: "text_end", contentIndex: 0, content: text, partial: message });
+	stream.push({ type: "done", reason: "stop", message });
+	stream.end();
+	return stream;
+}
+
 export function createStreamFn(options: StreamFnOptions): StreamFn {
 	// longFetch: a queued request on a busy server must not fail at Node fetch's 300 s header timeout.
 	const doFetch = options.fetchFn ?? longFetch;
@@ -454,7 +513,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			// empty (seen with Gemma 4 on Ollama). Text after @end is ignored by the parser instead.
 			const body: Record<string, unknown> = {
 				...server.extra,
-				...(server.think === false ? { think: false } : {}),
+				...thinkingOff(server),
 				...(replyTokenLimit(server) !== undefined ? { max_tokens: replyTokenLimit(server) } : {}),
 				model: server.model,
 				messages,
@@ -555,7 +614,13 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 			const reasoning = reply.reasoning;
 			const usageEstimated = !reply.usage && !!reply.generationStopped;
 			const usage = usageOf(reply.usage ?? (usageEstimated ? { prompt_tokens: estimateTokens(JSON.stringify(messages)), completion_tokens: estimateTokens(text + reasoning) } : undefined));
-			const parsed = parseReply(text);
+			let parsed = parseReply(text);
+			// REL3-A6: the parser accepts a text call without @end, since models often omit it. A reply that stopped at
+			// the output limit inside such a block lost the rest of its arguments, so it must never run.
+			if (parsed.kind === "call" && /^(?:length|max_tokens)$/i.test(reply.finish ?? "") && !/^\s*@end/m.test(text.slice(text.lastIndexOf("@tool")))) {
+				reply.cutOffCall = parsed.call.name;
+				parsed = { kind: "final", text: parsed.notes.trim() };
+			}
 
 			// The reasoning is kept for display only; toChatMessages never sends it back to the model.
 			const content: (TextContent | ThinkingContent | ToolCall)[] = [];
@@ -570,7 +635,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					type: "toolCall",
 					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
-					arguments: { problem: "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.", raw: "(empty reply)" },
+					arguments: /^(?:length|max_tokens)$/i.test(reply.finish ?? "") ? { problem: EMPTY_AT_LIMIT_PROBLEM, raw: EMPTY_AT_LIMIT_RAW } : { problem: EMPTY_REPLY_PROBLEM, raw: "(empty reply)" },
 				});
 			} else if (parsed.kind === "final" && reply.cutOffCall) {
 				// The reply limit cut the call's arguments. Running half a file would be worse than asking again.
@@ -583,7 +648,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					name: INVALID_CALL,
 					arguments: {
 						problem: `Your ${reply.cutOffCall} call was cut off by the reply length limit, so it was not run. Send it again with less text, or split it into smaller steps.`,
-						raw: `(${reply.cutOffCall} call cut off)`,
+						raw: `(${reply.cutOffCall}${CUT_OFF_SUFFIX}`,
 					},
 				});
 			} else if (parsed.kind === "final" && reply.finish === "tool_calls") {

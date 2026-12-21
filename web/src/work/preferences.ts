@@ -9,6 +9,7 @@ export function panelSize(panel: keyof typeof panels, value: number | string | n
 	return Number(panelWidth(panel, next));
 }
 
-export function rememberedSession(sessions: { id: string }[], id: string | null): string | null {
-	return sessions.some((session) => session.id === id) ? id : null;
+/** The remembered session, if it still exists and, when factory is given, matches the FPGA Factory choice (REL3-F). */
+export function rememberedSession(sessions: { id: string; factory?: boolean }[], id: string | null, factory?: boolean): string | null {
+	return sessions.some((session) => session.id === id && (factory === undefined || Boolean(session.factory) === factory)) ? id : null;
 }

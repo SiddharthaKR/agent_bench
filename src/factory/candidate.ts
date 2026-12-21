@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { loadProjectConfig } from "../project.ts";
-import type { AgentStep, Workflow } from "../shared/api.ts";
+import { lineDiff } from "../diff.ts";
+import type { AgentStep, Workflow, WorkflowRunState } from "../shared/api.ts";
 import { copyProjectSources } from "../try-both.ts";
 import { resolveInWorkspace } from "../tools/paths.ts";
 import { candidateRevision } from "./supervisor.ts";
@@ -11,6 +12,10 @@ import { candidateRevision } from "./supervisor.ts";
 interface CandidateRecord {
 	source: string;
 	files: Record<string, string>;
+	/** Inputs the harness generated into the candidate. They never come from or go back to the source. */
+	generated?: string[];
+	/** Inputs the run needs whatever their size. Kept for promotion and resume. */
+	required?: string[];
 }
 
 export class FactoryPromotionError extends Error {
@@ -49,7 +54,8 @@ async function publish(staging: string, target: string, revision: string) {
 	}
 }
 
-const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "edit_text", "search_code", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
+// tb_checks fills only the marked CHECKS section and is held to the step's declared outputs like write_file (REL3-A6 s2-2).
+const safeTools = new Set(["read_file", "repo_map", "write_file", "replace_lines", "edit_text", "tb_checks", "search_code", "calc_fixed", "calc_cordic", "calc_crc", "calc_numbers", "calc_float", "calc_sizing", "ask_user", "use_skill", "trace_drivers", "ip_search", "ip_params", "ip_pins", "knowledge_search", "wave_signals", "wave_window", "wave_find", "wave_diff"]);
 
 function inside(root: string, relative: string) {
 	const result = resolveInWorkspace(root, relative);
@@ -71,7 +77,7 @@ function driverCommand(command: string) {
 }
 
 /** Each run owns its candidate and stores trusted metadata outside of model-writable paths. */
-export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false) {
+export async function prepareFactoryCandidate(sourceDir: string, runsDir: string, id: string, workflow: Workflow, restore = false, generated: Readonly<Record<string, string>> = {}, required: readonly string[] = []) {
 	if (!workflow.factory) return undefined;
 	if (!/^[\w-]+$/.test(id)) throw new Error("Invalid factory run ID.");
 	const source = await realpath(sourceDir);
@@ -90,8 +96,25 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 	} else {
 		await mkdir(path.dirname(root), { recursive: true });
 		await mkdir(root);
-		const { snapshot } = await copyProjectSources(source, workspace);
-		record = { source, files: Object.fromEntries(snapshot) };
+		const { snapshot } = await copyProjectSources(source, workspace, undefined, new Set(required));
+		// Never let a worker or check run without an input it needs: name the dependency instead.
+		const unstaged = required.filter(name => !snapshot.has(name));
+		if (unstaged.length) {
+			await rm(root, { recursive: true, force: true });
+			throw new Error(`Required input was not staged: ${unstaged.join(", ")}. Build products, links and excluded folders are not copied into the candidate.`);
+		}
+		// Generated check inputs are sealed with the copy. A project file at the same path is configuration we never overwrite.
+		for (const [name, content] of Object.entries(generated)) {
+			const file = inside(workspace, name);
+			if (snapshot.has(file.rel) || await stat(path.join(source, file.rel)).then(() => true, () => false)) {
+				await rm(root, { recursive: true, force: true });
+				throw new Error(`The project already has ${file.rel}. Automatic preparation never overwrites project files.`);
+			}
+			await mkdir(path.dirname(file.abs), { recursive: true });
+			await writeFile(file.abs, content, { flag: "wx" });
+			snapshot.set(file.rel, hash(Buffer.from(content)));
+		}
+		record = { source, files: Object.fromEntries(snapshot), ...(Object.keys(generated).length ? { generated: Object.keys(generated).map(name => inside(workspace, name).rel) } : {}), ...(required.length ? { required: [...required] } : {}) };
 		await writeFile(recordFile, JSON.stringify(record), { flag: "wx" });
 	}
 	const goal = inside(workspace, workflow.factory.goal).rel;
@@ -107,8 +130,16 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 			throw new Error(`Factory check input changed since the candidate was created: ${file.rel}`);
 		}
 	}
+	// Protected inputs (the project's own benches, check drivers and the goal) must still match the sealed copy before any check runs.
+	const protectedNames = (workflow.protect ?? []).map(entry => entry.replace(/\{([^{}]+)\}/g, (_, key: string) => workflow.vars[key] ?? "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase()).filter(Boolean);
+	// REL3-A6 S2: a generated file that a step declares as its own output (the harness's reproducer bench) is that step's
+	// starting point, not a sealed check input. Other steps still protect it through their own protect lists.
+	const seeds = new Set(workflow.steps.flatMap(step => (step.outputs ?? []).flatMap(port => port.path ? [port.path.replace(/\\/g, "/").toLowerCase()] : [])));
+	const sealed = Object.keys(record.files).filter(name => ((record.generated ?? []).includes(name) && !seeds.has(name.toLowerCase()))
+		|| protectedNames.some(entry => name.toLowerCase() === entry || name.toLowerCase().startsWith(entry + "/")));
 	async function commands() {
 		await pinned("project.json");
+		for (const name of sealed) await pinned(name);
 		const loaded = await loadProjectConfig(workspace);
 		if (loaded.error) throw new Error(loaded.error);
 		return loaded.config.commands;
@@ -128,10 +159,11 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 			await mkdir(path.dirname(target), { recursive: true });
 			const staging = await mkdtemp(path.join(path.dirname(target), ".stage-"));
 			try {
-				const { snapshot } = await copyProjectSources(workspace, staging);
+				const { snapshot } = await copyProjectSources(workspace, staging, undefined, new Set([...(record.required ?? []), ...(record.generated ?? [])]));
 				if (await candidateRevision(staging) !== revision) throw new Error("Published sources differ from the verified revision.");
 				for (const name of new Set([...Object.keys(record.files), ...snapshot.keys()])) {
-					if (record.files[name] === snapshot.get(name)) continue;
+					// Generated files are never published, so the open project has nothing of theirs to compare.
+					if (record.files[name] === snapshot.get(name) || (record.generated ?? []).includes(name)) continue;
 					const original = inside(source, name);
 					const current = await readFile(original.abs).then(hash).catch(error => {
 						if (error.code !== "ENOENT") throw error;
@@ -172,4 +204,138 @@ export async function prepareFactoryCandidate(sourceDir: string, runsDir: string
 
 export function factoryToolSelection(profile: string[], selected?: string[]) {
 	return (selected ?? profile).filter(tool => safeTools.has(tool));
+}
+
+export interface FactoryCandidateChange { path: string; status: "added" | "modified" | "deleted"; added: number; removed: number }
+
+const changeSkip = new Set([".git", ".build", ".Xil", "node_modules", "runs", "dist"]);
+
+/** REL3-A4: what a factory candidate changed relative to its sealed copy of the source. Generated check inputs are not changes. */
+export async function factoryCandidateChanges(workspace: string): Promise<FactoryCandidateChange[]> {
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(path.dirname(workspace), "candidate.json"), "utf8"));
+	const generated = new Set(record.generated ?? []);
+	const current = new Map<string, string>();
+	for (const entry of await readdir(workspace, { withFileTypes: true, recursive: true })) {
+		if (!entry.isFile()) continue;
+		const rel = path.relative(workspace, path.join(entry.parentPath, entry.name)).replace(/\\/g, "/");
+		if (rel.split("/").slice(0, -1).some(part => changeSkip.has(part) || /\.(?:runs|cache|sim)$/.test(part))) continue;
+		current.set(rel, hash(await readFile(path.join(workspace, rel))));
+	}
+	const changes: FactoryCandidateChange[] = [];
+	for (const name of [...new Set([...Object.keys(record.files), ...current.keys()])].sort()) {
+		if (generated.has(name) || record.files[name] === current.get(name)) continue;
+		const status = !Object.hasOwn(record.files, name) ? "added" : current.has(name) ? "modified" : "deleted";
+		const after = status === "deleted" ? "" : await readFile(path.join(workspace, name), "utf8");
+		const before = status === "added" ? "" : await readFile(path.join(record.source, name), "utf8").catch(() => "");
+		const diff = lineDiff(before, after, 0);
+		changes.push({ path: name, status, added: diff.filter(l => l.kind === "add").length, removed: diff.filter(l => l.kind === "del").length });
+	}
+	return changes;
+}
+
+/** A reviewable result for the conversation: verification, where the candidate is, what changed, and that nothing was applied. */
+export function describeFactoryResult(state: WorkflowRunState, changes: FactoryCandidateChange[], diffs: Record<string, string> = {}, applied?: { files: string[]; backup: string }): string {
+	const factory = state.factory;
+	if (!factory) return "";
+	const lines = [state.verifiedCandidate
+		? `Verified candidate: ${state.verifiedCandidate.checkStepIds.join(", ")} passed on the final revision.`
+		: "Not verified: the required checks did not all pass on the final revision."];
+	lines.push(`Candidate: ${factory.workspace}`);
+	if (factory.promotedWorkspace) lines.push(`Published snapshot: ${factory.promotedWorkspace}`);
+	lines.push(changes.length ? "Changed files:" : "Changed files: none");
+	for (const change of changes) {
+		lines.push(`- ${change.status} ${change.path} (+${change.added} -${change.removed})`);
+		if (diffs[change.path]) lines.push(diffs[change.path]!);
+	}
+	lines.push(applied
+		? `Applied to the open project: ${applied.files.join(", ")}. The originals are kept in ${applied.backup}.`
+		: "Not applied to the open project. Applying the change needs the user's approval.");
+	return lines.join("\n");
+}
+
+/** Up to `maxLines` changed lines per modified file, for a concise review. */
+export async function factoryCandidateDiffs(workspace: string, changes: FactoryCandidateChange[], maxLines = 20): Promise<Record<string, string>> {
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(path.dirname(workspace), "candidate.json"), "utf8"));
+	const out: Record<string, string> = {};
+	for (const change of changes.filter(c => c.status === "modified")) {
+		const diff = lineDiff(await readFile(path.join(record.source, change.path), "utf8").catch(() => ""), await readFile(path.join(workspace, change.path), "utf8"), 0);
+		const shown = diff.slice(0, maxLines).map(l => (l.kind === "add" ? "+" : "-") + l.text);
+		if (diff.length > maxLines) shown.push(`… ${diff.length - maxLines} more changed lines`);
+		out[change.path] = shown.join("\n");
+	}
+	return out;
+}
+
+/** Files a factory run may apply to the source: reviewed changes only, never run metadata or generated check inputs. */
+export function applicableChanges(changes: FactoryCandidateChange[]): FactoryCandidateChange[] {
+	return changes.filter(change => !/^(?:factory|checks)\//i.test(change.path));
+}
+
+/**
+ * REL3-A4.5: apply a verified candidate's reviewed source changes to the open project.
+ * Refuses unless the candidate is still at the verified revision and every affected source file, and every input the
+ * checks read, is unchanged since the candidate was created. Originals are kept under the run's applied/ folder first, and a failed write restores them.
+ */
+/** The first project input the candidate's checks read that has changed in the open project since the candidate was created. */
+export async function changedCandidateInput(workspace: string, skip: ReadonlySet<string> = new Set()): Promise<string | undefined> {
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(path.dirname(workspace), "candidate.json"), "utf8"));
+	for (const name of (record.required ?? []).filter(name => !skip.has(name))) {
+		const current = await readFile(inside(record.source, name).abs).then(hash, error => {
+			if (error.code === "ENOENT") return undefined;
+			throw error;
+		});
+		if (current !== record.files[name]) return name;
+	}
+	return undefined;
+}
+
+export async function applyFactoryCandidate(workspace: string, verifiedRevision: string): Promise<{ files: string[]; backup: string }> {
+	const runRoot = path.dirname(workspace);
+	const record: CandidateRecord = JSON.parse(await readFile(path.join(runRoot, "candidate.json"), "utf8"));
+	if (!/^[a-f0-9]{64}$/.test(verifiedRevision) || await candidateRevision(workspace) !== verifiedRevision) {
+		throw new Error("The candidate is not the verified revision. Nothing was applied.");
+	}
+	const changes = applicableChanges(await factoryCandidateChanges(workspace));
+	const sourceHash = (name: string) => readFile(inside(record.source, name).abs).then(hash, error => {
+		if (error.code === "ENOENT") return undefined;
+		throw error;
+	});
+	for (const change of changes) {
+		if (await sourceHash(change.path) !== record.files[change.path]) throw new Error(`${change.path} changed since the candidate was created. Nothing was applied.`);
+	}
+	// The verified result also depends on the inputs its checks read without changing them: the project file, other
+	// design sources and the project's benches. Applying over a newer version would combine unverified pieces.
+	const drifted = await changedCandidateInput(workspace, new Set(changes.map(change => change.path)));
+	if (drifted) throw new Error(`${drifted} changed since the candidate was created. The checks used the earlier version. Nothing was applied.`);
+	const backup = path.join(runRoot, "applied", verifiedRevision);
+	await rm(backup, { recursive: true, force: true });
+	await mkdir(backup, { recursive: true });
+	for (const change of changes.filter(c => c.status !== "added")) {
+		const target = path.join(backup, change.path);
+		await mkdir(path.dirname(target), { recursive: true });
+		await writeFile(target, await readFile(inside(record.source, change.path).abs));
+	}
+	await writeFile(path.join(backup, "applied.json"), JSON.stringify({ source: record.source, revision: verifiedRevision, changes }, null, "\t"));
+	const done: FactoryCandidateChange[] = [];
+	try {
+		for (const change of changes) {
+			const target = inside(record.source, change.path).abs;
+			if (change.status === "deleted") await rm(target);
+			else {
+				await mkdir(path.dirname(target), { recursive: true });
+				const temp = `${target}.bench-apply-${process.pid}`;
+				await writeFile(temp, await readFile(path.join(workspace, change.path)));
+				await rename(temp, target);
+			}
+			done.push(change);
+		}
+	} catch (error) {
+		for (const change of done.reverse()) {
+			const target = inside(record.source, change.path).abs;
+			if (change.status === "added") await rm(target, { force: true });
+			else await writeFile(target, await readFile(path.join(backup, change.path)));
+		}
+		throw new Error(`Applying failed and the original files were restored: ${(error as Error).message}`);
+	}
+	return { files: changes.map(c => c.path), backup };
 }

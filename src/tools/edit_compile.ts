@@ -9,6 +9,8 @@ import { resolveInWorkspace } from "./paths.ts";
 const EDIT_TOOLS = new Set(["write_file", "replace_lines", "edit_text", "tb_skeleton", "tb_checks", "regmap_generate"]);
 const SKIP_DIRS = new Set([".build", ".git", ".agentbench", "node_modules", "runs", "build", "out", "dist"]);
 const MAX_FILES = 200;
+/** The Factory's sealed known-bad copies of the editable files: a control for the acceptance check, never a design source. */
+export const SEALED_ORIGINAL_DIR = "checks/original";
 
 export async function collectHdlFiles(workspace: string, keep: (rel: string) => boolean): Promise<string[]> {
 	const files: string[] = [];
@@ -24,8 +26,9 @@ export async function collectHdlFiles(workspace: string, keep: (rel: string) => 
 		for (const entry of entries) {
 			if (files.length >= MAX_FILES) break;
 			if (entry.isDirectory()) {
-				if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".")) continue;
-				await walk(path.join(dir, entry.name), relDir ? `${relDir}/${entry.name}` : entry.name);
+				const childRel = relDir ? `${relDir}/${entry.name}` : entry.name;
+				if (SKIP_DIRS.has(entry.name) || entry.name.startsWith(".") || childRel === SEALED_ORIGINAL_DIR) continue;
+				await walk(path.join(dir, entry.name), childRel);
 			} else if (entry.isFile() && /\.(?:v|sv)$/i.test(entry.name)) {
 				const rel = relDir ? `${relDir}/${entry.name}` : entry.name;
 				if (keep(rel)) files.push(rel);
@@ -77,6 +80,41 @@ async function readDefinitions(workspace: string, files: string[]): Promise<Defi
 		}
 	}
 	return found;
+}
+
+/** Actionable lines compileFiles attached to a successful compile (driver conflicts, out-of-range selects, lint, interface). The warning count is noise. */
+export function passHints(text: string, max = 3): string[] {
+	const hints: string[] = [];
+	for (const line of text.split("\n").slice(1)) {
+		const trimmed = line.trim();
+		if (/^Hint:/.test(trimmed) && !hints.includes(trimmed)) hints.push(trimmed);
+	}
+	return hints.slice(0, max);
+}
+
+const LIFETIME = /^(.+?):(\d+):\s*(warning: Static variable initialization requires explicit lifetime\b.*)$/;
+const lifetimeSeen = new WeakMap<object, Set<string>>();
+
+/**
+ * Icarus's static-lifetime warning for the edited file, kept on a passing compile: an initializer on a
+ * declaration inside a procedural block runs once, not on every pass. Verbatim and located, at most `max`
+ * per result. Identical evidence (file, line and that line's text) is not repeated within one task.
+ */
+export function lifetimeWarnings(lines: readonly string[], rel: string, workspace: string, source: string, seen: Set<string>, max = 2): string[] {
+	const out: string[] = [];
+	const text = source.split(/\r?\n/);
+	for (const line of lines) {
+		const m = LIFETIME.exec(line.trim());
+		if (!m) continue;
+		const file = (path.isAbsolute(m[1]!) ? path.relative(workspace, m[1]!) : m[1]!).replace(/\\/g, "/");
+		if (file !== rel) continue;
+		const key = `${rel}:${m[2]}:${(text[Number(m[2]) - 1] ?? "").trim()}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(`${rel}:${m[2]}: ${m[3]}`);
+		if (out.length >= max) break;
+	}
+	return out;
 }
 
 /** Modules and packages a source file instantiates or imports, restricted to names defined in the project. */
@@ -261,7 +299,12 @@ export async function compileAfterEdit(
 			};
 		}
 		observeCompile([...design, ...used], ctx, outcome);
-		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
+		ctx.specTexts ??= new Map();
+		const scope = ctx.warningScope ?? ctx.specTexts;
+		let seen = lifetimeSeen.get(scope);
+		if (!seen) { seen = new Set(); lifetimeSeen.set(scope, seen); }
+		const lifetime = outcome.warningLines?.length ? lifetimeWarnings(outcome.warningLines, resolved.rel, ctx.workspace, known.text.get(resolved.rel) ?? "", seen) : [];
+		return { ok: true, status: "passed", text: [`Compile: PASS (elaborated ${[...design].join(", ")}${modelNote})`, ...notes, ...lifetime, ...passHints(outcome.text)].join("\n"), compiledFiles: [...new Set([...design, resolved.rel])] };
 	}
 	if (unresolved.size > 0 && otherErrors(outcome.errorLines ?? []).length === 0) {
 		const names = [...unresolved.keys()];

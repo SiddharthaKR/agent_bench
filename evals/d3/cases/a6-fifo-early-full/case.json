@@ -1,0 +1,14 @@
+{
+	"id": "a6-fifo-early-full",
+	"family": "fifo",
+	"split": "overlap",
+	"top": "sync_fifo",
+	"editable": ["rtl/sync_fifo.sv"],
+	"report": {
+		"en": "The synchronous FIFO reports full too early. With the 16-entry depth, the full flag is already high before the last slot is used, so only 15 words can be written. Writes the FIFO should still accept are dropped. Empty and the data order look fine otherwise.",
+		"ja": "同期FIFOのfullフラグが早すぎます。深さ16のとき、最後のスロットを使う前にfullが立つため、書き込めるのは15ワードだけです。FIFOが受け付けるべき書き込みが捨てられます。emptyとデータの順序はそれ以外は正常に見えます。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["width", "off-by-one", "pointer-arithmetic"]
+}

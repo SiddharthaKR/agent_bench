@@ -107,6 +107,8 @@ type SessionEventBody =
 			netResult?: NetResult;
 			/** Files the check really used, recorded at execution; absent for old sessions and tools that do not record them. */
 			inputs?: string[];
+			/** REL3-A6/J3: for a successful read_file, the read file's sha256 from the bytes it showed. Absent for old sessions. */
+			revision?: { path: string; sha256: string };
 			/** What a simulation really established, from the runner. Absent for other tools and old sessions. */
 			simOutcome?: SimOutcome;
 			buildEvidence?: BuildEvidence;
@@ -146,6 +148,8 @@ export interface CreateSessionRequest {
 	effort?: ReasoningEffort;
 	/** Opt-in prose preference; code, identifiers and tool protocols remain unchanged. */
 	responseLanguage?: "ja";
+	/** REL3-F: FPGA Factory in Work. The agent stays the real agent id; this flag routes tasks through automatic factory preparation. */
+	factory?: boolean;
 	protect?: string[];
 	agent: string;
 	folder: string;
@@ -189,6 +193,8 @@ export interface SimOutcome {
 	status: "passed" | "failed" | "compile-error" | "timeout" | "unavailable" | "incomplete";
 	/** Real PASS or assertion lines counted; a summary line is not one. */
 	checks?: number;
+	/** When the simulator started (ms since epoch): a waveform older than this is not this run's evidence. */
+	startedAt?: number;
 }
 
 export type ArtifactKind = "hdl_source" | "hdl_testbench" | "sim_log" | "report" | "csv" | "binary" | "file";
@@ -217,6 +223,12 @@ interface StepBase {
 	once?: boolean;
 	/** Run only when a later check failed and sent the run back here; skipped otherwise. */
 	afterFailure?: boolean;
+	/**
+	 * Evidence an earlier step of this run selected: its passing output has a line starting with `line` that names
+	 * `(record sha256 <digest>)` of `file`. Before this step runs, the file must match that digest, or be absent when no
+	 * such line was printed; otherwise the run stops here. With `skip`, matching evidence skips the step; `text` says why.
+	 */
+	evidence?: { step: string; line: string; file: string; text: string; skip?: boolean };
 	/** Consecutive steps with the same group run at the same time. */
 	parallel?: string;
 	/** Explicit predecessor step IDs for partial joins; when set, runs as soon as dependencies finish. */
@@ -235,6 +247,12 @@ interface StepBase {
 /** The model works on a task with a fresh context. */
 export interface AgentStep extends StepBase {
 	takeover?: "default";
+	/**
+	 * Earlier checks of this run whose passing output records the validated first failure on the unmodified design, as a
+	 * `first failure (<bench>): <line>` line. The first attempt receives it as the problem to repair; retries keep it as
+	 * the original symptom, apart from the latest failure.
+	 */
+	failureFrom?: string[];
 	/** Files protected for this step only. May contain workflow placeholders. */
 	protect?: string[];
 	/** Skills preloaded into this step's system prompt. */
@@ -382,6 +400,8 @@ export interface WorkflowFactory {
 	errorHints?: boolean;
 	/** Replaces the server profile's time scale for factory runs. */
 	timeScale?: number;
+	/** false publishes no snapshot after verification, as for a verification-only task. */
+	promote?: boolean;
 	/** false disables model thinking for factory runs; unset follows the server profile. */
 	think?: boolean;
 	/** Project facts added to project.json `facts`; an entry here wins on id. */
@@ -447,6 +467,8 @@ export interface WorkflowFailureEvidence {
 	/** What kind of failure this was: tool-protocol, checker, compiler, elaboration, behavior, timeout, infrastructure or unknown. */
 	kind?: string;
 	source?: { path: string; line: number; startLine: number; lines: string[] };
+	/** A built-in compile rule for the reported message and source line, shown after the nearby code. */
+	hint?: string;
 }
 
 export interface WorkflowRepairEdit {

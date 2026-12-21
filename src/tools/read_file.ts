@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import * as fs from "node:fs/promises";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace } from "./paths.ts";
+import { resolveInWorkspace, notFoundText } from "./paths.ts";
 import { recordRead } from "./edit_view.ts";
 import { isNotFound, lineNumber, numbered, splitLines } from "./util.ts";
 
@@ -36,21 +37,25 @@ export const readFile: ToolSpec = {
 
 		let lines: string[];
 		let source: string;
+		let sha256: string;
 		try {
 			if ((await fs.stat(p.abs)).isDirectory()) {
 				return { ok: false, text: `${p.rel} is a folder, not a file.` };
 			}
-			source = await fs.readFile(p.abs, "utf8");
+			// REL3-A6/J3: the revision of exactly the bytes shown, before decoding or line selection; no second read.
+			const bytes = await fs.readFile(p.abs);
+			sha256 = createHash("sha256").update(bytes).digest("hex");
+			source = bytes.toString("utf8");
 			lines = splitLines(source);
 		} catch (err) {
-			if (isNotFound(err)) return { ok: false, text: `File not found: ${p.rel}` };
+			if (isNotFound(err)) return { ok: false, text: await notFoundText(ctx.workspace, p.rel) };
 			return { ok: false, text: `Could not read ${p.rel}: ${(err as Error).message}` };
 		}
 
 		const total = lines.length;
 		if (total === 0) {
 			if (/\.(md|txt)$/i.test(p.rel)) (ctx.specTexts ??= new Map()).set(p.rel, source);
-			return { ok: true, text: `${p.rel} is empty (0 lines).` };
+			return { ok: true, text: `${p.rel} is empty (0 lines).`, revision: { path: p.rel, sha256 } };
 		}
 		if (from > total) {
 			return { ok: false, text: `${p.rel} has ${total} lines; from ${from} is past the end.` };
@@ -65,6 +70,6 @@ export const readFile: ToolSpec = {
 		if (end < wanted) {
 			text += `\n(${wanted - end} more lines. Ask again with from: ${end + 1}.)`;
 		}
-		return { ok: true, text };
+		return { ok: true, text, revision: { path: p.rel, sha256 } };
 	},
 };

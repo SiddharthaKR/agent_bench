@@ -43,7 +43,8 @@ export const api = {
 	deleteEntry: (folder: string, path: string) => call<{ ok: true }>("POST", "/api/file/delete", { folder, path }),
 
 	createSession: (request: CreateSessionRequest) => call<CreateSessionResponse>("POST", "/api/sessions", request),
-	sendMessage: (id: string, text: string) => call<{ ok: true }>("POST", `/api/sessions/${id}/message`, { text }),
+	/** request: what the user typed, when text also carries Work's context before it (REL3-G1). */
+	sendMessage: (id: string, text: string, request?: string) => call<{ ok: true }>("POST", `/api/sessions/${id}/message`, { text, ...(request !== undefined && request !== text ? { request } : {}) }),
 	answerSession: (id: string, questionId: string, text: string) => call<{ ok: true }>("POST", `/api/sessions/${id}/answer`, { questionId, text }),
 	stopSession: (id: string) => call<{ ok: true }>("POST", `/api/sessions/${id}/stop`),
 	resolveProposal: (id: string, proposalId: string, accept: boolean) =>

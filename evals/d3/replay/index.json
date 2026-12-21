@@ -1,0 +1,86 @@
+[
+ {
+  "name": "d2-3-r1",
+  "trial": "d2-3",
+  "round": 1,
+  "worker": "20261220-085647-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-3-r2",
+  "trial": "d2-3",
+  "round": 2,
+  "worker": "20261220-085751-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-3-r3",
+  "trial": "d2-3",
+  "round": 3,
+  "worker": "20261220-090146-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-4-r1",
+  "trial": "d2-4",
+  "round": 1,
+  "worker": "20261220-091721-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-4-r2",
+  "trial": "d2-4",
+  "round": 2,
+  "worker": "20261220-091754-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-4-r3",
+  "trial": "d2-4",
+  "round": 3,
+  "worker": "20261220-091930-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-5-r1",
+  "trial": "d2-5",
+  "round": 1,
+  "worker": "20261220-092336-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-5-r2",
+  "trial": "d2-5",
+  "round": 2,
+  "worker": "20261220-092413-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-5-r3",
+  "trial": "d2-5",
+  "round": 3,
+  "worker": "20261220-092503-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-6-ja-r1",
+  "trial": "d2-6-ja",
+  "round": 1,
+  "worker": "20261220-093306-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-6-ja-r2",
+  "trial": "d2-6-ja",
+  "round": 2,
+  "worker": "20261220-093453-fpga",
+  "changed": true
+ },
+ {
+  "name": "d2-6-ja-r3",
+  "trial": "d2-6-ja",
+  "round": 3,
+  "worker": "20261220-093621-fpga",
+  "changed": true
+ }
+]

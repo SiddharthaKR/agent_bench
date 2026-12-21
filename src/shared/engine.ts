@@ -25,7 +25,8 @@ export interface Session {
 	/** Returns a function that removes the listener. */
 	subscribe(listener: (event: SessionEvent) => void): () => void;
 	/** A message from the user. Starts the agent, or steers it when it is already working. */
-	send(text: string): void;
+	/** request: what the user typed, when text also carries Work's context before it (REL3-G1). */
+	send(text: string, request?: string): void;
 	stop(): void;
 	/** Accept or reject a proposed edit. */
 	/** False when no change with this id is waiting (it was already decided, or the agent stopped). */
@@ -46,6 +47,8 @@ export interface WorkflowRun {
 	start(): void;
 	/** Continue after a pause, or run again from a given step after a failure or stop. */
 	resume(fromStepId?: string): void;
+	/** REL3-H3: pause at the next step boundary. False when the run is not working. Repeating it changes nothing. */
+	requestPause?(): boolean;
 	stop(): void;
 }
 

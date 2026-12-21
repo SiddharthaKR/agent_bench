@@ -31,6 +31,24 @@ export interface ToolOutput {
 	plotData?: CsvPlotData;
 	/** Structured simulation result from run_sim; the verdict reads it before any text. */
 	simOutcome?: SimOutcome;
+	/**
+	 * REL3-A6: a finished factory run, from its recorded state and the actual apply outcome. The chat ends its turn with
+	 * this instead of a model reply, so the answer cannot claim an apply or a change the run did not make.
+	 */
+	factoryFinal?: FactoryFinal;
+	/** REL3-A6/J3: sha256 of the whole file a successful read_file read, from the same bytes it showed. */
+	revision?: { path: string; sha256: string };
+}
+
+export interface FactoryFinal {
+	run: string;
+	status: string;
+	verified: boolean;
+	applied: boolean;
+	/** Apply was approved but refused, for example because the open project changed. */
+	applyError?: string;
+	/** The recorded result: first failure, candidate, verified changes and the apply line. Raw paths and diffs verbatim. */
+	text: string;
 }
 
 export interface ExecResult {
@@ -66,6 +84,8 @@ export interface ToolContext {
 	recordInputs?: (files: string[]) => void;
 	/** Text of spec files read during this run, shared across tool calls. */
 	specTexts?: Map<string, string>;
+	/** Per accepted turn (a Work session keeps one context across turns): scopes per-task warning deduplication. */
+	warningScope?: object;
 	/** Per file, what the model has seen since its first replace_lines in this run (see tools/edit_view.ts). */
 	editViews?: Map<string, import("./tools/edit_view.ts").EditView>;
 	onQuestion?: (question: Question, signal?: AbortSignal) => Promise<string | undefined>;

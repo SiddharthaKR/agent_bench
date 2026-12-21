@@ -29,6 +29,8 @@ export async function copyProjectSources(
 	srcDir: string,
 	destDir: string,
 	maxTotalBytes = MAX_TRY_TOTAL_BYTES,
+	/** Workspace-relative inputs a run needs. They are copied whatever their size, within the total limit. */
+	required: ReadonlySet<string> = new Set(),
 ): Promise<{ files: number; totalBytes: number; snapshot: Map<string, string> }> {
 	const srcRoot = path.resolve(srcDir);
 	const destRoot = path.resolve(destDir);
@@ -50,7 +52,7 @@ export async function copyProjectSources(
 			} else if (entry.isFile()) {
 				const absSrc = path.join(srcRoot, nextRel);
 				const info = await stat(absSrc);
-				if (info.size > MAX_TRY_FILE_BYTES) continue;
+				if (info.size > MAX_TRY_FILE_BYTES && !required.has(nextRel.replace(/\\/g, "/"))) continue;
 				if (totalBytes + info.size > maxTotalBytes) {
 					await rm(destRoot, { recursive: true, force: true });
 					throw new Error("Project source files exceed the 200 MB copy limit.");

@@ -288,6 +288,34 @@ it("keeps the same model when no alternate is configured", async () => {
 	expect(models).toEqual(["primary-model", "primary-model"]);
 });
 
+// REL3-A6 d2-1/d2-2: an unreachable or crashed model server spent every rung of the ladder and was reported as
+// "attempts exhausted". It is infrastructure: one attempt, recorded as such, then stop.
+it("stops at a model-server failure instead of spending the repair ladder", async () => {
+	const calls: string[] = [];
+	const run = create([worker, check], async (step) => {
+		calls.push(step.server ?? "primary");
+		return { ok: false, text: "Model server reported an error: Engine protocol predict request failed: fetch failed", stop: "model_server" as const, server: step.server, modelCalls: 1 };
+	});
+	const result = await finish(run);
+	expect(result.status).toBe("failed");
+	expect(calls).toEqual(["primary"]);
+	expect(result.factory?.attempts.map((a) => a.failureClass)).toEqual(["infrastructure"]);
+	const text = result.steps.find((s) => s.stepId === "fix")!.text;
+	expect(text).not.toMatch(/attempts exhausted/);
+	expect(text).toMatch(/^Model server failed during Fix\b/);
+	expect(text).toContain("Engine protocol predict request failed");
+});
+
+it("keeps the ladder for a worker failure that only mentions a fetch error", async () => {
+	const calls: string[] = [];
+	const run = create([worker, check], async (step) => {
+		calls.push(step.server ?? "primary");
+		return { ok: false, text: "The bench printed: fetch failed", server: step.server };
+	});
+	await finish(run);
+	expect(calls.length).toBe(5);
+});
+
 it("moves the next repair to the fallback server if a timed-out worker saved an incomplete edit", async () => {
 	await writeFile(join(workspace, "rtl.sv"), "module a; endmodule\n");
 	const attempts: AgentStep[] = [];

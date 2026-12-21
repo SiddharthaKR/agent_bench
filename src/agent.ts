@@ -27,8 +27,8 @@ import { NO_TESTBENCH, looksLikeTestbench, taskWantsTestbench, protectedRefusal,
 import type { HostConfig } from "./config.ts";
 import type { HostManager, HostToolContext } from "./tools/hosts/index.ts";
 import type { ServerConfig } from "./model.ts";
-import { createStreamFn, makeModel } from "./model.ts";
-import { INVALID_CALL, renderToolHelp } from "./protocol.ts";
+import { createStreamFn, isModelServerFailure, makeModel } from "./model.ts";
+import { CUT_OFF_SUFFIX, EMPTY_AT_LIMIT_RAW, EMPTY_REPLY_PROBLEM, INVALID_CALL, renderToolHelp } from "./protocol.ts";
 import { createCloudTool } from "./cloud/tool.ts";
 import type { CloudConfig } from "./shared/cloud.ts";
 import type { sendCloud } from "./cloud/providers.ts";
@@ -43,6 +43,9 @@ import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
+import { editIntegrity } from "./tools/edit_integrity.ts";
+import { editLintFindings } from "./tools/edit_lint.ts";
+import { RepairStall, taskIsJapanese } from "./repair-stall.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { createRepoMapTool } from "./repo-map.ts";
 import type { AgentContextEvidence, WorkflowRepairEdit } from "./shared/api.ts";
@@ -70,6 +73,10 @@ export interface AgentFile {
 }
 
 export interface RunOptions {
+	/** REL3-A6 D3b: after an RTL edit, report lost drivers, lost operational updates, removed assignments and interface changes. */
+	editIntegrity?: boolean;
+	/** REL3-A6 D3a: after an RTL edit, report Verilator warnings the edit introduced (new relative to the pre-edit text). */
+	editLint?: boolean;
 	/** Called with the trace folder as soon as it exists, before the first request is sent. */
 	onTrace?: (traceDir: string) => void;
 	captureEdits?: boolean;
@@ -150,13 +157,24 @@ export interface LoadAgentOptions {
 	chat?: boolean;
 }
 
-export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time";
+/** reply_limit: two replies in a row ran out of output tokens before a usable answer or complete call (REL3-A6). */
+export type EndReason = "done" | "loop" | "limit" | "error" | "aborted" | "time" | "reply_limit";
+
+/** The diagnostic for a reply_limit stop. */
+export const REPLY_LIMIT_STOP = "Stopped: 2 replies in a row reached the output limit before a usable answer or a complete tool call, so nothing more was run. Likely causes: long reasoning (set think: false on this model profile), a reply cap too small for the call (maxTokens), or a task too large for one reply.";
+
+/** A reply that ran out of output tokens: empty at the limit, or a tool call cut off by it. */
+function atOutputLimit(raw: unknown): boolean {
+	return raw === EMPTY_AT_LIMIT_RAW || String(raw ?? "").endsWith(CUT_OFF_SUFFIX);
+}
 
 export interface RunResult {
 	repairEdits?: WorkflowRepairEdit[];
 	questions?: number;
 	unanswered?: number;
 	reason: EndReason;
+	/** REL3-A6: the run ended because the model server failed, not because of the worker. */
+	serverFailure?: true;
 	/** Server key and model that finished the run. */
 	server?: string;
 	model?: string;
@@ -165,10 +183,14 @@ export interface RunResult {
 	error?: string;
 	modelCalls: number;
 	/** What the switches actually delivered during this run. */
-	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number } };
+	features?: { errorHints: { enabled: boolean; delivered: number }; compileAfterEdit: { enabled: boolean; checks: number }; editIntegrity?: { enabled: boolean; findings: number }; editLint?: { enabled: boolean; findings: number } };
+	/** Engineering tools that ran; the synthetic invalid_call for an unusable reply is not one. */
 	toolCalls: number;
 	toolErrors: number;
+	/** Unusable replies, sent back to the model as invalid_call; split by kind in replyFailures. */
 	invalidCalls: number;
+	/** emptyAtLimit: no visible text and the reply stopped at the output limit (typically all reasoning). */
+	replyFailures: { emptyAtLimit: number; empty: number; cutOff: number; malformed: number };
 	invalidRetries: number;
 	invalidRetriesParsed: number;
 	blocked: number;
@@ -177,6 +199,8 @@ export interface RunResult {
 	/** Prompt tokens of the first and of the last request, as reported by the server. */
 	firstPromptTokens: number;
 	lastPromptTokens: number;
+	/** REL3-LM1: the context budget this run used (configured or read from the server), when known. */
+	contextTokens?: number;
 	outputTokens: number;
 	ms: number;
 	traceDir: string;
@@ -225,7 +249,7 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal, recordInputs: (files) => { inputs = [...files]; } });
 				return {
 					content: [{ type: "text", text: out.text }],
-					details: { ok: out.ok, ...(out.buildEvidence ? { buildEvidence: out.buildEvidence } : {}), ...(inputs ? { inputs } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}), ...(out.simOutcome ? { simOutcome: out.simOutcome } : {}) },
+					details: { ok: out.ok, ...(out.buildEvidence ? { buildEvidence: out.buildEvidence } : {}), ...(inputs ? { inputs } : {}), ...(out.revision ? { revision: out.revision } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}), ...(out.simOutcome ? { simOutcome: out.simOutcome } : {}), ...(out.factoryFinal ? { factoryFinal: out.factoryFinal } : {}) },
 					isError: !out.ok,
 				};
 			} catch (error) {
@@ -462,6 +486,8 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		let toolCalls = 0;
 		let toolErrors = 0;
 		let invalidCalls = 0;
+		const replyFailures = { emptyAtLimit: 0, empty: 0, cutOff: 0, malformed: 0 };
+		let atLimitStreak = 0;
 		let invalidRetries = 0;
 		let invalidRetriesParsed = 0;
 		let awaitingInvalidRetry = false;
@@ -485,6 +511,11 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 		const autoCompile = compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit, options.factoryOutputs);
 		let reminded = 0;
 		const editsBefore = new Map<string, { rel: string; text: string | undefined }>();
+		let integrityFindings = 0;
+		let lintFindings = 0;
+		let lintLimitedNoted = false;
+		// REL3-A6 D3 configuration E only: one recovery cue for a stuck edit or port-mismatch loop, then a truthful stop.
+		const stall = options.editIntegrity && specs.some((spec) => spec.name === "run_sim") ? new RepairStall(ctx.workspace, new Set(specs.map((spec) => spec.name)), taskIsJapanese(options.task)) : undefined;
 		const say = options.onStep ?? (() => {});
 		let currentServer = options.server;
 		let currentServerName = options.serverName ?? options.server.baseUrl;
@@ -556,8 +587,43 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 						if (compiled.ok) compiledByEdit.set(toolCall.id, compiled.compiledFiles);
 					}
 				}
+				// REL3-A6 D3a/D3b: the edit's own before/after text, in the same turn, before any simulation.
+				const rtlEdit = !isError && ["write_file", "replace_lines", "edit_text"].includes(toolCall.name) ? editsBefore.get(toolCall.id) : undefined;
+				const rtlAfter = rtlEdit && /\.s?v$/i.test(rtlEdit.rel) && (options.editLint || options.editIntegrity) ? readEditTarget(ctx.workspace, rtlEdit.rel).text : undefined;
+				if (options.editLint && rtlEdit && rtlAfter !== undefined) {
+					const lint = await editLintFindings({ workspace: ctx.workspace, rel: rtlEdit.rel, before: rtlEdit.text, after: rtlAfter, exec: ctx.exec, lintCommand: (options.commands as CommandConfig & { lint?: string[] }).lint, signal: options.signal }).catch(() => undefined);
+					// Drop a lint error compile already printed in this result.
+					const fresh = (lint?.findings ?? []).filter((f) => !/%Error/.test(f) || !text.includes(f.replace(/^Lint: [^:]+:\d+: %Error[^:]*: /, "").split("\n")[0]!));
+					if (fresh.length) {
+						lintFindings += fresh.length;
+						text = `${text}\n${fresh.join("\n")}`;
+						changed = true;
+					} else if (lint && lint.engine !== "verilator" && lint.engine !== "verilator-wsl" && lint.text && !lintLimitedNoted) {
+						// Say once per run that lint coverage is limited; never imply a clean lint.
+						lintLimitedNoted = true;
+						text = `${text}\n${lint.text}`;
+						changed = true;
+					}
+				}
+				if (options.editIntegrity && rtlEdit && rtlAfter !== undefined) {
+					const integrity = editIntegrity({ path: rtlEdit.rel, before: rtlEdit.text, after: rtlAfter });
+					if (integrity.text) {
+						integrityFindings += integrity.findings.length;
+						text = `${text}\n${integrity.findings.map((line) => `Integrity: ${line}`).join("\n")}`;
+						changed = true;
+					}
+				}
 				hintsDelivered += text.split(PROVENANCE).length - 1;
 				let terminate: boolean | undefined;
+				// One targeted retry for a reply cut by the output limit; a second in a row ends the attempt.
+				if (toolCall.name === INVALID_CALL && atOutputLimit((args as Record<string, unknown> | undefined)?.raw)) {
+					if (++atLimitStreak >= 2 && !stoppedBy) {
+						stoppedBy = "reply_limit";
+						terminate = true;
+						trace.write({ type: "guard", tool: toolCall.name, reason: REPLY_LIMIT_STOP, stop: true });
+						say(`     guard: ${REPLY_LIMIT_STOP}`);
+					}
+				} else atLimitStreak = 0;
 				if (["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
 					const callArgs = (args ?? {}) as Record<string, unknown>;
 					if (!isError) guard.clearDenials(callArgs.path);
@@ -572,6 +638,15 @@ ${denial.text}`; changed = true; }
 				if (hint) {
 					text = `${text}\n${hint}`;
 					changed = true;
+				}
+				const stallNote = stall?.after(toolCall.name, (args ?? {}) as Record<string, unknown>, !isError, text, (result.details as { simOutcome?: { status?: string } } | undefined)?.simOutcome?.status);
+				const stallText = stallNote?.stop ?? stallNote?.text;
+				if (stallText) {
+					text = `${text}\n${stallText}`;
+					changed = true;
+					trace.write({ type: "guard", tool: toolCall.name, reason: stallText, stop: Boolean(stallNote?.stop) });
+					say(`     guard: ${stallText.split("\n")[0]}`);
+					if (stallNote?.stop && !stoppedBy) { stoppedBy = "loop"; terminate = true; }
 				}
 				const move = await escalation.noteToolResult(toolCall.name, !isError, options.signal);
 				if (move.moved) {
@@ -595,6 +670,14 @@ ${denial.text}`; changed = true; }
 						const denial = denyEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, refusal);
 						return { block: true, reason: denial.text ? `${refusal}
 ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
+					}
+					const simNote = toolCall.name === "run_sim" ? stall?.beforeSim((args as Record<string, unknown> | undefined)?.files) : undefined;
+					if (simNote) {
+						const reason = simNote.stop ?? simNote.text!;
+						trace.write({ type: "guard", tool: toolCall.name, blocked: true, reason, stop: Boolean(simNote.stop) });
+						say(`     guard: ${reason.split("\n")[0]}`);
+						if (simNote.stop) stoppedBy = "loop";
+						return { block: true, reason, ...(simNote.stop ? { terminate: true } : {}) };
 					}
 					if (["write_file", "replace_lines", "edit_text"].includes(toolCall.name)) {
 						await repairEdits?.beforeWrite((args as Record<string, unknown> | undefined)?.path);
@@ -633,7 +716,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				});
 			} else if (event.type === "tool_execution_end") {
 				const text: string = event.result?.content?.[0]?.text ?? "";
-				toolCalls++;
+				if (event.toolName !== INVALID_CALL) toolCalls++;
 				if (!event.isError && ["write_file", "replace_lines", "edit_text"].includes(event.toolName)) saved = true;
 				// Verilog files changed since they last compiled; checked before the run may end.
 				if (!event.isError && ["write_file", "replace_lines", "edit_text", "tb_skeleton", "tb_checks"].includes(event.toolName)) {
@@ -661,6 +744,10 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				}
 				if (event.toolName === INVALID_CALL) {
 					invalidCalls++;
+					if (lastArgs.raw === EMPTY_AT_LIMIT_RAW) replyFailures.emptyAtLimit++;
+					else if (String(lastArgs.raw ?? "").endsWith(CUT_OFF_SUFFIX)) replyFailures.cutOff++;
+					else if (String(lastArgs.problem ?? "").startsWith(EMPTY_REPLY_PROBLEM)) replyFailures.empty++;
+					else replyFailures.malformed++;
 					awaitingInvalidRetry = true;
 					pendingInvalidTool = extractToolName(String(lastArgs.raw ?? ""));
 				} else {
@@ -680,7 +767,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 				}
 				editsBefore.delete(event.toolCallId);
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text, ...(edit ? { edit } : {}) });
-				say(`${String(toolCalls).padStart(3)}. ${event.toolName} ${event.isError ? "✗" : "✓"} ${short(text)}`);
+				say(`${String(toolCalls + invalidCalls).padStart(3)}. ${event.toolName} ${event.isError ? "✗" : "✓"} ${short(text)}`);
 			}
 		});
 
@@ -725,6 +812,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 		else if (options.signal?.aborted || last?.stopReason === "aborted") reason = "aborted";
 		else if (error) reason = "error";
 		else if (stoppedBy) reason = stoppedBy;
+		if (reason === "reply_limit") error = REPLY_LIMIT_STOP;
 
 		const netResults = (ctx as { netResults?: Map<string, NetResult> }).netResults;
 		const edits = await repairEdits?.result();
@@ -736,17 +824,20 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 			model: currentServer.model,
 			finalText,
 			...(error ? { error } : {}),
+			...(reason === "error" && last?.stopReason === "error" && isModelServerFailure(last.errorMessage) ? { serverFailure: true as const } : {}),
 			modelCalls,
-			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks } },
+			features: { errorHints: { enabled: options.errorLibraryHints === true, delivered: hintsDelivered }, compileAfterEdit: { enabled: autoCompile, checks: compileChecks }, ...(options.editIntegrity ? { editIntegrity: { enabled: true, findings: integrityFindings } } : {}), ...(options.editLint ? { editLint: { enabled: true, findings: lintFindings } } : {}) },
 			toolCalls,
 			toolErrors,
 			invalidCalls,
+			replyFailures,
 			invalidRetries,
 			invalidRetriesParsed,
 			blocked: guard.blocked,
 			promptChars: systemPrompt.length,
 			firstPromptTokens,
 			lastPromptTokens,
+			...(currentServer.contextTokens !== undefined ? { contextTokens: currentServer.contextTokens } : {}),
 			outputTokens,
 			ms: Date.now() - started,
 			traceDir: trace.dir,

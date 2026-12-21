@@ -4,9 +4,12 @@
  * the screen can show, and edits can wait for the user's yes or no.
  */
 import { createQuestionHandler } from "./tools/ask_user.ts";
+import { handoffFindingsOf } from "./shared/handoff.ts";
+import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { GENERATED_DIR, SKIP_DIRS } from "./tools/paths.ts";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
@@ -21,7 +24,8 @@ import type { ProtectedContext } from "./tools/edit_policy.ts";
 import { FailureDebugger } from "./debug-failure.ts";
 import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
-import { createStreamFn, makeModel } from "./model.ts";
+import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedTextStream, scriptedToolCallStream } from "./model.ts";
+import { continuationOf, operationOf, retryOf, turnScopeOf, type TurnScope } from "./factory/auto.ts";
 import { INVALID_CALL, renderCall, renderToolHelp } from "./protocol.ts";
 import { loadMcpLibrary, resolveAgentMcpEntries, resolveMcpServersEnv, type HostConfig, type McpLibraryServer } from "./config.ts";
 import { classifyHostCommand, HostManager, type HostToolContext } from "./tools/hosts/index.ts";
@@ -83,6 +87,8 @@ export interface SessionOptions {
 	branch?: boolean;
 	loadNotes?: boolean;
 	responseLanguage?: "ja";
+	/** REL3-F: an FPGA Factory session. Act mode offers reading tools and run_workflow only, so a task goes through automatic factory preparation. */
+	factory?: boolean;
 	projectContext?: boolean;
 	verifyAfterEdit?: boolean;
 	notesLimit?: number;
@@ -102,7 +108,9 @@ export interface SessionOptions {
 	summarizer?: Summarizer;
 	configLocalPath?: string;
 	mcpServers?: McpLibraryServer[];
-	runWorkflow?: (request: { workflow: string; task: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal) => Promise<import("./types.ts").ToolOutput>;
+	/** Prepares an automatic factory task without running it, for the approval card. */
+	previewWorkflow?: (request: { task: string; project?: string; target?: string; findings?: import("./shared/handoff.ts").HandoffFindings }) => Promise<{ ok: true; text: string; fingerprint: string } | { ok: false; candidates?: string[]; choice?: "project" | "target" }>;
+	runWorkflow?: (request: { workflow: string; task: string; project?: string; target?: string; findings?: import("./shared/handoff.ts").HandoffFindings; approvedPlan?: string; fromStep?: string | number; toStep?: string | number }, signal?: AbortSignal, hooks?: { approveApply?: (summary: string) => Promise<boolean>; onRun?: (run: import("./shared/engine.ts").WorkflowRun, steps: { id: string; name: string }[]) => void }) => Promise<import("./types.ts").ToolOutput>;
 	proposeWorkflow?: (goal: string, signal?: AbortSignal) => Promise<{ ok: boolean; text: string; workflowDraft?: import("./shared/api.ts").DraftWorkflowSuccess }>;
 }
 
@@ -143,6 +151,23 @@ export function verificationReminder(verdict: import("./shared/api.ts").TurnVerd
 	return `${lead} Run it now and fix failures if possible; if it cannot run, say exactly why instead of claiming verification.`;
 }
 
+/**
+ * REL3-A6: the final chat answer for a finished factory run, from its recorded state and actual apply outcome. The lead
+ * sentence is in the session's language; the recorded result keeps its paths, names and diffs verbatim.
+ */
+/** The Japanese lead's run status; the recorded result below it keeps the English log text verbatim. */
+const FACTORY_STATUS_JA: Record<string, string> = { failed: "失敗しました", stopped: "停止しました", paused: "一時停止中です", done: "完了しました" };
+export function factoryFinalText(final: import("./types.ts").FactoryFinal, ja = false): string {
+	const lead = final.applied
+		? (ja ? `ファクトリー実行 ${final.run}: 検証済みの変更を開いているプロジェクトに適用しました。` : `Factory run ${final.run}: verified, and applied to the open project.`)
+		: final.applyError
+			? (ja ? `ファクトリー実行 ${final.run}: 検証は通りましたが、適用は拒否されました。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, but the apply was refused. The open project is unchanged.`)
+			: final.verified
+				? (ja ? `ファクトリー実行 ${final.run}: 検証済みです。適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: verified, not applied. The open project is unchanged.`)
+				: (ja ? `ファクトリー実行 ${final.run}: ${FACTORY_STATUS_JA[final.status] ?? final.status}。検証されていません。何も適用していません。開いているプロジェクトは変更されていません。` : `Factory run ${final.run}: ${final.status}, not verified. Nothing was applied; the open project is unchanged.`);
+	return `${lead}\n\n${final.text}`;
+}
+
 const PROJECT_FILE_RE = /[\w./\\-]+\.(?:v|sv|vh|svh|vhd|vhdl|xdc|tcl|py|ts|json|md)\b/i;
 /** A question or answer that names a project file, with no tool call yet in the turn: the answer would come from memory. */
 /** True when the text names a file that exists in the folder; a plan that proposes a new file names none. */
@@ -151,10 +176,32 @@ function namesExistingFile(text: string, folder: string): boolean {
 		const resolved = path.resolve(folder, match[0]);
 		if (resolved.startsWith(folder) && existsSync(resolved)) return true;
 	}
-	return false;
+	// REL3-A6 / C1: a module named by its project file's stem ("sync_fifo") is that file too (Qwen3 invented a port).
+	const words = new Set(text.match(/\b[A-Za-z_]\w{2,}\b/g) ?? []);
+	return words.size > 0 && hdlStems(folder).some((stem) => words.has(stem));
+}
+
+/** Stems of the project's HDL files, from a bounded scan that skips generated Vivado folders. */
+function hdlStems(folder: string): string[] {
+	const stems: string[] = [];
+	let seen = 0;
+	const walk = (dir: string): void => {
+		let entries;
+		try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+		for (const entry of entries) {
+			if (++seen > 5000) return;
+			if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name.toLowerCase()) && !GENERATED_DIR.test(entry.name)) walk(path.join(dir, entry.name)); }
+			else if (/\.(?:v|sv|vhd|vhdl)$/i.test(entry.name)) stems.push(entry.name.replace(/\.[^.]+$/, ""));
+		}
+	};
+	walk(folder);
+	return stems;
 }
 
 export const READ_BEFORE_ANSWER_REMINDER = "You answered without reading the project files this question refers to. Use read_file on each file it names, then answer from what you read. Do not change any files unless asked.";
+
+/** REL3-A6 K2: sent once when an answer says what a bench expects or shows without reading or running one this turn. */
+export const BENCH_EVIDENCE_REMINDER = "Your answer says what a testbench expects or shows, but no bench was read or run in this turn. Find the bench that checks this behavior (search_code or repo_map give leads only), read it with read_file, then answer again citing its file and line. If there is none, say that no bench was read and that its expectation is unknown.";
 
 export const VERIFY_AFTER_EDIT_REMINDER = "Source files changed, but no successful check ran after the last edit. Run the most relevant available test, build, lint, compile, or simulation command now. Fix failures if possible; if no check can run, explain the exact blocker instead of claiming verification.";
 const MEMORY_CAP = 6000;
@@ -286,23 +333,59 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (agentFile.tools.includes("run_workflow") && options.runWorkflow && !specs.some((spec) => spec.name === "run_workflow")) {
 			const runWfSpec: ToolSpec = {
 				name: "run_workflow",
-				summary: "Run a saved workflow on this project and wait for its result.",
+				summary: "Run a saved workflow on this project and wait for its result. For a factory task the user asked for, omit workflow and the harness prepares it from the open Vivado project.",
 				args: [
-					{ name: "workflow", type: "string", required: true, help: "Saved workflow id" },
+					{ name: "workflow", type: "string", required: false, help: "Saved workflow id. Omit for a factory task from the open Vivado project." },
 					{ name: "task", type: "string", required: true, help: "Task text for {task}" },
+					{ name: "project", type: "string", required: false, help: "Vivado .xpr path the user chose when the folder holds several" },
+					{ name: "target", type: "string", required: false, help: "The wrapper or child instance path the user chose to change, when asked" },
 					{ name: "fromStep", type: "string", required: false, help: "Optional step id or 1-based index to start from" },
 					{ name: "toStep", type: "string", required: false, help: "Optional step id or 1-based index to stop after" },
 				],
-				run: async (args, toolCtx) => options.runWorkflow!({
+				// REL3-A6: an approved run is timed by its own step budgets and can be cancelled from chat; the chat turn's
+				// time limit stops while it runs, so a long local-model repair is not cut off mid-step.
+				run: async (args, toolCtx) => { deadline?.hold(); try { return await options.runWorkflow!({
 					workflow: String(args.workflow ?? ""),
 					task: String(args.task ?? ""),
+					...(typeof args.project === "string" && args.project.trim() ? { project: args.project } : {}),
+					...(typeof args.target === "string" && args.target.trim() ? { target: args.target.trim() } : {}),
+					...requestFindings(args),
+					...takeApprovedPlan(args),
 					...(args.fromStep !== undefined ? { fromStep: args.fromStep } : {}),
 					...(args.toStep !== undefined ? { toStep: args.toStep } : {}),
-				}, toolCtx.signal),
+				}, toolCtx.signal, { ...applyHooks(args), onRun: (run, steps) => { liveFactoryRun = { run, steps }; } }); } finally { deadline?.release(); } },
 			};
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, runWfSpec]));
 			specs.push(runWfSpec);
 		}
+		// REL3-J: Agent findings sent before the user's request reach the factory task only for that same request, never
+		// from a model argument. The engine checks them against the current files; they never change scope or approval.
+		const requestFindings = (args: Record<string, unknown>) => {
+			const asked = String(args.task ?? "").replace(/\r\n/g, "\n").trim();
+			// K3: a task the user's answer continued keeps the copy captured with the original request; the engine
+			// rechecks its file revisions at preview and at dispatch, so a file changed meanwhile withholds it.
+			if (activeRequest && carriedFindings?.owner === activeRequest.id && carriedFindings.task === asked) return carriedFindings.findings ? { findings: carriedFindings.findings } : {};
+			if (!activeRequest || asked !== activeRequest.request.replace(/\r\n/g, "\n").trim()) return {};
+			const findings = handoffFindingsOf(turnPrompt, activeRequest.request);
+			return findings ? { findings } : {};
+		};
+		// The fingerprint of each approved factory plan, keyed by the call's task and project.
+		const approvedPlans = new Map<string, string>();
+		const planKey = (args: Record<string, unknown>) => JSON.stringify([String(args.task ?? ""), String(args.project ?? "").trim(), String(args.target ?? "").trim()]);
+		const takeApprovedPlan = (args: Record<string, unknown>) => {
+			const fingerprint = approvedPlans.get(planKey(args));
+			approvedPlans.delete(planKey(args));
+			return fingerprint ? { approvedPlan: fingerprint } : {};
+		};
+		// REL3-H3: the factory run a run_workflow call is executing, so chat can ask its status or cancel it while it works.
+		let liveFactoryRun: { run: import("./shared/engine.ts").WorkflowRun; steps: { id: string; name: string }[] } | undefined;
+		// Applying a verified factory change to the open project always asks (unless the user chose yolo), on the call's own card.
+		const workflowCalls = new Map<string, string>();
+		const applyHooks = (args: Record<string, unknown>) => {
+			const id = workflowCalls.get(planKey(args));
+			workflowCalls.delete(planKey(args));
+			return id ? { approveApply: (summary: string) => requestApproval({ type: "proposal", id, path: "run_workflow: apply", kind: "command", label: "Apply verified changes", command: summary, isNew: false, diff: lineDiff("", summary) }, true) } : {};
+		};
 		const pendingWorkflowDrafts: import("./shared/api.ts").DraftWorkflowSuccess[] = [];
 		if (agentFile.tools.includes("propose_workflow") && options.proposeWorkflow && !specs.some((spec) => spec.name === "propose_workflow")) {
 			const proposeWfSpec: ToolSpec = {
@@ -356,17 +439,33 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		if (options.continueFrom) {
 			systemPrompt += `\n\n## Earlier session: ${options.continueFrom.title}\n${options.continueFrom.summary}`;
 		}
-		const actSpecs = [...specs];
-		const planSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
+		if (options.factory && (!specs.some((spec) => spec.name === "run_workflow") || !options.previewWorkflow)) {
+			throw new Error("FPGA Factory is not available with this agent: it needs the run_workflow tool and automatic factory preparation.");
+		}
+		const allSpecs = [...specs];
+		// REL3-F: a Factory session never edits project files itself; the factory's own workers do, on an isolated candidate.
+		const actSpecs = options.factory ? allSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name) || spec.name === "run_workflow") : allSpecs;
+		const planSpecs = allSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name));
+		if (options.factory) {
+			systemPrompt = systemPrompt.replace(renderToolHelp(allSpecs), () => renderToolHelp(actSpecs)).replace(actPromptBody, () => promptFor(new Set(actSpecs.map((spec) => spec.name))))
+				+ "\n\n## FPGA Factory\nThe user chose FPGA Factory. When the user asks to change, add, debug or verify something in the open project, call run_workflow once, with no workflow and with task set to the user's message exactly as they wrote it (do not shorten, translate or reword it). The harness prepares the task from the open Vivado project and shows the plan to the user before anything runs."
+				+ " Answer questions, explanations and status requests yourself without calling run_workflow. If the request is unclear, ask one short question first. If run_workflow lists several Vivado projects, ask the user which one, then call it again with project set to their choice and the same task. You cannot edit files yourself in this session.";
+		}
 		const actSystemPrompt = systemPrompt;
 		const planSystemPrompt = systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(planSpecs)).replace(actPromptBody, () => promptFor(new Set(planSpecs.map((spec) => spec.name))))
 			+ "\n\n## Plan mode (on now)\nThe user wants a plan first, not the change. Writing and command tools are switched off on purpose, so do not try to call them and do not say you cannot do the task."
 			+ " Read files if you need to, then reply in plain text with a numbered task list: each step names the file to create or change, what to put in it, and the check to run afterwards (build, lint or simulation)."
 			+ " The user approves the plan, and then you carry it out with all tools.";
+		// REL3-A6 K1: what this accepted turn may do, from the user's own request.
+		let turnScope: TurnScope = "any";
+		// REL3-A6 K1: an explanation turn is told only its inspection tools, as plan mode is; a no-edit turn, its checks.
+		const scopedPrompt = (allowed: typeof actSpecs, note: string) => systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(allowed)).replace(actPromptBody, () => promptFor(new Set(allowed.map((spec) => spec.name)))) + note;
+		const explainSystemPrompt = scopedPrompt(planSpecs, "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Do not say what a testbench expects or shows unless you read or ran it in this turn. Suggest any change in words only.");
+		const noEditSystemPrompt = scopedPrompt(actSpecs.filter((spec) => !EDIT_TOOLS.has(spec.name) && spec.name !== "run_workflow"), "\n\n## This turn: no changes\nThe user asked you not to change anything. File-writing and workflow tools are off for this turn. Run checks if they help, then report what you found.");
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
 		const activePrompt = () => {
-			const prompt = mode === "plan" ? planSystemPrompt : actSystemPrompt;
+			const prompt = mode === "plan" ? planSystemPrompt : turnScope === "explain" ? explainSystemPrompt : turnScope === "no-edit" ? noEditSystemPrompt : actSystemPrompt;
 			return initialProjectProfile ? prompt.replace(initialProjectProfile, () => projectProfile) : prompt;
 		};
 		const hostManager = new HostManager(path.resolve(options.workspace));
@@ -391,9 +490,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let currentServer = withEffort(options.server);
 		let currentServerName = options.serverName ?? options.server.baseUrl;
 		const trace = createTrace(options.runsDir, `${path.basename(options.agentDir)}-session`);
-		trace.write({ type: "run_start", sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
+		// REL3-F: Traces name what the session actually is.
+		const traceAgent = options.factory ? "FPGA Factory" : agentFile.name;
+		trace.write({ type: "run_start", sessionId: options.id, agent: traceAgent, server: currentServerName, model: currentServer.model, workspace: ctx.workspace, promptChars: activePrompt().length, systemPrompt: activePrompt() });
 
-		trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, server: currentServerName, model: currentServer.model, task: "" });
+		trace.updateSummary?.({ sessionId: options.id, agent: traceAgent, server: currentServerName, model: currentServer.model, task: "" });
 		const events: SessionEvent[] = [];
 		const listeners = new Set<(event: SessionEvent) => void>();
 		let askFirst = options.askFirst;
@@ -406,7 +507,16 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let counter = 0;
 		let turn = 0;
 		let activeTurn = 0;
-		const requestOwners = new WeakMap<AgentMessage, { turn: number; text: string; userEventId: string; eventIndex: number; time: string }>();
+		const requestOwners = new WeakMap<AgentMessage, { turn: number; text: string; userEventId: string; eventIndex: number; time: string; request?: string }>();
+		// REL3-G1: the request being executed, with what the user typed apart from Work's context, so a factory dispatch belongs to it.
+		let activeRequest: { id: string; turn: number; request: string } | undefined;
+		let factoryDispatchedFor: string | undefined;
+		/** The request whose first reply the harness wrote as a run_workflow call; once per request. */
+		let factoryRoutedFor: string | undefined;
+		// A factory task waiting for the user to pick one of these Vivado projects; only the next request may continue it, once.
+		let pendingProject: { turn: number; task: string; candidates: string[]; choice: "project" | "target"; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings } | undefined;
+		// REL3-A6 K3: the reviewed findings of a task continued by the user's validated answer, for that answer's request only.
+		let carriedFindings: { owner: string; task: string; findings?: import("./shared/handoff.ts").HandoffFindings } | undefined;
 		const cancelledRequests = new WeakSet<AgentMessage>();
 		const cpDir = checkpointsDir(options.runsDir, options.id);
 		let pendingCheckpointInit: Promise<void> = Promise.resolve();
@@ -421,6 +531,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let reminded = false;
 		let verificationReminded = false;
 		let readReminded = false;
+		let benchReminded = false;
 		const unreadAnswers = new WeakSet<AgentMessage>();
 		let turnPrompt = "";
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
@@ -433,7 +544,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const prefix = messages.slice(0, compaction.upToCount).filter((m, idx) => m.role === "system" || idx === firstUser);
 			return [...prefix, compaction.summary, ...messages.slice(compaction.upToCount)];
 		};
-		const canWrite = specs.some((spec) => CODE_EDIT_TOOLS.has(spec.name));
+		// REL3-G: from the tools act mode really offers; a Factory session has no edit tool, so it never gets the save reminder.
+		const canWrite = actSpecs.some((spec) => CODE_EDIT_TOOLS.has(spec.name));
 		/** Reasoning and notes of the reply that made the current tool call. */
 		let thinking = "";
 		const waiting = new Map<string, (accept: boolean) => void>();
@@ -476,7 +588,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const execution = { ...executionMetrics(owner), ...(wt ? { seconds: wt.seconds } : {}) };
 			// Keep cumulative counters at their historical keys. The optional execution
 			// snapshot is the same owner/range as the walkthrough, including no evidence.
-			trace.updateSummary?.({ sessionId: options.id, agent: agentFile.name, ...execution,
+			trace.updateSummary?.({ sessionId: options.id, agent: traceAgent, ...execution,
 				modelCalls, outputTokens, ...totals, running, execution, verification: wt?.evidence ?? null });
 		};
 		const emit = (event: SessionEvent) => {
@@ -521,6 +633,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			return accepted;
 		};
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
+		// A guard's instruction goes to the model verbatim; the feed shows it in the session's language.
+		const guardNote = (instruction: string, ja: string) => note(options.responseLanguage === "ja" ? ja : instruction);
 		let progressClosed = false;
 		let progressTimer: ReturnType<typeof setTimeout> | undefined;
 		const buildOwners = new Map<string, number>();
@@ -644,9 +758,37 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
 			},
 			streamFn: (model, context, streamOptions) => {
-				const messages = context.messages.map((m) =>
-					m.role === "system" ? { ...m, content: activePrompt() } : m
-				);
+				// REL3-G: an explicit change, debug or verify request (or REL3-H3: continuing a stopped run) in a Factory session goes to run_workflow without
+				// depending on the model choosing it (measured with qwen3:8b). The call carries the user's exact words and
+				// passes the same owner, preview, approval and once-per-request gates; the model still writes the reply.
+				const owner = activeRequest;
+				// REL3-A6 A: the user's reply to "which definition?" names one offered target; the pending task continues with it.
+				const choice = options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
+					&& pendingProject?.choice === "target" && pendingProject.turn === owner.turn - 1 ? chosenTarget(owner.request, pendingProject.candidates) : undefined;
+				if (choice && owner) {
+					factoryRoutedFor = owner.id;
+					trace.write({ type: "note", text: `Factory request continued with the target the user named: ${choice}.` });
+					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: pendingProject!.task, target: choice, ...(pendingProject!.project ? { project: pendingProject!.project } : {}) } });
+				}
+				if (options.factory && mode !== "plan" && owner && factoryRoutedFor !== owner.id && context.messages.at(-1)?.role === "user"
+					&& (["modify", "debug", "verify"].includes(operationOf(owner.request)) || continuationOf(owner.request) || retryOf(owner.request))) {
+					factoryRoutedFor = owner.id;
+					trace.write({ type: "note", text: "Factory request routed to run_workflow by the harness." });
+					return scriptedToolCallStream(model, { id: `factory-route-${owner.id}`, name: "run_workflow", arguments: { task: owner.request } });
+				}
+				// REL3-A6: a finished factory run ends the turn with its recorded result. A model paraphrase claimed an unapplied
+				// change was applied (l-oss10) and recommended a rejected edit (l-oss11).
+				const last = context.messages.at(-1) as { role?: string; toolName?: string; details?: { factoryFinal?: import("./types.ts").FactoryFinal } } | undefined;
+				if (last?.role === "toolResult" && last.toolName === "run_workflow" && last.details?.factoryFinal) {
+					trace.write({ type: "note", text: "Factory result reported by the harness." });
+					return scriptedTextStream(model, factoryFinalText(last.details.factoryFinal, options.responseLanguage === "ja"));
+				}
+				// The agent core records a tool-set change (plan mode, K1 turn scope) as an extra empty system message; only the
+				// first system message carries the prompt, so the prompt is sent once.
+				const firstSystem = context.messages.findIndex((m) => m.role === "system");
+				const messages = context.messages
+					.filter((m, i) => !(m.role === "system" && i !== firstSystem && !(typeof m.content === "string" ? m.content : "").trim()))
+					.map((m) => m.role === "system" ? { ...m, content: activePrompt() } : m);
 				return currentStreamFn(model, { ...context, messages }, streamOptions);
 			},
 			toolExecution: "sequential",
@@ -660,10 +802,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const promptNow = activePrompt();
 					const base = applyCompaction(trimContext(messages));
 					const budget = currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+					// REL3-A6 / C1: the current request survives fitting; the session's first one was the only request kept before.
+					const current = base.findLast((message) => requestOwners.has(message));
+					const keep = current ? [current] : [];
 					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
-						return fitContext(base, { budget, systemPrompt: promptNow });
+						return fitContext(base, { budget, systemPrompt: promptNow, keep });
 					}
-					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil });
+					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil, keep });
 					if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
 						const keptTail = base.length - result.tailStart;
 						compaction = { upToCount: Math.max(0, messages.length - keptTail), summary: result.summaryMessage };
@@ -704,7 +849,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (toolCall.name === "run_sim") {
 					const sim = (result.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
 					const files = String((args as { files?: unknown } | undefined)?.files ?? "").split(/\s+/).filter(Boolean);
-					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
+					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), ...(sim?.startedAt !== undefined ? { startedAt: sim.startedAt } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
 					if (debug?.text) { text = `${text}\n${debug.text}`; changed = true; }
 					diagnosed = debug?.diagnosed === true;
 				}
@@ -731,6 +876,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (mode === "plan" && toolCall.name !== INVALID_CALL && !READ_ONLY_TOOLS.has(toolCall.name)) {
 					refused.set(toolCall.id, "blocked");
 					return { block: true, reason: "Plan mode is read-only; switch to Act mode to change files or run commands." };
+				}
+				if (mode !== "plan" && toolCall.name !== INVALID_CALL && !scopeAllows(toolCall.name)) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: `turn scope ${turnScope}` });
+					return { block: true, reason: turnScope === "explain"
+						? "The user asked for an explanation, not a change. Nothing was written. Answer from what you have read, cite the file and line, and say what is still unknown. Suggest a change in words only."
+						: "The user asked you not to change anything. Nothing was written. Report what you found instead." };
 				}
 				const verdict = guard.check({ name: toolCall.name, args: typed });
 				if (!verdict.allow) {
@@ -793,6 +945,74 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				// ask_agent and run_shell have no file diff: they are shown as a one-line card and, with
 				// "Ask me before edits" on, wait for the user like an edit does.
+				let factoryOwner: { id: string; continuing: boolean } | undefined;
+				if (toolCall.name === "run_workflow" && options.factory) {
+					// REL3-F/G1: only the request being executed, in the user's own words, prepared from the open project, once.
+					const block = (reason: string) => { refused.set(toolCall.id, "blocked"); return { block: true, reason }; };
+					if (String(typed.workflow ?? "").trim()) return block("In FPGA Factory, tasks are prepared from the open project. Call run_workflow without workflow.");
+					const owner = activeRequest;
+					if (!owner) return block("No user request is running, so no factory task can start.");
+					// A copy that differs only in final punctuation is the same request (measured with qwen3:8b); the user's exact words run.
+					const ending = (text: string) => text.replace(/[\s.!?。！？]+$/u, "");
+					const copied = String(typed.task ?? "").replace(/\r\n/g, "\n").trim();
+					const task = ending(copied) === ending(owner.request) ? owner.request : copied;
+					if (task !== copied) typed.task = task;
+					const project = typeof typed.project === "string" ? typed.project.trim() : "";
+					let continuing = false;
+					if (task !== owner.request) {
+						const pending = pendingProject;
+						if (!pending || pending.turn !== owner.turn - 1 || ending(task) !== ending(pending.task)) {
+							return block("Pass the user's current request verbatim as task: copy their latest message exactly as they wrote it. An earlier request cannot be started again from a later one.");
+						}
+						if (pending.choice === "target") {
+							// REL3-A6 A: the scope is the user's choice: the chosen target must be one offered and named in their reply.
+							const target = typeof typed.target === "string" ? typed.target.trim() : "";
+							if (!pending.candidates.includes(target)) return block(`${target || "That"} is not one of the targets offered: ${pending.candidates.join(", ")}. Ask the user which one to change.`);
+							const said = (word: string) => new RegExp(`(?:^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:$|[^A-Za-z0-9_])`, "i").test(owner.request);
+							if (!said(target) && !said(target.split(".").pop()!)) return block(`The user's reply does not name ${target}. Ask the user which to change: ${pending.candidates.join(" or ")}.`);
+							if ((pending.project ?? "") !== project) return block(`Keep the project chosen earlier: ${pending.project ?? "none"}.`);
+						} else if (!pending.candidates.includes(project)) return block(`${project || "That"} is not one of the Vivado projects offered: ${pending.candidates.join(", ")}. Ask the user which one to use.`);
+						continuing = true;
+						typed.task = pending.task;
+						carriedFindings = { owner: owner.id, task: pending.task, ...(pending.findings ? { findings: pending.findings } : {}) };
+					}
+					if (factoryDispatchedFor === owner.id) return block("A factory task already started for this message. Report its result instead of starting it again.");
+					factoryOwner = { id: owner.id, continuing };
+				}
+				if (toolCall.name === "run_workflow") workflowCalls.set(planKey(typed), toolCall.id);
+				if (toolCall.name === "run_workflow" && !String(typed.workflow ?? "").trim() && options.previewWorkflow) {
+					// REL3-H1: the approved plan carries the stopping point from the user's words; a call cannot narrow or widen it.
+					if (typed.fromStep !== undefined || typed.toStep !== undefined) {
+						return { block: true, reason: "A prepared factory task's stopping point comes from the user's own words and is shown on the plan card. Call run_workflow without fromStep or toStep." };
+					}
+					// REL3-A3: show the prepared factory plan before any worker starts. Approval follows the user's edit setting.
+					const preview = await options.previewWorkflow({ task: String(typed.task ?? ""), ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project } : {}), ...(typeof typed.target === "string" && typed.target.trim() ? { target: typed.target.trim() } : {}), ...requestFindings(typed) });
+					if (!preview.ok) {
+						// The run reports why nothing can start. A list of projects is remembered for the user's answer.
+						if (factoryOwner && preview.candidates?.length && activeRequest) pendingProject = { turn: activeRequest.turn, task: String(typed.task ?? "").replace(/\r\n/g, "\n").trim(), candidates: preview.candidates, choice: preview.choice ?? "project", ...(typeof typed.project === "string" && typed.project.trim() ? { project: typed.project.trim() } : {}), ...structuredClone(requestFindings(typed)) };
+						return undefined;
+					}
+					const accepted = await requestApproval({
+						type: "proposal", id: toolCall.id, path: "run_workflow: factory task", kind: "command", label: "Run factory task",
+						command: preview.text, isNew: true, diff: lineDiff("", preview.text),
+					// A run the harness routed (not chosen by the model) always waits for the user's approval of its plan.
+					}, askFirst || toolCall.id.startsWith("factory-route-"));
+					if (!accepted) {
+						refused.set(toolCall.id, "rejected");
+						return { block: true, reason: "The user did not approve the factory plan, so nothing ran. Ask what they want to change." };
+					}
+					if (factoryOwner) {
+						// The approval belongs to the request that asked for it; if another request took over meanwhile, nothing starts.
+						if (activeRequest?.id !== factoryOwner.id || factoryDispatchedFor === factoryOwner.id) {
+							refused.set(toolCall.id, "blocked");
+							return { block: true, reason: "This factory plan belongs to a request that is no longer running, so nothing started." };
+						}
+						factoryDispatchedFor = factoryOwner.id;
+						if (factoryOwner.continuing) pendingProject = undefined;
+					}
+					approvedPlans.set(planKey(typed), preview.fingerprint);
+					return undefined;
+				}
 				const shell = toolCall.name === "run_shell";
 				const delegation = toolCall.name === "ask_agent" || shell;
 				const isEdit = EDIT_TOOLS.has(toolCall.name);
@@ -871,6 +1091,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 					activeTurn = owner.turn;
 					turnPrompt = owner.text;
+					activeRequest = { id: owner.userEventId, turn: owner.turn, request: owner.request ?? owner.text };
+					turnScope = options.factory ? "any" : turnScopeOf(owner.request ?? owner.text);
+					applyMode(mode);
 					await pendingCheckpointInit;
 					// The agent has just appended this exact request. Capture its real
 					// history boundary, not the shorter history at acceptance time.
@@ -882,16 +1105,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					executionGenerationMs = 0;
 					executionUsageEstimated = false;
 					publishExecution(activeTurn, null, true);
-					saved = reminded = verificationReminded = readReminded = false;
+					saved = reminded = verificationReminded = readReminded = benchReminded = false;
 				}
 			}
 			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const message = event.message as AssistantMessage;
-				modelCalls++;
-				outputTokens += message.usage.output;
-				lastContextTokens = message.usage.input;
-				emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
+				// A reply the harness wrote itself is not a model call.
+				if (message.provider !== HARNESS_PROVIDER) {
+					modelCalls++;
+					outputTokens += message.usage.output;
+					lastContextTokens = message.usage.input;
+					emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
+				}
 				const reasoning = message.content.filter((b) => b.type === "thinking").map((b) => (b as { thinking: string }).thinking);
 				const text = message.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text);
 				const hasCall = message.content.some((b) => b.type === "toolCall");
@@ -900,10 +1126,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				} else if (message.stopReason === "error") {
 					note(message.errorMessage ?? "The model server reported an error.", "bad");
 				} else if (message.stopReason !== "aborted") {
-					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message)) {
+					// REL3-A6: a request that rules out edits ("do not edit anything", 何も変更しないで) is answered, not saved: quoting
+					// the faulty line is the finding (l-oss10/11/12).
+					if (mode !== "plan" && canWrite && !saved && !reminded && hasUnsavedCode(message) && turnScope === "any" && operationOf(turnPrompt) !== "verify") {
 						reminded = true;
 						trace.write({ type: "guard", reason: SAVE_REMINDER, stop: false });
-						note(SAVE_REMINDER);
+						guardNote(SAVE_REMINDER, "返信にコードがありますが保存されていないため、保存してテストするようモデルに求めました。");
 						agent.followUp({ role: "user", content: SAVE_REMINDER, timestamp: Date.now() });
 						return;
 					}
@@ -914,9 +1142,35 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						unreadAnswers.add(message);
 						agent.state.messages = agent.state.messages.filter(item => item !== message);
 						trace.write({ type: "guard", reason: READ_BEFORE_ANSWER_REMINDER, stop: false });
-						note(READ_BEFORE_ANSWER_REMINDER);
+						guardNote(READ_BEFORE_ANSWER_REMINDER, "回答がプロジェクトのファイルを読まずに書かれていたため、ファイルを読んでから答えるようモデルに求めました。");
 						agent.followUp({ role: "user", content: READ_BEFORE_ANSWER_REMINDER, timestamp: Date.now() });
 						return;
+					}
+					// REL3-A6 K2: an answer that says what a bench expects needs that bench read in this turn, and one that says what a
+					// bench run gave needs that run. One bounded reminder; then the unsupported sentences are withheld from the
+					// answer, the history and so the handoff, with a localized note and no further model call.
+					let withheld: string | undefined;
+					if (!options.factory && specs.some((spec) => spec.name === "read_file")) {
+						const latest = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+						for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
+						const claims = checkBenchClaims(text.join("\n"), [...latest.values()]);
+						if (claims.some((c) => c.verdict !== "supported")) {
+							{
+								if (!benchReminded) {
+									benchReminded = true;
+									unreadAnswers.add(message);
+									agent.state.messages = agent.state.messages.filter(item => item !== message);
+									trace.write({ type: "guard", reason: BENCH_EVIDENCE_REMINDER, stop: false });
+									guardNote(BENCH_EVIDENCE_REMINDER, "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。");
+									agent.followUp({ role: "user", content: BENCH_EVIDENCE_REMINDER, timestamp: Date.now() });
+									return;
+								}
+								withheld = withholdBenchClaims(text.join("\n").trim(), claims, options.responseLanguage === "ja");
+								trace.write({ type: "guard", reason: "unsupported bench claim withheld", stop: false, withheld: claims.filter((c) => c.verdict !== "supported") });
+								const blocks = message.content.filter((b) => b.type !== "text");
+								message.content = [{ type: "text", text: withheld }, ...blocks] as typeof message.content;
+							}
+						}
 					}
 					if (mode !== "plan" && options.verifyAfterEdit === true && !verificationReminded) {
 						// Same function as the walkthrough card, over this turn's events so far.
@@ -925,12 +1179,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 							verificationReminded = true;
 							const reminder = verificationReminder(verdict);
 							trace.write({ type: "guard", reason: reminder, stop: false });
-							note(reminder);
+							guardNote(reminder, "最後の編集の後に必要な検証がまだ実行されていないため、実行するようモデルに求めました。");
 							agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
 							return;
 						}
 					}
-					const answer = text.join("\n").trim();
+					const answer = withheld ?? text.join("\n").trim();
 					const thought = reasoning.join("\n\n").trim();
 					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(thought ? { thinking: thought } : {}), ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
 					// A reply that hit the reply-token limit looks finished but is not: say so.
@@ -965,6 +1219,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const result: string = event.result?.content?.[0]?.text ?? "";
 				const netResult = (event.result?.details as { netResult?: import("./shared/net.ts").NetResult } | undefined)?.netResult;
 				const inputs = (event.result?.details as { inputs?: string[] } | undefined)?.inputs;
+				const revision = (event.result?.details as { revision?: { path: string; sha256: string } } | undefined)?.revision;
 				const buildEvidence = (event.result?.details as { buildEvidence?: import("./shared/api.ts").BuildEvidence } | undefined)?.buildEvidence;
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const simOutcome = (event.result?.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
@@ -977,7 +1232,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					noteRecentFile(step.target);
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
-				if (step) emit({ ...step, status, result, ...(buildEvidence ? { buildEvidence } : {}), ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(simOutcome ? { simOutcome } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
+				if (step) emit({ ...step, status, result, ...(buildEvidence ? { buildEvidence } : {}), ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(revision ? { revision } : {}), ...(simOutcome ? { simOutcome } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
 				const changedPaths = actualChanges.get(event.toolCallId);
 				actualChanges.delete(event.toolCallId);
 				if (changedPaths) {
@@ -993,6 +1248,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const requestMessage = queued.find(m => requestOwners.get(m)?.turn === acceptedTurn);
 			busy = true;
 			activeTurn = acceptedTurn;
+			// Each accepted turn is a fresh task for per-task warning deduplication; specTexts and approvals stay.
+			ctx.warningScope = {};
 			finalizing = false;
 			let finishedTurn = acceptedTurn;
 			let turnEventEnd: number | undefined;
@@ -1000,6 +1257,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			reminded = false;
 			verificationReminded = false;
 			readReminded = false;
+			benchReminded = false;
 			turnPrompt = text;
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
@@ -1021,6 +1279,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					const useIpPins = acceptedTurn === 1 && options.ipPins !== false && ipPinsEnabled(path.basename(options.agentDir), agentFile.ipPins);
 					const promptText = useIpPins ? await withIpReference(text, ctx.workspace, options.vivadoRoot) : text;
 					if (!requestMessage || !cancelledRequests.has(requestMessage)) {
+						// REL3-A6 K1: the agent loop takes its tool list when it starts, so the scope is set before it starts.
+						const starting = requestMessage ? requestOwners.get(requestMessage) : undefined;
+						turnScope = options.factory ? "any" : turnScopeOf(starting?.request ?? starting?.text ?? text);
+						applyMode(mode);
 						if (requestMessage) { requestMessage.content = promptText; await agent.prompt(requestMessage); }
 						else await agent.prompt(promptText);
 					}
@@ -1068,9 +1330,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		emit({ type: "status", state: "idle" });
 
+		/** REL3-A6 K1: an explanation turn gets inspection tools only; a no-edit turn keeps checks but no writes or workflows. */
+		const scopeAllows = (name: string) => turnScope === "any" ? true
+			: turnScope === "explain" ? READ_ONLY_TOOLS.has(name)
+			: !EDIT_TOOLS.has(name) && name !== "run_workflow";
 		const applyMode = (next: SessionMode) => {
 			mode = next;
-			const nextSpecs = mode === "plan" ? planSpecs : actSpecs;
+			const nextSpecs = mode === "plan" ? planSpecs : actSpecs.filter((spec) => scopeAllows(spec.name));
 			activeSpecs.splice(0, activeSpecs.length, ...nextSpecs);
 			agent.state.tools = [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool];
 		};
@@ -1084,6 +1350,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (snapshot.mode) applyMode(snapshot.mode);
 				if (snapshot.turn !== undefined) turn = snapshot.turn;
 				activeTurn = turn;
+				activeRequest = undefined;
+				pendingProject = undefined;
+				carriedFindings = undefined;
 				events.length = 0;
 				replaying = true;
 				for (const event of snapshot.events) {
@@ -1146,6 +1415,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					queued.length = 0;
 					turn = targetTurn - 1;
 					activeTurn = turn;
+					activeRequest = undefined;
+					pendingProject = undefined;
+					carriedFindings = undefined;
 					currentTurnStart = events.length;
 					await removeCheckpointsFrom(cpDir, targetTurn);
 				}
@@ -1185,9 +1457,42 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				listeners.add(listener);
 				return () => listeners.delete(listener);
 			},
-			send(text) {
+			send(text, request) {
 				const trimmed = text.trim();
 				if (!trimmed) return;
+				// REL3-H3: a whole-message "Status", "Pause" or "Cancel" acts on the working factory run now, not after it ends.
+				// "Stop after simulation" and other sentences are ordinary messages.
+				const live = options.factory && busy && liveFactoryRun && ["running", "waiting"].includes(liveFactoryRun.run.state.status) ? liveFactoryRun : undefined;
+				const control = live && (/^\s*(?:status|progress)\s*[?.!]?\s*$/i.test(trimmed) || /^(?:進捗|状況|ステータス)(?:は|を教えて(?:ください)?)?[?？。]?$/.test(trimmed) ? "status"
+					: /^\s*pause(?:\s+(?:the\s+)?(?:run|task|it))?(?:\s+now)?\s*[.!]?\s*$/i.test(trimmed) || /^一時停止(?:して(?:ください)?)?[。！!]?$/.test(trimmed) ? "pause"
+					: /^\s*(?:cancel|abort|stop)(?:\s+(?:the\s+)?(?:run|task|it))?(?:\s+now)?\s*[.!]?\s*$/i.test(trimmed) || /^(?:キャンセル|中止|停止)(?:して(?:ください)?)?[。！!]?$/.test(trimmed) ? "cancel" : undefined);
+				if (live && control) {
+					const ja = options.responseLanguage === "ja";
+					const state = live.run.state;
+					const name = (id: string | null) => live.steps.find((s) => s.id === id)?.name ?? id ?? "";
+					emit({ type: "user", id: nextId("u"), text: trimmed } as unknown as SessionEvent);
+					if (control === "status") {
+						const done = state.steps.filter((s) => s.status === "passed" || s.status === "kept").map((s) => name(s.stepId));
+						emit({ type: "note", id: nextId("n"), tone: "info", text: ja
+							? `ファクトリー実行 ${live.run.id}: ${state.status} · ${name(state.current)}。完了: ${done.join(", ") || "なし"}`
+							: `Factory run ${live.run.id}: ${state.status} · ${name(state.current)}. Done: ${done.join(", ") || "none"}.` } as unknown as SessionEvent);
+					} else if (control === "pause") {
+						// Pausing waits for the working step to finish; it never interrupts a step or a process.
+						const accepted = live.run.requestPause?.() ?? false;
+						emit({ type: "note", id: nextId("n"), tone: accepted ? "info" : "bad", text: ja
+							? (accepted ? `一時停止を受け付けました。ファクトリー実行 ${live.run.id} は実行中のステップ（${name(state.current)}）の完了後に一時停止します。再開するには「続けて」と送ってください。` : `ファクトリー実行 ${live.run.id} は一時停止できません。`)
+							: (accepted ? `Pause requested. Factory run ${live.run.id} pauses after the step that is working now (${name(state.current)}). Say "continue" to resume it.` : `Factory run ${live.run.id} cannot pause.`) } as unknown as SessionEvent);
+					} else {
+						live.run.stop();
+						emit({ type: "note", id: nextId("n"), tone: "info", text: ja
+							? `ファクトリー実行 ${live.run.id} を停止しました。以降のステップは実行されません。開いているプロジェクトは変更されていません。`
+							: `Factory run ${live.run.id} cancelled. No further steps will run. The open project is unchanged.` } as unknown as SessionEvent);
+					}
+					return;
+				}
+				// What the user typed, when Work sends its context block with it. Only an exact ending of the message counts.
+				const typed = request?.replace(/\r\n/g, "\n").trim();
+				const ownRequest = typed && (trimmed.replace(/\r\n/g, "\n") === typed || trimmed.replace(/\r\n/g, "\n").endsWith("\n\n" + typed)) ? typed : undefined;
 				if (!pendingQuestion) {
 					const userEventId = nextId("u");
 					turn += 1;
@@ -1203,7 +1508,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						messageIndex,
 					}));
 					const message: AgentMessage = { role: "user", content: trimmed, timestamp: Date.now() };
-					requestOwners.set(message, { turn: currentTurn, text: trimmed, userEventId, eventIndex, time: new Date().toISOString() });
+					requestOwners.set(message, { turn: currentTurn, text: trimmed, userEventId, eventIndex, time: new Date().toISOString(), ...(ownRequest ? { request: ownRequest } : {}) });
 					queued.push(message);
 					emit({ type: "user", id: userEventId, text: trimmed, turn: currentTurn } as unknown as SessionEvent);
 					if (busy && (finalizing || afterFinalization.length > 0)) afterFinalization.push({ text: trimmed, turn: currentTurn, start: eventIndex });
@@ -1218,6 +1523,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return !!text.trim() && finishAnswer(id, text.trim());
 			},
 			stop() {
+				pendingProject = undefined;
+				carriedFindings = undefined;
 				afterFinalization.length = 0;
 				agent.clearAllQueues();
 				const undispatched = queued.splice(0);
@@ -1277,4 +1584,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		await mcp?.close();
 		throw error;
 	}
+}
+
+/** REL3-A6 A: the one offered target a reply names (its path or instance name); a child path wins over its wrapper. */
+export function chosenTarget(reply: string, candidates: readonly string[]): string | undefined {
+	const said = (word: string) => new RegExp(`(?:^|[^A-Za-z0-9_])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=$|[^A-Za-z0-9_.]|\\.(?![A-Za-z0-9_]))`, "i").test(reply);
+	const named = candidates.filter((c) => said(c) || (c.includes(".") && said(c.split(".").pop()!)));
+	const children = named.filter((c) => c.includes("."));
+	const picked = children.length ? children : named;
+	return picked.length === 1 ? picked[0] : undefined;
 }

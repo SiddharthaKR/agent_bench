@@ -978,6 +978,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			stringField(body.server, "Server");
 			booleanField(body.askFirst, "Ask first");
 			if (body.yolo !== undefined) booleanField(body.yolo, "YOLO");
+			if (body.factory !== undefined && typeof body.factory !== "boolean") throw new HttpError(400, "FPGA Factory must be true or false.");
 			if (body.branch !== undefined && typeof body.branch !== "boolean") throw new HttpError(400, "Branch must be true or false.");
 			if (body.loadNotes !== undefined && typeof body.loadNotes !== "boolean") throw new HttpError(400, "Load notes must be true or false.");
 			if (body.responseLanguage !== undefined && body.responseLanguage !== "ja") throw new HttpError(400, "Response language must be ja when provided.");
@@ -1090,7 +1091,9 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 						info.titled = true;
 						touch(info);
 					}
-					session.send(text);
+					if (body.request !== undefined && typeof body.request !== "string") throw new HttpError(400, "Request must be text.");
+					if (typeof body.request === "string") session.send(text, body.request);
+					else session.send(text);
 				}
 				if (action === "resolve" && !session.resolve(stringField(body.proposalId, "Proposal id"), booleanField(body.accept, "Accept"))) {
 					throw new HttpError(409, "This change is no longer waiting for approval, so nothing was changed.");

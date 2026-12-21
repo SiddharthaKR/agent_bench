@@ -1,0 +1,400 @@
+{
+ "note": "Sanitized structural replay of a saved REL3-A6 run: ids, attempt rounds and statuses, tool names and the findings block markers only.",
+ "files": {
+  "runs/workflow-runs/44a0fca9-2060-4b93-b2b9-b6e91b08b7bd/run.json": {
+   "id": "44a0fca9-2060-4b93-b2b9-b6e91b08b7bd",
+   "workflow": {
+    "steps": [
+     {
+      "id": "baseline",
+      "type": "command"
+     },
+     {
+      "id": "testbench",
+      "type": "agent",
+      "agent": "factory-testbench",
+      "task": "Make factory/tests/acceptance_tb.sv repr[task text omitted]"
+     },
+     {
+      "id": "reproduce",
+      "type": "command"
+     },
+     {
+      "id": "implement",
+      "type": "agent",
+      "agent": "fpga",
+      "task": "Fix this problem reported by the user:\nT[task text omitted]"
+     },
+     {
+      "id": "regression",
+      "type": "command"
+     },
+     {
+      "id": "acceptance",
+      "type": "command"
+     },
+     {
+      "id": "build",
+      "type": "command"
+     },
+     {
+      "id": "review",
+      "type": "agent",
+      "agent": "verifier",
+      "task": "Compare the candidate with the user's re[task text omitted]"
+     }
+    ]
+   },
+   "state": {
+    "status": "done",
+    "round": 2,
+    "current": null,
+    "steps": [
+     {
+      "stepId": "baseline",
+      "status": "passed",
+      "round": 1
+     },
+     {
+      "stepId": "testbench",
+      "status": "skipped",
+      "round": 1
+     },
+     {
+      "stepId": "reproduce",
+      "status": "skipped",
+      "round": 1
+     },
+     {
+      "stepId": "implement",
+      "status": "passed",
+      "round": 2
+     },
+     {
+      "stepId": "regression",
+      "status": "passed",
+      "round": 2
+     },
+     {
+      "stepId": "acceptance",
+      "status": "passed",
+      "round": 2
+     },
+     {
+      "stepId": "build",
+      "status": "passed",
+      "round": 2
+     },
+     {
+      "stepId": "review",
+      "status": "passed",
+      "round": 2
+     }
+    ]
+   },
+   "stepAttempts": {
+    "baseline": [
+     {
+      "result": {
+       "stepId": "baseline",
+       "status": "passed",
+       "round": 1
+      }
+     }
+    ],
+    "implement": [
+     {
+      "result": {
+       "stepId": "implement",
+       "status": "passed",
+       "round": 1
+      }
+     },
+     {
+      "result": {
+       "stepId": "implement",
+       "status": "passed",
+       "round": 2
+      }
+     }
+    ],
+    "regression": [
+     {
+      "result": {
+       "stepId": "regression",
+       "status": "passed",
+       "round": 1
+      }
+     },
+     {
+      "result": {
+       "stepId": "regression",
+       "status": "passed",
+       "round": 2
+      }
+     }
+    ],
+    "acceptance": [
+     {
+      "result": {
+       "stepId": "acceptance",
+       "status": "failed",
+       "round": 1
+      }
+     },
+     {
+      "result": {
+       "stepId": "acceptance",
+       "status": "passed",
+       "round": 2
+      }
+     }
+    ],
+    "build": [
+     {
+      "result": {
+       "stepId": "build",
+       "status": "passed",
+       "round": 2
+      }
+     }
+    ],
+    "review": [
+     {
+      "result": {
+       "stepId": "review",
+       "status": "passed",
+       "round": 2
+      }
+     }
+    ]
+   }
+  },
+  "runs/20261220-195252-fpga/trace.jsonl": [
+   {
+    "n": 1,
+    "type": "run_start",
+    "agent": "FPGA agent",
+    "workspace": "<root>/runs/factory/44a0fca9-2060-4b93-b2b9-b6e91b08b7bd/candidate",
+    "task": "Fix this problem reported by the user:\nT[task text omitted]"
+   },
+   {
+    "n": 2,
+    "type": "request",
+    "request": 1,
+    "newMessages": [
+     {
+      "role": "system",
+      "content": "[system prompt omitted]"
+     },
+     {
+      "role": "user",
+      "content": "Fix this problem reported by the user:\nT[task text omitted]"
+     }
+    ]
+   },
+   {
+    "n": 4,
+    "type": "tool_call",
+    "tool": "replace_lines"
+   },
+   {
+    "n": 5,
+    "type": "tool_result",
+    "tool": "replace_lines",
+    "ok": true,
+    "edit": {
+     "path": "hw/rtl/sync_fifo.sv",
+     "method": "replace_lines"
+    }
+   },
+   {
+    "n": 6,
+    "type": "request",
+    "request": 2
+   },
+   {
+    "n": 8,
+    "type": "tool_call",
+    "tool": "search_code"
+   },
+   {
+    "n": 9,
+    "type": "tool_result",
+    "tool": "search_code",
+    "ok": true
+   },
+   {
+    "n": 10,
+    "type": "request",
+    "request": 3
+   },
+   {
+    "n": 12,
+    "type": "run_end",
+    "reason": "done",
+    "toolCalls": 2
+   }
+  ],
+  "runs/20261220-195353-fpga/trace.jsonl": [
+   {
+    "n": 1,
+    "type": "run_start",
+    "agent": "FPGA agent",
+    "workspace": "<root>/runs/factory/44a0fca9-2060-4b93-b2b9-b6e91b08b7bd/candidate",
+    "task": "Fix this problem reported by the user:\nT[task text omitted]"
+   },
+   {
+    "n": 2,
+    "type": "request",
+    "request": 1,
+    "newMessages": [
+     {
+      "role": "system",
+      "content": "[system prompt omitted]"
+     },
+     {
+      "role": "user",
+      "content": "Fix this problem reported by the user:\nT[task text omitted]"
+     }
+    ]
+   },
+   {
+    "n": 4,
+    "type": "tool_call",
+    "tool": "replace_lines"
+   },
+   {
+    "n": 5,
+    "type": "tool_result",
+    "tool": "replace_lines",
+    "ok": true,
+    "edit": {
+     "path": "hw/rtl/sync_fifo.sv",
+     "method": "replace_lines"
+    }
+   },
+   {
+    "n": 6,
+    "type": "request",
+    "request": 2
+   },
+   {
+    "n": 8,
+    "type": "run_end",
+    "reason": "done",
+    "toolCalls": 1
+   }
+  ],
+  "runs/20261220-195743-verifier/trace.jsonl": [
+   {
+    "n": 1,
+    "type": "run_start",
+    "agent": "Verifier",
+    "workspace": "<root>/runs/factory/44a0fca9-2060-4b93-b2b9-b6e91b08b7bd/candidate",
+    "task": "Compare the candidate with the user's re[task text omitted]"
+   },
+   {
+    "n": 2,
+    "type": "request",
+    "request": 1,
+    "newMessages": [
+     {
+      "role": "system",
+      "content": "[system prompt omitted]"
+     },
+     {
+      "role": "user",
+      "content": "Compare the candidate with the user's re[task text omitted]"
+     }
+    ]
+   },
+   {
+    "n": 4,
+    "type": "tool_call",
+    "tool": "read_file"
+   },
+   {
+    "n": 5,
+    "type": "tool_result",
+    "tool": "read_file",
+    "ok": true
+   },
+   {
+    "n": 6,
+    "type": "request",
+    "request": 2
+   },
+   {
+    "n": 8,
+    "type": "tool_call",
+    "tool": "read_file"
+   },
+   {
+    "n": 9,
+    "type": "tool_result",
+    "tool": "read_file",
+    "ok": true
+   },
+   {
+    "n": 10,
+    "type": "request",
+    "request": 3
+   },
+   {
+    "n": 12,
+    "type": "tool_call",
+    "tool": "read_file"
+   },
+   {
+    "n": 13,
+    "type": "tool_result",
+    "tool": "read_file",
+    "ok": true
+   },
+   {
+    "n": 14,
+    "type": "request",
+    "request": 4
+   },
+   {
+    "n": 16,
+    "type": "tool_call",
+    "tool": "read_file"
+   },
+   {
+    "n": 17,
+    "type": "tool_result",
+    "tool": "read_file",
+    "ok": true
+   },
+   {
+    "n": 18,
+    "type": "request",
+    "request": 5
+   },
+   {
+    "n": 20,
+    "type": "tool_call",
+    "tool": "read_file"
+   },
+   {
+    "n": 21,
+    "type": "tool_result",
+    "tool": "read_file",
+    "ok": true
+   },
+   {
+    "n": 22,
+    "type": "request",
+    "request": 6
+   },
+   {
+    "n": 24,
+    "type": "run_end",
+    "reason": "done",
+    "toolCalls": 5
+   }
+  ]
+ }
+}

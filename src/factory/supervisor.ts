@@ -13,7 +13,7 @@ function digest(value: string): string {
 // Source artifacts belong in the candidate. Execution logs, Vivado work products
 // and model traces are evidence storage and may change while a gate is running.
 const ignored = new Set([".git", ".build", ".Xil", "node_modules", "runs"]);
-export async function candidateRevision(workspace: string): Promise<string> {
+export async function candidateRevision(workspace: string, exclude?: ReadonlySet<string>): Promise<string> {
 	const hash = createHash("sha256");
 	async function visit(folder: string): Promise<void> {
 		const entries = await readdir(join(workspace, folder), { withFileTypes: true });
@@ -21,8 +21,10 @@ export async function candidateRevision(workspace: string): Promise<string> {
 		for (const entry of entries) {
 			const path = folder ? folder + "/" + entry.name : entry.name;
 			if (entry.isDirectory()) {
-				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name)) await visit(path);
+				// REL3-A6: factory/reports/ holds the build check's own Vivado reports, evidence written by the check, not an input.
+				if (!ignored.has(entry.name) && !/\.(runs|cache|sim)$/.test(entry.name) && path !== "factory/reports") await visit(path);
 			} else if (entry.isFile()) {
+				if (exclude?.has(path)) continue;
 				const file = createHash("sha256");
 				const handle = await open(join(workspace, path));
 				try {
@@ -151,7 +153,11 @@ export function beginAttempt(state: FactoryRunState, step: AgentStep, task: stri
 }
 
 export interface DispatchHooks { onTrace(traceDir: string): void }
-interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns" }
+interface AgentResult { ok: boolean; text: string; server?: string; model?: string; modelCalls?: number; agentContext?: {traceDir: string}; limit?: "time" | "turns"; stop?: "reply_limit" | "model_server" }
+
+function serverStop(base: AgentStep, result: AgentResult): AgentResult {
+	return {...result, ok:false, text:`Model server failed during ${base.name}; no further repair attempts were made. ${result.text}`};
+}
 
 export async function runSupervisedAgent<T extends AgentResult>(factory: FactoryRunState, base: AgentStep, task: string, round: number, servers: readonly string[], defaultServer: string | undefined, signal: AbortSignal, changed: () => void, dispatch: (step: AgentStep, task: string, hooks?: DispatchHooks) => Promise<T>): Promise<T | AgentResult> {
 	const routes = servers.filter(server => server !== (base.server ?? defaultServer));
@@ -177,6 +183,7 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		if (cheap.modelCalls !== undefined) attempt.modelCalls = cheap.modelCalls;
 		recordRequests(attempt); sumRequests(factory); changed();
 		if (cheap.ok || cheap.limit) return cheap;
+		if (cheap.stop === "model_server") { attempt.failureClass = "infrastructure"; changed(); return serverStop(base, cheap); }
 		start = 1;
 	}
 	let last = previous.at(-1)?.message ?? "";
@@ -221,10 +228,19 @@ export async function runSupervisedAgent<T extends AgentResult>(factory: Factory
 		attempt.traceDir = result.agentContext?.traceDir ?? attempt.traceDir;
 		if (result.modelCalls !== undefined) attempt.modelCalls = result.modelCalls;
 		recordRequests(attempt); sumRequests(factory);
-		if (!result.ok) attempt.failureClass = classifyFailure(result.text);
+		if (!result.ok) attempt.failureClass = result.stop === "model_server" ? "infrastructure" : classifyFailure(result.text);
 		changed();
 		last = attempt.message;
 		if ((result.ok || result.limit) && !diagnosis) return result as T;
+		// REL3-A6 d2-1/d2-2: a failed model server would fail every rung the same way and is no evidence about the work.
+		if (result.stop === "model_server") return serverStop(base, result);
+		// REL3-A6: replies that ran out of output tokens would recur in a fresh worker on the same model and
+		// settings. Go straight to a configured alternate model as its own attempt, or stop with the diagnostic.
+		if (result.stop === "reply_limit") {
+			const alternate = ladder.indexOf("alternate model" as never);
+			if (routes.length && alternate > index && alternate < limit) { index = alternate - 1; continue; }
+			return result as T;
+		}
 	}
 	return {ok:false, text:`Factory attempts exhausted for ${base.name}. ${last}`};
 }

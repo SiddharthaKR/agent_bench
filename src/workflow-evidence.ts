@@ -5,6 +5,8 @@ import type { WorkflowFailureEvidence, WorkflowRepairEdit } from "./shared/api.t
 import { FAILURE_KIND_LABEL, isJsError, isJsSourceEcho, type CommandFailureKind } from "./command-failure.ts";
 import { parseMismatches } from "./error-library/timing.ts";
 import { resolveInWorkspace } from "./tools/paths.ts";
+import { compileRuleHint } from "./error-library/index.ts";
+import { isTestbench } from "./tools/interface.ts";
 
 const MAX_FILE_BYTES = 512 * 1024;
 const HDL_FILE = String.raw`[^\[\]<>|"'\r\n]+?\.(?:sv|svh|v|vh|vhd|vhdl|xdc|sdc|tcl)`;
@@ -61,7 +63,9 @@ export async function commandFailureEvidence(workspace: string, lines: string[],
 	// A testbench line that only calls $fatal on an error count says nothing about the design; the printed rows do.
 	if (options.omitAggregateSource && /\$(?:fatal|error)\b/.test(contents[line - 1] ?? "") && AGGREGATE_FAILURE.test(firstFailure)) return { message };
 	const startLine = Math.max(1, line - 3);
-	return { message, source: { path: file.rel, line, startLine, lines: contents.slice(startLine - 1, line + 3).map((text) => text.slice(0, 240)) } };
+	// REL3-A6 s2-1: the built-in rule for the reported compiler message and source line, as the compile tool gives it.
+	const hint = diagnostic?.[3] ? compileRuleHint(diagnostic[3], contents[line - 1]!, contents.slice(0, line - 1).join("\n"), isTestbench(contents.join("\n"))) : undefined;
+	return { message, source: { path: file.rel, line, startLine, lines: contents.slice(startLine - 1, line + 3).map((text) => text.slice(0, 240)) }, ...(hint ? { hint } : {}) };
 }
 
 export function failureContext(evidence: WorkflowFailureEvidence): string {
@@ -70,7 +74,7 @@ export function failureContext(evidence: WorkflowFailureEvidence): string {
 	const type = evidence.kind && evidence.kind !== "unknown" && evidence.kind !== "behavior" ? `Failure type: ${FAILURE_KIND_LABEL[evidence.kind as CommandFailureKind] ?? evidence.kind}.\n` : "";
 	if (!source) return type + message;
 	const excerpt = source.lines.map((text, index) => `${source.startLine + index}: ${text}`).join("\n");
-	return `${type}${message}\nReported source: ${source.path}:${source.line}\nNearby code at the time of failure:\n${excerpt}`;
+	return `${type}${message}\nReported source: ${source.path}:${source.line}\nNearby code at the time of failure:\n${excerpt}${evidence.hint ? `\nHint: ${evidence.hint}` : ""}`;
 }
 
 async function readSnapshot(file: string): Promise<string | undefined> {

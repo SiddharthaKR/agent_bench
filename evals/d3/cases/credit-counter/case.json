@@ -1,0 +1,14 @@
+{
+	"id": "credit-counter",
+	"family": "counter",
+	"split": "unseen",
+	"top": "credit_counter",
+	"editable": ["rtl/credit_counter.sv"],
+	"report": {
+		"en": "The credit counter drifts. Whenever a credit is granted (inc) and spent (dec) in the same cycle, the count ends one lower than it should, so over time the counter shows fewer credits than were really granted and the sender stalls.",
+		"ja": "クレジットカウンタの値がずれていきます。クレジットの付与(inc)と消費(dec)が同じサイクルに起きると、カウントが本来より1つ小さくなります。そのため実際に付与した数より少なく表示され、送信側が止まってしまいます。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["lost-update", "conflicting-nba"]
+}

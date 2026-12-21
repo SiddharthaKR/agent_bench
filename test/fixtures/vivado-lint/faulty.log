@@ -1,0 +1,57 @@
+****** Vivado v2025.2 (64-bit)
+  **** SW Build 6299465 on Fri Nov 14 19:35:11 GMT 2025
+  **** IP Build 6300035 on Fri Nov 14 10:48:45 MST 2025
+  **** SharedData Build 6298862 on Thu Nov 13 04:50:51 MST 2025
+  **** Start of session at: Fri Dec 18 19:32:34 2026
+    ** Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+    ** Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+source {INFO: [Project 1-313] Project file moved from 'C:/work/demo/hw/vivado/demo_prj' since last save.
+INFO: [filemgmt 56-3] Default IP Output Path : Could not find the directory '{XPRDIR}/demo_prj.gen/sources_1'.
+WARNING: [filemgmt 56-3] IPUserFilesDir: Could not find the directory '{XPRDIR}/demo_prj.ip_user_files'.
+Scanning sources...
+Finished scanning sources
+WARNING: [Project 1-5713] Board part '' set for the project  is not found. BoardPart property will be unset. Please select board from latest repo build 
+AB_LINT fileset=rtl_main top=sync_fifo part=xcku5p-ffvb676-2-e
+Command: synth_design -top sync_fifo -part xcku5p-ffvb676-2-e -lint
+Starting synth_design
+Attempting to get a license for feature 'Synthesis' and/or device 'xcku5p'
+INFO: [Common 17-349] Got license for feature 'Synthesis' and/or device 'xcku5p'
+INFO: [Synth 8-7079] Multithreading enabled for synth_design using a maximum of 2 processes.
+INFO: [Synth 8-7078] Launching helper process for spawning children vivado processes
+INFO: [Synth 8-7075] Helper process launched with PID 31224
+---------------------------------------------------------------------------------
+Starting Synthesize : Time (s): cpu = 00:00:03 ; elapsed = 00:00:03 . Memory (MB): peak = 1083.789 ; gain = 537.492
+---------------------------------------------------------------------------------
+Clean up Linter database...
+INFO: [Synth 8-6157] synthesizing module 'sync_fifo' [{XPRDIR}/../../rtl/sync_fifo.sv:2]
+INFO: [Synth 8-6155] done synthesizing module 'sync_fifo' (1#1) [{XPRDIR}/../../rtl/sync_fifo.sv:2]
+---------------------------------------------------------------------------------
+Finished Synthesize : Time (s): cpu = 00:00:05 ; elapsed = 00:00:05 . Memory (MB): peak = 1200.980 ; gain = 654.684
+---------------------------------------------------------------------------------
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+---------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2025.2 (win64) Build 6299465 Fri Nov 14 19:35:11 GMT 2025
+| Date         : Fri Dec 18 19:32:45 2026
+---------------------------------------------------------------------------------------------------------------------------------------------
+RTL Linter Report
+Table of Contents
+-----------------
+1. Summary
+1. Summary
+----------
++----------+----------+--------------+----------+
+| Rule ID  | Severity | # Violations | # Waived |
++----------+----------+--------------+----------+
+| ASSIGN-6 | WARNING  | 1            | 0        |
++----------+----------+--------------+----------+
+WARNING: [Synth 37-93] [ASSIGN-6]Signal 'narrow' was assigned but not read. 
+RTL Name 'narrow', Hierarchy 'sync_fifo', File '{XPRDIR}/../../rtl/sync_fifo.sv', Line 34.
+INFO: [Synth 37-85] Total of 1 linter message(s) generated.
+INFO: [Synth 37-45] Linter Run Finished!
+Synthesis Optimization Runtime : Time (s): cpu = 00:00:05 ; elapsed = 00:00:05 . Memory (MB): peak = 1200.980 ; gain = 654.684
+INFO: [Common 17-83] Releasing license: Synthesis
+11 Infos, 83 Warnings, 0 Critical Warnings and 0 Errors encountered.
+synth_design completed successfully
+synth_design: Time (s): cpu = 00:00:05 ; elapsed = 00:00:06 . Memory (MB): peak = 1200.980 ; gain = 655.660
+AB_DONE
+INFO: [Common 17-206] Exiting Vivado at Fri Dec 18 19:32:45 2026...

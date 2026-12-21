@@ -26,7 +26,9 @@ export function isJsError(line: string): boolean {
 	return /^(?:[A-Z][a-z]+)*Error:\s/.test(line.trim());
 }
 
-const INFRASTRUCTURE = /\b(?:ENOENT|EACCES|EPERM|ENOMEM|EMFILE|spawn(?:Sync)?\b[^\n]*\b(?:E[A-Z]+)|not installed|could not be started|cancelled or terminated|connection refused|ECONNRESET)\b/i;
+/** A run killed for taking too long, or a bench that never reached $finish: a timeout, not a missing tool. */
+const HANG = /\bETIMEDOUT\b|\bdid not reach \$finish\b/;
+const INFRASTRUCTURE = /\b(?:ENOENT|EACCES|EPERM|ENOMEM|EMFILE|spawn(?:Sync)?\b[^\n]*\b(?!ETIMEDOUT)(?:E[A-Z]+)|not installed|could not be started|cancelled or terminated|connection refused|ECONNRESET)\b/i;
 const TIMEOUT = /\bETIMEDOUT\b|\btimed out\b/i;
 const PROTOCOL = /\b(?:unknown tool|invalid arguments?|malformed (?:tool|json)|missing project\.json|staging path escapes|tool is not available|not allowed|permission denied by)\b/i;
 const CHECKER = /\b(?:fixture hdl must|unsupported simulator (?:task|construct)|must be standalone|checker rejected|check script)\b/i;
@@ -44,7 +46,7 @@ export function classifyCommandFailure(input: { lines: string[]; timedOut?: bool
 	if (input.timedOut) return { kind: "timeout", diagnostic: pick(TIMEOUT) };
 	if (input.notFound) return { kind: "infrastructure", diagnostic: pick(INFRASTRUCTURE) };
 	// A tool-protocol or checker rejection is stated outright; simulator problems come next, most specific first.
-	for (const [kind, pattern] of [["tool-protocol", PROTOCOL], ["infrastructure", INFRASTRUCTURE], ["checker", CHECKER], ["implementation", IMPLEMENTATION]] as const) {
+	for (const [kind, pattern] of [["tool-protocol", PROTOCOL], ["timeout", HANG], ["infrastructure", INFRASTRUCTURE], ["checker", CHECKER], ["implementation", IMPLEMENTATION]] as const) {
 		const hit = pick(pattern);
 		if (hit) return { kind, diagnostic: hit };
 	}

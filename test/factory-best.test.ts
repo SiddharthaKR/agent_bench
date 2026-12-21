@@ -386,3 +386,17 @@ it("R3.8 workflow: a two-owner regression restores both files and leaves the evi
 	expect((await loadBest(store))!.passed).toEqual(["sim"]);
 	expect(state.factory?.promotedWorkspace).toBeUndefined();
 });
+
+// REL3-A6 live finding: the Vivado build check writes its reports to factory/reports/ in the candidate. Counting them
+// as inputs made every required build fail with "Project inputs changed while required check build ran."
+it("does not count the build's own reports as candidate inputs, but still sees every other change", async () => {
+	const before = await revisionOf();
+	await mkdir(join(workspace, "factory", "reports"), { recursive: true });
+	await writeFile(join(workspace, "factory", "reports", "post_synth_utilization.rpt"), "| Slice LUTs | 12 |\n");
+	expect(await revisionOf()).toBe(before);
+	for (const file of [join("factory", "tests", "acceptance_tb.sv"), join("factory", "reports.sv"), join("rtl", "top.v")]) {
+		await mkdir(join(workspace, file, ".."), { recursive: true });
+		await writeFile(join(workspace, file), "changed\n");
+		expect(await revisionOf(), file).not.toBe(before);
+	}
+});

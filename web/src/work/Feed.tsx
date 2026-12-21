@@ -1,4 +1,4 @@
-import { japanese, t, tMessage } from "../i18n.ts";
+import { japanese, t, tMessage, type UiLanguage } from "../i18n.ts";
 import { Markdown } from "../markdown.tsx";
 import { QuestionCard } from "../QuestionCard.tsx";
 import { useState } from "react";
@@ -25,6 +25,9 @@ interface FeedProps {
 	onProposeSkill?: (walkthroughId: string, turn: number) => Promise<LearnedSkillDraft>;
 	onSaveLearnedSkill?: (draft: LearnedSkillDraft) => Promise<void>;
 	onAddToNotes?: (text: string) => void;
+	/** REL3-J: review this reply as a plan for a new FPGA Factory chat. */
+	onSendToFactory?: (itemId: string) => void;
+	onSendToAgent?: (itemId: string) => void;
 	/** Setting "Show model thinking": false hides the model's thinking everywhere in the feed. */
 	showThinking?: boolean;
 	renderMarkdown?: boolean;
@@ -35,6 +38,11 @@ interface FeedProps {
 	commandProposal?: ProposalEvent;
 	resolvingCommand?: boolean;
 	onResolveCommand?: (proposal: ProposalEvent, accept: boolean) => void | Promise<void>;
+}
+
+/** Label of a command approval card. Known labels are translated; host names and other text pass through. */
+export function approvalLabel(label: string | undefined, language?: UiLanguage): string {
+	return t(label || "Run command", language);
 }
 
 export function Feed({
@@ -53,6 +61,8 @@ export function Feed({
 	onProposeSkill,
 	onSaveLearnedSkill,
 	onAddToNotes,
+	onSendToFactory,
+	onSendToAgent,
 	showThinking = true,
 	renderMarkdown = true,
 	folder,
@@ -181,8 +191,10 @@ export function Feed({
 		return <div className="work-agent-wrap">
 			{showThinking && item.thinking && <details className="work-thinking"><summary>{t("Thinking")}</summary><div className="work-thinking-text">{item.thinking}</div></details>}
 			{renderMarkdown ? <Markdown text={item.text} /> : <div className="work-agent">{item.text}</div>}
-			{onAddToNotes && item.text.trim() && <div className="work-agent-actions">
-				<button type="button" className="btn btn-ghost small" onClick={() => onAddToNotes(item.text)}>{t("+ Notes")}</button>
+			{(onAddToNotes || onSendToFactory || onSendToAgent) && item.text.trim() && <div className="work-agent-actions">
+				{onAddToNotes && <button type="button" className="btn btn-ghost small" onClick={() => onAddToNotes(item.text)}>{t("+ Notes")}</button>}
+				{onSendToFactory && <button type="button" className="btn btn-ghost small" title={t("Review this plan, then open it in a new FPGA Factory chat. Nothing runs until you send it there.")} onClick={() => onSendToFactory(item.id)}>{t("Send plan to Factory")}</button>}
+				{onSendToAgent && <button type="button" className="btn btn-ghost small" onClick={() => onSendToAgent(item.id)}>{t("Bring result back to Agent")}</button>}
 			</div>}
 			{showPlanActions && <div className="work-plan-actions">
 				<button type="button" className="btn btn-primary" onClick={() => void onApprovePlan?.()}>{t("Approve and act")}</button>
@@ -258,7 +270,7 @@ export function Feed({
 			<span className="mono work-tool">{item.tool}</span><span className="work-target" title={item.target}>{item.target}</span>
 		</button>
 		{commandProposal && <div className="work-approval" role="group" aria-label={t("Approve command")}>
-			<span className="work-approval-label">{commandProposal.label || "Run command"}</span>
+			<span className="work-approval-label">{approvalLabel(commandProposal.label)}</span>
 			<code className="mono work-approval-command">{commandProposal.command ?? commandProposal.path}</code>
 			<div className="work-actions">
 				<button type="button" className="btn btn-primary small" disabled={resolvingCommand} onClick={() => void onResolveCommand?.(commandProposal, true)}>{t("Run")}</button>

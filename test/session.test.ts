@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import { SAVE_REMINDER } from "../src/agent.ts";
 import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { lineDiff } from "../src/diff.ts";
-import { createSession } from "../src/session.ts";
+import { createSession, READ_BEFORE_ANSWER_REMINDER } from "../src/session.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
 import type { Session } from "../src/shared/engine.ts";
 import type { Exec } from "../src/types.ts";
@@ -441,6 +442,122 @@ describe("session", () => {
 		await done;
 		expect(model.requests).toHaveLength(2);
 		expect(model.requests[1]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
+	});
+
+	// REL3-A6 harness 3, from l-oss10/11/12: the Agent read the RTL and named the bug, but quoting the faulty line drew the
+	// save reminder, the model then tried a write the user had ruled out, and the answer became "which file should I modify?".
+	const fifo = "module sync_fifo;\n\tassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\nendmodule\n";
+	const diagnosis = "The full flag is computed as\n\n```systemverilog\nassign full = (wr_ptr - rd_ptr) >= DEPTH - 1;\n```\n\nso it rises at 15 words, one early (hw/rtl/sync_fifo.sv line 2).";
+	it.each([
+		["English", "sync_fifo seems to accept only 15 words before full. Investigate why; do not edit anything."],
+		["Japanese", "sync_fifo は full になる前に 15 ワードしか受け付けないようです。原因を調べてください。何も変更しないでください。"],
+	])("answers a diagnosis-only request with its file-backed finding, without a save reminder (%s)", async (_locale, request) => {
+		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
+		const model = fakeModel(["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", diagnosis, "@tool write_file\npath: hw/rtl/sync_fifo.sv\n---\nmodule sync_fifo; endmodule\n@end"]);
+		const session = await open(model, true);
+		// As in the trials, the user declines any edit offered on a diagnosis-only request.
+		session.subscribe((event) => { if (event.type === "proposal" && event.state === "pending") session.resolve(event.id, false); });
+		const done = idleAfterWork(session);
+		session.send(request);
+		await done;
+		expect(model.requests).toHaveLength(2);
+		expect(JSON.stringify(model.requests)).not.toContain("nothing is saved");
+		const steps = session.events.filter((e) => e.type === "step");
+		expect(steps.map((e) => (e as { tool: string }).tool)).toEqual(["read_file"]);
+		// REL3-A6/J3: the step records the revision the read saw, for a later handoff.
+		expect(steps[0]).toMatchObject({ status: "ok", target: "hw/rtl/sync_fifo.sv", revision: { path: "hw/rtl/sync_fifo.sv", sha256: createHash("sha256").update(fifo).digest("hex") } });
+		expect(session.events.filter((e) => e.type === "agent").at(-1)).toMatchObject({ text: diagnosis });
+		expect(session.events.some((e) => e.type === "proposal")).toBe(false);
+		expect(await readFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), "utf8")).toBe(fifo);
+	});
+	// REL3-A6 / C1 #3, from the Qwen3 LM4 probe: on the second turn's third request the history kept the session's first
+	// question and dropped the current one (the system prompt was counted twice), so the model answered the first again.
+	it.each([
+		["English", "In one sentence, what does a FIFO do?", "What value is PROBE_SEED set to? Read the file."],
+		["Japanese", "同期 FIFO とは何か、一文で答えてください。", "PROBE_SEED はいくつに設定されていますか？ファイルを読んで確認してください。"],
+	])("keeps the current request in every request of a later turn (%s)", async (_locale, first, second) => {
+		await writeFile(path.join(root, "agents", "fpga", "prompt.md"), "You are an FPGA engineer.\n" + "Read the file before you answer.\n".repeat(190));
+		const model = fakeModel(["A FIFO stores data in order.", "@tool read_file\npath: FIFO RTL\n@end", "@tool read_file\npath: FIFO.v\n@end", "Done."]);
+		const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake", contextTokens: 4096 }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, exec: okExec, fetchFn: model.fetchFn });
+		for (const text of [first, second]) {
+			const done = idleAfterWork(session);
+			session.send(text);
+			await done;
+		}
+		expect(model.requests).toHaveLength(4);
+		for (const request of model.requests.slice(1)) expect(request.messages.map((m) => m.content)).toContain(second);
+		expect(model.requests[3]!.messages.map((m) => m.content)).toContain("A FIFO stores data in order.");
+	});
+	// REL3-A6 / C1, from the Qwen3 LM4 follow-up probe: "Which output ports does sync_fifo have?" was answered from memory
+	// with an invented data_out port. The question names the module, not its file, so the read reminder never came.
+	describe("read before answering", () => {
+		const ports = "module sync_fifo (input logic clk, output logic [7:0] rd_data, output logic full, output logic empty);\nendmodule\n";
+		const ask = async (question: string, replies: string[]) => {
+			await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+			await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), ports);
+			const model = fakeModel(replies);
+			const session = await open(model, true);
+			const done = idleAfterWork(session);
+			session.send(question);
+			await done;
+			return { model, reminded: JSON.stringify(model.requests).includes(READ_BEFORE_ANSWER_REMINDER) };
+		};
+		it("reminds an answer to a question that names a project file", async () => {
+			expect((await ask("What does hw/rtl/sync_fifo.sv output?", ["It outputs data_out.", "Done."])).reminded).toBe(true);
+		});
+		it.each([
+			["English", "Which output ports does sync_fifo have?", "sync_fifo has full, empty and data_out."],
+			["Japanese", "sync_fifo の出力ポートは何ですか？", "sync_fifo の出力は full、empty、data_out です。"],
+		])("reminds an answer about a project module that read nothing this turn (%s)", async (_locale, question, guess) => {
+			const { model, reminded } = await ask(question, [guess, "@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."]);
+			expect(reminded).toBe(true);
+			expect(model.requests).toHaveLength(3);
+		});
+		// REL3-A6 Qwen3 LM4 probe at 18fc69f: the Japanese Work feed showed this model-directed reminder in English.
+		it.each([
+			["English", undefined, READ_BEFORE_ANSWER_REMINDER],
+			["Japanese", "ja" as const, "回答がプロジェクトのファイルを読まずに書かれていたため、ファイルを読んでから答えるようモデルに求めました。"],
+		])("shows the read reminder in the session's language (%s); the model still gets the instruction", async (_locale, responseLanguage, shown) => {
+			await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+			await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), ports);
+			const model = fakeModel(["sync_fifo has data_out.", "@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."]);
+			const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, exec: okExec, fetchFn: model.fetchFn, ...(responseLanguage ? { responseLanguage } : {}) });
+			const done = idleAfterWork(session);
+			session.send("Which output ports does sync_fifo have?");
+			await done;
+			expect(String(model.requests[1]!.messages.at(-1)!.content)).toContain(READ_BEFORE_ANSWER_REMINDER);
+			expect(session.events.filter((e) => e.type === "note").map((e) => (e as { text: string }).text)).toContain(shown);
+		});
+		it("leaves an answer that read the module, or names none, alone", async () => {
+			expect((await ask("Which output ports does sync_fifo have?", ["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."])).reminded).toBe(false);
+			expect((await ask("What does a FIFO do?", ["It stores data in order."])).reminded).toBe(false);
+		});
+	});
+
+	it("still reminds a repair request that leaves its fix only in the reply", async () => {
+		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
+		const model = fakeModel(["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", diagnosis]);
+		const session = await open(model, false);
+		const done = idleAfterWork(session);
+		session.send("Fix the full flag in hw/rtl/sync_fifo.sv.");
+		await done;
+		expect(model.requests[2]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
+	});
+
+	it("shows the save reminder in Japanese in a Japanese session; the model still gets the instruction", async () => {
+		await mkdir(path.join(workspace, "hw", "rtl"), { recursive: true });
+		await writeFile(path.join(workspace, "hw", "rtl", "sync_fifo.sv"), fifo);
+		const model = fakeModel(["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", diagnosis]);
+		const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir: path.join(root, "runs"), askFirst: false, exec: okExec, fetchFn: model.fetchFn, responseLanguage: "ja" });
+		const done = idleAfterWork(session);
+		session.send("hw/rtl/sync_fifo.sv の full フラグを修正してください。");
+		await done;
+		expect(model.requests[2]!.messages.at(-1)!.content).toBe(SAVE_REMINDER);
+		const notes = session.events.filter((e) => e.type === "note").map((e) => (e as { text: string }).text);
+		expect(notes).toContain("返信にコードがありますが保存されていないため、保存してテストするようモデルに求めました。");
+		expect(notes).not.toContain(SAVE_REMINDER);
 	});
 
 	it("proposes repaired Verilog before approval", async () => {

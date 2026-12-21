@@ -61,7 +61,7 @@ describe("project facts: XPR project", () => {
 		expect(top.ports).toEqual(["clk_in", "rst_n", "led"]);
 		expect(top.instances).toEqual([
 			{ module: "clk_wiz_0", name: "u_clk", ip: true },
-			{ module: "blinker", name: "u_blink", ip: false },
+			{ module: "blinker", name: "u_blink", ip: false, params: { DIV: "24" } },
 		]);
 		expect(facts.modules.find((m) => m.name === "tb_top")!.instances[0]).toMatchObject({ module: "top", name: "dut" });
 		expect(facts.unknowns.some((u) => /IP status/.test(u))).toBe(true);
@@ -74,6 +74,37 @@ describe("project facts: XPR project", () => {
 		expect(facts.filesets[0]!.files.find((f) => f.path === "rtl/missing.v")!.exists).toBe(false);
 		expect(facts.unknowns.some((u) => u.includes("rtl/missing.v") && /missing/i.test(u))).toBe(true);
 		expect(facts.top).toEqual({ name: "main", source: "xpr" });
+	});
+});
+
+describe("project facts: nested GUI-created project (REL3-A2)", () => {
+	it("finds a non-default XPR three folders below the open folder and lists every XPR it saw", async () => {
+		const root = await tmp();
+		await cp(path.join(fixtures, "fifo-nested"), root, { recursive: true });
+		const facts = await collectProjectFacts(root);
+		expect(facts.kind).toBe("xpr");
+		expect(facts.xpr).toBe("hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr");
+		expect(facts.xprCandidates).toEqual(["hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"]);
+		expect(facts.top?.name).toBe("stream_top");
+		expect(facts.filesets.find((s) => s.type === "SimulationSrcs")?.top).toBe("tb_stream_top");
+
+		await mkdir(path.join(root, "alt", "other"), { recursive: true });
+		await writeFile(path.join(root, "alt", "other", "other.xpr"), "<Project/>");
+		const two = await collectProjectFacts(root);
+		expect(two.xprCandidates).toEqual(["alt/other/other.xpr", "hw/vivado/fifo_demo_prj/fifo_demo_prj.xpr"]);
+	});
+});
+
+// REL3-G4: Vivado records the active design source set only as the SrcSet of the current synthesis run.
+describe("project facts: non-default active source set written by Vivado 2025.2", () => {
+	it("uses the current synthesis run's source set, not the first one listed", async () => {
+		const root = await tmp();
+		await cp(path.join(fixtures, "fifo-active-srcset"), root, { recursive: true });
+		const facts = await collectProjectFacts(root);
+		expect(facts.designSet).toBe("rtl_main");
+		expect(facts.top?.name).toBe("stream_top");
+		expect(facts.modules.map((m) => m.name).sort()).toEqual(["stream_top", "sync_fifo", "tb_stream_top"]);
+		expect(facts.unknowns.join("\n")).not.toMatch(/active one is not recorded/);
 	});
 });
 

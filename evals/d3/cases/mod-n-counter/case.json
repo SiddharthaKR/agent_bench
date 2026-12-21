@@ -1,0 +1,14 @@
+{
+	"id": "mod-n-counter",
+	"family": "counter",
+	"split": "unseen",
+	"top": "modn_counter",
+	"editable": ["rtl/modn_counter.sv"],
+	"report": {
+		"en": "The modulo-10 counter wraps too early. Counting up from zero, it returns to zero after reaching 1 instead of 9, so it only ever shows 0 and 1 and the wrap pulse fires far too often.",
+		"ja": "10進のモジュロカウンタが早く折り返します。0から数え上げると、9ではなく1の次で0に戻ってしまい、0と1しか表示されません。wrapパルスも頻繁に出すぎます。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["width", "truncation", "wrap"]
+}

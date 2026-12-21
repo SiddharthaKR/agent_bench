@@ -227,3 +227,34 @@ it("keeps the summary request inside the server's context window", async () => {
 	expect(transcript.length / 3).toBeLessThanOrEqual(4096 * 0.6);
 	expect(transcript).toContain("step 39");
 });
+
+// REL3-A6 / C1 #3 (Qwen3 LM4 probe): a session's messages carry the system prompt that is also passed as systemPrompt.
+it("counts the system prompt once when the messages carry it too", () => {
+	const prompt = "p".repeat(3000);
+	const messages = [
+		{ role: "system", content: prompt, timestamp: 1 },
+		{ role: "user", content: "u".repeat(30), timestamp: 2 },
+	] as AgentMessage[];
+	expect(estimateMessagesTokens(messages, prompt)).toBe(1010);
+	expect(fitContext(messages, { budget: 1500, systemPrompt: prompt })).toBe(messages);
+});
+
+it("keeps the current turn's request when an earlier turn of the session must go", () => {
+	const call = (id: string): AgentMessage[] => [
+		{ role: "assistant", content: [{ type: "toolCall", id, name: "read_file", arguments: { path: `${id}.v` } }], timestamp: 5 },
+		{ role: "toolResult", toolCallId: id, toolName: "read_file", content: [{ type: "text", text: "File not found" }], isError: true, timestamp: 6 },
+	] as AgentMessage[];
+	const current = { role: "user", content: "What value is PROBE_SEED set to? Read the file. " + "Context. ".repeat(50), timestamp: 4 } as AgentMessage;
+	const messages = [
+		{ role: "system", content: "System", timestamp: 1 },
+		{ role: "user", content: "In one sentence, what does a FIFO do?", timestamp: 2 },
+		{ role: "assistant", content: [{ type: "text", text: "a".repeat(600) }], timestamp: 3 },
+		current, ...call("c1"), ...call("c2"),
+	] as AgentMessage[];
+	const result = fitContext(messages, { budget: 200, keep: [current] });
+	expect(result).toContain(current);
+	expect(result.indexOf(current)).toBeLessThan(result.findIndex((m) => m.role === "toolResult"));
+	// The earlier turn's long reply goes; the session's first request and the current one stay.
+	expect(result).not.toContain(messages[2]);
+	expect(result[1]).toBe(messages[1]);
+});

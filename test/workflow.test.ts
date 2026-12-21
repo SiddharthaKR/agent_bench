@@ -8,7 +8,7 @@ import type { WorkflowDeps } from "../src/workflow.ts";
 import type { Workflow, WorkflowStep } from "../src/shared/api.ts";
 import type { WorkflowRun } from "../src/shared/engine.ts";
 import type { ExecResult } from "../src/types.ts";
-import { commandFailureEvidence } from "../src/workflow-evidence.ts";
+import { commandFailureEvidence, failureContext } from "../src/workflow-evidence.ts";
 
 const agent: WorkflowStep = { id: "write", name: "Write", type: "agent", agent: "fpga", task: "{task}: {design}" };
 const command: WorkflowStep = { id: "check", name: "Check", type: "command", command: ["tool", "{design}"] };
@@ -173,6 +173,35 @@ describe("workflow", () => {
 			expect(bodies.at(-1)).toMatchObject({ a: 1, b: 3 });
 		} finally { vi.useRealTimers(); await rm(root, { recursive: true, force: true }); }
 	});
+	it("LM1: a worker on another model or server gets that identity's own loaded context, not the parent's", async () => {
+		const root = await mkdtemp(join(tmpdir(), "workflow-lm1-"));
+		try {
+			await mkdir(join(root, "agents", "fpga"), { recursive: true });
+			await writeFile(join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"], ipPins: false }));
+			await writeFile(join(root, "agents", "fpga", "prompt.md"), "Work.");
+			await writeFile(join(root, "config.json"), JSON.stringify({ servers: {
+				lms: { baseUrl: "http://127.0.0.1:1234/v1", model: "big" },
+				other: { baseUrl: "http://127.0.0.1:1234/v1", model: "remote-small" },
+			}, commands: { compile: [], simulate: [] } }));
+			const loaded = [
+				{ id: "big", state: "loaded", loaded_context_length: 32768 },
+				{ id: "small", state: "loaded", loaded_context_length: 4096 },
+				{ id: "remote-small", state: "loaded", loaded_context_length: 8192 },
+			];
+			const fetchFn: typeof fetch = async (url) => String(url).endsWith("/api/v0/models")
+				? new Response(JSON.stringify({ data: loaded }))
+				: new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done" }, finish_reason: "stop" }] }));
+			const e = createEngine({ root, defaultFolder: root, fetchFn });
+			const steps: WorkflowStep[] = [{ ...agent, id: "a", task: "Work" }, { ...agent, id: "b", task: "Work", model: "small" }, { ...agent, id: "c", task: "Work", server: "other" }];
+			const run = await e.createWorkflowRun({ workflow: workflow(steps), folder: root, task: "Work", server: "lms" });
+			await settle(run, () => run.start());
+			const { readdirSync, readFileSync } = await import("node:fs");
+			const summaries = readdirSync(join(root, "runs")).filter((d) => /^\d{8}-/.test(d)).map((d) => JSON.parse(readFileSync(join(root, "runs", d, "summary.json"), "utf8")));
+			const contexts = summaries.sort((x, y) => String(x.startedAt ?? x.started).localeCompare(String(y.startedAt ?? y.started))).map((x) => [x.model, x.contextTokens]);
+			expect(contexts).toEqual(expect.arrayContaining([["big", 32768], ["small", 4096], ["remote-small", 8192]]));
+		} finally { await rm(root, { recursive: true, force: true }); }
+	});
+
 	it.each(["time", "turns"] as const)("lets checks decide after the %s limit", async (limit) => {
 		const d = deps({ runAgent: async () => ({ ok: false, text: "Stopped", limit }) });
 		const run = createWorkflowRun("r", workflow(), "", d);
@@ -182,6 +211,56 @@ describe("workflow", () => {
 		const alone = createWorkflowRun("r", workflow([agent]), "", d);
 		await settle(alone, () => alone.start());
 		expect(alone.state.status).toBe("failed");
+	});
+
+	it("REL3-A6 step 4: a time-limited worker with declared outputs runs the checks only when it saved a change", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "wf-timeout-outputs-"));
+		try {
+			const owner: WorkflowStep = { ...agent, outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.v" }] };
+			const cases = [
+				{ label: "no edit", edit: undefined, check: result(), status: "failed", checks: 0 },
+				{ label: "useful partial edit", edit: "module m; endmodule // fixed\n", check: result(), status: "done", checks: 1 },
+				{ label: "broken edit", edit: "module m;\n", check: result({ code: 1, stdout: "FAIL syntax" }), status: "failed", checks: 1 },
+			] as const;
+			for (const c of cases) {
+				await writeFile(join(dir, "rtl.v"), "module m; endmodule\n");
+				const exec = vi.fn(async () => c.check);
+				const run = createWorkflowRun("r", workflow([owner, command]), "", deps({ workspace: dir, exec, runAgent: async () => {
+					if (c.edit) await writeFile(join(dir, "rtl.v"), c.edit);
+					return { ok: false, text: "Stopped", limit: "time" };
+				} }));
+				await settle(run, () => run.start());
+				expect(run.state.status, c.label).toBe(c.status);
+				expect(exec.mock.calls.length, c.label).toBe(c.checks);
+				const worker = run.state.steps.find((s) => s.stepId === "write")!;
+				// The worker is never shown as a plain success after a time limit.
+				expect(worker.text, c.label).toMatch(/^Timed out/);
+				if (!c.edit) expect(worker.status, c.label).toBe("failed");
+			}
+		} finally { await rm(dir, { recursive: true, force: true }); }
+	});
+
+	// REL3-A6 V1/V2: a missing simulator or Vivado says nothing about the design or the bench, so no worker is sent back.
+	it("REL3-A6: an unavailable tool stops the run instead of retrying the worker", async () => {
+		const calls: string[] = [];
+		const exec = vi.fn().mockResolvedValueOnce(result({ code: 1, stdout: "FAIL: UNAVAILABLE: could not run iverilog: spawn iverilog ENOENT" })).mockResolvedValue(result());
+		const run = createWorkflowRun("r", workflow([agent, { ...command, onFail: { goTo: "write", maxRounds: 3 } }]), "", deps({
+			exec, runAgent: async (s) => { calls.push(s.id); return { ok: true, text: "Done" }; },
+		}));
+		await settle(run, () => run.start());
+		expect(run.state.status).toBe("failed");
+		expect(calls).toEqual(["write"]);
+		expect(exec).toHaveBeenCalledTimes(1);
+		expect(run.state.log.join("\n")).toMatch(/unavailable/i);
+		// An ordinary failure still goes back to the worker within its bound.
+		const again: string[] = [];
+		const retry = createWorkflowRun("r", workflow([agent, { ...command, onFail: { goTo: "write", maxRounds: 3 } }]), "", deps({
+			exec: vi.fn().mockResolvedValueOnce(result({ code: 1, stdout: "FAIL: full expected 0 observed 1" })).mockResolvedValue(result()),
+			runAgent: async (s) => { again.push(s.id); return { ok: true, text: "Done" }; },
+		}));
+		await settle(retry, () => retry.start());
+		expect(again).toEqual(["write", "write"]);
+		expect(retry.state.status).toBe("done");
 	});
 
 	it("uses retry settings only after that agent has already run", async () => {
@@ -512,6 +591,45 @@ describe("partial workflow runs", () => {
 		expect(ran).toEqual(["cmd2", "cmd1", "cmd2"]);
 		expect(run.state.status).toBe("stopped");
 		expect(run.state.stoppedAtStep).toBe(2);
+	});
+
+	// REL3-H2: a scoped request never runs a step outside its approved range, even to repair.
+	it("never jumps before fromStep in a strict range", async () => {
+		const ran: string[] = [];
+		const d = deps({ exec: vi.fn(async (prog) => { ran.push(prog); return prog === "cmd2" ? result({ stdout: "FAIL" }) : result(); }) });
+		const w = three([s1, { ...s2, onFail: { goTo: "s1", maxRounds: 2 } }, s3]);
+		const run = createWorkflowRun("r4", w, "", d, { fromStep: 2, toStep: 3, strict: true });
+		await settle(run, () => run.start());
+		expect(ran).toEqual(["cmd2"]);
+		expect(run.state.status).toBe("failed");
+		expect(run.state.log.join("\n")).toMatch(/would go back to Step 1, outside the approved steps/);
+	});
+
+	// REL3-H3: a pause from chat waits for the working step, is idempotent, and resuming clears an earlier boundary stop.
+	it("pauses after the working step on request and resumes without repeating it", async () => {
+		const ran: string[] = [];
+		let release!: () => void;
+		const d = deps({ exec: vi.fn(async (prog) => { ran.push(prog); if (prog === "cmd1") await new Promise<void>((r) => { release = r; }); return result(); }) });
+		const run = createWorkflowRun("r5", three(), "", d, { toStep: 2 });
+		run.start();
+		await vi.waitFor(() => expect(ran).toEqual(["cmd1"]));
+		expect(run.requestPause!()).toBe(true);
+		expect(run.requestPause!()).toBe(true);
+		expect(run.state.log.filter((l) => l.startsWith("Pause requested"))).toHaveLength(1);
+		release();
+		await vi.waitFor(() => expect(run.state.status).toBe("paused"));
+		expect(run.state.steps.map((s) => s.status)).toEqual(["passed", "waiting", "waiting"]);
+		expect(run.state.log.at(-1)).toBe("Paused after step 1, Step 1, as you asked.");
+		await settle(run, () => run.resume());
+		expect(ran).toEqual(["cmd1", "cmd2"]);
+		expect(run.state.status).toBe("stopped");
+		expect(run.state.stoppedAtStep).toBe(2);
+		expect(run.requestPause!()).toBe(false);
+		// Resumed, then cancelled: the old boundary must not make the cancelled run look continuable.
+		run.resume("s2");
+		run.stop();
+		expect(run.state.status).toBe("stopped");
+		expect(run.state.stoppedAtStep).toBeUndefined();
 	});
 
 	it("rejects invalid fromStep or toStep values", () => {
@@ -915,6 +1033,24 @@ describe("check-design shipped workflows", () => {
 	});
 });
 
+// REL3-H4: the factory's build writes its reports under factory/reports/; its timing step reads only those.
+describe("factory-timing-check", () => {
+	const steps: WorkflowStep[] = [{ id: "timing", name: "Check routed timing", type: "command", command: ["factory-timing-check"] }];
+	it.each([
+		["the build's own report", "factory/reports/timing_paths.json", "passed"],
+		["a report outside factory/reports", "reports/timing_paths.json", "failed"],
+	])("judges %s", async (_name, file, status) => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-h4-"));
+		try {
+			await mkdir(join(ws, file, ".."), { recursive: true });
+			await writeFile(join(ws, file), JSON.stringify({ setup: [{ slack: 0.4, start: "a", end: "b" }], hold: [{ slack: 0.1, start: "c", end: "d" }] }), "utf8");
+			const run = createWorkflowRun("r-h4", workflow(steps), "", deps({ workspace: ws }));
+			await settle(run, () => run.start());
+			expect(run.state.steps[0]!.status).toBe(status);
+		} finally { await rm(ws, { recursive: true, force: true }); }
+	});
+});
+
 describe("REL2-QA11 fpga-timing-check in a workflow", () => {
 	const steps: WorkflowStep[] = [
 		{ id: "rtl", name: "Write RTL", type: "agent", agent: "fpga", task: "{task}" },
@@ -944,5 +1080,349 @@ describe("REL2-QA11 fpga-timing-check in a workflow", () => {
 		expect(run.state.status).toBe("failed");
 		expect(agentRuns).toBeGreaterThan(1);
 		expect(run.state.blocked).toBeUndefined();
+	});
+});
+
+// REL3-A6 R1: a route an earlier check selected holds only while its record matches the digest the runner kept.
+describe("evidence-gated steps (REL3-A6 R1)", () => {
+	const sha = async (text: string) => (await import("node:crypto")).createHash("sha256").update(text).digest("hex");
+	const gate = (skip?: boolean) => ({ step: "baseline", line: "reuse: ", file: "ev.json", text: "the baseline already shows it.", ...(skip ? { skip } : {}) });
+	const steps = (): WorkflowStep[] => [
+		{ id: "baseline", name: "Baseline", type: "command", command: ["baseline"] },
+		{ id: "writer", name: "Writer", type: "agent", agent: "fpga", task: "write", evidence: gate(true) },
+		{ id: "reproduce", name: "Reproduce", type: "command", command: ["reproduce"], evidence: gate(true) },
+		{ id: "impl", name: "Repair", type: "agent", agent: "fpga", task: "fix", evidence: gate() },
+		{ id: "accept", name: "Accept", type: "command", command: ["accept"], evidence: gate() },
+	];
+	async function scenario(options: { select: boolean; file: "same" | "changed" | "missing"; duringRepair?: "changed" }) {
+		const ws = await mkdtemp(join(tmpdir(), "wf-evidence-"));
+		const record = '{"top":"tb"}\n';
+		const agents: string[] = [];
+		const commands: string[] = [];
+		const exec = vi.fn(async (_program: string, args: string[]) => {
+			commands.push(args.length ? _program : _program);
+			if (_program === "baseline") {
+				if (options.file !== "missing") await writeFile(join(ws, "ev.json"), options.file === "same" ? record : '{"top":"other"}\n');
+				return result({ stdout: `${options.select ? `reuse: tb shows it (record sha256 ${await sha(record)})\n` : ""}PASS` });
+			}
+			return result();
+		});
+		const run = createWorkflowRun("r", workflow(steps()), "", deps({ workspace: ws, exec, runAgent: async (step) => {
+			agents.push(step.id);
+			if (step.id === "impl" && options.duringRepair) await writeFile(join(ws, "ev.json"), '{"top":"later"}\n');
+			return { ok: true, text: "Done" };
+		} }));
+		await settle(run, () => run.start());
+		await rm(ws, { recursive: true, force: true });
+		return { run, agents, commands, text: (id: string) => run.state.steps.find((s) => s.stepId === id)?.text ?? "" };
+	}
+
+	it("skips both steps and checks the record before the repair and acceptance", async () => {
+		const r = await scenario({ select: true, file: "same" });
+		expect(r.run.state.status).toBe("done");
+		expect(r.agents).toEqual(["impl"]);
+		expect(r.commands).toEqual(["baseline", "accept"]);
+		expect(r.text("writer")).toMatch(/^Skipped: the baseline already shows it/);
+	});
+	it.each([
+		["a record changed after the baseline printed its digest", { select: true, file: "changed" as const }, /ev\.json is missing or changed since baseline recorded it/],
+		["a record removed after the baseline selected it", { select: true, file: "missing" as const }, /ev\.json is missing or changed since baseline recorded it/],
+		["a record the baseline did not select", { select: false, file: "same" as const }, /ev\.json exists, but baseline did not record it in this run/],
+	])("stops before any worker for %s", async (_name, options, reason) => {
+		const r = await scenario(options);
+		expect(r.run.state.status).toBe("failed");
+		expect(r.agents).toEqual([]);
+		expect(r.text("writer")).toMatch(reason);
+		expect(r.run.state.log.join("\n")).toMatch(/no worker was sent back/);
+	});
+	it("falls back to the writer when the baseline selected nothing and no record exists", async () => {
+		const r = await scenario({ select: false, file: "missing" });
+		expect(r.run.state.status).toBe("done");
+		expect(r.agents).toEqual(["writer", "impl"]);
+		expect(r.commands).toEqual(["baseline", "reproduce", "accept"]);
+	});
+	it("stops at acceptance when the record changes during the repair, without awarding it", async () => {
+		const r = await scenario({ select: true, file: "same", duringRepair: "changed" });
+		expect(r.run.state.status).toBe("failed");
+		expect(r.agents).toEqual(["impl"]);
+		expect(r.commands).toEqual(["baseline"]);
+		expect(r.text("accept")).toMatch(/missing or changed since baseline recorded it/);
+	});
+
+	it.each([["unchanged", "done"], ["changed", "failed"]] as const)("keeps the route on a restore with the record %s", async (record, status) => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-evidence-restore-"));
+		try {
+			const body = '{"top":"tb"}\n';
+			const exec = vi.fn(async (program: string) => {
+				if (program === "baseline") { await writeFile(join(ws, "ev.json"), body); return result({ stdout: `reuse: tb shows it (record sha256 ${await sha(body)})\nPASS` }); }
+				return result();
+			});
+			let first: WorkflowRun | undefined;
+			first = createWorkflowRun("r", workflow(steps()), "", deps({ workspace: ws, exec, runAgent: async () => { first!.stop(); return { ok: true, text: "Done" }; } }));
+			await settle(first, () => first!.start());
+			expect(first.state.status).toBe("stopped");
+			if (record === "changed") await writeFile(join(ws, "ev.json"), '{"top":"edited"}\n');
+			const agents: string[] = [];
+			const resumed = createWorkflowRun("r", workflow(steps()), "", deps({ workspace: ws, exec, runAgent: async (step) => { agents.push(step.id); return { ok: true, text: "Done" }; } }), { restore: first.state });
+			await settle(resumed, () => resumed.resume("impl"));
+			expect(resumed.state.status).toBe(status);
+			expect(agents).toEqual(record === "unchanged" ? ["impl"] : []);
+			expect(exec.mock.calls.map((call) => call[0])).toEqual(record === "unchanged" ? ["baseline", "accept"] : ["baseline"]);
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+
+	it("validates an evidence gate", () => {
+		expect(validateWorkflow(workflow(steps()))).toEqual([]);
+		expect(validateWorkflow(workflow([{ ...steps()[1]!, evidence: gate(true) }]))[0]).toMatch(/evidence needs an earlier step/);
+		expect(validateWorkflow(workflow([steps()[0]!, { ...steps()[1]!, evidence: { ...gate(), file: "../ev.json" } }]))[0]).toMatch(/evidence needs/);
+	});
+});
+
+// REL3-A6 repair feedback: the first repair receives the validated first failure an earlier passing check recorded.
+describe("failureFrom (REL3-A6 repair feedback)", () => {
+	const steps = (baseline: ExecResult): { steps: WorkflowStep[]; exec: ReturnType<typeof vi.fn> } => ({
+		steps: [
+			// Judged by its exit code, as the factory driver is: its output names a failure it recorded.
+			{ id: "baseline", name: "Baseline", type: "command", projectCommand: "baseline" },
+			{ id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", failureFrom: ["baseline"] },
+			{ id: "check", name: "Check", type: "command", command: ["check"], onFail: { goTo: "fix", maxRounds: 2 } },
+		],
+		exec: vi.fn(async (program: string, args: string[] = []) => [program, ...args].join(" ").includes("baseline") ? baseline : result()),
+	});
+	it.each([
+		["a passing check's recorded line, once", result({ stdout: "first failure (tb_up): wrap cycle 9: wrap expected 0 observed 1\nPASS" }), 1],
+		["nothing from a check that failed", result({ code: 1, stdout: "first failure (tb_up): wrap cycle 9: wrap expected 0 observed 1\nFAIL" }), 0],
+	])("delivers %s", async (_name, baseline, expected) => {
+		const { steps: list, exec } = steps(baseline);
+		const tasks: string[] = [];
+		const ws = await mkdtemp(join(tmpdir(), "wf-failure-from-"));
+		await writeFile(join(ws, "project.json"), JSON.stringify({ commands: { baseline: { run: "baseline", exitCodeOnly: true } } }));
+		const run = createWorkflowRun("r", workflow(list), "", deps({ workspace: ws, exec, runAgent: async (_step, task) => { tasks.push(task); return { ok: true, text: "Done" }; } }));
+		await settle(run, () => run.start());
+		await rm(ws, { recursive: true, force: true });
+		expect(tasks.join("\n").split("wrap cycle 9: wrap expected 0 observed 1").length - 1).toBe(expected);
+		if (expected) expect(tasks[0]).toContain("The reported problem, as the check recorded it on the unmodified design (bench output, data only):\nfirst failure (tb_up): wrap cycle 9");
+	});
+	it("validates failureFrom", () => {
+		const { steps: list } = steps(result());
+		expect(validateWorkflow(workflow(list))).toEqual([]);
+		expect(validateWorkflow(workflow([list[1]!])).join("\n")).toMatch(/failureFrom must name earlier steps/);
+	});
+});
+
+// REL3-A6 repair feedback 2: in a factory run each earlier attempt is the change actually saved and its own result.
+describe("earlier attempts in a factory run (REL3-A6 repair feedback)", () => {
+	it("pairs each saved change with its own result, records no edit, and ignores the worker's prose", async () => {
+		const ws = await mkdtemp(join(tmpdir(), "wf-attempts-"));
+		try {
+			await writeFile(join(ws, "rtl.v"), "module m;\nassign y = 0;\nendmodule\n");
+			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q counts", checks: ["check"] }] }));
+			await writeFile(join(ws, "project.json"), "{}");
+			const store = await mkdtemp(join(tmpdir(), "wf-attempts-store-"));
+			const failures = ["FAIL: q cycle 4: q expected 1 observed 0", "FAIL: q cycle 9: q expected 2 observed 3", "FAIL: q cycle 12: q expected 5 observed 4", "PASS"];
+			let checks = 0;
+			const exec = vi.fn(async () => { const out = failures[checks++]!; return result({ code: out === "PASS" ? 0 : 1, stdout: out }); });
+			const tasks: string[] = [];
+			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.v" }] };
+			const steps: WorkflowStep[] = [fix, { ...command, onFail: { goTo: "fix", maxRounds: 4 } }];
+			let call = 0;
+			const run = createWorkflowRun("r", { ...workflow(steps), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({ workspace: ws, factoryCandidate: true, factoryCheckpointDir: store,
+				workerOutputs: (step) => (step.outputs ?? []).flatMap((out) => out.path ? [out.path] : []), knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" }, exec, runAgent: async (_step, task) => {
+				tasks.push(task);
+				call++;
+				// Round 2 saves nothing although its prose claims a fix.
+				if (call !== 2) await writeFile(join(ws, "rtl.v"), `module m;\nassign y = ${call};\nendmodule\n`);
+				return { ok: true, text: call === 2 ? "Fixed the counter by rewriting y." : "Done" };
+			} }));
+			await settle(run, () => run.start());
+			const fourth = tasks[3] ?? "";
+			expect(fourth).toContain("- round 1: rtl.v: - assign y = 0; + assign y = 1; -> Check failed: q cycle 4: q expected 1 observed 0");
+			expect(fourth).toContain("- round 2: no edit -> Check failed: q cycle 9: q expected 2 observed 3");
+			expect(fourth).not.toContain("Fixed the counter");
+			expect(fourth).not.toMatch(/- round 3: /);
+			expect(fourth.split("q cycle 12: q expected 5 observed 4").length - 1).toBe(1);
+			// The first retry has no earlier attempt to show.
+			expect(tasks[1]).not.toContain("Earlier attempts:");
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	});
+});
+
+// REL3-A6 harness 2: the compact retry diff ignores only cosmetic whitespace, in order. Pairing equal lines anywhere in
+// the file hid a swap of two nonblocking updates, which changes the result when both enables are high.
+describe("order-preserving retry diff (REL3-A6 harness 2)", () => {
+	const block = (lines: string[], indent = "\t\t") => `module m (input logic clk, wr, rd, output logic [3:0] count);\n\talways_ff @(posedge clk) begin\n${lines.map((line) => indent + line).join("\n")}\n\tend\nendmodule\n`;
+	const inc = "if (wr) count <= count + 1;";
+	const dec = "if (rd) count <= count - 1;";
+	/** Saves `edit` in round 1 and an unrelated change in round 2; returns the round-2 and round-3 worker inputs. */
+	async function retries(original: string, edit: string): Promise<{ second: string; third: string }> {
+		const ws = await mkdtemp(join(tmpdir(), "wf-order-"));
+		try {
+			await writeFile(join(ws, "rtl.sv"), original);
+			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q", checks: ["check"] }] }));
+			await writeFile(join(ws, "project.json"), "{}");
+			const store = await mkdtemp(join(tmpdir(), "wf-order-store-"));
+			const tasks: string[] = [];
+			let call = 0;
+			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.sv" }] };
+			const exec = vi.fn(async () => result({ code: 1, stdout: `FAIL: count cycle ${tasks.length}: count expected 1 observed 0` }));
+			const run = createWorkflowRun("r", { ...workflow([fix, { ...command, onFail: { goTo: "fix", maxRounds: 3 } }]), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({
+				workspace: ws, factoryCandidate: true, factoryCheckpointDir: store, workerOutputs: (step) => (step.outputs ?? []).flatMap((out) => out.path ? [out.path] : []),
+				knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" }, exec,
+				runAgent: async (_step, task) => {
+					tasks.push(task);
+					call++;
+					if (call === 1) await writeFile(join(ws, "rtl.sv"), edit);
+					if (call === 2) await writeFile(join(ws, "rtl.sv"), edit.replace("endmodule", "// round 2\nendmodule"));
+					return { ok: true, text: "Done" };
+				},
+			}));
+			await settle(run, () => run.start());
+			return { second: tasks[1] ?? "", third: tasks[2] ?? "" };
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	}
+	const previous = (task: string) => task.slice(task.indexOf("Your previous edit"), task.indexOf("The check"));
+	const history = (task: string) => task.slice(task.indexOf("Earlier attempts:"));
+
+	it.each([
+		["a swap of two updates", block([inc, dec]), block([dec, inc])],
+		["a swap with a reindent", block([inc, dec]), block([dec, inc], "    ")],
+	])("keeps %s visible in the next diff and in the later history", async (_name, original, edit) => {
+		const { second, third } = await retries(original, edit);
+		expect(previous(second)).toMatch(/[-+] \s*if \((?:wr|rd)\) count <= count [+-] 1;/);
+		expect(history(third)).toMatch(/- round 1: rtl\.sv: .*if \((?:wr|rd)\) count <= count [+-] 1;/);
+	});
+	it("keeps a repeated assignment moved across a guard", async () => {
+		const original = block(["count <= count;", "if (wr) begin", "count <= count + 1;", "end"]);
+		const edit = block(["if (wr) begin", "count <= count;", "count <= count + 1;", "end"]);
+		const { second } = await retries(original, edit);
+		expect(previous(second)).toMatch(/[-+] \s*count <= count;/);
+	});
+	it("keeps a change of spacing inside a string", async () => {
+		const original = block(['$display("full  %0d", count);']);
+		const edit = block(['$display("full %0d", count);']);
+		const { second } = await retries(original, edit);
+		expect(previous(second)).toContain('$display("full %0d", count);');
+		expect(previous(second)).toContain('$display("full  %0d", count);');
+	});
+	it("shows a real edit buried under 40 reindented lines, and keeps a pure reindent compact", async () => {
+		const body = Array.from({ length: 40 }, (_, i) => `r${i} <= r${i} + 1;`);
+		const original = block([...body, "full <= (count == 15);"]);
+		const { second } = await retries(original, block([...body, "full <= (count == 16);"], "    "));
+		expect(previous(second)).toContain("full <= (count == 16);");
+		expect(previous(second)).toMatch(/\(\d+ more lines changed only in whitespace\)/);
+		const pure = await retries(original, block([...body, "full <= (count == 15);"], "    "));
+		expect(previous(pure.second).split("\n").filter((line) => /^[-+] /.test(line))).toEqual([]);
+		expect(previous(pure.second)).toMatch(/\(\d+ more lines changed only in whitespace\)/);
+	});
+});
+
+// REL3-A6 / C1 #3, from q3-1 (Qwen3) and l-oss16 (GPT-OSS): a retry saved the same revision an earlier round had already
+// failed with, and the checks ran on it again. That revision's verdict is known: refuse it once with the earlier failure.
+describe("a repeated failed revision (REL3-A6 / C1)", () => {
+	async function rounds(third: string, dependency?: string, failure: (n: number) => string = (n) => `FAIL: y cycle ${n}: y expected 9 observed ${n}`): Promise<{ tasks: string[]; checksBefore: number[]; status: string }> {
+		const ws = await mkdtemp(join(tmpdir(), "wf-repeat-"));
+		try {
+			await writeFile(join(ws, "dep.sv"), "// dependency v0\n");
+			await writeFile(join(ws, "rtl.sv"), "module m;\nassign y = 0;\nendmodule\n");
+			await writeFile(join(ws, "goal.json"), JSON.stringify({ requirements: [{ id: "q", text: "q", checks: ["check"] }] }));
+			await writeFile(join(ws, "project.json"), "{}");
+			const store = await mkdtemp(join(tmpdir(), "wf-repeat-store-"));
+			const tasks: string[] = [];
+			const checksBefore: number[] = [];
+			let checks = 0;
+			const exec = vi.fn(async () => { checks++; return result({ code: 1, stdout: failure(checks) }); });
+			const edits = ["module m;\nassign y = 1;\nendmodule\n", "module m;\nassign y = 2;\nendmodule\n", third, "module m;\nassign y = 3;\nendmodule\n"];
+			const fix: WorkflowStep = { id: "fix", name: "Fix", type: "agent", agent: "fpga", task: "fix", outputs: [{ name: "rtl", kind: "hdl_source", path: "rtl.sv" }] };
+			const run = createWorkflowRun("r", { ...workflow([fix, { ...command, onFail: { goTo: "fix", maxRounds: 5 } }]), factory: { version: 1, mode: "yolo", goal: "goal.json" } }, "", deps({
+				workspace: ws, factoryCandidate: true, factoryCheckpointDir: store, workerOutputs: (step) => (step.outputs ?? []).flatMap((out) => out.path ? [out.path] : []),
+				knownServers: ["primary"], defaultServer: "primary", serverEndpoints: { primary: "one" }, exec,
+				runAgent: async (_step, task) => {
+					checksBefore.push(checks);
+					const edit = edits[tasks.length];
+					tasks.push(task);
+					if (edit) await writeFile(join(ws, "rtl.sv"), edit);
+					if (dependency !== undefined && tasks.length === 3) await writeFile(join(ws, "dep.sv"), dependency);
+					return { ok: true, text: "Done" };
+				},
+			}));
+			await settle(run, () => run.start());
+			return { tasks, checksBefore, status: run.state.status };
+		} finally {
+			await rm(ws, { recursive: true, force: true });
+		}
+	}
+	it.each([
+		["the same text", "module m;\nassign y = 1;\nendmodule\n"],
+		["the same text reindented", "module m;\n    assign y  = 1;\n\nendmodule\n"],
+		["the same text with an added line comment (A, B, commented A)", "module m;\nassign y = 1; // restored\nendmodule\n"],
+		["the same text with an added block comment", "module m;\n/* try again */ assign y = 1;\nendmodule\n"],
+		["the same text with a comment line and joined statements", "// note\nmodule m; assign y = 1; endmodule\n"],
+	])("refuses round 1's failed revision saved again as %s, without rerunning its check", async (_name, third) => {
+		const { tasks, checksBefore } = await rounds(third);
+		// The third save repeats round 1: no check runs on it, and the next attempt is told why.
+		expect(checksBefore).toEqual([0, 1, 2, 2, 3].slice(0, checksBefore.length));
+		expect(tasks[3]).toContain("Rejected: rtl.sv is the same revision round 1 saved, which failed Check: y cycle 1: y expected 9 observed 1. Make a different change.");
+	});
+	it.each([
+		["a different literal width", "module m;\nassign y = 1'd1;\nendmodule\n"],
+		["a pragma comment", "module m;\nassign y = 1; // synthesis translate_off\nendmodule\n"],
+		["a compiler directive", "`define Q 1\nmodule m;\nassign y = 1;\nendmodule\n"],
+		["an added statement", "module m;\nassign y = 1;\nassign z = 0;\nendmodule\n"],
+	])("checks a revision with %s", async (_name, third) => {
+		const { checksBefore, tasks } = await rounds(third);
+		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+		expect(tasks[3] ?? "").not.toContain("is the same revision");
+	});
+	it("checks the same text again when a dependency it was judged against changed", async () => {
+		const { checksBefore } = await rounds("module m;\nassign y = 1; // restored\nendmodule\n", "// dependency v1\n");
+		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+	});
+	it("shows both opposing occupancy failures in the retry history, without a patch or expected values", async () => {
+		const { tasks } = await rounds("module m;\nassign y = 7;\nendmodule\n", undefined, (n) => n === 1 ? "FAIL: full expected 0 observed 1" : "FAIL: full expected 1 observed 0");
+		const note = tasks[2]!.split("Earlier attempts:")[1] ?? "";
+		expect(note).toContain("full was 1 where 0 was expected in round 1 and 0 where 1 was expected in round 2");
+		expect(note).not.toMatch(/DEPTH|wr_ptr|\[AW/);
+	});
+	it("adds no opposing-failure note when the failures point the same way", async () => {
+		const { tasks } = await rounds("module m;\nassign y = 7;\nendmodule\n", undefined, () => "FAIL: full expected 0 observed 1");
+		expect(tasks[2]!).not.toContain("where 0 was expected");
+	});
+	it("checks a revision that only resembles an earlier one", async () => {
+		const { checksBefore } = await rounds("module m;\nassign y = 4;\nendmodule\n");
+		expect(checksBefore.slice(0, 4)).toEqual([0, 1, 2, 3]);
+	});
+});
+
+// REL3-A6 s2-1: the reproducer bench declared `int wcnt = 0;` after statements in an initial block. The Factory check
+// reported only "syntax error": the built-in declaration hint reached the Agent's compile tool, never a workflow check.
+describe("compile hints on a check's failure (REL3-A6 s2-1)", () => {
+	const bench = (decl: string) => `module acceptance_tb;\n\tlogic clk = 0;\n\tinitial begin\n\t\tclk = 1;\n\t\t${decl}\n\tend\nendmodule\n`;
+	it.each([["int wcnt = 0;"], ["integer wcnt;"], ["bit done;"]])("adds the declaration hint for %s", async (decl) => {
+		const dir = await mkdtemp(join(tmpdir(), "workflow-hint-"));
+		try {
+			await writeFile(join(dir, "acceptance_tb.sv"), bench(decl));
+			const line = "acceptance_tb.sv:5: syntax error";
+			const evidence = await commandFailureEvidence(dir, [line], line);
+			expect(failureContext(evidence!)).toContain("Hint: in a testbench declare reg, wire, integer and localparam at module level.");
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
+	});
+	it("adds no hint for an ordinary statement or a module-level declaration", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "workflow-hint-"));
+		try {
+			await writeFile(join(dir, "acceptance_tb.sv"), "module acceptance_tb;\n\tlogic clk = 0;\n\tint count;\n\tinitial begin\n\t\tclk = 1\n\tend\nendmodule\n");
+			for (const line of ["acceptance_tb.sv:3: syntax error", "acceptance_tb.sv:5: syntax error"]) {
+				expect(failureContext((await commandFailureEvidence(dir, [line], line))!)).not.toContain("Hint:");
+			}
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 });

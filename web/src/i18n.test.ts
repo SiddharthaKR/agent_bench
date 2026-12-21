@@ -23,6 +23,13 @@ it.each(["en", "ja"] as const)("renders the %s edition without translating proje
 	if (language === "ja") expect(html).not.toContain('aria-label="Workflows"');
 	else expect(html).toContain('aria-label="Workflows"');
 	const { Feed } = await import("./work/Feed.tsx");
+	const { HandoffDialog } = await import("./work/HandoffDialog.tsx");
+	const returnDialog = renderToStaticMarkup(createElement(HandoffDialog, { task: "Inspect rtl/top.sv", findings: "Candidate only; apply declined.", returning: true, onOpen: () => {}, onClose: () => {} }));
+	expect(returnDialog).toContain(language === "ja" ? "元のエージェントのチャットで開く" : "Open in originating Agent chat");
+	expect(returnDialog).toContain("rtl/top.sv");
+	expect(returnDialog).toContain("Candidate only; apply declined.");
+	const returnReply = renderToStaticMarkup(createElement(Feed, { item: { type: "agent", id: "result", text: "Candidate only", thinking: "" }, answer: async () => {}, waiting: false, onSendToAgent: () => {} }));
+	expect(returnReply).toContain(language === "ja" ? "結果をエージェントに戻す" : "Bring result back to Agent");
 	const reply = renderToStaticMarkup(createElement(Feed, { item: { type: "agent", id: "a", text: "Save", thinking: "" }, answer: async () => {}, waiting: false, renderMarkdown: false }));
 	expect(reply).toContain('class="work-agent">Save</div>');
 	for (const verification of ["failed", "stale", "incomplete", "passed"] as const) {

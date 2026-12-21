@@ -1,0 +1,14 @@
+{
+	"id": "ring-level",
+	"family": "pointer",
+	"split": "unseen",
+	"top": "ring_buf",
+	"editable": ["rtl/ring_buf.sv"],
+	"report": {
+		"en": "The sample ring reports the wrong level once it fills up. After the eighth sample is stored, level drops to 0 instead of showing 8, the ring behaves as if it were empty, and reading the oldest sample returns the wrong data afterwards.",
+		"ja": "サンプルリングが満杯になるとlevelが正しく報告されません。8個目のサンプルを格納するとlevelが8ではなく0になり、リングが空のように振る舞います。その後は最も古いサンプルを読んでも誤ったデータが返ります。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["width", "wrap", "pointer-arithmetic"]
+}

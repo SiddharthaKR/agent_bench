@@ -35,7 +35,7 @@ describe.skipIf(!haveIcarus)("D4 fixtures with real Icarus", () => {
 		const fp = fingerprintSimFailure(out.text, ["counter.v"])!;
 		expect(fp).toMatchObject({ check: "check_count_3", time: "36000", expected: "3", observed: "4", files: ["counter.v"] });
 		const debug = new FailureDebugger();
-		const reply = await debug.afterSim({ workspace: ws, files: ["counter.v", "tb_counter.v"], ok: false, status: "failed", text: out.text, turn: 1, runReference: async () => true });
+		const reply = await debug.afterSim({ workspace: ws, files: ["counter.v", "tb_counter.v"], ok: false, status: "failed", text: out.text, turn: 1, startedAt: (out as { simOutcome?: { startedAt?: number } }).simOutcome?.startedAt, runReference: async () => true });
 		expect(reply.text).toContain("VCD trace near time 36000");
 		expect(reply.text).toContain("rtl-defect");
 		expect(reply.text.length).toBeLessThan(2500);
@@ -51,6 +51,23 @@ describe.skipIf(!haveIcarus)("D4 fixtures with real Icarus", () => {
 		expect(verdict.kind).toBe("bench-defect");
 		expect(verdict.evidence).toMatch(/spec/i);
 		expect(verdict.advice).toMatch(/do not edit/i);
+	});
+
+	// REL3-C1: a waveform is evidence only for the simulation that wrote it.
+	it("never attaches an earlier run's waveform to a later failure", async () => {
+		await stage("counter_bug.v", "tb_counter.v");
+		const first = await simulate();
+		const debug = new FailureDebugger();
+		expect((await debug.afterSim({ workspace: ws, files: ["counter.v", "tb_counter.v"], ok: false, status: "failed", text: first.text, turn: 1, startedAt: Date.now() - 60_000 })).text).toContain("VCD trace near time 36000");
+		// The same failure again, from a bench that still names the dump file but no longer writes it.
+		const bench = path.join(ws, "tb_counter.v");
+		await fs.writeFile(bench, (await fs.readFile(bench, "utf8")).replace(/\$dumpvars[^;]*;/g, ""));
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const startedAt = Date.now();
+		const second = await simulate();
+		expect(second.ok).toBe(false);
+		const reply = await debug.afterSim({ workspace: ws, files: ["counter.v", "tb_counter.v"], ok: false, status: "failed", text: second.text, turn: 2, startedAt });
+		expect(reply.text).not.toContain("VCD trace");
 	});
 
 	it("the same failure without evidence stays unknown", async () => {

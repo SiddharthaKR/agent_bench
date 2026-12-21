@@ -65,10 +65,48 @@ describe("loaded LM Studio context length", () => {
 		await expect(withLoadedContext(server, lmStudio([{ id: "openai/gpt-oss-120b", state: "not-loaded", max_context_length: 131072 }]))).resolves.toEqual(server);
 		await expect(withLoadedContext(server, vi.fn(async () => new Response("no", { status: 404 })) as unknown as typeof fetch)).resolves.toEqual(server);
 		await expect(withLoadedContext(server, vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch)).resolves.toEqual(server);
-		const ollama = { baseUrl: "http://localhost:11434/v1", model: "gemma" };
+		const hosted = { baseUrl: "https://api.example.com/v1", model: "gemma" };
 		const fetchFn = lmStudio([]);
-		await expect(withLoadedContext(ollama, fetchFn)).resolves.toEqual(ollama);
+		await expect(withLoadedContext(hosted, fetchFn)).resolves.toEqual(hosted);
 		expect(fetchFn).not.toHaveBeenCalled();
+	});
+});
+
+describe("served Ollama context length", () => {
+	const server: ServerConfig = { baseUrl: "http://localhost:11434/v1", model: "qwen3:8b" };
+	const ollama = (ps: unknown, show: unknown) => vi.fn(async (url: string) => {
+		if (url.endsWith("/api/ps")) return new Response(JSON.stringify(ps), { status: 200 });
+		if (url.endsWith("/api/show")) return new Response(JSON.stringify(show), { status: 200 });
+		return new Response("no", { status: 404 });
+	}) as unknown as typeof fetch;
+
+	it("uses the context Ollama loaded the model with, not the model's trained maximum", async () => {
+		const fetchFn = ollama(
+			{ models: [{ name: "gemma4:latest", context_length: 8192 }, { name: "qwen3:8b", model: "qwen3:8b", context_length: 4096 }] },
+			{ parameters: "num_ctx 32768", model_info: { "qwen3.context_length": 40960 } },
+		);
+		await expect(withLoadedContext(server, fetchFn)).resolves.toEqual({ ...server, contextTokens: 4096 });
+	});
+
+	it("matches a model named without its :latest tag", async () => {
+		const fetchFn = ollama({ models: [{ name: "qwen3-8b-ctx16k:latest", model: "qwen3-8b-ctx16k:latest", context_length: 16384 }] }, {});
+		await expect(fetchLoadedContextTokens({ ...server, model: "qwen3-8b-ctx16k" }, fetchFn)).resolves.toBe(16384);
+	});
+
+	it("uses the model's num_ctx parameter when it is not loaded", async () => {
+		const fetchFn = ollama({ models: [] }, { parameters: "temperature                    0.6\nnum_ctx                        16384\nstop \"<|im_end|>\"", model_info: { "qwen3.context_length": 40960 } });
+		await expect(fetchLoadedContextTokens(server, fetchFn)).resolves.toBe(16384);
+	});
+
+	it("assumes Ollama's 4096 default for a reachable but unloaded model without num_ctx, never the trained maximum", async () => {
+		await expect(withLoadedContext(server, ollama({ models: [] }, { parameters: "temperature 0.6", model_info: { "qwen3.context_length": 40960 } }))).resolves.toEqual({ ...server, contextTokens: 4096 });
+	});
+
+	it("stays unknown when Ollama does not answer or does not know the model", async () => {
+		await expect(withLoadedContext(server, vi.fn(async () => { throw new Error("offline"); }) as unknown as typeof fetch)).resolves.toEqual(server);
+		const unknownModel = vi.fn(async (url: string) => url.endsWith("/api/ps") ? new Response(JSON.stringify({ models: [] }), { status: 200 }) : new Response(JSON.stringify({ error: "model 'qwen3:8b' not found" }), { status: 404 })) as unknown as typeof fetch;
+		await expect(withLoadedContext(server, unknownModel)).resolves.toEqual(server);
+		await expect(withLoadedContext(server, ollama({ models: [] }, "not an object"))).resolves.toEqual(server);
 	});
 });
 

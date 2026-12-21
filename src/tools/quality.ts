@@ -17,8 +17,12 @@ export interface QualityReport {
 	pass: boolean;
 	findings: QualityFinding[];
 	ran: string[];
+	/** Selected checks that could not run (not configured or not installed). Only with an explicit selection. */
+	unavailable: string[];
 	text: string;
 }
+
+export type QualityCheck = "verilator" | "synth" | "iverilog";
 
 const FAIL_CODES = new Set(["LATCH", "MULTIDRIVEN", "BLKSEQ", "COMBDLY", "WIDTH", "UNDRIVEN", "CASEINCOMPLETE"]);
 
@@ -31,7 +35,7 @@ function toolFailureFinding(defaultFile: string, rule: string, output: string, t
 	return { file: defaultFile, line: 1, rule, severity: "error", message };
 }
 
-export async function qualityReport(files: string[], options: { spec?: string; commands?: QualityCommands & Partial<CommandConfig>; configRoot?: string; exec?: Exec; cwd?: string; print?: (text: string) => void } = {}): Promise<QualityReport> {
+export async function qualityReport(files: string[], options: { spec?: string; commands?: QualityCommands & Partial<CommandConfig>; configRoot?: string; exec?: Exec; cwd?: string; print?: (text: string) => void; checks?: readonly QualityCheck[] } = {}): Promise<QualityReport> {
 	if (!files.length) throw new Error("Give at least one RTL file.");
 	const cwd = options.cwd ?? process.cwd();
 	const findings: QualityFinding[] = [];
@@ -42,6 +46,9 @@ export async function qualityReport(files: string[], options: { spec?: string; c
 		findings.push(...qualityLint(source).map(f => ({ file, ...f })));
 	}
 	const ran: string[] = [];
+	const unavailable: string[] = [];
+	// REL3-H lint: without a selection every configured tool runs as before; with one, only the selected tools launch.
+	const selected = options.checks;
 	const exec = options.exec ?? realExec;
 	const commands = options.commands ?? (await loadConfig(options.configRoot ?? fileURLToPath(new URL("../../", import.meta.url)))).commands;
 	const temporary = await mkdtemp(path.join(os.tmpdir(), "rtl-quality-"));
@@ -49,10 +56,11 @@ export async function qualityReport(files: string[], options: { spec?: string; c
 		const icarus = commands.compile?.length ? [...commands.compile] : ["iverilog", "-g2012", "-o", "{out}", "{files}"];
 		if (!icarus.includes("-Wall")) icarus.splice(1, 0, "-Wall");
 		for (const [name, template] of [["verilator", commands.lint], ["synth", commands.synth], ["iverilog", icarus]] as const) {
-			if (!template?.length) continue;
+			if (selected && !selected.includes(name)) continue;
+			if (!template?.length) { if (selected) unavailable.push(name); continue; }
 			const expanded = template.flatMap(part => part === "{files}" ? files : [part.replaceAll("{files}", files.map(file => `"${file.replaceAll("\\", "/").replaceAll('"', '\\"')}"`).join(" ")).replaceAll("{out}", path.join(temporary, "lint.out"))]);
 			const result = await exec(expanded[0]!, expanded.slice(1), { cwd, timeoutMs: 10000 });
-			if (result.notFound) continue;
+			if (result.notFound) { if (selected) unavailable.push(name); continue; }
 			ran.push(name);
 			const output = `${result.stdout}\n${result.stderr}`;
 			if (name === "synth") {
@@ -82,9 +90,11 @@ export async function qualityReport(files: string[], options: { spec?: string; c
 	} finally {
 		await rm(temporary, { recursive: true, force: true });
 	}
-	const pass = !findings.some(f => f.severity === "error");
-	const summary = `${pass ? "QUALITY PASS" : `QUALITY FAIL (${findings.length} findings)`}`;
-	const text = [...findings.map(f => `${f.file}:${f.line}: ${f.rule}: ${f.message}`), `Tools: ${ran.join(", ") || "none"}`, summary].join("\n");
+	// A requested check that did not run cannot be passed by the checks that did.
+	const pass = !findings.some(f => f.severity === "error") && !unavailable.length;
+	const summary = `${pass ? "QUALITY PASS" : findings.length ? `QUALITY FAIL (${findings.length} findings)` : "QUALITY INCOMPLETE"}`;
+	const tools = ran.join(", ") || (selected ? "built-in text checks only" : "none");
+	const text = [...findings.map(f => `${f.file}:${f.line}: ${f.rule}: ${f.message}`), `Tools: ${tools}`, ...(unavailable.length ? [`Unavailable: ${unavailable.join(", ")} (requested, could not run)`] : []), summary].join("\n");
 	(options.print ?? console.log)(text);
-	return { pass, findings, ran, text };
+	return { pass, findings, ran, unavailable, text };
 }

@@ -3,6 +3,15 @@ import type { ParsedCall, ParsedReply, ToolHelp } from "./types.ts";
 /** Name used when a reply cannot be read as a tool call. */
 export const INVALID_CALL = "invalid_call";
 
+/** The problem sent back for a reply with no visible text; counters classify invalid calls by it. */
+/** The raw text recorded for an empty reply that stopped at the output limit (typically all reasoning). */
+export const EMPTY_AT_LIMIT_RAW = "(empty reply at the output limit)";
+/** The targeted retry for a reply that ran out of output tokens before any visible text (REL3-A6). */
+export const EMPTY_AT_LIMIT_PROBLEM = "Your reply reached the output limit before any visible answer or tool call, so nothing was run. Do not reason at length: reply now with one complete tool call, or a short final answer.";
+/** A tool call cut by the output limit is recorded with this raw suffix. */
+export const CUT_OFF_SUFFIX = " call cut off)";
+export const EMPTY_REPLY_PROBLEM = "Your reply was empty. Reply with one tool call, or with a short summary if you are finished.";
+
 const FENCE = "```";
 
 function isWord(s: string): boolean {
@@ -162,11 +171,12 @@ export function renderResult(name: string, ok: boolean, text: string): string {
 }
 
 export function renderToolHelp(tools: ToolHelp[]): string {
-	// Small models copy the example they are shown, so the examples are real
-	// calls built from this agent's own tools: one without text, one with.
+	// Small models copy the example they are shown, so the examples are this agent's own tools, one without text and
+	// one with. A required argument shows its own name, never a sample value: a sample file was copied as a real call
+	// (REL3-A6, l-oss10 and l-oss11 reviews read "notes.txt").
 	const example = (tool: ToolHelp): string[] => [
 		`@tool ${tool.name}`,
-		...tool.args.filter((arg) => arg.required).map((arg) => `${arg.name}: ${arg.type === "number" ? "1" : "notes.txt"}`),
+		...tool.args.filter((arg) => arg.required).map((arg) => `${arg.name}: <${arg.name}>`),
 	];
 	const plain = tools.find((tool) => !tool.body);
 	const withText = tools.find((tool) => tool.body);
@@ -175,6 +185,7 @@ export function renderToolHelp(tools: ToolHelp[]): string {
 		"Write the block in your reply itself: not only in your reasoning, and not as a native function call.",
 	];
 	if (plain) out.push("", ...example(plain), "@end");
+	if ([plain, withText].some((tool) => tool?.args.some((arg) => arg.required))) out.push("Replace each <name> with a real value from your task or an earlier result.");
 	if (withText) {
 		out.push("", "Only a tool that takes text has a --- line, with the text after it:");
 		out.push(...example(withText), "---", "first line", "second line", "@end");

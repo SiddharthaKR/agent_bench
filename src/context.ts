@@ -21,6 +21,8 @@ export interface TrimOptions {
 export interface FitOptions {
 	budget?: number;
 	systemPrompt?: string;
+	/** Messages that must survive besides the system prompt, the first request and the recent tail: a session's current request. */
+	keep?: readonly AgentMessage[];
 }
 
 export function estimateTokens(text: string): number {
@@ -40,7 +42,8 @@ function messageChars(message: AgentMessage): number {
 
 export function estimateMessagesTokens(messages: readonly AgentMessage[], systemPrompt = ""): number {
 	let chars = systemPrompt.length;
-	for (const message of messages) chars += messageChars(message);
+	// A given systemPrompt replaces the messages' own system message when sent; count it once.
+	for (const message of messages) if (!(systemPrompt && message.role === "system")) chars += messageChars(message);
 	return Math.ceil(chars / CHARS_PER_TOKEN);
 }
 
@@ -71,8 +74,8 @@ export function trimContext(messages: AgentMessage[], options: TrimOptions = {})
 	});
 }
 
-function isProtected(message: AgentMessage, index: number, firstUser: number, recentStart: number): boolean {
-	return message.role === "system" || index === firstUser || index >= recentStart;
+function isProtected(message: AgentMessage, index: number, firstUser: number, recentStart: number, keep: readonly AgentMessage[] = []): boolean {
+	return message.role === "system" || index === firstUser || index >= recentStart || keep.includes(message);
 }
 
 function messageGroups(messages: readonly AgentMessage[]): number[][] {
@@ -141,7 +144,7 @@ export function fitContext(messages: AgentMessage[], options: FitOptions = {}): 
 
 	for (const group of messageGroups(working)) {
 		if (Math.ceil(currentChars / CHARS_PER_TOKEN) <= limit) break;
-		if (group.some((index) => isProtected(working[index]!, index, firstUser, recentStart))) continue;
+		if (group.some((index) => isProtected(working[index]!, index, firstUser, recentStart, options.keep))) continue;
 		for (const index of group) {
 			dropped.add(index);
 			currentChars -= messageChars(working[index]!);
@@ -258,7 +261,7 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 	const threshold = Math.floor(budget * 0.85);
 
 	if (!options.force && beforeTokens <= threshold) {
-		const fitted = fitContext(trimmed, { budget, systemPrompt });
+		const fitted = fitContext(trimmed, { budget, systemPrompt, keep: options.keep });
 		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
 	}
 
@@ -266,19 +269,19 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 	const recentStart = Math.max(0, trimmed.length - 4);
 	const middleSet = new Set<number>();
 	for (const group of messageGroups(trimmed)) {
-		if (group.some((index) => isProtected(trimmed[index]!, index, firstUser, recentStart))) continue;
+		if (group.some((index) => isProtected(trimmed[index]!, index, firstUser, recentStart, options.keep))) continue;
 		for (const index of group) middleSet.add(index);
 	}
 
 	if (middleSet.size === 0) {
-		const fitted = fitContext(trimmed, { budget, systemPrompt });
+		const fitted = fitContext(trimmed, { budget, systemPrompt, keep: options.keep });
 		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
 	}
 
 	const middle = trimmed.filter((_, index) => middleSet.has(index));
 	// A 300-word summary cannot save much when nearly all the conversation (system prompt aside) sits in protected messages; trim instead of paying for a model call.
 	if (options.skipSummary || (!options.force && estimateMessagesTokens(middle) < estimateMessagesTokens(trimmed) * 0.15)) {
-		const fitted = fitContext(trimmed, { budget, systemPrompt });
+		const fitted = fitContext(trimmed, { budget, systemPrompt, keep: options.keep });
 		return { messages: fitted, compacted: false, beforeTokens, afterTokens: estimateMessagesTokens(fitted, systemPrompt) };
 	}
 	try {
@@ -312,7 +315,7 @@ export async function compactContext(messages: AgentMessage[], options: CompactO
 			tailStart,
 		};
 	} catch (error) {
-		const fallback = fitContext(trimmed, { budget, systemPrompt });
+		const fallback = fitContext(trimmed, { budget, systemPrompt, keep: options.keep });
 		return {
 			messages: fallback,
 			compacted: false,

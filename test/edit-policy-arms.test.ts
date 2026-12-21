@@ -27,13 +27,21 @@ const DEFAULT_PROFILE_HASH = "735f09f1568c1bade71868f115166651183661e2e68a699f33
 
 const prompt = async (tools: readonly string[] | undefined, editPolicy?: EditPolicy) =>
 	(await loadAgent(FPGA, { ...(tools ? { overrides: { tools: [...tools] } } : {}), ...(editPolicy ? { editPolicy } : {}) })).systemPrompt;
+/**
+ * REL3-A6 harness 4 changed only the tool-call example: required arguments show their own names instead of the sample
+ * "notes.txt" and "1", plus one line saying to replace them. Mapping that back must give the baseline exactly, so any
+ * other change to these prompts still fails here.
+ */
+const beforeExampleChange = (text: string) => text
+	.replace("\nReplace each <name> with a real value from your task or an earlier result.", "")
+	.replace(/^(\w+): <\1>$/gm, (_line, name: string) => `${name}: ${name === "from" || name === "to" ? "1" : "notes.txt"}`);
 
 describe("prompt for the unset policy is byte-identical to before the change", () => {
 	it.each(Object.entries(BEFORE))("%s", async (_name, { tools, hash }) => {
-		expect(sha(await prompt(tools))).toBe(hash);
-		expect(sha(await prompt(tools, "rewrite"))).toBe(hash);
+		expect(sha(beforeExampleChange(await prompt(tools)))).toBe(hash);
+		expect(sha(beforeExampleChange(await prompt(tools, "rewrite")))).toBe(hash);
 	});
-	it("full default profile", async () => { expect(sha(await prompt(undefined))).toBe(DEFAULT_PROFILE_HASH); });
+	it("full default profile", async () => { expect(sha(beforeExampleChange(await prompt(undefined)))).toBe(DEFAULT_PROFILE_HASH); });
 	it("keeps the 150-line rewrite rule and write_file save line for the factory worker", async () => {
 		const text = await prompt(BEFORE.factory.tools);
 		expect(text).toContain("- For files of at most 150 lines, rewrite the whole file with write_file instead of replace_lines.");
@@ -67,7 +75,7 @@ describe("effective prompt per policy and tool profile", () => {
 	});
 	it("minimal with write_file only falls back to the rewrite wording and names no missing tool", async () => {
 		const text = await prompt(BEFORE.writeOnly.tools, "minimal");
-		expect(sha(text)).toBe(BEFORE.writeOnly.hash);
+		expect(sha(beforeExampleChange(text))).toBe(BEFORE.writeOnly.hash);
 		expect(text).not.toContain("replace_lines");
 		expect(resolveEditPolicy("minimal", new Set(BEFORE.writeOnly.tools))).toEqual({ requested: "minimal", effective: "rewrite", fallback: "replace_lines unavailable" });
 	});
@@ -77,13 +85,13 @@ describe("effective prompt per policy and tool profile", () => {
 			expect(text).toContain("Save every change with replace_lines, then finish.");
 			expect(text).not.toContain("write_file");
 		}
-		expect(sha(await prompt(BEFORE.replaceOnly.tools, "rewrite"))).toBe(BEFORE.replaceOnly.hash);
+		expect(sha(beforeExampleChange(await prompt(BEFORE.replaceOnly.tools, "rewrite")))).toBe(BEFORE.replaceOnly.hash);
 		expect(await prompt(BEFORE.replaceOnly.tools, "minimal")).toContain(MINIMAL_RULE);
 	});
 	it("read-only says it cannot change files under either policy", async () => {
 		for (const policy of ["rewrite", "minimal"] as const) {
 			const text = await prompt(BEFORE.readOnly.tools, policy);
-			expect(sha(text)).toBe(BEFORE.readOnly.hash);
+			expect(sha(beforeExampleChange(text))).toBe(BEFORE.readOnly.hash);
 			expect(text).toContain("You cannot change files.");
 			expect(text).not.toContain("replace_lines");
 		}
@@ -166,8 +174,8 @@ describe("run_start records the policy", () => {
 		expect(start.editPolicy).toBe("rewrite");
 		expect(start.requestedEditPolicy).toBe("rewrite");
 		expect(start.editPolicyFallback).toBeUndefined();
-		expect(start.systemPromptSha256).toBe(BEFORE.factory.hash);
-		expect(sha(String(start.systemPrompt))).toBe(BEFORE.factory.hash);
+		expect(start.systemPromptSha256).toBe(sha(String(start.systemPrompt)));
+		expect(sha(beforeExampleChange(String(start.systemPrompt)))).toBe(BEFORE.factory.hash);
 		expect(start.tools).toEqual(["read_file", "replace_lines", "write_file"]);
 	});
 	it("minimal: effective minimal with its own hash", async () => {
@@ -186,7 +194,8 @@ describe("run_start records the policy", () => {
 		expect(start.requestedEditPolicy).toBe("minimal");
 		expect(start.editPolicyFallback).toBe("replace_lines unavailable");
 		expect(start.tools).toEqual(["read_file", "write_file"]);
-		expect(start.systemPromptSha256).toBe(BEFORE.writeOnly.hash);
+		expect(start.systemPromptSha256).toBe(sha(String(start.systemPrompt)));
+		expect(sha(beforeExampleChange(String(start.systemPrompt)))).toBe(BEFORE.writeOnly.hash);
 	});
 });
 

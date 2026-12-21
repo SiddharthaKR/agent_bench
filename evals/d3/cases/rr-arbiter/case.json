@@ -1,0 +1,14 @@
+{
+	"id": "rr-arbiter",
+	"family": "arbiter",
+	"split": "unseen",
+	"top": "rr_arb",
+	"editable": ["rtl/rr_arb.sv"],
+	"report": {
+		"en": "The round-robin arbiter is not fair. When all four requesters keep requesting, requester 0 is granted every cycle and the others are never served, so the grant never rotates.",
+		"ja": "ラウンドロビンアービタが公平に動作しません。4つのリクエスタが常に要求している場合、毎サイクルリクエスタ0が許可され、他は一度も処理されません。許可が順番に回りません。"
+	},
+	"publicBench": "tb/tb_public.sv",
+	"publicTop": "tb_public",
+	"defects": ["lost-update", "reset-only"]
+}

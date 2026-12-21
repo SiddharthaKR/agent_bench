@@ -1,6 +1,46 @@
 import { lstatSync, realpathSync } from "node:fs";
-import { mkdir, open, stat } from "node:fs/promises";
+import { mkdir, open, readdir, stat } from "node:fs/promises";
 import * as path from "node:path";
+
+/** Folders a project-wide scan skips. Vivado's generated run, cache and simulation folders are searched only when named. */
+export const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".build", ".xil"]);
+export const GENERATED_DIR = /\.(runs|cache|sim)$/i;
+const SUGGEST_MAX_FILES = 5000;
+
+/**
+ * REL3-A6 / C1: "File not found", naming up to three project files the path most likely meant (the same path under a
+ * wrong prefix, the same name, the same stem, then a shared word of the name). It only names them: nothing is opened.
+ */
+export async function notFoundText(workspace: string, rel: string): Promise<string> {
+	const wanted = rel.split("\\").join("/").replace(/^\.\//, "");
+	const base = wanted.split("/").at(-1)!.toLowerCase();
+	const stem = base.replace(/\.[^.]*$/, "");
+	const words = stem.split(/[^a-z0-9]+/).filter((word) => word.length >= 3);
+	const files: string[] = [];
+	async function walk(abs: string, relDir: string): Promise<void> {
+		let entries;
+		try { entries = await readdir(abs, { withFileTypes: true }); } catch { return; }
+		for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+			if (files.length >= SUGGEST_MAX_FILES) return;
+			const child = relDir ? `${relDir}/${entry.name}` : entry.name;
+			if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name.toLowerCase()) && !GENERATED_DIR.test(entry.name)) await walk(path.join(abs, entry.name), child); }
+			else if (entry.isFile()) files.push(child);
+		}
+	}
+	await walk(workspace, "");
+	const score = (file: string): number => {
+		const name = file.split("/").at(-1)!.toLowerCase();
+		const fileStem = name.replace(/\.[^.]*$/, "");
+		if (wanted.includes("/") && wanted.toLowerCase().endsWith("/" + file.toLowerCase())) return 4;
+		if (name === base) return 3;
+		if (fileStem === stem) return 2;
+		return words.some((word) => fileStem.includes(word)) ? 1 : 0;
+	};
+	const ranked = files.map((file) => ({ file, score: score(file) })).filter((c) => c.score > 0).sort((a, b) => b.score - a.score);
+	const best = ranked[0]?.score ?? 0;
+	const similar = ranked.filter((c) => c.score === best).slice(0, 3).map((c) => c.file);
+	return similar.length ? `File not found: ${rel}. Similar files: ${similar.join(", ")}` : `File not found: ${rel}`;
+}
 
 export type PathResult = { ok: true; abs: string; rel: string } | { ok: false; text: string };
 

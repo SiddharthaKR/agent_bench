@@ -17,7 +17,8 @@ export interface FactIp { name: string; file: string; vlnv?: string; status?: st
 export interface FactClock { name?: string; periodNs?: number; ports: string[]; file: string; line: number }
 export interface FactGeneratedClock { name?: string; source?: string; divideBy?: number; multiplyBy?: number; file: string; line: number }
 export interface FactPin { port: string; pin?: string; ioStandard?: string; file: string; line: number }
-export interface FactInstance { module: string; name: string; ip: boolean }
+/** params: named parameter overrides at the instance (.NAME(value)), as written. */
+export interface FactInstance { module: string; name: string; ip: boolean; params?: Record<string, string> }
 export interface FactModule { name: string; file: string; ports: string[]; instances: FactInstance[] }
 export interface FactReset { module: string; name: string; via: "port-name" | "driver"; activeLow: boolean; detail: string }
 export interface VivadoFacts {
@@ -32,10 +33,16 @@ export interface ProjectFacts {
 	kind: "xpr" | "rtl-folder" | "empty";
 	root: string;
 	xpr?: string;
+	/** Every .xpr found, workspace-relative and sorted by depth then name. More than one means `xpr` is not an authoritative choice. */
+	xprCandidates: string[];
 	part?: string;
 	top?: { name: string; source: "xpr" | "inferred" };
 	topCandidates: string[];
 	filesets: FactFileSet[];
+	/** The active design source set: the SrcSet of the current synthesis run, else the only or first one (REL3-G4). */
+	designSet?: string;
+	/** The simulation set the project records as active (ActiveSimSet), if any. */
+	simSet?: string;
 	ips: FactIp[];
 	blockDesigns: string[];
 	clocks: FactClock[];
@@ -51,7 +58,11 @@ export interface ProjectFacts {
 	cached: boolean;
 }
 
-export interface CollectOptions { cacheDir?: string }
+export interface CollectOptions {
+	cacheDir?: string;
+	/** Workspace-relative .xpr chosen by the user when several exist. It must be one of the XPRs found. */
+	xpr?: string;
+}
 
 /* ------------------------------- tiny XML ------------------------------- */
 
@@ -206,11 +217,15 @@ function findInstances(mod: RawModule, known: Map<string, boolean>): FactInstanc
 		if (name === mod.name) continue;
 		const e = name.replace(/[$]/g, "\\$&");
 		const re = mod.lang === "verilog"
-			? new RegExp(`(?:^|[\\s;)])${e}\\s*(?:#\\s*\\((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*\\)\\s*)?([A-Za-z_]\\w*)\\s*\\(`, "g")
+			? new RegExp(`(?:^|[\\s;)])${e}\\s*(?:#\\s*\\(((?:[^()]|\\((?:[^()]|\\([^()]*\\))*\\))*)\\)\\s*)?([A-Za-z_]\\w*)\\s*\\(`, "g")
 			: new RegExp(`([A-Za-z_]\\w*)\\s*:\\s*(?:entity\\s+\\w+\\.|component\\s+)?${e}\\b\\s*(?:\\(\\w+\\)\\s*)?(?:generic|port)\\s+map`, "gi");
-		for (const m of mod.body.matchAll(re)) found.push({ module: name, name: m[1]!, ip, at: m.index! });
+		for (const m of mod.body.matchAll(re)) {
+			if (mod.lang !== "verilog") { found.push({ module: name, name: m[1]!, ip, at: m.index! }); continue; }
+			const params = Object.fromEntries([...(m[1] ?? "").matchAll(/\.\s*([A-Za-z_]\w*)\s*\(\s*([^()]*?)\s*\)/g)].map((p) => [p[1]!, p[2]!]));
+			found.push({ module: name, name: m[2]!, ip, at: m.index!, ...(Object.keys(params).length ? { params } : {}) });
+		}
 	}
-	return found.sort((a, b) => a.at - b.at).map(({ module, name, ip }) => ({ module, name, ip }));
+	return found.sort((a, b) => a.at - b.at).map(({ at: _at, ...instance }) => instance);
 }
 
 function findResets(mod: RawModule): FactReset[] {
@@ -287,7 +302,8 @@ function resolveXprPath(raw: string, xprDir: string, stem: string): { abs?: stri
 
 async function findXpr(root: string): Promise<{ xpr?: string; extra: string[] }> {
 	const found: string[] = [];
-	for (const file of await walk(root, 2)) if (/\.xpr$/i.test(file)) found.push(file);
+	// GUI-created projects often sit a few folders down (hw/vivado/<name>/<name>.xpr).
+	for (const file of await walk(root, 4)) if (/\.xpr$/i.test(file)) found.push(file);
 	found.sort((a, b) => a.split(path.sep).length - b.split(path.sep).length || a.localeCompare(b));
 	return { xpr: found[0], extra: found.slice(1) };
 }
@@ -300,11 +316,19 @@ function inferTop(modules: FactModule[], testbenchOnly: Set<string>): { candidat
 	return { candidates: [...new Set(designRoots)].sort(), testbenches: roots.filter(isTb).sort() };
 }
 
-async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
+async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts, "cached">> {
 	const unknowns: string[] = [];
-	const { xpr, extra } = await findXpr(root);
+	const found = await findXpr(root);
+	let { xpr, extra } = found;
+	if (chosen) {
+		const all = [found.xpr, ...found.extra].filter((file): file is string => Boolean(file));
+		const match = all.find((file) => posix(path.relative(root, file)) === posix(chosen));
+		if (!match) throw new Error(`${chosen} is not one of the Vivado projects in this folder.`);
+		xpr = match;
+		extra = all.filter((file) => file !== match);
+	}
 	const facts: Omit<ProjectFacts, "cached" | "hash"> = {
-		kind: "empty", root, topCandidates: [], filesets: [], ips: [], blockDesigns: [], clocks: [], generatedClocks: [], pins: [], resets: [], modules: [], unknowns,
+		kind: "empty", root, xprCandidates: [], topCandidates: [], filesets: [], ips: [], blockDesigns: [], clocks: [], generatedClocks: [], pins: [], resets: [], modules: [], unknowns,
 	};
 	const hashInputs: Array<[string, string]> = [];
 	const rel = (base: string, abs: string): string => posix(path.relative(base, abs));
@@ -319,15 +343,22 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 		const xprDir = path.dirname(xpr);
 		baseDir = xprDir;
 		facts.xpr = rel(root, xpr);
+		facts.xprCandidates = [xpr, ...extra].map((file) => rel(root, file));
 		const stem = path.basename(xpr).replace(/\.xpr$/i, "");
-		if (extra.length) unknowns.push(`more than one .xpr found; using ${facts.xpr} (others: ${extra.map((e) => rel(root, e)).join(", ")})`);
+		if (extra.length && !chosen) unknowns.push(`more than one .xpr found; using ${facts.xpr} (others: ${extra.map((e) => rel(root, e)).join(", ")})`);
 		const xml = await readFile(xpr, "utf8");
 		hashInputs.push([facts.xpr, xml]);
 		const tree = parseXml(xml);
 		facts.part = option(tree, "Part") || find(tree, "Run").find((r) => r.attrs.Part)?.attrs.Part;
 		if (!facts.part) unknowns.push("part not found in the project file");
 		const designSets = find(tree, "FileSet").filter((f) => f.attrs.Type === "DesignSrcs");
-		if (designSets.length > 1) unknowns.push(`${designSets.length} design source sets; the active one is not recorded in the .xpr (using ${designSets[0]!.attrs.Name})`);
+		// Vivado records the active design set only as the SrcSet of the current synthesis run.
+		const currentSynth = find(tree, "Run").find((r) => /Synth/i.test(r.attrs.Type ?? "") && r.attrs.State === "current")?.attrs.SrcSet;
+		const active = designSets.find((f) => f.attrs.Name === currentSynth) ?? designSets[0];
+		if (active) facts.designSet = active.attrs.Name;
+		const activeSim = option(tree, "ActiveSimSet");
+		if (activeSim) facts.simSet = activeSim;
+		if (designSets.length > 1 && active?.attrs.Name !== currentSynth) unknowns.push(`${designSets.length} design source sets; the active one is not recorded in the .xpr (using ${designSets[0]!.attrs.Name})`);
 		for (const fs of find(tree, "FileSet")) {
 			const set: FactFileSet = { name: fs.attrs.Name ?? "", type: fs.attrs.Type ?? "", files: [], top: undefined };
 			set.top = option(fs, "TopModule") || undefined;
@@ -340,7 +371,7 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 				set.files.push({ path: relPath, exists, usedIn: attrs.filter((a) => a.attrs.Name === "UsedIn").map((a) => a.attrs.Val ?? ""), library: attrs.find((a) => a.attrs.Name === "Library")?.attrs.Val });
 				if (!exists) unknowns.push(`file missing on disk: ${relPath} (listed in ${set.name})`);
 				else if (/\.xdc$/i.test(relPath) && set.type === "Constrs") xdcFiles.push(resolved.abs);
-				else if (set.type === "DesignSrcs" && set === (facts.filesets.find((s) => s.type === "DesignSrcs") ?? set) && HDL_EXT.test(relPath)) designFiles.push(resolved.abs);
+				else if (set.type === "DesignSrcs" && set.name === facts.designSet && HDL_EXT.test(relPath)) designFiles.push(resolved.abs);
 				else if (set.type === "SimulationSrcs" && HDL_EXT.test(relPath)) simFiles.push(resolved.abs);
 				if (/\.xci$/i.test(relPath) && exists) {
 					const xci = await readText(resolved.abs);
@@ -356,7 +387,7 @@ async function analyze(root: string): Promise<Omit<ProjectFacts, "cached">> {
 			}
 			facts.filesets.push(set);
 		}
-		xprTop = facts.filesets.find((f) => f.type === "DesignSrcs")?.top;
+		xprTop = facts.filesets.find((f) => f.type === "DesignSrcs" && f.name === facts.designSet)?.top;
 		if (facts.ips.length) unknowns.push(`IP status (up to date or locked) not known offline for ${facts.ips.length} IP; needs the Vivado stage`);
 		if (facts.blockDesigns.length) unknowns.push(`block design contents not parsed offline for: ${facts.blockDesigns.join(", ")}; export the design Tcl and run bd_connectivity`);
 		unknowns.push("compile order is the listing order in the .xpr; Vivado's computed order needs the Vivado stage");
@@ -428,8 +459,8 @@ const memory = new Map<string, Omit<ProjectFacts, "cached">>();
 
 export async function collectProjectFacts(root: string, options: CollectOptions = {}): Promise<ProjectFacts> {
 	const abs = path.resolve(root);
-	const fresh = await analyze(abs);
-	const key = `${createHash("sha256").update(abs).digest("hex").slice(0, 16)}-${fresh.hash.slice(0, 32)}`;
+	const fresh = await analyze(abs, options.xpr);
+	const key = `${createHash("sha256").update(abs + "\0" + (fresh.xpr ?? "")).digest("hex").slice(0, 16)}-${fresh.hash.slice(0, 32)}`;
 	const hit = options.cacheDir
 		? await readText(path.join(options.cacheDir, `project-facts-${key}.json`)).then((t) => (t ? JSON.parse(t) as Omit<ProjectFacts, "cached"> : memory.get(key)))
 		: memory.get(key);

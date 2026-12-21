@@ -36,6 +36,7 @@ export const runSim: ToolSpec = {
 		const template = ctx.commands.simulate;
 		if (template.length === 0) return failed("No simulate command is configured.", "incomplete");
 		const { program, args: simArgs } = expandCommand(template, [], OUT_PATH);
+		const startedAt = Date.now();
 		const r = await ctx.exec(program, simArgs, { cwd: ctx.workspace, timeoutMs: TIMEOUT_MS, signal: ctx.signal });
 		if (r.notFound) return failed(`The simulator "${program}" is not installed on this machine.`, "unavailable");
 		if (r.timedOut) return failed("Simulation timed out after 120 s.", "timeout");
@@ -57,7 +58,7 @@ export const runSim: ToolSpec = {
 			const hints = [...await interfaceHints(built.files, ctx), ...await lintFiles(built.files, ctx.workspace), ...simHints(failures)].slice(0, 3);
 			const errorLines = failures.length > 0 ? failures : lines;
 			observeCheck(ctx.errorLibrary, { check: "sim", key, ok: false, lines: errorLines });
-			return { ok: false, text: [head, ...body, ...hints, ...libraryHints({ check: "sim", text: errorLines }, ctx.errorLibrary)].join("\n"), simOutcome: { status: "failed", checks: passes.length } };
+			return { ok: false, text: [head, ...body, ...hints, ...libraryHints({ check: "sim", text: errorLines }, ctx.errorLibrary)].join("\n"), simOutcome: { status: "failed", checks: passes.length, startedAt } };
 		}
 		if (passes.length === 0) {
 			return { ok: false, text: ["Simulation finished with no PASS or FAIL lines.", ...tail(lines, 5), "No effective checks ran, so nothing was verified. Add check(...) calls to the testbench or print PASS and FAIL lines."].join("\n"), simOutcome: { status: "incomplete", checks: 0 } };

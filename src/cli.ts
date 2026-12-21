@@ -81,7 +81,7 @@ async function main(): Promise<number> {
 	const agentFile = JSON.parse(await readFile(path.join(ROOT, "agents", agentName, "agent.json"), "utf8")) as { maxSeconds?: number };
 	console.log(`Ended: ${result.reason}${result.reason === "time" ? ` (limit ${maxSeconds ?? chosen.seconds ?? agentFile.maxSeconds} s)` : result.error ? ` (${result.error})` : ""}${result.model ? ` · model ${result.model}` : ""}`);
 	console.log(
-		`Model calls ${result.modelCalls} · tool calls ${result.toolCalls} · tool errors ${result.toolErrors} · unreadable calls ${result.invalidCalls} · blocked ${result.blocked}`,
+		`Model calls ${result.modelCalls} · tool calls ${result.toolCalls} · tool errors ${result.toolErrors} · unusable replies ${result.invalidCalls} (empty at output limit ${result.replyFailures.emptyAtLimit}, empty ${result.replyFailures.empty}, malformed ${result.replyFailures.malformed}) · blocked repeats ${result.blocked}`,
 	);
 	console.log(
 		`Prompt ${result.promptChars} chars · context first ${result.firstPromptTokens} / last ${result.lastPromptTokens} tokens · output ${result.outputTokens} tokens · ${(result.ms / 1000).toFixed(1)} s`,

@@ -1,4 +1,4 @@
-import { t, japanese, localizedView, agentName } from "./i18n.ts";
+import { t, japanese, localizedView } from "./i18n.ts";
 import { AgentsScreen } from "./agents/AgentsScreen.tsx";
 import { useCallback, useEffect, useState } from "react";
 import type { AppConfig } from "../../src/shared/api.ts";
@@ -7,7 +7,7 @@ import { WorkScreen } from "./work/WorkScreen.tsx";
 import { WorkflowsScreen } from "./workflows/WorkflowsScreen.tsx";
 import { TraceScreen } from "./trace/TraceScreen.tsx";
 import { getEvalPlugin } from "./eval-plugin.ts";
-import { pickAgent } from "./agent-choice.ts";
+import { pickAgent, sessionChoice, workChoices } from "./agent-choice.ts";
 import { pickModel } from "./model-choice.ts";
 import { ModelInfo } from "./ModelInfo.tsx";
 import { CalculatorsScreen } from "./calc/CalculatorsScreen.tsx";
@@ -23,6 +23,8 @@ export interface ScreenProps {
 	config: AppConfig;
 	/** Agent folder name. */
 	agent: string;
+	/** REL3-F: the FPGA Factory choice (agent is then the real fpga agent). */
+	factory?: boolean;
 	/** Key of the model server in config.json. */
 	server: string;
 	/** Exact model selected from the server's live /v1/models response. */
@@ -30,6 +32,8 @@ export interface ScreenProps {
 	/** Absolute path of the project folder. */
 	folder: string;
 	setFolder: (folder: string) => void;
+	/** REL3-J: switch the Work agent choice, as the top bar's selector does. */
+	chooseAgent?: (choice: string) => void;
 	/** The user's choices from the gear menu. */
 	settings: Settings;
 	onChangeSettings?: (patch: Partial<Settings>) => void;
@@ -140,12 +144,13 @@ export function App() {
 	}, [serverId, current?.model, current?.isLmStudio, modelScan]);
 	const props: ScreenProps = {
 		config: available,
-		agent: agentId,
+		...sessionChoice(agentId),
 		server: serverId,
 		model: selectedModel,
 		folder: projectFolder,
 		settings,
 		setFolder,
+		chooseAgent: (choice) => { setAgent(choice); store("ab.agent", choice); },
 	};
 	const go = useCallback((next: View) => {
 		setView(localizedView(next) as View);
@@ -193,9 +198,9 @@ export function App() {
 							store("ab.agent", e.target.value);
 						}}
 					>
-						{available.agents.map((a) => (
-							<option key={a.id} value={a.id}>
-								{agentName(a)}
+						{workChoices(available.agents, agentId).map((choice) => (
+							<option key={choice.value} value={choice.value} disabled={choice.disabled}>
+								{choice.label}
 							</option>
 						))}
 					</select>

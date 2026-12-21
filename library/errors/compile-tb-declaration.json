@@ -6,7 +6,7 @@
 	"language": "Verilog/SystemVerilog",
 	"pattern": {
 		"text": "^",
-		"line": "^\\s*(?:reg\\b|wire\\b|integer\\b|localparam\\b|parameter\\b|signed\\s*\\[|local\\s|logic\\b|real\\b)",
+		"line": "^\\s*(?:reg\\b|wire\\b|integer\\b|localparam\\b|parameter\\b|signed\\s*\\[|local\\s|logic\\b|real\\b|int\\b|bit\\b|byte\\b|shortint\\b|longint\\b)",
 		"lineFlags": "",
 		"context": [
 			"testbench",
