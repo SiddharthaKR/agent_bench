@@ -24,7 +24,11 @@ const MAX_MAP_LINES = 400;
 const MAX_PATH_CHARS = 160;
 const DUPLICATE_LIMIT = 3;
 const ERROR_LIMIT = 3;
-const CALL_CAP = 12;
+const INITIAL_CALLS = 12;
+const WINDOW = 6;
+const MIN_FILES = 3;
+const MIN_ADDITIONAL_LINES = 20;
+const SOURCE = /(?:\.(?:svh?|vh?|vhdl?|xdc|bd|tcl|xpr|xci|c|h|cc|cpp|hpp|py)|(?:^|\/)readme(?:\.md|\.rst|\.txt)?)$/i;
 
 const LEAD_EXT = /\.(v|sv|vh|svh|vhd|vhdl|xdc|bd|tcl|xpr|c|h|cc|cpp|hpp|py)$/i;
 
@@ -159,7 +163,10 @@ function formatLead(l: Lead): string {
 // --- controller --------------------------------------------------------------
 
 export class ProjectOverview {
-	private readonly limit: number;
+	private readonly ceiling: number;
+	private limit: number;
+	private readonly recent = new Set<string>();
+	private contextFull = false;
 	private readonly ja: boolean;
 	private calls = 0;
 	private duplicates = 0;
@@ -169,9 +176,17 @@ export class ProjectOverview {
 	private readonly leads = new Map<string, Lead>();
 
 	constructor(maxCalls: number, ja: boolean) {
-		const max = Number.isFinite(maxCalls) ? Math.floor(maxCalls) : CALL_CAP + 1;
-		this.limit = Math.min(CALL_CAP, Math.max(1, max - 1));
+		const max = Number.isFinite(maxCalls) ? Math.floor(maxCalls) : INITIAL_CALLS + 1;
+		this.ceiling = Math.max(1, max - 1);
+		this.limit = Math.min(INITIAL_CALLS, this.ceiling);
 		this.ja = ja === true;
+	}
+
+	get explorationLimit(): number { return this.limit; }
+
+	/** The session's existing context high-water mark takes precedence over extra exploration. */
+	noteContextPressure(): void {
+		if (this.calls >= INITIAL_CALLS) this.contextFull = true;
 	}
 
 	get finish(): boolean {
@@ -181,7 +196,9 @@ export class ProjectOverview {
 	get finishReason(): string | undefined {
 		if (this.duplicates >= DUPLICATE_LIMIT) return "repeated unchanged ranges";
 		if (this.consecutiveErrors >= ERROR_LIMIT) return "consecutive tool errors";
-		if (this.calls >= this.limit) return "exploration limit";
+		if (this.contextFull) return "context pressure";
+		if (this.calls >= this.ceiling) return "profile limit";
+		if (this.calls >= this.limit) return "insufficient recent source coverage";
 		return undefined;
 	}
 
@@ -214,6 +231,20 @@ export class ProjectOverview {
 	/** Record one real tool call. Returns a short replacement result only when the call was redundant. */
 	observe(name: string, text: string, ok: boolean, revision?: { path: string; sha256: string }): string | undefined {
 		this.calls++;
+		// Count all calls in the window, including searches, errors and map calls. Only a
+		// successful, non-redundant source read can contribute a path to the renewal.
+		const result = this.record(name, text, ok, revision);
+		if (this.calls % WINDOW === 0) {
+			if (this.calls === this.limit && this.recent.size >= MIN_FILES &&
+				this.duplicates < DUPLICATE_LIMIT && this.consecutiveErrors < ERROR_LIMIT && !this.contextFull) {
+				this.limit = Math.min(this.ceiling, this.limit + WINDOW);
+			}
+			this.recent.clear();
+		}
+		return result;
+	}
+
+	private record(name: string, text: string, ok: boolean, revision?: ReadRevision): string | undefined {
 		if (!ok) {
 			this.consecutiveErrors++;
 			this.failed++;
@@ -232,16 +263,23 @@ export class ProjectOverview {
 		if (!range) return undefined;
 
 		const entry = this.reads.get(revision.path);
+		const source = range[0] > 0 && SOURCE.test(revision.path) && !inGeneratedDir(revision.path);
 		if (entry?.sha256 === revision.sha256) {
 			if (covered(entry.ranges, range)) {
 				this.duplicates++;
 				return this.repeatText(revision.path, revision.sha256, range);
 			}
+			// Ranges are disjoint. A sliding end line must not buy another window.
+			const overlap = entry.ranges.reduce((n, [start, end]) =>
+				n + Math.max(0, Math.min(end, range[1]) - Math.max(start, range[0]) + 1), 0);
+			if (source && range[1] - range[0] + 1 - overlap >= MIN_ADDITIONAL_LINES) this.recent.add(revision.path);
 			entry.ranges = merged(entry.ranges, range);
 			return undefined;
 		}
 		// New path, or new bytes for a known path: earlier ranges and older map leads no longer describe it.
 		if (entry || this.reads.size < MAX_TRACKED_PATHS) {
+			if (source && !entry) this.recent.add(revision.path);
+			else this.recent.delete(revision.path);
 			this.reads.set(revision.path, { sha256: revision.sha256, ranges: [range], changedAt: entry ? this.calls : 0 });
 		}
 		return undefined;

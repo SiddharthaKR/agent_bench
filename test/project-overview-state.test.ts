@@ -121,7 +121,7 @@ describe("ProjectOverview guidance and instructions", () => {
 });
 
 describe("ProjectOverview call budget", () => {
-	it("finishes at min(12, max(1, maxCalls - 1)) calls, counting map calls", () => {
+	it("reserves the final slot under small profiles, counting map calls", () => {
 		const o = new ProjectOverview(5, false);
 		o.observe("repo_map", "src/top.v: top(clk)", true);
 		read(o, "src/top.v", 1, 10);
@@ -131,17 +131,64 @@ describe("ProjectOverview call budget", () => {
 		expect(o.finish).toBe(true);
 	});
 
-	it("caps the budget at 12 and floors it at 1", () => {
-		const big = new ProjectOverview(100, false);
-		for (let i = 0; i < 11; i++) read(big, `src/f${i}.v`, 1, 10);
-		expect(big.finish).toBe(false);
-		read(big, "src/f11.v", 1, 10);
+	it("renews productive exploration up to the profile reserve and floors it at 1", () => {
+		const big = new ProjectOverview(40, false);
+		for (let i = 0; i < 39; i++) {
+			expect(big.finish).toBe(false);
+			read(big, `src/f${i}.sv`, 1, 10);
+		}
 		expect(big.finish).toBe(true);
 
 		const tiny = new ProjectOverview(0, false);
 		expect(tiny.finish).toBe(false);
 		tiny.observe("search_code", "no matches", true);
 		expect(tiny.finish).toBe(true);
+	});
+
+	it("renews on fresh Vivado evidence, then stops when recent reads are generated or empty", () => {
+		const o = new ProjectOverview(40, false);
+		for (let i = 0; i < 9; i++) o.observe("search_code", "no matches", true);
+		for (const p of ["hw/project.xpr", "project.srcs/sources_1/bd/main.bd", "constraints/pins.xdc"]) read(o, p, 1, 10);
+		expect(o.finish).toBe(false);
+		for (let i = 0; i < 4; i++) read(o, `project.gen/ipshared/f${i}.sv`, 1, 10);
+		o.observe("read_file", "empty.sv is empty (0 lines).", true, { path: "empty.sv", sha256: A });
+		read(o, "notes.log", 1, 10);
+		expect(o.finish).toBe(true);
+	});
+
+	it("does not carry old progress across checkpoints or count empty searches and failures", () => {
+		const o = new ProjectOverview(40, true);
+		for (let i = 0; i < 8; i++) read(o, `src/f${i}.sv`, 1, 10);
+		for (let i = 0; i < 4; i++) o.observe("search_code", "no matches", i % 2 === 0);
+		expect(o.finishReason).toMatch(/insufficient/);
+	});
+
+	it("yields for the summary on context pressure even during a productive extension", () => {
+		const o = new ProjectOverview(40, false);
+		for (let i = 0; i < 14; i++) read(o, `src/f${i}.sv`, 1, 10);
+		expect(o.explorationLimit).toBe(18);
+		o.noteContextPressure();
+		expect(o.finishReason).toBe("context pressure");
+	});
+
+	it("does not extend on one-file paging or tiny overlapping reads across files", () => {
+		for (const single of [true, false]) {
+			const o = new ProjectOverview(40, false);
+			for (let i = 0; i < 12; i++) {
+				if (single) read(o, "top.sv", i * 30 + 1, i * 30 + 30);
+				else read(o, `src/f${i % 6}.v`, 1, i < 6 ? 100 : 101);
+			}
+			expect(o.finish).toBe(true);
+		}
+	});
+
+	it("counts substantial new ranges across files, but still stops on three redundant reads", () => {
+		const o = new ProjectOverview(40, false);
+		for (let i = 0; i < 6; i++) read(o, `src/f${i}.sv`, 1, 50);
+		for (let i = 0; i < 6; i++) read(o, `src/f${i}.sv`, 51, 100);
+		expect(o.finish).toBe(false);
+		for (let i = 0; i < 3; i++) read(o, `src/f${i}.sv`, 1, 100);
+		expect(o.finishReason).toMatch(/repeated/);
 	});
 });
 

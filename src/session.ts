@@ -856,7 +856,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						projectProfile = (await buildProfile()).text;
 						profileDirty = false;
 					}
-					if (agentFile.trimContext === false) return messages;
+					if (agentFile.trimContext === false) {
+						if (overview && estimateMessagesTokens(messages, activePrompt()) > (currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS) * 0.85) {
+							overview.controller.noteContextPressure();
+						}
+						return messages;
+					}
 					const promptNow = activePrompt();
 					const base = applyCompaction(trimContext(messages));
 					const budget = currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
@@ -866,6 +871,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
 						return fitContext(base, { budget, systemPrompt: promptNow, keep });
 					}
+					overview?.controller.noteContextPressure();
 					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil, keep });
 					if (result.compacted && result.summaryMessage && result.tailStart !== undefined) {
 						const keptTail = base.length - result.tailStart;
@@ -890,7 +896,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				// Project overview: the controller sees every result once; a repeated successful read comes back as a short reference.
 				if (overview) {
 					const revision = (result.details as { revision?: { path: string; sha256: string } } | undefined)?.revision;
+					const previous = overview.controller.explorationLimit;
 					const repeated = overview.controller.observe(toolCall.name, text, !isError, revision);
+					if (overview.controller.explorationLimit > previous) {
+						trace.write({ type: "note", text: `Project overview: new source coverage extended exploration from ${previous} to ${overview.controller.explorationLimit} calls.` });
+					}
 					if (repeated !== undefined) { text = repeated; changed = true; }
 				}
 				const notRestorable = notRestorableCalls.delete(toolCall.id);

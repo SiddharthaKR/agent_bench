@@ -16,7 +16,12 @@ const FILES: Record<string, string> = {
 	"hw/tb/tb_top.sv": "module tb_top;\n\tinitial $finish;\nendmodule\n",
 };
 // Extra unique files for the control: one distinct file per read.
-const UNIQUE = Array.from({ length: 8 }, (_, i) => `hw/rtl/blk${i + 1}.sv`);
+const UNIQUE = Array.from({ length: 40 }, (_, i) => `hw/rtl/blk${i + 1}.sv`);
+const GENERATED = Array.from({ length: 6 }, (_, i) => `hw/vivado/demo/demo.gen/ipshared/auto${i}.sv`);
+for (const [i, rel] of GENERATED.entries()) FILES[rel] = `module auto${i}; endmodule\n`;
+FILES["hw/vivado/demo/demo.xpr"] = '<Project Name="demo"/>';
+FILES["hw/vivado/demo/demo.srcs/sources_1/bd/system.bd"] = '{"design":{"name":"system"}}';
+FILES["hw/constraints/board.xdc"] = "create_clock -period 6.25 [get_ports clk]";
 for (const [i, rel] of UNIQUE.entries()) FILES[rel] = `module blk${i + 1} (input logic clk);\nendmodule\n`;
 
 const read = (rel: string) => `@tool read_file\npath: ${rel}\n@end`;
@@ -231,6 +236,42 @@ describe("project overview turns", () => {
 			expect(reread.length).toBe(1);
 			expect(String(reread[0]?.result ?? "")).toContain("module top");
 			expect(lastAgent(k.events)?.text).toBe(SUMMARY[lang]);
+			expect(limitStopped(k.events)).toBe(false);
+		});
+
+		it(`[${lang}] a nested project reaches late constraints and gets a mandatory summary below the profile ceiling`, async () => {
+			const paths = ["hw/vivado/demo/demo.xpr", "hw/vivado/demo/demo.srcs/sources_1/bd/system.bd",
+				...UNIQUE.slice(0, 16), "hw/constraints/board.xdc", ...UNIQUE.slice(16)];
+			const answer = lang === "ja" ? "hw/constraints/board.xdc で周期は 6.25 ns です。" : "hw/constraints/board.xdc sets a 6.25 ns period.";
+			const k = await start(lang, (offers, i) => offers ? read(paths[i]!) : answer, 22);
+			const before = await k.hashes();
+			await k.turn(request);
+			const final = k.snapshots.at(-1)!;
+			expect(final.executed).toBe(21);
+			expect(final.all).toContain("create_clock -period 6.25");
+			expect(k.snapshots.filter(s => !s.offersAnyTool)).toHaveLength(1);
+			expect(lastAgent(k.events)?.text).toBe(answer);
+			expect(limitStopped(k.events)).toBe(false);
+			expect(await k.hashes()).toEqual(before);
+		});
+
+		it(`[${lang}] the default profile finishes a productive exploration with a tool-free answer`, async () => {
+			const k = await start(lang, (offers, i) => offers ? read(UNIQUE[i]!) : SUMMARY[lang], 40);
+			await k.turn(request);
+			expect(k.snapshots.at(-1)?.executed).toBe(39);
+			expect(k.snapshots.at(-1)?.offersAnyTool).toBe(false);
+			expect(limitStopped(k.events)).toBe(false);
+			expect(lastAgent(k.events)?.text).toBe(SUMMARY[lang]);
+		});
+
+		it(`[${lang}] a generated-only extension ends in a partial answer if the model insists on more tools`, async () => {
+			const paths = [...UNIQUE.slice(0, 11), ...GENERATED, ...UNIQUE.slice(11)];
+			const k = await start(lang, (_, i) => read(paths[i]!), 40);
+			await k.turn(request);
+			expect(k.snapshots.at(-1)?.executed).toBe(18);
+			expect(k.snapshots.at(-1)?.offersAnyTool).toBe(false);
+			expect(executedReads(k.events)).toHaveLength(17);
+			expect(lastAgent(k.events)?.text).toMatch(UNKNOWN[lang]);
 			expect(limitStopped(k.events)).toBe(false);
 		});
 
