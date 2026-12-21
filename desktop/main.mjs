@@ -5,7 +5,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import { loadWindowState, saveWindowState } from "./window-state.mjs";
 import { isAppPage, isSafeExternal } from "./links.mjs";
 import { installCsp } from "./csp.mjs";
-import { withIcarusOnPath } from "./icarus-path.mjs";
+import { withBundledTools, withIcarusOnPath } from "./icarus-path.mjs";
 import { filterPreferences, isOwnedPreferenceKey, loadPreferences, savePreferences } from "./preferences.mjs";
 import { claimInstance, loadAppPage } from "./startup.mjs";
 import { desktopLanguage, localizedAppUrl } from "./ui-language.mjs";
@@ -114,9 +114,12 @@ app.on("will-quit", (event) => {
 });
 
 if (primaryInstance) app.whenReady().then(async () => {
-	const appEnv = withIcarusOnPath(process.env);
+	// The bundled ripgrep and Verilator come last: a user's own installation stays first.
+	const toolsDir = app.isPackaged ? path.join(process.resourcesPath, "tools") : path.join(repoDir, "vendor", "tools", process.platform);
+	const appEnv = withBundledTools(withIcarusOnPath(process.env), toolsDir);
 	const pathKey = Object.keys(appEnv).find((key) => key.toLowerCase() === "path") ?? "Path";
 	if (appEnv[pathKey] !== process.env[pathKey]) process.env[pathKey] = appEnv[pathKey];
+	if (appEnv.VERILATOR_ROOT && !process.env.VERILATOR_ROOT) process.env.VERILATOR_ROOT = appEnv.VERILATOR_ROOT;
 	const { appPaths, startServer } = await loadServerModules();
 	const userDataDir = app.getPath("userData");
 	const paths = appPaths({

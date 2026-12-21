@@ -40,6 +40,31 @@ function withLinuxToolPaths(env, options) {
 	return result;
 }
 
+/**
+ * Add the tools the app bundles (scripts/fetch-tools.mjs) after the user's PATH: ripgrep, and Verilator on Linux.
+ * A tool the user installed is found first and kept; VERILATOR_ROOT is set only for the bundled Verilator.
+ */
+export function withBundledTools(env = process.env, toolsDir, options = {}) {
+	const platform = options.platform ?? process.platform;
+	const pathApi = options.pathApi ?? (platform === "win32" ? path.win32 : path.posix);
+	const exists = options.exists ?? existsSync;
+	const exe = (name) => (platform === "win32" ? `${name}.exe` : name);
+	const pathKey = Object.keys(env).find((key) => key.toLowerCase() === "path") ?? (platform === "win32" ? "Path" : "PATH");
+	const dirs = (env[pathKey] ?? "").split(pathApi.delimiter).filter(Boolean);
+	const onPath = (name) => dirs.some((dir) => exists(pathApi.join(dir, exe(name))));
+	const added = [];
+	const result = { ...env };
+	const bin = pathApi.join(toolsDir, "bin");
+	if (!onPath("rg") && exists(pathApi.join(bin, exe("rg")))) added.push(bin);
+	const verilator = pathApi.join(toolsDir, "verilator");
+	if (platform !== "win32" && !onPath("verilator") && exists(pathApi.join(verilator, "bin", "verilator")) && exists(pathApi.join(verilator, "bin", "verilator_bin"))) {
+		added.push(pathApi.join(verilator, "bin"));
+		result.VERILATOR_ROOT = verilator;
+	}
+	if (added.length) result[pathKey] = [...dirs, ...added].join(pathApi.delimiter);
+	return result;
+}
+
 /** Return a child-process environment that can find Icarus (Windows) and Icarus and Vivado (Linux), without changing user or system settings. */
 export function withIcarusOnPath(env = process.env, options = {}) {
 	const platform = options.platform ?? process.platform;

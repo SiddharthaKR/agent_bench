@@ -1,5 +1,9 @@
 # Optional development tools
 
+## Bundled with the desktop app
+
+The Windows and Linux desktop builds ship ripgrep 14.1.1, and the Linux build also ships Verilator 4.038 (Ubuntu 22.04 package; needs glibc 2.29+ and perl, which Linux hosts have). `npm run desktop:dist` runs `node scripts/fetch-tools.mjs`, which downloads each pinned file, checks its SHA-256 and puts it in `vendor/tools/<platform>/` (ignored by git) with its licence texts and `THIRD-PARTY.txt`. The app adds `resources/tools` **after** the user's PATH, so an installation of your own is always used first; `VERILATOR_ROOT` is set only for the bundled Verilator. Windows has no official Verilator build, so it is not bundled there. Icarus is not bundled: install it as below. A development checkout uses `vendor/tools/<platform>/` once fetched.
+
 Agent Bench uses tools installed on the host. It does not download executables or change the system PATH at runtime. Both English and Japanese editions share this behavior.
 
 ## Project search

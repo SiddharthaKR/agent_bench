@@ -7,7 +7,10 @@
 // The Linux .deb needs a maintainer and a homepage. The defaults are generic placeholders; the server
 // owner sets their own at build time with AGENT_BENCH_DEB_MAINTAINER ("Name <email>") and
 // AGENT_BENCH_HOMEPAGE.
+// Windows and Linux also ship the tools scripts/fetch-tools.mjs puts in vendor/tools/<platform>
+// (ripgrep; Verilator on Linux) as resources/tools; desktop/main.mjs adds them after the user's PATH.
 const pkg = require("../package.json");
+const BUNDLED_TOOLS = new Set(["win32", "linux"]);
 
 function createConfig(platform = process.platform) {
 	const japanese = process.env.AGENT_BENCH_UI_LANGUAGE === "ja";
@@ -16,6 +19,7 @@ function createConfig(platform = process.platform) {
 		...(japanese ? { appId: "local.agentbench.japanese", productName: "Agent Bench Japanese", artifactName: "Agent-Bench-Japanese-${version}-${arch}.${ext}", directories: { ...pkg.build.directories, output: "dist-desktop-ja" } } : {}),
 		npmRebuild: platform !== "win32",
 		files: [...pkg.build.files, "!desktop/build-config.cjs"],
+		extraResources: [...pkg.build.extraResources, ...(BUNDLED_TOOLS.has(platform) ? [{ from: `vendor/tools/${platform}`, to: "tools" }] : [])],
 		extraMetadata: { homepage: process.env.AGENT_BENCH_HOMEPAGE || "http://localhost", ...(japanese ? { name: "agent-bench-ja", version: process.env.AGENT_BENCH_BUILD_VERSION || `${pkg.version}-ja.1`, agentBenchUiLanguage: "ja" } : {}) },
 		linux: {
 			...pkg.build.linux,

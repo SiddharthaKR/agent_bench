@@ -45,6 +45,8 @@ module.exports = {
 	artifactName: "${productName}-evals-${version}.${ext}",
 	extraResources: [
 		...pkg.build.extraResources,
+		// ripgrep, and Verilator on Linux, from scripts/fetch-tools.mjs (as in build-config.cjs).
+		...(["win32", "linux"].includes(process.platform) ? [{ from: `vendor/tools/${process.platform}`, to: "tools" }] : []),
 		// The add-on: plugin.bundle.mjs plus its workflows, tasks and scripts. plugin.ts is left out so the
 		// server loads the bundle (the packaged app cannot import .ts itself).
 		{ from: "examples/eval", to: "examples/eval", filter: ["**/*", "!plugin.ts", "!test/**", "!web/**", "!**/*.test.*"] },

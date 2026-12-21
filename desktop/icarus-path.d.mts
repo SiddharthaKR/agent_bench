@@ -5,4 +5,6 @@ export interface ToolPathOptions {
 	listDir?: (path: string) => string[];
 }
 
+export function withBundledTools(env: NodeJS.ProcessEnv | undefined, toolsDir: string, options?: Omit<ToolPathOptions, "listDir">): NodeJS.ProcessEnv;
+
 export function withIcarusOnPath(env?: NodeJS.ProcessEnv, options?: ToolPathOptions): NodeJS.ProcessEnv;

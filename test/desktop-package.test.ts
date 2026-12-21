@@ -39,10 +39,18 @@ describe("desktop package resources", () => {
 	it("ships the same config.json, with the team's model servers, on every platform", () => {
 		for (const platform of ["win32", "linux", "darwin"]) {
 			const config = createConfig(platform);
-			expect(config.extraResources).toEqual(pkg.build.extraResources);
+			expect(config.extraResources.slice(0, pkg.build.extraResources.length)).toEqual(pkg.build.extraResources);
 			expect(config.extraResources).toContainEqual({ from: "config.json", to: "config.json" });
 		}
 		expect(existsSync(path.join(root, "desktop", "preview-config.json"))).toBe(false);
+	});
+
+	it("ships the fetched ripgrep and Verilator as resources/tools on Windows and Linux only", () => {
+		const tools = (platform: string) => createConfig(platform).extraResources.filter((entry) => entry.to === "tools");
+		expect(tools("win32")).toEqual([{ from: "vendor/tools/win32", to: "tools" }]);
+		expect(tools("linux")).toEqual([{ from: "vendor/tools/linux", to: "tools" }]);
+		expect(tools("darwin")).toEqual([]);
+		expect(manifest.scripts["desktop:dist"]).toContain("node scripts/fetch-tools.mjs && electron-builder");
 	});
 });
 

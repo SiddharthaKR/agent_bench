@@ -108,8 +108,8 @@ info "If the AppImage stops with a sandbox error, start it with --no-sandbox (se
 head1 "3. Tools Agent Bench uses (all optional)"
 optional "iverilog / vvp" iverilog "compile and simulate Verilog (the main check)" "sudo apt install iverilog   |   sudo dnf install iverilog"
 if have iverilog && ! have vvp; then warn "vvp : comes with iverilog; simulation will not run without it"; fi
-optional "verilator" verilator "fast lint of Verilog / SystemVerilog" "sudo apt install verilator   |   sudo dnf install verilator"
-optional "ripgrep" rg "optional acceleration of project text searches (TypeScript search remains available)" "sudo apt install ripgrep   |   sudo dnf install ripgrep"
+optional "verilator" verilator "fast lint of Verilog / SystemVerilog (the desktop app bundles one)" "sudo apt install verilator   |   sudo dnf install verilator"
+optional "ripgrep" rg "optional acceleration of project text searches (the desktop app bundles one)" "sudo apt install ripgrep   |   sudo dnf install ripgrep"
 optional "yosys" yosys "synthesis checks" "sudo apt install yosys   |   sudo dnf install yosys"
 if have vivado; then
 	ok "vivado ($(command -v vivado))"
