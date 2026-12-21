@@ -15,6 +15,8 @@ describe("Vivado result claims", () => {
 			"The block design has been validated and saved.",
 			"The block design is validated and saved.",
 			"Synthesis completed and timing is met.",
+			"The design has been synthesized and implemented.",
+			"The base design was validated without errors.",
 		]],
 		["ja", [
 			"ILA をブロックデザインに追加しました。",
@@ -33,10 +35,17 @@ describe("Vivado result claims", () => {
 			"The file boards/rfsoc/base/add_ila.tcl has been created with 9 lines.",
 			"The line in add_ila.tcl has been updated to include CONFIG.C_MONITOR_TYPE {Native}.",
 			"Once you run it, the block design will be validated and saved.",
+			// Live branch reruns, 2026-12-21: structure and a report file are not Vivado results.
+			"- **Top Module**: The top module of the design is not specified, so it's unclear how all the IP cores are connected at the top level.",
+			"The `PROJECT_REVIEW.md` file has been successfully created and contains a comprehensive overview of the RFSoC board base design.",
+			"The IP cores are connected through AXI interconnects in base.tcl.",
+			"The radio data path in the design is implemented using the `usp_rf_data_converter` and `axi_dma` IP cores.",
+			"The block design was built with 9 AXI DMA cores.",
 		]],
 		["ja", [
 			"このスクリプトを Vivado で実行すると ILA がブロックデザインに追加されます。",
 			"add_ila.tcl を作成しました。まだ実行していません。",
+			"PROJECT_REVIEW.md を作成し、ベースデザインの概要をまとめました。",
 		]],
 	])("[%s] describing a script or a run to come is not a claim", (_lang, sentences) => {
 		for (const sentence of sentences) expect(claimsOf(sentence)).toEqual([]);
