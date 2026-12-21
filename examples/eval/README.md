@@ -154,7 +154,7 @@ Run the project task set (PyRPL and the private target RFSoC flow):
 ```bash
 node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server mac-gptoss --mode cheap
 node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server mac-qwen --mode cheap
-node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server office --mode cheap
+node examples/eval/scripts/project_tasks.ts --source pyrpl=/path/to/pyrpl/fpga --source <private-project-id>=/path/to/private-rfsoc/base --server GPU --mode cheap
 node examples/eval/scripts/deck_numbers.mjs --project
 ```
 
@@ -202,8 +202,8 @@ node examples/eval/scripts/bench/rtllm.ts --server mac-gptoss --mode harness
 node examples/eval/scripts/bench/rtllm.ts --server mac-qwen --mode raw
 node examples/eval/scripts/bench/rtllm.ts --server mac-qwen --mode harness
 
-node examples/eval/scripts/bench/rtllm.ts --server office --mode raw
-node examples/eval/scripts/bench/rtllm.ts --server office --mode harness
+node examples/eval/scripts/bench/rtllm.ts --server GPU --mode raw
+node examples/eval/scripts/bench/rtllm.ts --server GPU --mode harness
 
 # Quick 3-task check
 node examples/eval/scripts/bench/rtllm.ts --server mac-qwen --mode raw --limit 3
@@ -227,7 +227,7 @@ node examples/eval/scripts/bench/report.mjs --suite rtllm
 # Non-agentic (raw) CVDP on the default no-commercial code-generation subset
 bash examples/eval/scripts/bench/cvdp.sh --server mac-gptoss
 bash examples/eval/scripts/bench/cvdp.sh --server mac-qwen
-bash examples/eval/scripts/bench/cvdp.sh --server office
+bash examples/eval/scripts/bench/cvdp.sh --server GPU
 
 # Single problem or custom dataset
 bash examples/eval/scripts/bench/cvdp.sh --server mac-qwen --dataset /path/to/cvdp_nonagentic.jsonl --id <problem_id>
@@ -268,7 +268,7 @@ node examples/eval/scripts/report/eval_report.mjs --no-heldout-details
 # Per-model reports
 node examples/eval/scripts/report/eval_report.mjs --server mac-gptoss
 node examples/eval/scripts/report/eval_report.mjs --server mac-qwen
-node examples/eval/scripts/report/eval_report.mjs --server office
+node examples/eval/scripts/report/eval_report.mjs --server GPU
 
 # Filter by suite, mode, date, or explicit run folder
 node examples/eval/scripts/report/eval_report.mjs --suite verilog-eval --mode raw --mode harness --since 2026-11-01
@@ -284,10 +284,10 @@ This benchmark measures raw hardware and model-serving speed (TTFT, decode tok/s
 node examples/eval/scripts/perf/llm_perf.mjs --server local-fast --quick
 
 # Full 3-repeat comparison: Mac Studio vs A100 server
-node examples/eval/scripts/perf/llm_perf.mjs --server mac-gptoss --server mac-qwen --server office
+node examples/eval/scripts/perf/llm_perf.mjs --server mac-gptoss --server mac-qwen --server GPU
 
 # With key-based SSH for GPU / hardware stats (optional, never stores passwords)
-node examples/eval/scripts/perf/llm_perf.mjs --server mac-gptoss --server mac-qwen --server office --ssh mac=user@172.20.1.187 --ssh office=user@172.20.1.126
+node examples/eval/scripts/perf/llm_perf.mjs --server mac-gptoss --server mac-qwen --server GPU --ssh mac=user@172.20.1.187 --ssh GPU=user@172.20.1.126
 ```
 
 Results land in `runs/perf/<time>/` (`results.json`, `results.csv`, `report.md`, and `report.html`). You can also run `examples/eval/workflows/llm-perf.json` from the Workflows tab.

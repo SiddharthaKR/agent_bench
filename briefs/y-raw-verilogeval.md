@@ -45,6 +45,6 @@ The owner wants the raw test kept as a saved, repeatable procedure that he can r
   4. harness run on the dev set;
   5. the comparison of the two folders;
   6. the same three for the held-out set.
-  Give each command twice: for this PC (`-s local-fast`) and for the office server (`-s office -m <model id>`), where the model id is the one LM Studio shows.
+  Give each command twice: for this PC (`-s local-fast`) and for the office server (`-s GPU -m <model id>`), where the model id is the one LM Studio shows.
 - `docs/server.md`: add a short section "VerilogEval: raw model against the harness" that points to that page and lists what the server needs first (the clone, Icarus on PATH, `config.local.json`). Note that thinking on or off is set per server entry in `config.json` through `extra`, and that LM Studio may ignore `reasoning_effort`; say how to see in a trace whether the model thought (the `reasoning` field of a response).
 - Both runners print, as their last line, the folder they wrote, so the comparison command can be copied.

@@ -186,7 +186,7 @@ Engineer question ─▶ LLM agent ─▶ MCP tools ─▶ C# API ─▶ Red Pit
 
 Where the numbers come from (one machine, same prompts, both servers in one report):
 
-- Speed rows: `node examples/eval/scripts/perf/llm_perf.mjs --server office --server mac-gptoss --server mac-qwen` → `runs/perf/<time>/report.md` (first-token time, generation tok/s, prompt speed at 1k/8k/32k/64k tokens, 1/2/4 users at once). Replace the ~63–70 tok/s figure with this report's number so both machines are measured the same way.
+- Speed rows: `node examples/eval/scripts/perf/llm_perf.mjs --server GPU --server mac-gptoss --server mac-qwen` → `runs/perf/<time>/report.md` (first-token time, generation tok/s, prompt speed at 1k/8k/32k/64k tokens, 1/2/4 users at once). Replace the ~63–70 tok/s figure with this report's number so both machines are measured the same way.
 - VerilogEval row: Evals → Model quality → "harness against raw", All tasks (156), once per server.
 - Accelerator / memory row: `nvidia-smi` on the GPU server; the Mac's spec sheet.
 

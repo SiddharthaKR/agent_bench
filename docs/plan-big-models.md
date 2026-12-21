@@ -341,7 +341,7 @@ A coding agent or agy builds each step from a short brief in its own worktree. T
      ```bash
      npx tsx scripts/check_compaction.ts -s mac-gptoss -f 0.85
      npx tsx scripts/check_compaction.ts -s mac-qwen -f 0.85
-     npx tsx scripts/check_compaction.ts -s office -f 0.85
+     npx tsx scripts/check_compaction.ts -s GPU -f 0.85
      ```
    - Each prints the real tokens against the estimate, whether the summary request fits, its time, and the summary.
    - Why: on Gemma 4 E4B (laptop, 2026-11-28) characters ÷ 4 was only 82 % of the real count for code, and the summary request failed at 85 %.

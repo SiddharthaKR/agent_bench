@@ -5,7 +5,7 @@
 set -euo pipefail
 
 # ---- Values to change ----
-SERVER="${SERVER:-office}"
+SERVER="${SERVER:-GPU}"
 MODEL_ID="${MODEL_ID:-SET-THE-LM-STUDIO-MODEL-ID}"      # exact model ID LM Studio shows
 BASE_URL="${BASE_URL:-http://127.0.0.1:1234/v1}"         # LM Studio OpenAI-compatible URL
 IVERILOG="/usr/bin/iverilog"

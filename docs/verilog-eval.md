@@ -81,7 +81,7 @@ bash examples/eval/scripts/verilog_eval_raw.sh dev -s local-fast
 Office server:
 
 ```bash
-bash examples/eval/scripts/verilog_eval_raw.sh dev -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval_raw.sh dev -s GPU -m "<model id>"
 ```
 
 4. Harness dev run. This PC:
@@ -93,7 +93,7 @@ bash examples/eval/scripts/verilog_eval.sh dev -s local-fast
 Office server:
 
 ```bash
-bash examples/eval/scripts/verilog_eval.sh dev -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval.sh dev -s GPU -m "<model id>"
 ```
 
 5. Compare dev folders. This PC:
@@ -117,7 +117,7 @@ bash examples/eval/scripts/verilog_eval_raw.sh heldout -s local-fast
 Office server:
 
 ```bash
-bash examples/eval/scripts/verilog_eval_raw.sh heldout -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval_raw.sh heldout -s GPU -m "<model id>"
 ```
 
 7. Harness held-out run. This PC:
@@ -129,7 +129,7 @@ bash examples/eval/scripts/verilog_eval.sh heldout -s local-fast
 Office server:
 
 ```bash
-bash examples/eval/scripts/verilog_eval.sh heldout -s office -m "<model id>"
+bash examples/eval/scripts/verilog_eval.sh heldout -s GPU -m "<model id>"
 ```
 
 8. Compare held-out folders. This PC:

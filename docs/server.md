@@ -28,7 +28,7 @@ Create config.local.json in the repository root. Use the exact model ID from you
 ```json
 {
   "servers": {
-    "office": { "baseUrl": "http://127.0.0.1:1234/v1", "model": "your-model-id" }
+    "GPU": { "baseUrl": "http://127.0.0.1:1234/v1", "model": "your-model-id" }
   },
   "commands": {
     "compile": ["/usr/bin/iverilog", "-g2012", "-o", "{out}", "{files}"],
@@ -62,10 +62,10 @@ Run scoring from the repository root. Each H attempt prepares a fresh old-harnes
 bash examples/eval/scripts/h_task.sh <path-to-ai_demo> easy office <model-id> -n 3 -t 600
 ```
 ```bash
-bash examples/eval/scripts/h_task.sh <path-to-ai_demo> medium office <model-id> -n 3 -t 600
+bash examples/eval/scripts/h_task.sh <path-to-ai_demo> medium GPU <model-id> -n 3 -t 600
 ```
 ```bash
-bash examples/eval/scripts/eval_local.sh -s office -m <model-id> -n 3 -t 600
+bash examples/eval/scripts/eval_local.sh -s GPU -m <model-id> -n 3 -t 600
 ```
 Scores append to runs/results.jsonl. In the browser, enable Lab tools and open Results, then Reload. H traces remain in the old harness's run folder; local evaluation traces remain under runs/.
 

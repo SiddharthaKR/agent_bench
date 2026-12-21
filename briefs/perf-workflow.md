@@ -20,7 +20,7 @@ It reads each server's base URL and model from `config.json` (and `config.local.
 4. **Concurrency:** 1, 2 and 4 parallel requests of test 2. Report total tok/s and per-request tok/s, so it shows whether a machine can serve two agents at once (relevant to "Try on both").
 5. **Model info, when available:** LM Studio `GET /api/v0/models` gives the model id, quantisation, architecture and loaded context. Record whatever comes back.
 6. **Optional GPU stats** (best effort, never fatal):
-   - with `--ssh office=user@172.20.1.126`, run `nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,power.draw --format=csv` before and during test 4
+   - with `--ssh GPU=user@172.20.1.126`, run `nvidia-smi --query-gpu=name,memory.used,memory.total,utilization.gpu,power.draw --format=csv` before and during test 4
    - for the Mac, `--ssh mac=user@172.20.1.187` runs `sysctl -n machdep.cpu.brand_string hw.memsize`; `powermetrics` needs sudo, so only mention it
    - without `--ssh`, skip with a note. **Never store passwords**: key-based ssh only.
 

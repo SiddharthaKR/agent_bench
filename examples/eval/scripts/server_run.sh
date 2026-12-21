@@ -7,7 +7,7 @@ set -uo pipefail
 SET="heldout"            # dev | heldout | all
 WHAT="both"              # raw | harness | cheap | both  (both also prints the comparison)
 REPEATS=3                # runs per problem; one run can swing by about 3 problems
-SERVER="${SERVER:-office}"
+SERVER="${SERVER:-GPU}"
 SECONDS_PER_PROBLEM="${SECONDS_PER_PROBLEM:-}"
 LIMIT=""                 # number of problems for a quick try, e.g. 3; empty = all
 WORKFLOW=""              # harness only: e.g. workflows/fpga-fast.json; empty = plain agent

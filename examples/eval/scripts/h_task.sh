@@ -10,7 +10,7 @@ case "$level" in
 	medium) MODULE=red_pitaya_fir_block ;;
 	*) usage ;;
 esac
-server=office
+server=GPU
 model=""
 if [[ $# -gt 0 && "$1" != -* ]]; then server="$1"; shift; fi
 if [[ $# -gt 0 && "$1" != -* ]]; then model="$1"; shift; fi
