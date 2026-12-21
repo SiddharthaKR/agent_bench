@@ -300,7 +300,25 @@ it.each([
 			return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
 		},
 	});
-	const step = await sendOnce(engine, folder, request, language);
+	// REL3-A6 K1: in an ordinary Work session a request that rules out edits turns workflow tools off, so nothing runs.
+	const work = await sendOnce(engine, folder, request, language);
+	expect(work?.status).not.toBe("ok");
+	await expect(readdir(path.join(root, "runs", "workflow-runs"))).rejects.toThrow();
+	// REL3-G: in FPGA Factory the harness routes the verify request to run_workflow and shows the plan for approval first.
+	prompts.length = 0;
+	const session = await engine.createSession({ agent: "helper", factory: true, server: "local", folder, askFirst: false, ...(language ? { responseLanguage: language } : {}) } as Parameters<typeof engine.createSession>[0]);
+	const cards: Extract<SessionEvent, { type: "proposal" }>[] = [];
+	const idle = new Promise<void>((resolve) => {
+		const off = session.subscribe((event) => {
+			if (event.type === "proposal" && event.state === "pending") { cards.push(event); session.resolve(event.id, true); }
+			if (event.type === "status" && event.state === "idle") { off(); resolve(); }
+		});
+	});
+	session.send(request);
+	await idle;
+	expect(cards.map((c) => c.label)).toEqual(["Run factory task"]);
+	expect(cards[0]!.command).toContain("May change: nothing (verification only)");
+	const step = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "run_workflow");
 	expect(step?.result).toContain("May change: nothing (verification only)");
 	expect(step?.result).toContain("Changed files: none");
 	expect(step?.result).not.toContain("Published snapshot");
