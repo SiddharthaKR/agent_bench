@@ -102,6 +102,18 @@ describe("edit_text", () => {
 		expect(r.ok).toBe(false);
 		expect(r.text).toContain("=======");
 	});
+	it("names a too-short separator line instead of guessing (live RFSoC board counter edit)", async () => {
+		// qwen3-8b sent === twice, got the generic message both times, then replaced the wrong line with replace_lines.
+		const src = "/*\n header\n*/\nparameter  COUNTER_WIDTH = $clog2(LATCH_VALUE);\n";
+		await put("c.sv", src);
+		const r = await editText.run({ path: "c.sv", content: "parameter  COUNTER_WIDTH = $clog2(LATCH_VALUE);\n===\nparameter  COUNTER_WIDTH = $clog2(LATCH_VALUE + 1);" }, ctx);
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("line 2");
+		expect(r.text).toContain("3 equals signs");
+		expect(r.text).toContain("=======");
+		// A short line is never taken as the separator: a Markdown === underline could be meant as text.
+		expect(await get("c.sv")).toBe(src);
+	});
 	it("falls back to a whitespace-tolerant match when it is unique, and says so", async () => {
 		await put("a.v", "module a;\n    wire   x;\n\tassign x = 1;   \nendmodule\n");
 		const r = await edit("a.v", "wire   x;\n  assign x = 1;", "wire x;\nassign x = 0;");

@@ -26,7 +26,12 @@ export function editTexts(args: Record<string, unknown>): { ok: true; oldText: s
 	const lines = body.split("\n");
 	// Models often miscount the equals signs; accept any line of 5 or more.
 	const at = lines.findIndex((line) => /^={5,}$/.test(line.trim()));
-	if (at === -1) return { ok: false, text: `edit_text needs the text to find, then a line ${SEPARATOR}, then the new text, after the --- line. Nothing changed.` };
+	if (at === -1) {
+		// A short line of = is reported, never used: it may be a Markdown heading underline meant as text.
+		const short = lines.findIndex((line) => /^={2,4}$/.test(line.trim()));
+		const hint = short === -1 ? "" : ` Your text has ${lines[short]!.trim().length} equals signs on line ${short + 1}; the separator line is exactly ${SEPARATOR} (7).`;
+		return { ok: false, text: `edit_text needs the text to find, then a line ${SEPARATOR}, then the new text, after the --- line.${hint} Nothing changed.` };
+	}
 	// Models sometimes wrap the edit in merge-conflict markers; drop a leading <<<<< and trailing >>>>> line.
 	const before = lines.slice(0, at);
 	const after = lines.slice(at + 1);
