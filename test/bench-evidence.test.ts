@@ -66,6 +66,10 @@ describe("K2 per-claim bench evidence", () => {
 			"Further inspection of the IP core source files and testbenches would be needed to fully understand the design's functionality and integration.",
 			"I cannot confirm what a testbench expects or shows without reading or running it.",
 			"No testbench was found in the files inspected.",
+			// The same A/B, later runs: paraphrases of the same honest point.
+			"- **Testbenches and Verification**: The presence and details of testbenches for verification are not evident from the current inspection.",
+			"Further inspection of the Verilog/VHDL files and testbenches would be necessary to fully understand the system's functionality and integration.",
+			"- **Testbenches and Simulation Scripts**: No testbench files were identified, so the simulation and verification setup is not clear.",
 		], "The testbench has no check for overflow, so it passes."],
 		["ja", [
 			"今回の調査ではテストベンチやシミュレーションスクリプトの記述は見当たりません。",
@@ -75,6 +79,23 @@ describe("K2 per-claim bench evidence", () => {
 	])("[%s] saying no bench was seen or that one still needs reading is not a bench claim", (_lang, honest, claim) => {
 		for (const sentence of honest) expect(verdicts(sentence, [RTL])).toEqual([]);
 		expect(verdicts(claim, [RTL])).toEqual(["missing"]);
+	});
+
+	it.each([
+		["en", [
+			"The testbench drives wr_en high for 16 cycles.",
+			"The scoreboard checks full against the queue size.",
+			"The bench applies a reset, then writes 16 words.",
+			"In tb_fifo.sv the self-checking bench compares every read with the model.",
+			"The testbench waits for done before it samples the output.",
+		]],
+		["ja", [
+			"テストベンチは wr_en を 16 サイクル駆動します。",
+			"スコアボードは full をキューの大きさとチェックします。",
+			"ベンチはリセットを与えてから 16 語を書き込みます。",
+		]],
+	])("[%s] what a bench does is still a claim without evidence", (_lang, claims) => {
+		for (const sentence of claims) expect(verdicts(sentence, [RTL])).toEqual(["missing"]);
 	});
 
 	it("withholding keeps grounded sentences and their filenames, and says whether evidence was missing or contrary", () => {
