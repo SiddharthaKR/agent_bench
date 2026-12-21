@@ -26,7 +26,7 @@ describe("research agents", () => {
 
 		const officeOff = await loadAgent(path.join(AGENTS_DIR, "office-research"));
 		expect(officeOff.agentFile.name).toBe("Office knowledge research");
-		expect(officeOff.specs.map((s) => s.name)).toEqual(["read_file"]);
+		expect(officeOff.specs.map((s) => s.name)).toEqual(["read_file", "search_code"]);
 		expect(officeOff.systemPrompt).not.toContain("- knowledge_search:");
 
 		const connectors: ConnectorsConfig = {
@@ -41,7 +41,7 @@ describe("research agents", () => {
 		expect(webOn.systemPrompt).toContain("- web_fetch:");
 
 		const officeOn = await loadAgent(path.join(AGENTS_DIR, "office-research"), { connectors });
-		expect(officeOn.specs.map((s) => s.name)).toEqual(["read_file", "knowledge_search"]);
+		expect(officeOn.specs.map((s) => s.name)).toEqual(["read_file", "search_code", "knowledge_search"]);
 		expect(officeOn.systemPrompt).toContain("- knowledge_search:");
 	});
 
@@ -67,7 +67,7 @@ describe("research agents", () => {
 		const webDetail = await readAgentDetail(AGENTS_DIR, "web-research");
 		expect(webDetail.tools.filter((t) => t.enabled).map((t) => t.name)).toEqual(["web_search", "web_fetch"]);
 		const officeDetail = await readAgentDetail(AGENTS_DIR, "office-research");
-		expect(officeDetail.tools.filter((t) => t.enabled).map((t) => t.name)).toEqual(["read_file", "knowledge_search"]);
+		expect(officeDetail.tools.filter((t) => t.enabled).map((t) => t.name)).toEqual(["read_file", "search_code", "knowledge_search"]);
 	});
 
 	it("runs web-research cleanly with connectors disabled instead of failing", async () => {

@@ -2,6 +2,7 @@
 	"name": "GPU agent",
 	"tools": [
 		"read_file",
+		"search_code",
 		"write_file",
 		"replace_lines"
 	],

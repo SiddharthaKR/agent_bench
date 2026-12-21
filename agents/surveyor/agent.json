@@ -3,6 +3,7 @@
 	"tools": [
 		"repo_map",
 		"read_file",
+		"search_code",
 		"write_file"
 	],
 	"maxTurns": 25,

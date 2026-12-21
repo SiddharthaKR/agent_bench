@@ -3,6 +3,7 @@
 	"tools": [
 		"ask_cloud",
 		"read_file",
+		"search_code",
 		"write_file",
 		"replace_lines"
 	],

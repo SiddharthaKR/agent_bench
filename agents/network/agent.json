@@ -2,6 +2,7 @@
 	"name": "Network measurement agent",
 	"tools": [
 		"read_file",
+		"search_code",
 		"write_file",
 		"repo_map",
 		"ask_user",

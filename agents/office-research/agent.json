@@ -1,6 +1,6 @@
 {
 	"name": "Office knowledge research",
-	"tools": ["knowledge_search", "read_file"],
+	"tools": ["knowledge_search", "read_file", "search_code"],
 	"maxTurns": 15,
 	"maxSeconds": 120
 }
