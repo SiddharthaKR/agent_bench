@@ -83,6 +83,27 @@ describe("K2 per-claim bench evidence", () => {
 
 	it.each([
 		["en", [
+			// Live RFSoC-PYNQ root overviews, 2026-12-21: a heading, a file named as a bench, or a list is not a claim.
+			"**Testbench Files**:",
+			"- **Testbenches and Verification**:",
+			"- `address_remap_v1_0_tb.sv`: This is a SystemVerilog testbench for the address remapping module.",
+			"The project is centered around an address remapping module for the RFSoC board, with supporting files for block design, testbenches, and metadata.",
+			"- These include C files for self-testing and configuration of the IO Switch IP, indicating that there are testbenches or self-test routines for this module.",
+			"It includes the IP core implementation, testbench for simulation, hardware test scripts, and block design files for integration.",
+			"- **Testbench Details:** While the testbench file is present, the exact test cases and expected results are not detailed in the provided information.",
+			"However, detailed information about the block design, constraints, simulation files, and testbenches is not available, and further investigation is needed to fully understand the project's functionality and configuration.",
+		]],
+		["ja", [
+			"**テストベンチ**:",
+			"`tb_fifo.sv` は SystemVerilog のテストベンチです。",
+			"IP の実装、シミュレーション用のテストベンチ、ブロックデザインのファイルが含まれています。",
+		]],
+	])("[%s] naming, listing or heading a bench says nothing about what it expects or shows", (_lang, honest) => {
+		for (const sentence of honest) expect(verdicts(sentence, [RTL])).toEqual([]);
+	});
+
+	it.each([
+		["en", [
 			"The testbench drives wr_en high for 16 cycles.",
 			"The scoreboard checks full against the queue size.",
 			"The bench applies a reset, then writes 16 words.",
