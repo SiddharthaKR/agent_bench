@@ -1,4 +1,4 @@
-import { t } from "../i18n.ts";
+import { agentNameText, japanese, t, tMessage } from "../i18n.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { TraceDetail, TraceInfo, TraceRow } from "../../../src/shared/trace.ts";
@@ -26,16 +26,16 @@ function TimelineRow({ row }: { row: TraceRow }) {
 	return (
 		<div className={`trace-event card${isTraceError(row.kind) ? " trace-event-error" : ""}`}>
 			<button type="button" className="trace-row" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-				<span className="trace-direction small muted">{row.kind === "question" ? "agent / user" : row.direction === "sent" ? "agent → model" : "model → agent"}</span>
-				<span className="trace-tag" data-kind={row.kind}>{row.kind}</span>
-				<span className="trace-title">{row.title || row.kind}</span>
+				<span className="trace-direction small muted">{t(row.kind === "question" ? "agent / user" : row.direction === "sent" ? "agent → model" : "model → agent")}</span>
+				<span className="trace-tag" data-kind={row.kind}>{t(row.kind)}</span>
+				<span className="trace-title">{row.title || t(row.kind)}</span>
 				<span className="small muted">#{row.call}</span>
 			</button>
 			{expanded && <div className="trace-expanded">
 				<div className="small muted">{row.meta}</div>
 				<pre className="trace-text mono">{row.text}</pre>
 				<div className="trace-actions">
-					<button type="button" className="btn" onClick={() => void copy()}>{copied ? "Copied" : "Copy"}</button>
+					<button type="button" className="btn" onClick={() => void copy()}>{t(copied ? "Copied" : "Copy")}</button>
 					<button type="button" className="btn" aria-pressed={raw} onClick={() => setRaw(!raw)}>{t("Raw JSON")}</button>
 				</div>
 				{error && <div className="small tone-bad" role="alert">{error}</div>}
@@ -118,7 +118,7 @@ export function TraceScreen({ sessionId, visible, requestedTraceId, onClearReque
 		<section className="trace-screen">
 			<header className="trace-header">
 				<h1>{t("Trace")}</h1>
-				<span className="muted trace-agent">{info && [info.agent, info.server, info.model].filter(Boolean).join(" · ")}</span>
+				<span className="muted trace-agent">{info && [agentNameText(info.agent), info.server, info.model].filter(Boolean).join(" · ")}</span>
 				<label className="check"><input type="checkbox" checked={errorsOnly} onChange={(event) => setErrorsOnly(event.target.checked)} />{t("Errors only")}</label>
 				<label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />{t("Follow latest match")}</label>
 				<button type="button" className="btn" onClick={() => setReload((value) => value + 1)}>{t("Reload")}</button>
@@ -151,8 +151,8 @@ export function TraceScreen({ sessionId, visible, requestedTraceId, onClearReque
 					{filtered.map((run) => <button type="button" key={run.id} className="trace-run" aria-pressed={selected === run.id} onClick={() => { onClearRequestedTrace?.(); setFollow(false); setSelection({ id: run.id, sessionId }); }}>
 						<span>{run.task.slice(0, 60) || t(run.sessionId ? "Chat session" : "Agent run")}</span>
 						{run.sessionId === sessionId && sessionId && <span className="small">{t("Current chat")}</span>}
-						<span className="small muted">{[run.agent, run.model].filter(Boolean).join(" · ")}</span>
-						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {run.modelCalls} model calls · {traceStatus(run)}{run.reason ? ` (${run.reason})` : ""}{run.sessionId ? ` · session ${run.sessionId}` : ""}</span>
+						<span className="small muted">{[agentNameText(run.agent), run.model].filter(Boolean).join(" · ")}</span>
+						<span className="small muted">{new Date(run.startedAt).toLocaleString()} · {japanese ? `モデル呼び出し ${run.modelCalls} 回` : `${run.modelCalls} model calls`} · {t(traceStatus(run))}{run.reason ? ` (${tMessage(run.reason)})` : ""}{run.sessionId ? ` · ${t("session")} ${run.sessionId}` : ""}</span>
 					</button>)}
 				</aside>
 				{current ? <div className="trace-content">

@@ -1,4 +1,4 @@
-import { t, japanese } from "../i18n.ts";
+import { t, tMessage, japanese } from "../i18n.ts";
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import type { ScreenProps } from "../App.tsx";
 import type { SessionEvent, TreeNode } from "../../../src/shared/api.ts";
@@ -135,7 +135,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 	const contextCell = formatContextCell(figures.context, limit);
 	const cells: { label: string; value: string; warn?: boolean; title?: string }[] = [
 		// Live while the model writes; "waiting…" before its first token; the last turn's speed afterwards.
-		{ label: "Speed", value: `${figures.speed !== null ? `${figures.speed.toFixed(1)} ~tok/s${state.status === "working" ? "" : " (last)"}` : state.status === "working" ? "waiting…" : "—"}${state.speculativeActive ? " · draft on" : ""}`, title: "Generated tokens per second (estimated). Before the first token the model is loading or reading the prompt." },
+		{ label: "Speed", value: `${figures.speed !== null ? `${figures.speed.toFixed(1)} ~tok/s${state.status === "working" ? "" : ` ${t("(last)")}`}` : state.status === "working" ? t("waiting…") : "—"}${state.speculativeActive ? ` · ${t("draft on")}` : ""}`, title: "Generated tokens per second (estimated). Before the first token the model is loading or reading the prompt." },
 		{ label: "First token", value: figures.first === null ? "—" : `${figures.first.toFixed(2)} s` },
 		{ label: "Context", value: contextCell.text, warn: contextCell.warn, title: contextCell.title },
 		{ label: "Step and time", value: figures.elapsed === null ? "—" : `${figures.steps} · ${Math.floor(figures.elapsed)} s` },
@@ -290,7 +290,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				props.setFolder(fallback);
 				return;
 			}
-			setTreeError(message);
+			setTreeError(tMessage(message));
 			report(error);
 		} finally { if (version === treeRequest.current) setLoadingTree(false); }
 	}, [props.folder, props.config.defaultFolder, props.setFolder, report]);
@@ -764,7 +764,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 								const tone = status === "pass" ? "ok" : status === "fail" ? "bad" : status === "warnings" || status === "running" ? "warn" : "";
 								return <button key={cmd.name} type="button" className="btn btn-ghost work-cmd-row" data-contextual-target={cmd.name === "sim" ? "rtl-run-sim" : undefined} title={cmd.run} disabled={status === "running"} onClick={() => runProjectCmd(cmd.name, cmd.run)}>
 									<span className="work-cmd-label">{cmd.label}</span>
-									<span className={`pill ${tone}`}>{commandStatusLabel(status)}</span>
+									<span className={`pill ${tone}`}>{t(commandStatusLabel(status))}</span>
 								</button>;
 							})}
 						</div>
@@ -892,7 +892,7 @@ export function WorkScreen(props: ScreenProps & { onTraceSession?: (id: string) 
 				</div>}
 				{activeEdit && <section className={`work-proposal ${viewing ? "work-proposal-full" : ""}`} aria-label={t("Agent change")}>
 					<div className="work-result-heading">
-						<span>{activeEdit.isNew ? "New file" : "Proposed change to"} <span className="mono">{activeEdit.path}</span></span>
+						<span>{t(activeEdit.isNew ? "New file" : "Proposed change to")} <span className="mono">{activeEdit.path}</span></span>
 						<div className="work-actions">
 							<button type="button" className="btn btn-primary" disabled={resolving} onClick={() => void resolve(activeEdit, true)}>{t("Accept")}</button>
 							<button type="button" className="btn" disabled={resolving} onClick={() => void resolve(activeEdit, false)}>{t("Reject")}</button>

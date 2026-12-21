@@ -1,7 +1,7 @@
 import type { ConnectorsConfig } from "../../config.ts";
 import type { ToolSpec } from "../../types.ts";
 import { createKnowledgeSearchTool } from "./knowledge.ts";
-import { createWebFetchTool } from "./web-fetch.ts";
+import { createWebFetchTool, webFetchFromEnv } from "./web-fetch.ts";
 import { createWebSearchTool } from "./searxng.ts";
 
 export const RESEARCH_TOOL_LIST: { name: string; summary: string }[] = [
@@ -23,14 +23,15 @@ export function isResearchToolEnabled(name: string, connectors?: ConnectorsConfi
 }
 
 /** Builds only the research tools whose connectors are enabled. */
-export function buildResearchTools(connectors?: ConnectorsConfig, fetchFn: typeof fetch = globalThis.fetch): ToolSpec[] {
+export function buildResearchTools(connectors?: ConnectorsConfig, injectedFetch?: typeof fetch): ToolSpec[] {
 	if (!connectors) return [];
+	const fetchFn = injectedFetch ?? globalThis.fetch;
 	const tools: ToolSpec[] = [];
 	if (isResearchToolEnabled("web_search", connectors) && connectors.searxng) {
 		tools.push(createWebSearchTool(connectors.searxng, fetchFn));
 	}
 	if (isResearchToolEnabled("web_fetch", connectors) && connectors.webFetch) {
-		tools.push(createWebFetchTool(connectors.webFetch, fetchFn));
+		tools.push(createWebFetchTool(connectors.webFetch, injectedFetch ?? webFetchFromEnv(process.env, connectors.webFetch.proxy)));
 	}
 	if (isResearchToolEnabled("knowledge_search", connectors)) {
 		const enabledKnowledge = (connectors.knowledge ?? []).filter((s) => s.enabled && s.url);

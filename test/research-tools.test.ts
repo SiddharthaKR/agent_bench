@@ -1,8 +1,10 @@
 import http from "node:http";
+import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ConnectorsConfig } from "../src/config.ts";
 import { buildResearchTools } from "../src/tools/research/index.ts";
+import { createWebFetchTool, webFetchFromEnv } from "../src/tools/research/web-fetch.ts";
 import type { ToolContext } from "../src/types.ts";
 
 const servers: http.Server[] = [];
@@ -133,6 +135,70 @@ describe("web_search (SearXNG)", () => {
 		const pageOut = await page!.run({ url }, dummyCtx);
 		expect(pageOut.text).toContain("ECONNREFUSED");
 		expect(pageOut.text).toContain("do not present remembered facts");
+	});
+});
+
+/** A page served locally, plus a CONNECT proxy that sends every tunnel to it. */
+async function startPageBehindProxy(): Promise<{ proxy: string; tunnels: string[]; paths: string[]; close: () => void }> {
+	const paths: string[] = [];
+	const page = await startFakeServer((req, res) => {
+		paths.push(req.url ?? "");
+		res.setHeader("Content-Type", "text/html");
+		res.end("<p>via proxy</p>");
+	});
+	const tunnels: string[] = [];
+	const sockets: net.Socket[] = [];
+	const proxyServer = http.createServer((_req, res) => { res.statusCode = 405; res.end(); });
+	proxyServer.on("connect", (req: http.IncomingMessage, client: net.Socket) => {
+		tunnels.push(req.url ?? "");
+		sockets.push(client);
+		const upstream = net.connect(Number(new URL(page).port), "127.0.0.1", () => {
+			client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+			upstream.pipe(client);
+			client.pipe(upstream);
+		});
+		upstream.on("error", () => client.destroy());
+	});
+	servers.push(proxyServer);
+	await new Promise<void>((resolve) => proxyServer.listen(0, "127.0.0.1", resolve));
+	const proxy = `http://127.0.0.1:${(proxyServer.address() as AddressInfo).port}`;
+	return { proxy, tunnels, paths, close: () => { for (const socket of sockets) socket.destroy(); } };
+}
+
+describe("web_fetch through HTTP(S)_PROXY", () => {
+	it("sends web_fetch requests through the proxy named in the environment", async () => {
+		// Only the proxy knows how to reach "docs.example.com".
+		const { proxy, tunnels, paths, close } = await startPageBehindProxy();
+		const tool = createWebFetchTool({ enabled: true }, webFetchFromEnv({ HTTP_PROXY: proxy }));
+		const out = await tool.run({ url: "http://docs.example.com/page" }, dummyCtx);
+		close();
+		expect(out).toEqual({ ok: true, text: "via proxy" });
+		expect(tunnels).toEqual(["docs.example.com:80"]);
+		expect(paths).toEqual(["/page"]);
+	});
+
+	it("uses the proxy saved in connectors.webFetch.proxy ahead of the environment", async () => {
+		const { proxy, tunnels, close } = await startPageBehindProxy();
+		const [tool] = buildResearchTools({ webFetch: { enabled: true, proxy } });
+		const fromSettings = await tool!.run({ url: "http://docs.example.com/a" }, dummyCtx);
+		const overEnv = createWebFetchTool({ enabled: true }, webFetchFromEnv({ HTTPS_PROXY: "http://127.0.0.1:1", HTTP_PROXY: "http://127.0.0.1:1" }, proxy));
+		const fromOverride = await overEnv.run({ url: "http://docs.example.com/b" }, dummyCtx);
+		close();
+		expect([fromSettings, fromOverride]).toEqual([{ ok: true, text: "via proxy" }, { ok: true, text: "via proxy" }]);
+		expect(tunnels).toEqual(["docs.example.com:80", "docs.example.com:80"]);
+	});
+
+	it("reads lowercase names and skips the proxy for NO_PROXY hosts", async () => {
+		const seen: string[] = [];
+		const proxy = await startFakeServer((req, res) => { seen.push(req.url ?? ""); res.end("proxy"); });
+		const target = await startFakeServer((_req, res) => { res.end("direct"); });
+		const tool = createWebFetchTool({ enabled: true, allowLocal: true }, webFetchFromEnv({ http_proxy: proxy, no_proxy: "127.0.0.1" }));
+		expect(await tool.run({ url: `${target}/x` }, dummyCtx)).toEqual({ ok: true, text: "direct" });
+		expect(seen).toEqual([]);
+	});
+
+	it("uses plain fetch when no proxy is set", () => {
+		expect(webFetchFromEnv({})).toBe(globalThis.fetch);
 	});
 });
 

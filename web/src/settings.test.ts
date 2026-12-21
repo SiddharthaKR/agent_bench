@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
 it("starts with optional chat extras off, and keeps only known, well-typed values", () => {
@@ -35,14 +35,16 @@ it("renders a compact settings panel with initially collapsed categories", () =>
 	const open = renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: true, initiallyOpen: true }));
 	for (const text of ["Show model thinking", "Send open file and selection", "Chat context and per-answer notes", "Sticky folder rows", "Beginner guides", "Load project notes in new sessions", "Notes limit", "Theme"]) expect(open).toContain(text);
 	expect(open).toContain("Render Markdown");
-	expect(open.match(/<details name="settings-category" class="settings-category">/g)).toHaveLength(7);
-	for (const category of ["Appearance", "Chat", "Project context", "FPGA and verification", "Models", "Network and remote", "Cloud helper"]) {
+	expect(open.match(/<details name="settings-category" class="settings-category">/g)).toHaveLength(8);
+	for (const category of ["Appearance", "Chat", "Project context", "FPGA and verification", "Models", "Network and remote", "Cloud helper", "Connectors"]) {
 		expect(open).toContain(`<summary>${category}</summary>`);
 	}
 	for (const text of ["Automatic project understanding", "Verify source edits", "IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
 	expect(open).toContain("Cloud helper");
 	expect(open).toContain("Cloud provider");
 	expect(open).toContain("Edit redaction list");
+	expect(open).toContain("SearXNG URL");
+	expect(open).toContain("Proxy for web_fetch");
 	// AGENT_BENCH_GUIDES=off removes the guides switch.
 	expect(renderToStaticMarkup(createElement(SettingsMenu, { settings: DEFAULT_SETTINGS, change: () => {}, guidesAllowed: false, initiallyOpen: true }))).not.toContain("Beginner guides");
 });
@@ -52,4 +54,19 @@ it("keeps error library hints on unless the user saved an explicit off", () => {
 	expect(parseSettings("{}", null).errorLibraryHints).toBe(true);
 	expect(parseSettings('{"errorLibraryHints":"no"}', null).errorLibraryHints).toBe(true);
 	expect(parseSettings('{"errorLibraryHints":false}', null).errorLibraryHints).toBe(false);
+});
+
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+
+it("labels the connectors section and SearXNG URL field in Japanese", async () => {
+	vi.resetModules();
+	vi.stubGlobal("window", { location: { search: "?lang=ja" } });
+	const { SettingsMenu: JaSettingsMenu, DEFAULT_SETTINGS: defaults } = await import("./settings.tsx");
+	const open = renderToStaticMarkup(createElement(JaSettingsMenu, { settings: defaults, change: () => {}, guidesAllowed: true, initiallyOpen: true }));
+	expect(open).toContain("<summary>コネクター</summary>");
+	expect(open).toContain("SearXNG の URL");
+	expect(open).toContain("web_fetch 用プロキシ");
+	expect(open).toContain("保存");
+	for (const text of ["<summary>ネットワークとリモート</summary>", "<summary>クラウド支援</summary>", "GTKWave ボタン", "Wireshark ボタン", "対応時に投機的デコードを使用", "大きいモデルに切り替え", "リモートコマンドの前に毎回確認", "クラウドの提供元", "伏せ字リストを編集"]) expect(open).toContain(text);
+	for (const text of ["Network and remote", "Cloud helper", "GTKWave button", "Edit redaction list"]) expect(open).not.toContain(`>${text}`);
 });

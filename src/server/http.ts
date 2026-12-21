@@ -1,5 +1,5 @@
 import { AgentStoreError, createAgent, deleteAgent, listAgentDetails, readAgentDetail, readAgentSkill, saveAgent, saveAgentSkill, writableAgentDir } from "../agent-store.ts";
-import { loadConnectors, loadMcpLibrary, readAgentMcpEnv, sanitizeMcpLibrary, saveMcpLibraryServer } from "../config.ts";
+import { loadConnectors, loadMcpLibrary, loadSearxngSettings, loadWebFetchProxy, saveSearxngUrl, saveWebFetchProxy, readAgentMcpEnv, sanitizeMcpLibrary, saveMcpLibraryServer } from "../config.ts";
 import { parseMcpJson, testMcpConnection } from "../mcp.ts";
 import { discoverSkillsFromGit, discoverSkillsFromPath, importSkills, type SkillCandidate } from "../skill-import.ts";
 import { saveLearnedSkill } from "../skill-learn.ts";
@@ -506,6 +506,30 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			} catch (error) {
 				throw new HttpError(400, error instanceof Error ? error.message : String(error));
 			}
+		}
+		if (pathname === "/api/connectors/searxng") {
+			if (request.method !== "GET") {
+				method(request, "PUT");
+				if (!options.configLocalPath) throw new HttpError(500, "Local settings path is missing.");
+				const body = record(await readJson(request));
+				if (Object.keys(body).some((key) => key !== "url")) throw new HttpError(400, "Unknown SearXNG setting.");
+				const url = typeof body.url === "string" ? body.url.trim() : "";
+				if (!/^https?:\/\/[^\s/]+/i.test(url)) throw new HttpError(400, "Enter a SearXNG URL starting with http:// or https://.");
+				await saveSearxngUrl(options.configLocalPath, url);
+			}
+			return sendJson(response, await loadSearxngSettings(options.root, options.configLocalPath));
+		}
+		if (pathname === "/api/connectors/web-fetch") {
+			if (request.method !== "GET") {
+				method(request, "PUT");
+				if (!options.configLocalPath) throw new HttpError(500, "Local settings path is missing.");
+				const body = record(await readJson(request));
+				if (Object.keys(body).some((key) => key !== "proxy")) throw new HttpError(400, "Unknown web_fetch setting.");
+				const proxy = typeof body.proxy === "string" ? body.proxy.trim() : undefined;
+				if (proxy === undefined || (proxy && !/^https?:\/\/[^\s/]+/i.test(proxy))) throw new HttpError(400, "Enter a proxy URL starting with http:// or https://, or leave it empty.");
+				await saveWebFetchProxy(options.configLocalPath, proxy);
+			}
+			return sendJson(response, await loadWebFetchProxy(options.root, options.configLocalPath));
 		}
 		if (pathname === "/api/cloud/settings") {
 			if (request.method !== "GET") {

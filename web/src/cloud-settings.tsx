@@ -3,6 +3,7 @@ import {
 	DEFAULT_REDACTION_CONFIG, REDACTION_KIND_LABELS, type CloudProvider, type CloudSettings,
 	type RedactionConfig, type RedactionKind,
 } from "../../src/shared/cloud.ts";
+import { t } from "./i18n.ts";
 
 async function requestSettings(patch?: Partial<CloudSettings>): Promise<CloudSettings> {
 	const response = await fetch("/api/cloud/settings", patch && {
@@ -38,10 +39,10 @@ export function CloudSettingsControls() {
 	return <>
 		<label className="settings-item">
 			<input type="checkbox" checked={settings?.enabled ?? false} disabled={disabled} onChange={(e) => void save({ enabled: e.target.checked })} />
-			<span>Cloud helper</span>
+			<span>{t("Cloud helper")}</span>
 		</label>
 		<label className="settings-item settings-theme">
-			<span>Cloud provider</span>
+			<span>{t("Cloud provider")}</span>
 			<select className="input" value={settings?.provider ?? "copilot-cli"} disabled={disabled} onChange={(e) => void save({ provider: e.target.value as CloudProvider })}>
 				<option value="copilot-cli">Copilot CLI</option>
 				<option value="gemini">Gemini</option>
@@ -49,21 +50,21 @@ export function CloudSettingsControls() {
 			</select>
 		</label>
 		<button type="button" className="btn btn-ghost" disabled={disabled} aria-expanded={!!draft}
-			onClick={() => setDraft(draft ? undefined : settings?.redaction)}>Edit redaction list…</button>
+			onClick={() => setDraft(draft ? undefined : settings?.redaction)}>{t("Edit redaction list…")}</button>
 		{draft && <fieldset disabled={busy} style={{ margin: 4, minWidth: 0 }}>
-			<legend>Redaction list</legend>
+			<legend>{t("Redaction list")}</legend>
 			{(Object.keys(DEFAULT_REDACTION_CONFIG.kinds) as RedactionKind[]).map((kind) =>
 				<label key={kind} className="settings-item">
 					<input type="checkbox" checked={draft.kinds[kind]} onChange={(e) => setDraft({ ...draft, kinds: { ...draft.kinds, [kind]: e.target.checked } })} />
-					{REDACTION_KIND_LABELS[kind]}
+					{t(REDACTION_KIND_LABELS[kind])}
 				</label>)}
 			{(["words", "keep"] as const).map((key) => <label key={key} style={{ display: "block", marginBlock: 6 }}>
-				{key === "words" ? "Confidential words" : "Always keep"} (one per line)
+				{t(key === "words" ? "Confidential words" : "Always keep")} {t("(one per line)")}
 				<textarea className="input" rows={3} style={{ width: "100%", boxSizing: "border-box" }} value={draft[key].join("\n")}
 					onChange={(e) => setDraft({ ...draft, [key]: e.target.value.split("\n") })} />
 			</label>)}
-			<button type="button" className="btn" onClick={() => void save({ redaction: draft })}>Save</button>
-			<button type="button" className="btn btn-ghost" onClick={() => setDraft(undefined)}>Cancel</button>
+			<button type="button" className="btn" onClick={() => void save({ redaction: draft })}>{t("Save")}</button>
+			<button type="button" className="btn btn-ghost" onClick={() => setDraft(undefined)}>{t("Cancel")}</button>
 		</fieldset>}
 		{error && <div role="alert">{error}</div>}
 	</>;
