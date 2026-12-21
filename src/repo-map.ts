@@ -8,6 +8,7 @@ export const MAX_REPO_MAP_TOKENS = 1500;
 const MAX_REPO_MAP_CHARS = MAX_REPO_MAP_TOKENS * CHARS_PER_TOKEN;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_WALK_FILES = 5000;
+const MAX_MAP_LINE_CHARS = 200;
 
 const SKIPPED_DIRS = new Set(["node_modules", ".git", "runs", "dist", ".Xil", "__pycache__", ".build"]);
 
@@ -342,7 +343,9 @@ export async function buildRepoMap(folder: string, options: { recentFiles?: read
 	for (let i = 0; i < discovered.length; i++) {
 		const item = discovered[i]!;
 		const { summary } = await getCachedSummary(item, false);
-		const line = summary ? `${item.rel}: ${summary}` : item.rel;
+		// One wide port list must not fill the map (live: a 90-port AXI IP took three quarters of it); the entry keeps it all.
+		const full = summary ? `${item.rel}: ${summary}` : item.rel;
+		const line = full.length > MAX_MAP_LINE_CHARS ? `${full.slice(0, MAX_MAP_LINE_CHARS - 1)}…` : full;
 		const addedChars = (lines.length > 0 ? 1 : 0) + line.length;
 		const remainingAfter = discovered.length - (i + 1);
 		const needsFooter = remainingAfter > 0 ? reserveFooter : 0;

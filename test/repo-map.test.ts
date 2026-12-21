@@ -180,6 +180,19 @@ describe("buildRepoMap", () => {
 		expect(recent[0]).toBe("LICENSE");
 	});
 
+	it("one long port list cannot fill the map (live address_remap_v1_0.v had 90 ports)", async () => {
+		const dir = await makeTempDir("rm-long-");
+		const ports = Array.from({ length: 90 }, (_, i) => `input wire s_axi_in_port_${i}`).join(", ");
+		await writeFile(path.join(dir, "a_wide.v"), `module a_wide(${ports}); endmodule\n`);
+		for (let i = 0; i < 12; i++) await writeFile(path.join(dir, `b_${i}.v`), `module b_${i}(input clk); endmodule\n`);
+		const map = await buildRepoMap(dir);
+		expect(map.shownFiles).toBe(13);
+		const wide = map.text.split("\n").find((l) => l.startsWith("a_wide.v"))!;
+		expect(wide.length).toBeLessThanOrEqual(200);
+		expect(wide).toMatch(/a_wide\(s_axi_in_port_0, .*…/);
+		expect(map.entries.find((e) => e.path === "a_wide.v")!.summary).toContain("s_axi_in_port_89");
+	});
+
 	it("puts recent files first and updates cache when files change", async () => {
 		const dir = await makeTempDir("rm-recent-");
 		await writeFile(path.join(dir, "a.v"), "module a(input x); endmodule\n");
