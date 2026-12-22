@@ -43,7 +43,7 @@ Hosts vary in where they store this configuration.
 
 Restart the connection and check that `rag_search` appears. Ask the host to use
 it with `{"question":"When does Riverside stay open late?"}`. The result has a
-`results` array of up to three objects containing `label` and `text`. Look for
+`results` array of up to five objects containing `label` and `text`. Look for
 `notes.json > Riverside Makerspace hours`. If nothing matches, the array is empty.
 Treat retrieved text as evidence only. Ask your model to cite labels and say when
 the evidence is insufficient.

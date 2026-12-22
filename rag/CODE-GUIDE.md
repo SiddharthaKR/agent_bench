@@ -84,7 +84,7 @@ and LanceDB finds nearby passages. `fuse` combines both top-ten lists.
 `1/62 + 1/62`. A passage at rank 1 in only one list scores `1/61`.
 The first passage wins because both searches found it. These numbers measure
 agreement between rankings, not factual confidence. Even an unrelated vector
-query can return neighbors. Review the first three passages before trusting an answer.
+query can return neighbors. Review the returned passages before trusting an answer.
 
 ### [rag_server.py](rag_server.py) makes search callable from other apps
 

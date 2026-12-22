@@ -349,6 +349,13 @@ class RagTest(unittest.TestCase):
         self.post.assert_not_called()
         self.assertFalse(Path(self.db).exists())
 
+    def test_search_returns_the_top_five_chunks(self):
+        for number in range(7):
+            self.write(f"note{number}.txt", f"Purring fact {number}.")
+        self.run_cli("ingest", str(self.docs))
+        _, output = self.run_cli("search", "--json", "purring")
+        self.assertEqual(len(json.loads(output)), 5)
+
     def test_piped_output_is_utf8_on_a_legacy_code_page(self):
         self.write("ja.md", "# さくら工房\n\nさくら工房の貸出期間は二週間です。\n")
         env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}

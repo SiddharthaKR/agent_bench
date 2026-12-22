@@ -29,7 +29,7 @@ python -m pip install -r requirements.txt
 
 ```bash
 python rag.py ingest examples                  # read the sample files into ./data.lance
-python rag.py search Riverside                 # top 3 matching pieces of text
+python rag.py search Riverside                 # top 5 matching pieces of text
 python rag.py search --json "Riverside"        # full passages for another program
 python rag.py ask --model YOUR_CHAT_ID "When is the Riverside Makerspace open late?"
 ```
@@ -155,7 +155,7 @@ on the first Wednesday of each month.
 - Your files are cut into pieces of up to 1200 characters (with a small overlap).
 - Normal search scores each piece by your words: rare words that appear often in a piece count most.
 - Hybrid search makes two top-10 lists, one by words and one by meaning, then merges them:
-  a piece that is near the top of either list moves up. The best 3 pieces are shown.
+  a piece that is near the top of either list moves up. The best 5 pieces are shown.
 
 ## Files you can add
 
@@ -218,7 +218,7 @@ with live local models, including Japanese and unanswerable questions.
 - Deleted files stay in the database, and a moved file is added again under its new path.
   To clean up, delete the `.lance` folder and ingest again.
 - Changing the embedding model needs a new `--db`.
-- Built for small collections: only the top 3 pieces are used, and the search index is rebuilt on every ingest.
+- Built for small collections: only the top 5 pieces are used, and the search index is rebuilt on every ingest.
 - Japanese keyword search also matches adjacent character pairs. Check the returned passages for relevance.
 
 ## Privacy and sharing
