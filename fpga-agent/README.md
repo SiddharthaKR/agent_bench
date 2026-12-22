@@ -22,6 +22,27 @@ Check the result yourself at any time with `tclsh check.tcl`. It exits 0 only if
 
 To start again, delete `rtl/` and `build/`. If `rtl/<top>.sv` already exists, the agent checks and repairs it instead.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    U["You: opencode run"] --> O["OpenCode agent"]
+    O <-->|"prompts and replies"| M["AI model you choose"]
+    O -->|"reads"| I["task.md, spec.md, knowledge.md, tb/"]
+    O -->|"writes and repairs"| R["rtl/*.sv"]
+    O -->|"runs"| C["check.tcl"]
+    R --> C
+    T["tb/*.sv, your testbench"] --> C
+    C --> K["1. Scan RTL for banned system tasks<br/>2. Compile with iverilog<br/>3. Simulate with vvp and a time limit"]
+    K --> D{"Passed?"}
+    D -->|"no, up to 5 repairs"| O
+    D -->|"yes"| P["CHECK PASSED, simulation only"]
+```
+
+- **The model** writes and repairs the RTL. **`check.tcl` and your testbench** decide pass or fail.
+- **You** supply the spec and the testbench. `opencode.json` lets the agent read them but not edit them.
+- The agent may edit only `rtl/` and run only `tclsh check.tcl`.
+
 ## Your own design
 
 1. Replace `spec.md`. State the module name, every port and width, reset behaviour and priorities.
@@ -65,6 +86,27 @@ opencode run --standalone --model PROVIDER/MODEL "Read task.md and follow it."
 `--auto` は不要です。`opencode.json` は、読み取り、`rtl/` の編集、`tclsh check.tcl` の実行だけを許可し、それ以外は拒否します。
 
 最初からやり直すには `rtl/` と `build/` を削除します。`rtl/<top>.sv` がすでにある場合、エージェントはそれをチェックして修正します。
+
+## 構成
+
+```mermaid
+flowchart TD
+    U["利用者: opencode run"] --> O["OpenCode エージェント"]
+    O <-->|"プロンプトと応答"| M["選択した AI モデル"]
+    O -->|"読み取り"| I["task.md, spec.md, knowledge.md, tb/"]
+    O -->|"作成と修正"| R["rtl/*.sv"]
+    O -->|"実行"| C["check.tcl"]
+    R --> C
+    T["tb/*.sv 利用者のテストベンチ"] --> C
+    C --> K["1. RTL 内の禁止タスクを検査<br/>2. iverilog でコンパイル<br/>3. vvp で時間制限付きシミュレーション"]
+    K --> D{"合格?"}
+    D -->|"いいえ、修正は最大 5 回"| O
+    D -->|"はい"| P["CHECK PASSED シミュレーションのみ"]
+```
+
+- **モデル**が RTL を作成・修正し、**`check.tcl` とテストベンチ**が合否を判定します。
+- 仕様とテストベンチは**利用者**が用意します。`opencode.json` により、エージェントは読めますが編集できません。
+- エージェントが編集できるのは `rtl/` だけ、実行できるのは `tclsh check.tcl` だけです。
 
 ## 自分の仕様とテストベンチを使う
 

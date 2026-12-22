@@ -150,6 +150,33 @@ on the first Wednesday of each month.
 - **Unexpected keyword-only results** — put `--db hybrid.lance` before every command.
   Omitting it selects the default `data.lance` database.
 
+## Architecture
+
+```mermaid
+flowchart TD
+    subgraph ADD["Add files: rag.py ingest"]
+        F["Markdown, text, PDF, JSON, SystemVerilog, Verilog"] --> S["documents.py: split into passages with citations"]
+        S --> E1["Embedding model, optional"]
+    end
+    S --> DB[("LanceDB folder on your disk")]
+    E1 -->|"vectors"| DB
+    subgraph FIND["Find passages: search"]
+        Q["Question"] --> KW["Keyword search, top 10"]
+        Q --> VS["Meaning search, top 10, optional"]
+        KW --> FU["Merge rankings, keep the best 5"]
+        VS --> FU
+    end
+    DB --> KW
+    DB --> VS
+    FU --> T["rag.py search: passages in the terminal"]
+    FU --> A["rag.py ask: chat model writes an answer with sources"]
+    FU --> X["rag_server.py: MCP tool for other apps"]
+```
+
+- Keyword search needs no model. The two optional boxes are used only when you ingest with `--embed`.
+- Files, passages and vectors stay in the database folder. Text leaves your computer only if you choose a remote server.
+- [CODE-GUIDE.md](CODE-GUIDE.md) follows the same path through the code.
+
 ## How results are ranked
 
 - Your files are cut into pieces of up to 1200 characters (with a small overlap).
@@ -209,8 +236,19 @@ for hit in search("data.lance", "Riverside"):   # list of dicts (may also hold s
 
 ## Measured results
 
-[BENCHMARK.md](BENCHMARK.md) compares keyword, vector-only and hybrid search on 20 FPGA questions
-with live local models, including Japanese and unanswerable questions.
+Measured on 2026-12-22 on 20 questions about 16 small, made-up FPGA files (78 passages), 17 of them answerable.
+Models: `text-embedding-bge-m3` for embeddings and `qwen3:8b` for chat.
+
+| | Result |
+| --- | --- |
+| Right passage in the 5 returned, keyword search | 14 of 17 |
+| Right passage in the 5 returned, hybrid search | 17 of 17 |
+| Hybrid answers with the main point right | 17 of 17 |
+| Unanswerable questions where the model said it did not know | 3 of 3 |
+
+This is one run on a small set, and the answers were judged by reading them. The number of passages was
+chosen using the same questions, so expect lower scores on your own files. Large PDFs, tables and scanned
+pages were not tested. Always check the cited source for pins, limits and constraints.
 
 ## Limits
 
@@ -258,3 +296,29 @@ python rag.py --db hybrid.lance ask --model "YOUR_CHAT_ID" "さくら工房の�
 
 検索時にも埋め込みモデルが必要です。`--model` にはチャットモデルの ID を指定します。
 埋め込みモデルを変更する場合は、別の `--db` を指定して再登録してください。
+
+### 構成
+
+```mermaid
+flowchart TD
+    subgraph ADD["資料の登録: rag.py ingest"]
+        F["Markdown, テキスト, PDF, JSON, SystemVerilog, Verilog"] --> S["documents.py: 出典付きの断片に分割"]
+        S --> E1["埋め込みモデル（任意）"]
+    end
+    S --> DB[("ローカルの LanceDB フォルダー")]
+    E1 -->|"ベクトル"| DB
+    subgraph FIND["検索: search"]
+        Q["質問"] --> KW["キーワード検索 上位 10 件"]
+        Q --> VS["意味検索 上位 10 件（任意）"]
+        KW --> FU["順位を統合し上位 5 件を選択"]
+        VS --> FU
+    end
+    DB --> KW
+    DB --> VS
+    FU --> T["rag.py search: 端末に断片を表示"]
+    FU --> A["rag.py ask: チャットモデルが出典付きで回答"]
+    FU --> X["rag_server.py: 他のアプリ向け MCP ツール"]
+```
+
+- キーワード検索にモデルは不要です。「任意」の 2 つは `--embed` を付けて登録した場合だけ使います。
+- 資料、断片、ベクトルはデータベースのフォルダーに保存されます。リモートのサーバーを選んだ場合だけ、本文が外部に送信されます。
