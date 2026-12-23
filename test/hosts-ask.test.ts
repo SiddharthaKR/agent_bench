@@ -18,7 +18,7 @@ async function makeTempDir(): Promise<string> {
 
 afterEach(async () => {
 	while (tempDirs.length > 0) {
-		await rm(tempDirs.pop()!, { recursive: true, force: true });
+		await rm(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 	}
 });
 
@@ -110,7 +110,7 @@ describe("session host safety prompts and cleanup", () => {
 		expect(pendingProposals.length).toBe(1);
 		expect(pendingProposals[0]!.path).toContain("./my_doca_app");
 		expect(execCalls.length).toBe(2);
-		session.close();
+		await session.close();
 	});
 
 	it("asks for measurement commands too when askRemote is true", async () => {
@@ -159,7 +159,7 @@ describe("session host safety prompts and cleanup", () => {
 		const pendingProposals = proposals.filter((p) => p.state === "pending");
 		expect(pendingProposals.length).toBe(1);
 		expect(pendingProposals[0]!.path).toContain("ping -c 1 10.0.0.2");
-		session.close();
+		await session.close();
 	});
 
 	it("stops started host processes when session stops or closes", async () => {
@@ -205,7 +205,7 @@ describe("session host safety prompts and cleanup", () => {
 			session.send("Start iperf3");
 		});
 
-		session.close();
+		await session.close();
 		// Give async stopAll a tick
 		await new Promise((r) => setTimeout(r, 50));
 		expect(stoppedScripts.length).toBe(1);

@@ -1,12 +1,13 @@
 import * as fs from "node:fs/promises";
+import { editHints } from "./edit_hints.ts";
 import type { ToolSpec } from "../types.ts";
-import { resolveInWorkspace, writeWorkspaceText, notFoundText } from "./paths.ts";
+import { noteWritten, resolveInWorkspace, writeWorkspaceText, notFoundText } from "./paths.ts";
 import { recordEdit, staleRefusal } from "./edit_view.ts";
 import { isNotFound, joinLines, lineNumber, numbered, splitLines } from "./util.ts";
 import { protectedRefusal } from "./edit_policy.ts";
 import { autofixVerilog } from "./autofix.ts";
 import { hdlContentRefusal } from "./hdl_check.ts";
-import { omittedContentRefusal } from "../omitted-content.ts";
+import { lineNumbersNote, omittedContentRefusal, withoutCopiedLineNumbers } from "../omitted-content.ts";
 
 const CONTEXT = 2;
 const ECHO_CAP = 40;
@@ -25,8 +26,13 @@ export const replaceLines: ToolSpec = {
 		if (!p.ok) return { ok: false, text: p.text };
 		const refusal = protectedRefusal("replace_lines", args, ctx);
 		if (refusal) return { ok: false, text: refusal };
+		// RV4a: replacement lines copied with read_file's line numbers are written without them.
+		const unnumbered = withoutCopiedLineNumbers(args, p.rel);
+		args = unnumbered.args;
 		const omitted = omittedContentRefusal(args.content, p.rel, "replacement lines");
 		if (omitted) return { ok: false, text: omitted };
+		const separator = separatorRefusal(args.content, p.rel, args.from, args.to);
+		if (separator) return { ok: false, text: separator };
 		if (args.from === undefined) return { ok: false, text: "replace_lines needs from." };
 		if (args.to === undefined) return { ok: false, text: "replace_lines needs to." };
 		const f = lineNumber(args.from, "from");
@@ -70,6 +76,7 @@ export const replaceLines: ToolSpec = {
 		const next = splitLines(repaired.text);
 		try {
 			await writeWorkspaceText(ctx.workspace, p.rel, joinLines(next));
+			noteWritten(ctx, p.rel);
 		} catch (err) {
 			return { ok: false, text: `Could not write ${p.rel}: ${(err as Error).message}` };
 		}
@@ -83,9 +90,32 @@ export const replaceLines: ToolSpec = {
 		const shown: Array<[number, number]> = last - first + 1 > ECHO_CAP ? [[first, first + 19], [last - 19, last]] : [[first, last]];
 		recordEdit(ctx, p.rel, nextText, from, to, body, shown);
 		const head = `Replaced lines ${from}-${to} of ${p.rel} with ${added.length} lines. File now has ${next.length} lines.`;
-		return { ok: true, text: [head, ...echo, ...repaired.notes].join("\n") };
+		return { ok: true, text: [head, ...(unnumbered.stripped ? [lineNumbersNote(unnumbered.stripped, ctx.ja)] : []), ...echo, ...repaired.notes, ...editHints(p.rel, onDisk, nextText, ctx.ja, ctx.tclCheck)].join("\n") };
 	},
 };
+
+/** Files where a bare --- line cannot be code. */
+const DASH_NOT_CODE = /\.(?:v|sv|vh|svh|tcl|xdc|sdc|py|c|cc|cpp|h|hpp)$/i;
+
+/** Files where a line of = signs can be real text (a heading underline). */
+const PROSE_FILE = /\.(?:md|markdown|rst|txt|adoc|org)$/i;
+
+/**
+ * Daily H1 (RFSoC board t04 b711-s2): a line of only = signs in a code file is edit_text's old/new separator sent to the
+ * wrong tool; written, it breaks the file. Refused before planning, so the approval preview shows nothing either.
+ */
+export function separatorRefusal(content: unknown, rel: string, from: unknown, to: unknown): string | undefined {
+	if (typeof content !== "string" || PROSE_FILE.test(rel)) return undefined;
+	const at = content.split(/\r\n?|\n/).findIndex((line) => /^\s*={3,}\s*$/.test(line));
+	if (at === -1) {
+		// RFSoC board t03 c7880aa4-s1: a bare --- line (edit_text's argument/body boundary, or an old/new divider) is never code
+		// in these languages; in VHDL, SQL or YAML it can be (a comment or a document start).
+		const dash = DASH_NOT_CODE.test(rel) ? content.split(/\r\n?|\n/).findIndex((line) => line.trim() === "---") : -1;
+		if (dash === -1) return undefined;
+		return `Not applied: line ${dash + 1} of your text is ---, which is not code in ${rel}. replace_lines takes only the new lines that replace lines ${String(from)}-${String(to)}, with no old text and no separator. Nothing changed.`;
+	}
+	return `Not applied: line ${at + 1} of your text is a line of = signs, which is edit_text's separator, not code. replace_lines takes only the new lines that replace lines ${String(from)}-${String(to)}. Nothing changed.`;
+}
 
 /**
  * The file text replace_lines writes, from the file's current LF text and a range already checked against it.

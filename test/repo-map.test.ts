@@ -17,7 +17,7 @@ afterEach(async () => {
 	clearRepoMapCache();
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop()!;
-		await rm(dir, { recursive: true, force: true });
+		await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 	}
 });
 

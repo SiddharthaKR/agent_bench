@@ -6,6 +6,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { childTracker, removeTestDir } from "./child-cleanup.ts";
 import { parseProjectConfig } from "../src/project.ts";
 import { createAppServer } from "../src/server/http.ts";
 import type { Workflow } from "../src/shared/api.ts";
@@ -23,6 +24,8 @@ import {
 import { validateWorkflow } from "../src/workflow.ts";
 
 const execFileAsync = promisify(execFile);
+// Children of the isolation copy test, stopped before its folder is removed (see child-cleanup.ts).
+const children = childTracker();
 const tempDirs: string[] = [];
 const servers: ReturnType<typeof createAppServer>[] = [];
 
@@ -55,8 +58,9 @@ afterEach(async () => {
 	while (servers.length > 0) {
 		await new Promise<void>((resolve) => servers.pop()!.close(() => resolve()));
 	}
+	await children.stop();
 	while (tempDirs.length > 0) {
-		await rm(tempDirs.pop()!, { recursive: true, force: true });
+		await removeTestDir(tempDirs.pop()!);
 	}
 });
 
@@ -481,9 +485,9 @@ describe("FPGA skills, workflows, and examples", () => {
 			const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
 			const env = { ...process.env, STARTERS_ISOLATION_CHILD: "1" };
 
-			await execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env });
-			await execFileAsync(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" });
-			await execFileAsync(
+			await children.run(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env });
+			await children.run(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" });
+			await children.run(
 				process.execPath,
 				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "--testTimeout=60000", "--hookTimeout=60000", "test/starters.test.ts", "web/src/starters/starters.test.ts", "test/skills.test.ts", "test/workflow.test.ts"],
 				{ cwd: copyDir, env },

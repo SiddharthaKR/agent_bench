@@ -20,9 +20,17 @@ async function makeTempDir(prefix: string): Promise<string> {
 afterEach(async () => {
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop()!;
-		await rm(dir, { recursive: true, force: true });
+		// chain-7 suite (7b3894d): under load a process tree killed on Windows can still hold its folder for a moment
+		// (EBUSY). Node retries such errors; a process that survived the kill keeps the folder and still fails here.
+		await rm(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
 	}
 });
+
+/** Waits for the model call a session makes after send, instead of a fixed delay that load can outlast (chain-7 suite). */
+async function until(check: () => boolean, ms = 10_000): Promise<void> {
+	const start = Date.now();
+	while (!check() && Date.now() - start < ms) await new Promise((r) => setTimeout(r, 20));
+}
 
 function makeCtx(workspace: string): ToolContext {
 	return {
@@ -170,7 +178,7 @@ describe("project command agent tools", () => {
 			fetchFn,
 		});
 		planSession.send("hello");
-		await new Promise((r) => setTimeout(r, 150));
+		await until(() => seenPrompts.length >= 1);
 		planSession.close();
 		expect(seenPrompts[0]).not.toContain("- sim:");
 
@@ -186,7 +194,7 @@ describe("project command agent tools", () => {
 			fetchFn,
 		});
 		actSession.send("hello");
-		await new Promise((r) => setTimeout(r, 150));
+		await until(() => seenPrompts.length >= 2);
 		actSession.close();
 		expect(seenPrompts[1]).toContain("- sim: Runs the project's Sim command: echo ok.");
 	});

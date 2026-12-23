@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS, parseSettings, SettingsMenu } from "./settings.tsx";
 
 it("starts with optional chat extras off, and keeps only known, well-typed values", () => {
-	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, tryOnBoth: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, verificationCard: false, notesLimit: 4000, theme: "dark" });
+	expect(DEFAULT_SETTINGS).toEqual({ showThinking: true, renderMarkdown: true, contextChips: true, chatExtras: false, tryOnBoth: false, stickyFolders: true, ipPins: true, compileAfterEdit: false, vivadoLogDigest: true, errorLibraryHints: true, collectErrorCandidates: true, gtkwaveButton: true, wiresharkButton: true, askRemote: false, speculativeDecoding: false, escalate: false, guides: true, loadNotes: true, projectContext: true, verifyAfterEdit: true, tclCheck: false, verificationCard: false, notesLimit: 4000, theme: "dark" });
 	expect(parseSettings('{"speculativeDecoding":true}', null).speculativeDecoding).toBe(true);
 	expect(parseSettings('{"speculativeDecoding":"yes"}', null).speculativeDecoding).toBe(false);
 	expect(parseSettings('{"gtkwaveButton":false}', null).gtkwaveButton).toBe(false);
@@ -12,6 +12,8 @@ it("starts with optional chat extras off, and keeps only known, well-typed value
 	expect(parseSettings('{"ipPins":false,"compileAfterEdit":true}', null)).toMatchObject({ ipPins: false, compileAfterEdit: true });
 	expect(parseSettings('{"ipPins":"no","compileAfterEdit":0}', null)).toMatchObject({ ipPins: true, compileAfterEdit: false });
 	expect(parseSettings('{"projectContext":false,"verifyAfterEdit":false}', null)).toMatchObject({ projectContext: false, verifyAfterEdit: false });
+	expect(parseSettings('{"tclCheck":true}', null).tclCheck).toBe(true);
+	expect(parseSettings('{"tclCheck":"on"}', null).tclCheck).toBe(false);
 	expect(parseSettings('{"renderMarkdown":false}', null).renderMarkdown).toBe(false);
 	expect(parseSettings('{"renderMarkdown":"off"}', null).renderMarkdown).toBe(true);
 	expect(parseSettings('{"chatExtras":true}', null).chatExtras).toBe(true);
@@ -40,6 +42,7 @@ it("renders a compact settings panel with initially collapsed categories", () =>
 		expect(open).toContain(`<summary>${category}</summary>`);
 	}
 	for (const text of ["Automatic project understanding", "Verify source edits", "IP pins up front", "Compile after every edit", "Off by default; it did not help in a quick measurement.", "Vivado log digest", "GTKWave button", "Wireshark button", "Ask before every remote command", "Speculative decoding when compatible", "Escalate to a bigger model"]) expect(open).toContain(text);
+	expect(open).toContain("Safe Tcl check");
 	expect(open).toContain("Cloud helper");
 	expect(open).toContain("Cloud provider");
 	expect(open).toContain("Edit redaction list");
@@ -66,6 +69,9 @@ it("labels the connectors section and SearXNG URL field in Japanese", async () =
 	expect(open).toContain("<summary>コネクター</summary>");
 	expect(open).toContain("SearXNG の URL");
 	expect(open).toContain("web_fetch 用プロキシ");
+	expect(open).toContain("Tcl の安全チェック");
+	expect(open).toContain("tcl_check ツールを使えるようにします。");
+	expect(open).not.toContain(">Safe Tcl check");
 	expect(open).toContain("保存");
 	for (const text of ["<summary>ネットワークとリモート</summary>", "<summary>クラウド支援</summary>", "GTKWave ボタン", "Wireshark ボタン", "対応時に投機的デコードを使用", "大きいモデルに切り替え", "リモートコマンドの前に毎回確認", "クラウドの提供元", "伏せ字リストを編集"]) expect(open).toContain(text);
 	for (const text of ["Network and remote", "Cloud helper", "GTKWave button", "Edit redaction list"]) expect(open).not.toContain(`>${text}`);

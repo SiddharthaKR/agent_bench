@@ -160,7 +160,7 @@ describe("chat path with project tools", () => {
 		});
 		session.send("hello");
 		for (let waited = 0; seen.length === 0 && waited < 5000; waited += 25) await new Promise((r) => setTimeout(r, 25));
-		session.close();
+		await session.close();
 		expect(seen[0]).toContain("- synthesis: Runs the project's Synthesis command");
 		expect(seen[0]).toContain("- run_shell:");
 		expect(seen[0]).toContain("Use run_shell for build, git and tool commands");

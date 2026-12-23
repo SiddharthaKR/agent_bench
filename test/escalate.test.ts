@@ -334,8 +334,10 @@ describe("escalation in chat session and workflow", () => {
 		await done;
 
 		expect(events.some((e) => e.type === "note" && e.text === "Moved to big (big-model) after 2 failed checks")).toBe(true);
-		expect(big.requests).toHaveLength(1);
+		// The small model's only write was byte-identical, so "Fix a.v" changed nothing: Daily H8 asks the big model once more.
+		expect(big.requests).toHaveLength(2);
 		expect(big.requests[0]!.messages.length).toBeGreaterThanOrEqual(6);
+		expect(JSON.stringify(big.requests[1])).toContain("no project file has been changed");
 	});
 
 	it("escalates in a workflow agent step and records finishing server and model in StepRun", async () => {

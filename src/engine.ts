@@ -231,6 +231,7 @@ export function createEngine(options: EngineOptions): CoreEngine {
 				...(request.factory ? { factory: true } : {}),
 				projectContext: request.projectContext,
 				verifyAfterEdit: request.verifyAfterEdit,
+				tclCheck: request.tclCheck,
 				notesLimit: request.notesLimit,
 				ipPins: request.ipPins,
 				compileAfterEdit: request.compileAfterEdit,

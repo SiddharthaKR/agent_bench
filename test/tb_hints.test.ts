@@ -38,3 +38,10 @@ it("hints about missing termination and check output, ignoring comments", () => 
 	expect(lintVerilog("module tb; endmodule", 1)).toHaveLength(1);
 	expect(qualityLint("module tb; endmodule").map(finding => finding.severity)).toEqual(["note", "note"]);
 });
+// Daily H5, RFSoC board t03 shape: the compile failure names the text left after endmodule, not just "syntax error".
+it("names leftover text after endmodule in a failed testbench compile", async () => {
+	const source = "module tb;\nrtl dut(.a(1'b0), .y());\ninitial begin $display(\"PASS\"); $finish; end\nendmodule\n    end\n\t// TODO: add stimulus\n\tlocalparam SIZE=4;\nendmodule\n";
+	const text = await errors(source, "tb.v:5: syntax error");
+	expect(text).toMatch(/^The design compiled; the errors are in the testbench tb.v\./);
+	expect(text).toContain("Hint: lines 5-8 come after endmodule on line 4, outside any module");
+});

@@ -180,7 +180,33 @@ function names(text: string): string[] {
 }
 
 /** Conservative checks: ambiguous uses count as drivers to avoid false hints. */
+/**
+ * Daily H5 (RFSoC board t03): text after an endmodule and before the next module, outside any module. An edit that put a
+ * whole new file above the old one leaves this; the compiler reports only a syntax error at its first line.
+ */
+function strayAfterEndmodule(text: string): string | undefined {
+	const clean = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (part) => part.replace(/[^\n]/g, " "));
+	const lineAt = (offset: number) => clean.slice(0, offset).split("\n").length;
+	for (const end of clean.matchAll(/\bendmodule\b(?:\s*:\s*[A-Za-z_]\w*)?/g)) {
+		const from = end.index + end[0].length;
+		const next = clean.slice(from).search(/\b(?:module|macromodule|primitive|package|interface|program|class|config)\b|`/);
+		const gap = clean.slice(from, next < 0 ? undefined : from + next);
+		const first = gap.search(/\S/);
+		if (first < 0) continue;
+		const [at, to, ended] = [lineAt(from + first), lineAt(from + gap.trimEnd().length - 1), lineAt(end.index)];
+		const lines = at === to ? `line ${at} comes` : `lines ${at}-${to} come`;
+		return `Hint: ${lines} after endmodule on line ${ended}, outside any module (an earlier edit may have left part of the old file there). Delete ${at === to ? "it" : "them"}, or rewrite the whole file with write_file.`;
+	}
+	return undefined;
+}
+
 export function lintVerilog(text: string, maxHints = 3): string[] {
+	const stray = strayAfterEndmodule(text);
+	const rest = lintModules(text, maxHints);
+	return (stray ? [stray, ...rest] : rest).slice(0, maxHints);
+}
+
+function lintModules(text: string, maxHints: number): string[] {
 	if (isTestbench(text)) {
 		const source = text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, part => part.startsWith('"') ? part : " ");
 		const code = stripRtl(text);

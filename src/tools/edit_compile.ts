@@ -64,18 +64,22 @@ const MODEL_DIR = ".build/models";
 interface Definitions {
 	/** Defining file for each module-like name, and the blanked source of every file read. */
 	owner: Map<string, string>;
+	/** Every file that defines each name (IL3a lists them all when there are several). */
+	all: Map<string, string[]>;
 	packages: Set<string>;
 	text: Map<string, string>;
 }
 
 async function readDefinitions(workspace: string, files: string[]): Promise<Definitions> {
-	const found: Definitions = { owner: new Map(), packages: new Set(), text: new Map() };
+	const found: Definitions = { owner: new Map(), all: new Map(), packages: new Set(), text: new Map() };
 	for (const rel of files) {
 		let source: string;
 		try { source = blank(await readFile(path.join(workspace, rel), "utf8")); } catch { continue; }
 		found.text.set(rel, source);
 		for (const m of source.matchAll(DEFINITION)) {
 			if (!found.owner.has(m[2]!)) found.owner.set(m[2]!, rel);
+			const owners = found.all.get(m[2]!) ?? [];
+			if (!owners.includes(rel)) found.all.set(m[2]!, [...owners, rel]);
 			if (m[1] === "package") found.packages.add(m[2]!);
 		}
 	}
@@ -169,7 +173,7 @@ export function unresolvedModules(lines: string[]): Map<string, string | undefin
 }
 
 /** Error lines that are about something other than a module that could not be found. */
-const otherErrors = (lines: string[]) => lines.filter((line) => /\berror\b/i.test(line) && !/\bwarning\b/i.test(line) && !CHECKED_NOISE.test(line));
+export const otherErrors = (lines: string[]) => lines.filter((line) => /\berror\b/i.test(line) && !/\bwarning\b/i.test(line) && !CHECKED_NOISE.test(line));
 
 /** Writes just one module of a given model file, so the model's testbench is not elaborated with the design. */
 async function extractModel(workspace: string, from: string, name: string): Promise<string | undefined> {
@@ -231,6 +235,7 @@ export async function compileAfterEdit(
 	if (editedDesign) await Promise.all([resolved.rel].filter((rel) => !known.text.has(rel)).map(async (rel) => {
 		const own = await readDefinitions(ctx.workspace, [rel]);
 		for (const [name, file] of own.owner) known.owner.set(name, file);
+		for (const [name, files] of own.all) known.all.set(name, files);
 		for (const name of own.packages) known.packages.add(name);
 		for (const [file, text] of own.text) known.text.set(file, text);
 	}));
@@ -324,4 +329,58 @@ export async function compileAfterEdit(
 	observeCompile([...design, ...used], ctx, outcome);
 	const extra = unresolved.size > 0 ? `\nAlso unresolved, not yet checked: module ${[...unresolved.keys()].join(", ")}.` : "";
 	return { ok: false, status: "failed", text: `Compile: FAIL\n${outcome.text}${extra}`, compiledFiles: [] };
+}
+
+export interface MissingFiles {
+	/** Project files to add, in the order found. */
+	add: string[];
+	/** Modules several project files define, with those files; none of them is chosen. */
+	ambiguous: Map<string, string[]>;
+	/** Modules no project HDL file defines. */
+	nowhere: string[];
+}
+
+/**
+ * IL3a: the project files that define the modules a compile could not find, and what those files need in turn, as long
+ * as they are not among the files given. Undefined when the compile reported no missing module.
+ */
+export async function missingModuleFiles(lines: string[], given: string[], workspace: string): Promise<MissingFiles | undefined> {
+	const missing = [...unresolvedModules(lines).keys()];
+	if (missing.length === 0) return undefined;
+	const files = await collectHdlFiles(workspace, () => true);
+	const known = await readDefinitions(workspace, [...new Set([...given, ...files])]);
+	const have = new Set(given);
+	const result: MissingFiles = { add: [], ambiguous: new Map(), nowhere: [] };
+	const seen = new Set<string>();
+	const queue = [...missing];
+	while (queue.length > 0) {
+		const name = queue.shift()!;
+		if (seen.has(name)) continue;
+		seen.add(name);
+		const owners = known.all.get(name) ?? [];
+		if (owners.some((rel) => have.has(rel))) continue;
+		if (owners.length === 0) { result.nowhere.push(name); continue; }
+		if (owners.length > 1) { result.ambiguous.set(name, [...owners].sort()); continue; }
+		const rel = owners[0]!;
+		have.add(rel);
+		result.add.push(rel);
+		queue.push(...usedNames(known.text.get(rel) ?? "", known, rel));
+	}
+	result.add.sort();
+	return result;
+}
+
+/** The IL3a message: one line to add every file, and any module that cannot be settled by adding a file. */
+export function missingFilesText(found: MissingFiles, onlyMissing: boolean, ja = false): string {
+	const parts: string[] = [];
+	if (found.add.length) parts.push(ja
+		? `${onlyMissing ? "設計の誤りではありません: 使われているモジュールが、渡されていないファイルにあります。" : ""}次のファイルを追加してください: ${found.add.join(", ")}。${onlyMissing ? "そのうえで再実行してください。このために設計を編集しないでください。" : ""}`
+		: `${onlyMissing ? "Not a design error: modules used here are defined in files that were not given. " : ""}Add these files: ${found.add.join(", ")}.${onlyMissing ? " Then rerun; do not edit the design for this." : ""}`);
+	for (const [name, owners] of found.ambiguous) parts.push(ja
+		? `${name} は複数のファイルで定義されています (${owners.join(", ")}): この設計が使うものを追加してください。`
+		: `${name} is defined in more than one file (${owners.join(", ")}): add the one this design uses.`);
+	for (const name of found.nowhere) parts.push(ja
+		? `${name} はプロジェクトのどの HDL ファイルにも定義されていません。ベンダー IP かもしれず、その場合はシミュレーションモデルが必要です。`
+		: `${name} is not defined in any HDL file of the project; it may be vendor IP, which needs its simulation model.`);
+	return parts.join("\n");
 }

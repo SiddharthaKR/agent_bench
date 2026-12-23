@@ -5,6 +5,7 @@
  * `unknowns` instead of being guessed.
  */
 import { createHash } from "node:crypto";
+import { blankAttributes } from "../verilog-attributes.ts";
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -135,7 +136,7 @@ async function readText(file: string): Promise<string | undefined> {
 }
 
 function stripVerilogComments(text: string): string {
-	return text.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "");
+	return blankAttributes(text).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "");
 }
 function stripVhdlComments(text: string): string {
 	return text.replace(/--[^\n]*/g, "");
@@ -344,6 +345,8 @@ async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts
 		baseDir = xprDir;
 		facts.xpr = rel(root, xpr);
 		facts.xprCandidates = [xpr, ...extra].map((file) => rel(root, file));
+		// IL4: the list of projects is part of the facts, so a project added later is not hidden by the cache.
+		hashInputs.push(["(xpr candidates)", facts.xprCandidates.join("\n")]);
 		const stem = path.basename(xpr).replace(/\.xpr$/i, "");
 		if (extra.length && !chosen) unknowns.push(`more than one .xpr found; using ${facts.xpr} (others: ${extra.map((e) => rel(root, e)).join(", ")})`);
 		const xml = await readFile(xpr, "utf8");
@@ -389,7 +392,7 @@ async function analyze(root: string, chosen?: string): Promise<Omit<ProjectFacts
 		}
 		xprTop = facts.filesets.find((f) => f.type === "DesignSrcs" && f.name === facts.designSet)?.top;
 		if (facts.ips.length) unknowns.push(`IP status (up to date or locked) not known offline for ${facts.ips.length} IP; needs the Vivado stage`);
-		if (facts.blockDesigns.length) unknowns.push(`block design contents not parsed offline for: ${facts.blockDesigns.join(", ")}; export the design Tcl and run bd_connectivity`);
+		if (facts.blockDesigns.length) unknowns.push(`block design contents not parsed offline for: ${facts.blockDesigns.join(", ")}; run bd_info to read its blocks, streams, clocks, resets and debug cores`);
 		unknowns.push("compile order is the listing order in the .xpr; Vivado's computed order needs the Vivado stage");
 		if (!xdcFiles.length) unknowns.push("no constraint files in the project");
 	} else {

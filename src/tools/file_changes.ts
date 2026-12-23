@@ -6,9 +6,9 @@ import { planTbChecks } from "./tb_checks.ts";
 import { planTbSkeleton } from "./tb_skeleton.ts";
 import { MAX_NOTES_CHARS, NOTES_PATH } from "./update_notes.ts";
 import { editTexts, planEditText } from "./edit_text.ts";
-import { omittedContentRefusal } from "../omitted-content.ts";
-import { planReplaceLines } from "./replace_lines.ts";
-import { planWriteFile } from "./write_file.ts";
+import { omittedContentRefusal, withoutCopiedLineNumbers } from "../omitted-content.ts";
+import { planReplaceLines, separatorRefusal } from "./replace_lines.ts";
+import { planWriteFile, writeRefusal } from "./write_file.ts";
 import { staleRefusal } from "./edit_view.ts";
 import { splitLines } from "./util.ts";
 
@@ -40,6 +40,8 @@ export async function planFileChanges(tool: string, args: Record<string, unknown
 	if (tool === "update_notes" && (typeof args.content !== "string" || args.content.replace(/\r\n?/g, "\n").length > notesLimit)) return null;
 	const resolved = resolveInWorkspace(ctx.workspace, tool === "update_notes" ? NOTES_PATH : String(args.path ?? ""));
 	if (!resolved.ok) return null;
+	// RV4a: the preview strips copied line numbers exactly as write_file and replace_lines do, so it shows what is written.
+	if (tool === "write_file" || tool === "replace_lines") args = withoutCopiedLineNumbers(args, resolved.rel).args;
 	if (omittedContentRefusal(args.content, resolved.rel)) return null;
 	let before = "";
 	let isNew = false;
@@ -51,18 +53,23 @@ export async function planFileChanges(tool: string, args: Record<string, unknown
 	const text = typeof args.content === "string" ? args.content.replace(/\r\n?/g, "\n") : "";
 	const repair = (value: string) => /\.(v|sv|vh|svh)$/i.test(resolved.rel) ? autofixVerilog(value).text : value;
 	if (tool === "update_notes") return [{ path: resolved.rel, before, after: text, isNew }];
-	if (tool === "write_file") return typeof args.content === "string" ? [{ path: resolved.rel, before, after: planWriteFile(resolved.rel, args.content).text, isNew }] : null;
+	if (tool === "write_file") {
+		if (typeof args.content !== "string") return null;
+		const after = planWriteFile(resolved.rel, args.content).text;
+		return writeRefusal(ctx, resolved.rel, isNew ? undefined : before, after, false) ? null : [{ path: resolved.rel, before, after, isNew }];
+	}
 	if (isNew) return null;
 	if (tool === "edit_text") {
-		const texts = editTexts(args);
+		const texts = editTexts(args, before);
 		if (!texts.ok) return null;
-		const plan = planEditText(before, texts.oldText, texts.newText, /^(true|yes|1)$/i.test(String(args.replace_all ?? "")), resolved.rel);
+		const plan = planEditText(before, texts.oldText, texts.newText, !texts.recovered && /^(true|yes|1)$/i.test(String(args.replace_all ?? "")), resolved.rel);
 		return plan.ok ? [{ path: resolved.rel, before, after: repair(plan.after), isNew: false }] : null;
 	}
 	const count = splitLines(before).length;
 	const from = Number(args.from);
 	const to = Number(args.to);
 	if (!Number.isInteger(from) || !Number.isInteger(to) || from < 1 || to < from || to > count) return null;
+	if (separatorRefusal(args.content, resolved.rel, from, to)) return null;
 	const body = typeof args.content === "string" ? args.content : "";
 	const view = ctx.editViews?.get(resolved.rel);
 	if (view && view.text === before && staleRefusal(view, resolved.rel, from, to, body, count)) return null;

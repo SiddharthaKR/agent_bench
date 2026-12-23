@@ -103,7 +103,7 @@ describe("session branch option", () => {
 			const logCount = execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
 			expect(logCount).toBe("1");
 		} finally {
-			session.close();
+			await session.close();
 		}
 	});
 
@@ -161,7 +161,7 @@ describe("session branch option", () => {
 			const countAfterNoop = execFileSync("git", ["rev-list", "--count", "HEAD"], { cwd: repo, encoding: "utf8" }).trim();
 			expect(countAfterNoop).toBe("2");
 		} finally {
-			session.close();
+			await session.close();
 		}
 	});
 });

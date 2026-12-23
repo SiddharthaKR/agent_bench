@@ -62,3 +62,18 @@ it("keeps the model's thinking with a plain answer so the chat can show it", asy
 	const { session } = await run([{ content: "It describes the parts.", finish: "stop", reasoning: "Read the file, then sum it up." }]);
 	expect(events(session)).toContainEqual(expect.objectContaining({ type: "agent", text: "It describes the parts.", thinking: "Read the file, then sum it up." }));
 });
+
+// RFSoC board t03 c7880aa4-s2: tb_checks counted d = 5, 6, ... 107 until the reply limit, twice; the reply asked only for
+// "less text", so the same count came back. A cut-off body that repeats one step with a counting value says so.
+it("names a counting repetition in a cut-off call and asks for a few different cases", async () => {
+	const steps = Array.from({ length: 60 }, (_, i) => `\td = ${i + 5}; en = 1; tick;\n\tcheck_hex("q", q, ${i + 5});`).join("\n");
+	const { model } = await run([{ content: `@tool read_file\npath: tb.v\n---\n${steps}\n\td = 65; en`, finish: "length" }, { content: "Done.", finish: "stop" }]);
+	const reply = model.requests[1]!.messages.at(-1)!.content;
+	expect(reply).toContain("was cut off by the reply length limit");
+	expect(reply).toContain("Its text repeats one 2-line step 60 times with a counting value");
+	expect(reply).toContain("a few different cases");
+	// An ordinary long cut-off body keeps the plain message.
+	const plain = Array.from({ length: 60 }, (_, i) => `line ${["alpha", "beta", "gamma", "delta"][i % 4]} ${"x".repeat(i)}`).join("\n");
+	const { model: other } = await run([{ content: `@tool read_file\npath: tb.v\n---\n${plain}`, finish: "length" }, { content: "Done.", finish: "stop" }]);
+	expect(other.requests[1]!.messages.at(-1)!.content).not.toContain("repeats one");
+});

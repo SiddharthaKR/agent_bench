@@ -984,6 +984,7 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 			if (body.responseLanguage !== undefined && body.responseLanguage !== "ja") throw new HttpError(400, "Response language must be ja when provided.");
 			if (body.projectContext !== undefined && typeof body.projectContext !== "boolean") throw new HttpError(400, "Project understanding must be true or false.");
 			if (body.verifyAfterEdit !== undefined && typeof body.verifyAfterEdit !== "boolean") throw new HttpError(400, "Verify after edits must be true or false.");
+			if (body.tclCheck !== undefined && typeof body.tclCheck !== "boolean") throw new HttpError(400, "Safe Tcl check must be true or false.");
 			if (body.ipPins !== undefined && typeof body.ipPins !== "boolean") throw new HttpError(400, "IP pins up front must be true or false.");
 			if (body.compileAfterEdit !== undefined && typeof body.compileAfterEdit !== "boolean") throw new HttpError(400, "Compile after every edit must be true or false.");
 			if (body.vivadoLogDigest !== undefined && typeof body.vivadoLogDigest !== "boolean") throw new HttpError(400, "Vivado log digest must be true or false.");

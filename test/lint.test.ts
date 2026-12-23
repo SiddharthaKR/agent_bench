@@ -11,6 +11,17 @@ import type { Exec, ToolContext } from "../src/types.ts";
 const undriven = "Hint: output dout is never assigned, so it reads x. Assign dout itself.";
 
 describe("lintVerilog", () => {
+	// Daily H5, RFSoC board t03: replace_lines 1-5 put a whole testbench above the rest of the skeleton. The syntax error at
+	// line 63 was the old text after endmodule; the model toggled that one line for twelve calls.
+	it("says when text follows endmodule, outside any module", () => {
+		const tb = ["`timescale 1ns / 1ps", "module tb;", "  reg clk;", "  initial begin", "    $display(\"PASS\");", "    $finish;", "  end", "endmodule", "    end", "\t// TODO: add stimulus", "\tlocalparam SIZE=4;", "endmodule", ""].join("\n");
+		expect(lintVerilog(tb)[0]).toBe("Hint: lines 9-12 come after endmodule on line 8, outside any module (an earlier edit may have left part of the old file there). Delete them, or rewrite the whole file with write_file.");
+		const rtl = "module a(input x, output y);\n  assign y = x;\nendmodule\n  assign z = 1;\n";
+		expect(lintVerilog(rtl)).toContain("Hint: line 4 comes after endmodule on line 3, outside any module (an earlier edit may have left part of the old file there). Delete it, or rewrite the whole file with write_file.");
+		// Two modules, labels, directives and comments after endmodule are fine.
+		const ok = "module a(input x, output y);\n  assign y = x;\nendmodule : a\n// next\n/* block\n comment */\n`ifdef SIM\nmodule b;\nendmodule\n`endif\n";
+		expect(lintVerilog(ok).filter((h) => h.includes("after endmodule"))).toEqual([]);
+	});
 	it("gives no hints for clean synchronous Verilog", () => {
 		const clean = `module counter(input clk, input rst, output reg [7:0] count);
 			always @(posedge clk) begin

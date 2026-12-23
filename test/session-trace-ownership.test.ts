@@ -50,7 +50,7 @@ it.each(["single", "steer", "three", "unchecked", "question", "cancel", "missing
  try {
   let done = idle(session); session.send("request-1"); await done;
   if (scenario === "restart") {
-   const snapshot = JSON.parse(JSON.stringify(session.snapshot())); session.close();
+   const snapshot = JSON.parse(JSON.stringify(session.snapshot())); await session.close();
    session = await createSession({...options,id:"reopened"}); session.restore(snapshot);
    done = idle(session); session.send("request-2"); await done; sent = 2;
   }
@@ -89,7 +89,7 @@ it.each(["single", "steer", "three", "unchecked", "question", "cancel", "missing
   }
   if (scenario === "unchecked" || scenario === "cancel") expect(wt.verification).toBe("not-run");
   if (scenario === "question") { expect(wt.verification).toBe("not-applicable"); expect(detail.verification).toBeUndefined(); }
- } finally { session.close(); now.mockRestore(); await rm(root,{recursive:true,force:true}); }
+ } finally { await session.close(); now.mockRestore(); await rm(root,{recursive:true,force:true}); }
 }, 10000);
 
 it("loads historical event-only traces without requiring execution metadata", async () => {

@@ -3,29 +3,38 @@
  * keeps its conversation between messages, every tool call becomes an event
  * the screen can show, and edits can wait for the user's yes or no.
  */
+import { licenceNote, licenceStop, missingLicence } from "./tools/xilinx_digest.ts";
 import { createQuestionHandler } from "./tools/ask_user.ts";
 import { factoryTextJa } from "./factory/text-ja.ts";
 import { handoffFindingsOf } from "./shared/handoff.ts";
 import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
 import { reportCitationProblems, reportCitationRefusal } from "./report-citations.ts";
+import { checkFixClaims, FIX_EVIDENCE_REMINDER, successSentences, withholdFixClaims, withholdSuccessClaims } from "./fix-claims.ts";
+import { asksForChange, caseCoverage, caseDesign, openRequirements, limitsToNamedFiles, casesReminder, casesStatus, changeReminder, changeStatus, uncheckedStatus, missingRequestedChange, requestedParameterCases, type ParameterCase } from "./completion.ts";
 import { checkVivadoClaims, VIVADO_EVIDENCE_REMINDER, withholdVivadoClaims } from "./vivado-claims.ts";
+import { choicesReminder, choicesUnanswered } from "./choice-defaults.ts";
 import { shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { GENERATED_DIR, SKIP_DIRS } from "./tools/paths.ts";
 import { readFile } from "node:fs/promises";
+import { benchHeaders } from "./tbgen.ts";
 import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { makeLibraryContext } from "./error-library/index.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { hasUnsavedCode, invalidTool, loadAgent, SAVE_REMINDER, toAgentTool } from "./agent.ts";
 import { FILE_EDIT_TOOLS, planFileChanges, changedSince, snapshotFiles } from "./tools/file_changes.ts";
+import { scaffoldRefusal } from "./tools/tb_checks.ts";
+import { sectionCompileRegression } from "./tools/tb_compile_guard.ts";
+import { pythonStructureRefusal } from "./tools/python_structure.ts";
 import { lineDiff } from "./diff.ts";
 import { LoopGuard } from "./guard.ts";
-import { compactContext, createSummarizer, DEFAULT_CONTEXT_TOKENS, estimateMessagesTokens, fitContext, trimContext, type Summarizer } from "./context.ts";
+import { compactContext, ContextMeter, createSummarizer, DEFAULT_CONTEXT_TOKENS, estimateMessagesTokens, fitToLimit, serverPromptLimit, trimContext, type Summarizer } from "./context.ts";
 import type { ProtectedContext } from "./tools/edit_policy.ts";
 import { FailureDebugger } from "./debug-failure.ts";
-import { protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
+import { RepairProgress } from "./repair-progress.ts";
+import { asksOnlyForTestbench, asksToChangeTestbench, designUnderTestRefusal, givenBenchRefusal, looksLikeTestbench, protectedRefusal, smallFileRefusal } from "./tools/edit_policy.ts";
 import type { ServerConfig } from "./model.ts";
 import { createStreamFn, HARNESS_PROVIDER, makeModel, scriptedTextStream, scriptedToolCallStream } from "./model.ts";
 import { continuationOf, operationOf, retryOf, turnScopeOf, type TurnScope } from "./factory/auto.ts";
@@ -53,6 +62,8 @@ import { createRepoMapTool } from "./repo-map.ts";
 import { withIpReference } from "./tools/ip/bd.ts";
 import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
+import { tclCheck, withTclCheck } from "./tools/tcl_check.ts";
+import { withBlockDesignTools } from "./tools/block_design.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { buildProjectContext, CODING_WORKFLOW_GUIDANCE } from "./project-context.ts";
@@ -95,6 +106,8 @@ export interface SessionOptions {
 	factory?: boolean;
 	projectContext?: boolean;
 	verifyAfterEdit?: boolean;
+	/** RV6: the user turned on the safe Tcl check in Settings: tcl_check is offered and a .tcl edit counts as checkable. Off by default. */
+	tclCheck?: boolean;
 	notesLimit?: number;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;
@@ -151,13 +164,21 @@ const READ_ONLY_TOOLS = new Set([
 	"net_expect",
 	"propose_workflow",
 ]);
+/** RV1c: files a built-in tool can check (compile, run_sim, rtl_lint for HDL; vivado_build for HDL and constraints). */
+const BUILTIN_CHECKED_RE = /\.(?:v|sv|vh|svh|vhd|vhdl|xdc|sdc)$/i;
+/** RV1c: true when files changed and none of them can be checked here: no built-in check for its type, no project check. */
+export function noAvailableCheck(changed: readonly string[], projectChecks: number, requiredChecks?: readonly unknown[], tclCheck = false): boolean {
+	return changed.length > 0 && projectChecks === 0 && !requiredChecks && changed.every((rel) => !BUILTIN_CHECKED_RE.test(rel) && !(tclCheck && /\.tcl$/i.test(rel)));
+}
 const NET_REMOTE_TOOLS = new Set(["net_iperf", "net_counters", "net_capture", "net_latency"]);
 /** Names what the turn verdict still lacks; the generic text when it names nothing. */
-export function verificationReminder(verdict: import("./shared/api.ts").TurnVerdict): string {
-	if (verdict.state === "not-run" || verdict.remaining.length === 0) return VERIFY_AFTER_EDIT_REMINDER;
+export function verificationReminder(verdict: import("./shared/api.ts").TurnVerdict, bench?: { design: string; path: string }): string {
+	// RFSoC board t04 c7880aa4-s1: with simulation missing and no bench for the edited design, a ready bench to start from.
+	const start = bench ? ` No bench in this turn simulates ${bench.design}. Create one for the change and check the requested behaviour:\n@tool tb_skeleton\ndesign: ${bench.design}\npath: ${bench.path}\n@end\nThen add checks with tb_checks and run run_sim with both files.` : "";
+	if (verdict.state === "not-run" || verdict.remaining.length === 0) return `${VERIFY_AFTER_EDIT_REMINDER}${start}`;
 	const need = verdict.remaining.join(" and ");
 	const lead = verdict.state === "stale" ? `Files changed after the last check. Required ${need} has not run after the last edit.` : `Required ${need} has not run after the last edit.`;
-	return `${lead} Run it now and fix failures if possible; if it cannot run, say exactly why instead of claiming verification.`;
+	return `${lead}${start} Run it now and fix failures if possible; if it cannot run, say exactly why instead of claiming verification.`;
 }
 
 /**
@@ -177,13 +198,62 @@ export function factoryFinalText(final: import("./types.ts").FactoryFinal, ja = 
 	return `${lead}\n\n${ja ? factoryTextJa(final.text) : final.text}`;
 }
 
+/** A Verilog design file changed this turn (not a testbench) and a free path beside it for a new bench of its module. */
+async function benchForEditedDesign(changed: readonly string[], workspace: string): Promise<{ design: string; path: string } | undefined> {
+	for (const rel of changed) {
+		if (!/\.(?:v|sv)$/i.test(rel) || looksLikeTestbench(rel)) continue;
+		const headers = benchHeaders(await readFile(path.join(workspace, rel), "utf8").catch(() => "")) ?? [];
+		if (headers.length !== 1) continue;
+		const dir = path.posix.dirname(rel.replace(/\\/g, "/"));
+		for (let n = 1; n < 10; n++) {
+			const candidate = path.posix.join(dir, `tb_${headers[0]!.name}_check${n > 1 ? `_${n}` : ""}.sv`);
+			if (!existsSync(path.join(workspace, candidate))) return { design: rel.replace(/\\/g, "/"), path: candidate };
+		}
+	}
+	return undefined;
+}
+
 const PROJECT_FILE_RE = /[\w./\\-]+\.(?:v|sv|vh|svh|vhd|vhdl|xdc|tcl|py|ts|json|md)\b/i;
 /** A question or answer that names a project file, with no tool call yet in the turn: the answer would come from memory. */
 /** True when the text names a file that exists in the folder; a plan that proposes a new file names none. */
+/** Project files named in the text that exist, as project-relative paths (Daily t09). */
+function existingFilesNamed(text: string, folder: string): string[] {
+	const found: string[] = [];
+	for (const match of text.matchAll(new RegExp(PROJECT_FILE_RE.source, "gi"))) {
+		const resolved = path.resolve(folder, match[0]);
+		const rel = path.relative(folder, resolved).replace(/\\/g, "/");
+		if (resolved.startsWith(folder + path.sep) && existsSync(resolved) && statSync(resolved).isFile() && !found.includes(rel)) found.push(rel);
+	}
+	return found;
+}
+
+/**
+ * Daily t09, Codex review 8 (CR-15): the first files (at most `limit`) the text names that resolve inside the workspace,
+ * links included, and are small enough to read whole (8 KB). Judged from size metadata only: the contents are left to the
+ * guarded read_file call, and nothing outside the workspace is touched.
+ */
+function smallFilesNamed(text: string, workspace: string, limit: number): string[] {
+	const found: string[] = [];
+	for (const match of text.matchAll(new RegExp(PROJECT_FILE_RE.source, "gi"))) {
+		if (found.length >= limit) break;
+		const resolved = resolveInWorkspace(workspace, match[0]);
+		if (!resolved.ok || found.includes(resolved.rel)) continue;
+		const stat = statSync(resolved.abs, { throwIfNoEntry: false });
+		if (stat?.isFile() && stat.size <= 8_192) found.push(resolved.rel);
+	}
+	return found;
+}
+
 function namesExistingFile(text: string, folder: string): boolean {
 	for (const match of text.matchAll(new RegExp(PROJECT_FILE_RE.source, "gi"))) {
 		const resolved = path.resolve(folder, match[0]);
 		if (resolved.startsWith(folder) && existsSync(resolved)) return true;
+	}
+	// RFSoC board t01: a relative path under one of the project's own folders ("boards/.../base.bd") is about this project, even
+	// when that file does not exist: an answer that read nothing would have invented it.
+	for (const match of text.matchAll(/(?:^|[\s`'"(\[])((?:[\w-][\w.-]*\/)+[\w.-]+)/g)) {
+		const top = path.join(folder, match[1]!.split("/")[0]!);
+		if (top.startsWith(folder + path.sep) && existsSync(top) && statSync(top).isDirectory()) return true;
 	}
 	// REL3-A6 / C1: a module named by its project file's stem ("sync_fifo") is that file too (Qwen3 invented a port).
 	const words = new Set(text.match(/\b[A-Za-z_]\w{2,}\b/g) ?? []);
@@ -260,7 +330,8 @@ export interface ResumableSession extends Session {
 	snapshot(): SessionSnapshot;
 	restore(saved: SessionSnapshot): void;
 	compact(): Promise<void>;
-	close(): void;
+	/** Stops the working turn and resolves once nothing more is written. */
+	close(): Promise<void>;
 	setMode?(mode: SessionMode): void;
 	setEffort?(effort: ReasoningEffort | undefined): void;
 	getMode?(): SessionMode;
@@ -270,6 +341,10 @@ export interface ResumableSession extends Session {
 	proposeSkill?(walkthroughId: string, turn: number): Promise<LearnedSkillDraft>;
 	onHistoryChange?: () => void;
 }
+
+
+/** Daily H5: sent, without tools, after the loop guard stops a turn. The model sees English instructions in both editions. */
+const STOP_FINAL_INSTRUCTION = "Your tool calls were stopped because the same steps repeated. Write your final answer now, without tools, from what the tool results above show: cite the file and line for each fact, and say plainly what you could not find or check.";
 
 export async function createSession(options: SessionOptions): Promise<ResumableSession> {
 	let sessionBranch: string | undefined;
@@ -421,6 +496,20 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp([...specs, ...projectTools]));
 			specs.push(...projectTools);
 		}
+		// RV6: the safe Tcl check, only when the user turned it on and the agent can edit files.
+		const withTcl = specs.some((spec) => EDIT_TOOLS.has(spec.name)) ? withTclCheck(specs, options.tclCheck) : specs;
+		if (withTcl !== specs) {
+			systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp(withTcl));
+			specs = withTcl;
+		}
+		// IL4: block design commands for the FPGA agent, only when the folder has a Vivado project with a block design.
+		if (path.basename(options.agentDir) === "fpga") {
+			const withBd = await withBlockDesignTools(specs, options.workspace);
+			if (withBd !== specs) {
+				systemPrompt = systemPrompt.replace(renderToolHelp(specs), () => renderToolHelp(withBd));
+				specs = withBd;
+			}
+		}
 		// Which folder is open, so "this project", "here" and "the folder" mean something to the model.
 		const folderPath = path.resolve(options.workspace);
 		if (options.responseLanguage === "ja") systemPrompt += "\n\nRespond to the user in Japanese. Keep code, tool calls, commands, paths, identifiers and raw output unchanged.";
@@ -491,6 +580,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		};
 		/** The scope of an accepted request; an overview gets a new controller once per request and explanation-only tools. */
 		const scopeFor = (owner: number, request: string): TurnScope => {
+			ctx.widenSearch = !limitsToNamedFiles(request);
 			if (!isOverviewTurn(request)) {
 				overview = undefined;
 				return options.factory ? "any" : turnScopeOf(request);
@@ -508,6 +598,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const hostManager = new HostManager(path.resolve(options.workspace));
 		const ctx: ProtectedContext & HostToolContext & { smallFileLines?: number; hostCallApproved?: boolean; vivadoRoot?: string } = {
 			smallFileLines: agentFile.smallFileLines,
+			ja: options.responseLanguage === "ja",
 			protect: options.protect,
 			workspace: path.resolve(options.workspace),
 			exec: options.exec ?? realExec,
@@ -519,6 +610,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			hosts: options.hosts,
 			askRemote: options.askRemote,
 			hostManager,
+			tclCheck: specs.some((spec) => spec.name === tclCheck.name),
 		};
 		// Per-session reasoning effort overrides the server's extra.reasoning_effort; undefined keeps the server config.
 		let effort = options.effort;
@@ -537,6 +629,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let askFirst = options.askFirst;
 		let yolo = options.yolo === true;
 		let busy = false;
+		// close() waits for the working turn: nothing is written to the workspace or the runs folder after it resolves.
+		const idleWaiters: (() => void)[] = [];
 		let finalizing = false;
 		const afterFinalization: { text: string; turn: number; start: number }[] = [];
 		let guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
@@ -550,6 +644,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let factoryDispatchedFor: string | undefined;
 		/** The request whose first reply the harness wrote as a run_workflow call; once per request. */
 		let factoryRoutedFor: string | undefined;
+		/** The request whose named small files the harness reads first, and those still to read. */
+		let namedReads: { id: string; files: string[] } | undefined;
 		// A factory task waiting for the user to pick one of these Vivado projects; only the next request may continue it, once.
 		let pendingProject: { turn: number; task: string; candidates: string[]; choice: "project" | "target"; project?: string; findings?: import("./shared/handoff.ts").HandoffFindings } | undefined;
 		// REL3-A6 K3: the reviewed findings of a task continued by the user's validated answer, for that answer's request only.
@@ -567,14 +663,53 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let saved = false;
 		let reminded = false;
 		let verificationReminded = false;
+		let verificationReminderKey: string | undefined;
 		let readReminded = false;
 		let benchReminded = false;
+		let choicesReminded = false;
+		let changeReminded = false;
+		let casesReminded = false;
+		// What the last answer of the turn reports as not done; the turn's card carries it (never "passed").
+		let turnOpen: string[] = [];
+		// Daily H5 (RFSoC board t02): after the loop guard stops a turn, one model call without tools answers from the evidence;
+		// "pending" until that call, "asked" once it is made. No reminders follow it.
+		let stopFinal: { state: "none" | "pending" | "asked"; reason: string } = { state: "none", reason: "" };
+		// IL3b: failed results carrying Vivado's missing-licence error in this turn.
+		let licenceFailures = 0;
 		const unreadAnswers = new WeakSet<AgentMessage>();
 		let turnPrompt = "";
+		/** Files this session created (folded on Windows); everything else that exists was there before it. */
+		const sessionCreated = new Set<string>();
+		const foldPath = (rel: string) => process.platform === "win32" ? rel.toLowerCase() : rel;
+		/**
+		 * Codex CR-12 (c6d8-s2 t05): on a request that does not ask to change a testbench, a testbench that was in the project
+		 * before this session is the judge, so no edit tool changes it. Files the session creates stay editable.
+		 */
+		const givenBench = (tool: string, args: Record<string, unknown>): string | undefined => {
+			const target = args.path;
+			if (!["write_file", "edit_text", "replace_lines", "tb_checks", "tb_skeleton"].includes(tool) || typeof target !== "string") return undefined;
+			const resolved = resolveInWorkspace(ctx.workspace, target);
+			if (!resolved.ok) return undefined;
+			const key = foldPath(resolved.rel);
+			if (!existsSync(resolved.abs)) {
+				if (tool === "write_file" || tool === "tb_skeleton") sessionCreated.add(key);
+				return undefined;
+			}
+			if (tool === "tb_skeleton" || sessionCreated.has(key)) return undefined;
+			const request = activeRequest?.request ?? turnPrompt;
+			// RFSoC board c6d8-s2 t03: asked only for a testbench, the model rewrote the design it was testing. The design is kept.
+			if (!looksLikeTestbench(resolved.rel)) {
+				return tool !== "tb_checks" && /\.(?:v|sv|vh|svh|vhd|vhdl)$/i.test(resolved.rel) && asksOnlyForTestbench(request) ? designUnderTestRefusal(resolved.rel, options.responseLanguage === "ja") : undefined;
+			}
+			if (asksToChangeTestbench(request, [resolved.rel.split("/").at(-1) ?? ""])) return undefined;
+			return givenBenchRefusal(resolved.rel, options.responseLanguage === "ja");
+		};
 		const summarizer: Summarizer = options.summarizer ?? ((prompt) => createSummarizer(currentServer, options.fetchFn)(prompt));
 		let compaction: { upToCount: number; summary: AgentMessage } | undefined;
 		/** After a failed summary, trim only until the conversation has grown this far, instead of failing again every turn. */
 		let summaryPausedUntil = 0;
+		// RV3: the session's token estimate, calibrated by each request's reported prompt tokens.
+		const contextMeter = new ContextMeter();
 		const applyCompaction = (messages: AgentMessage[]): AgentMessage[] => {
 			if (!compaction || messages.length <= compaction.upToCount) return messages;
 			const firstUser = messages.findIndex((m) => m.role === "user");
@@ -589,6 +724,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		/** Why a call did not run, by tool call id. */
 		const refused = new Map<string, StepStatus>();
 		const steps = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+		// Codex CR-04: each simulation that ran, with its inputs' text read when it finished, so a later edit does not change
+		// what it is said to have run.
+		const simRuns = new Map<string, Promise<import("./completion.ts").CaseRun>>();
+		// TB-R4: the files each bench was last compiled or simulated with, to compile a proposed edit the same way.
+		const benchInputs = new Map<string, string[]>();
+		// TB-R5: repairs without progress, per simulated file set; an applied edit since the last simulation makes a repair.
+		const repairs = new RepairProgress();
+		let editedSinceSim = false;
+		const inputKey = (rel: string) => path.posix.normalize(rel.replace(/\\/g, "/")).replace(/^\.\//, "");
 		const proposals = new Map<string, Extract<SessionEvent, { type: "proposal" }>>();
 		/** Contents of each file a call may write, taken just before it runs. */
 		const plannedBefore = new Map<string, Map<string, string | null>>();
@@ -613,8 +757,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				...(speed !== undefined ? { tokensPerSec: speed } : {}),
 			};
 		};
-		const executionWalkthrough = (owner: number, end = events.length) => {
+		const executionWalkthrough = (owner: number, end = events.length, open: readonly string[] = []) => {
 			return buildWalkthrough({
+				...(open.length ? { open } : {}),
 				id: nextId("w"), events: events.slice(currentTurnStart, end),
 				...executionMetrics(owner), checkTools: projectToolNames,
 				...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}),
@@ -650,9 +795,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			}
 		};
 		const nextId = (prefix: string) => `${prefix}${++counter}`;
-		const requestApproval = async (request: Omit<Extract<SessionEvent, { type: "proposal" }>, "state">, ask: boolean): Promise<boolean> => {
-			const proposal = { ...request, state: ask && !yolo ? "pending" as const : "accepted" as const };
+		// `always` (IL4 bd_apply) asks even when the user chose to allow everything.
+		const requestApproval = async (request: Omit<Extract<SessionEvent, { type: "proposal" }>, "state">, ask: boolean, always = false): Promise<boolean> => {
+			const proposal = { ...request, state: ask && (always || !yolo) ? "pending" as const : "accepted" as const };
 			proposals.set(proposal.id, proposal);
+			if (request.isNew && request.kind !== "command") {
+				const created = resolveInWorkspace(ctx.workspace, request.path);
+				if (created.ok) sessionCreated.add(foldPath(created.rel));
+			}
 			if (proposal.state === "accepted") {
 				emit(proposal);
 				return true;
@@ -668,6 +818,17 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			if (busy) emit({ type: "status", state: "working" });
 			if (accepted && step) emit({ ...step, status: "running" });
 			return accepted;
+		};
+		// IL4: bd_apply always asks before it touches the project, on its own step's card, with the difference seen on a
+		// copy and the Tcl.
+		let bdApplyCall: string | undefined;
+		ctx.approveBlockDesign = ({ bd, xpr, tcl, difference }) => {
+			const ja = options.responseLanguage === "ja";
+			return requestApproval({
+				type: "proposal", id: bdApplyCall ?? nextId("bd"), path: `bd_apply: ${bd}`, kind: "command",
+				label: ja ? `ブロックデザインに適用 (${xpr})` : `Apply to block design (${xpr})`,
+				command: `${ja ? "コピーで確認した差分" : "Difference seen on a copy"}:\n${difference}\n\nTcl:\n${tcl}`, isNew: false, diff: lineDiff("", difference),
+			}, true, true);
 		};
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
 		// A guard's instruction goes to the model verbatim; the feed shows it in the session's language.
@@ -834,11 +995,33 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					trace.write({ type: "note", text: "Project overview: repo_map routed by the harness." });
 					return scriptedToolCallStream(model, { id: `overview-map-${overview.turn}`, name: "repo_map", arguments: {} });
 				}
+				// Daily (RFSoC board t09, 0/6 rounds): a change request names a small project file, and the model ran Vivado or asked the
+				// user for the file instead of opening it. The request's first replies read the named files (at most two, each
+				// small enough to read whole), as real read_file calls through every tool gate; no model call is spent on them.
+				if (!options.factory && !overview && mode !== "plan" && owner && activeSpecs.some((spec) => spec.name === "read_file")) {
+					const prior = context.messages.at(-1) as { role?: string; toolCallId?: string } | undefined;
+					if (prior?.role === "user" && namedReads?.id !== owner.id) {
+						namedReads = { id: owner.id, files: turnScope === "any" && asksForChange(owner.request) ? smallFilesNamed(owner.request, folderPath, 2) : [] };
+					}
+					const routed = prior?.role === "user" || prior?.role === "toolResult" && String(prior.toolCallId ?? "").startsWith(`named-read-${owner.id}-`);
+					if (namedReads?.id === owner.id && namedReads.files.length && routed) {
+						const file = namedReads.files.shift()!;
+						trace.write({ type: "note", text: `The request names ${file}: read by the harness before the first model call.` });
+						return scriptedToolCallStream(model, { id: `named-read-${owner.id}-${file}`, name: "read_file", arguments: { path: file } });
+					}
+				}
 				// The agent core records a tool-set change (plan mode, K1 turn scope) as an extra empty system message; only the
 				// first system message carries the prompt, so the prompt is sent once.
 				const firstSystem = context.messages.findIndex((m) => m.role === "system");
 				const kept = context.messages.filter((m, i) => !(m.role === "system" && i !== firstSystem && !(typeof m.content === "string" ? m.content : "").trim()));
 				// Project overview: when the budget is spent, one real model call with no tools writes the answer from the evidence.
+				if (stopFinal.state === "pending") {
+					stopFinal.state = "asked";
+					trace.write({ type: "note", text: `Loop guard: ${stopFinal.reason} One final answer call without tools.` });
+					const finalPrompt = withProfile(scopedPrompt([], `\n\n${STOP_FINAL_INSTRUCTION} (${stopFinal.reason})`));
+					const messages = kept.map((m) => m.role === "system" ? { ...m, content: finalPrompt } : m);
+					return makeStream(currentServer, [])(model, { ...context, messages }, streamOptions);
+				}
 				if (overview && overviewSpent()) {
 					overview.final = "asked";
 					settleOverviewReminders();
@@ -865,13 +1048,22 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return messages;
 					}
 					const promptNow = activePrompt();
-					const base = applyCompaction(trimContext(messages));
+					// RV3: nothing is trimmed by age. A request that fits is sent whole; one that does not loses old output first,
+					// then whole old steps, and is compacted only if that still cannot fit.
+					const base = applyCompaction(messages);
 					const budget = currentServer.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+					const limit = serverPromptLimit(currentServer);
 					// REL3-A6 / C1: the current request survives fitting; the session's first one was the only request kept before.
 					const current = base.findLast((message) => requestOwners.has(message));
 					const keep = current ? [current] : [];
-					if (estimateMessagesTokens(base, promptNow) <= Math.floor(budget * 0.85)) {
-						return fitContext(base, { budget, systemPrompt: promptNow, keep });
+					const ja = options.responseLanguage === "ja";
+					const fitted = fitToLimit(base, { limit, systemPrompt: promptNow, keep, meter: contextMeter, ja });
+					// Recorded for the trace only; the model is not told.
+					if (!fitted.whole) trace.write({ type: "context", shortened: fitted.shortened, dropped: fitted.dropped, estimate: fitted.estimate, limit });
+					if (fitted.dropped > 0) overview?.controller.noteContextPressure();
+					if (fitted.estimate <= limit) {
+						contextMeter.noteSent(fitted.messages, promptNow);
+						return fitted.messages;
 					}
 					overview?.controller.noteContextPressure();
 					const result = await compactContext(base, { budget, systemPrompt: promptNow, summarizer, skipSummary: messages.length < summaryPausedUntil, keep });
@@ -887,7 +1079,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						note(text, "bad", result.error);
 						trace.write({ type: "note", text, ...(result.error ? { error: result.error } : {}) });
 					}
-					return result.messages;
+					const sent = fitToLimit(result.messages, { limit, systemPrompt: promptNow, keep, meter: contextMeter, ja }).messages;
+					contextMeter.noteSent(sent, promptNow);
+					return sent;
 				},
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
 				const before = plannedBefore.get(toolCall.id);
@@ -911,6 +1105,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					text = `${text}\nNote: ${target} is over 5 MB and is not restorable by checkpoints.`;
 					changed = true;
 				}
+				// IL3b: a missing licence is the machine's; the first time says so, the second ends the turn's tool calls.
+				if (missingLicence(text, isError)) {
+					const ja = options.responseLanguage === "ja";
+					licenceFailures++;
+					if (licenceFailures === 1) text = `${text}\n${licenceNote(ja)}`;
+					else if (stopFinal.state === "none") {
+						stopFinal = { state: "pending", reason: licenceStop(ja) };
+						reminded = verificationReminded = readReminded = benchReminded = changeReminded = casesReminded = true;
+						trace.write({ type: "guard", tool: toolCall.name, reason: "missing Vivado licence" });
+						text = `${text}\n${licenceStop(ja)}`;
+					}
+					changed = true;
+				}
 				if (compileAfterEditEnabled(path.basename(options.agentDir), agentFile.compileAfterEdit, options.compileAfterEdit)) {
 					const compiled = await compileAfterEdit(toolCall.name, (args ?? {}) as Record<string, unknown>, isError, ctx);
 					if (compiled) {
@@ -921,13 +1128,24 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				// D4: fingerprint, waveform window, bench or design verdict and regression for a chat simulation.
 				const editedPath = (args as { path?: unknown } | undefined)?.path;
 				if (!isError && typeof editedPath === "string" && CODE_EDIT_TOOLS.has(toolCall.name)) failureDebug.noteEdit(editedPath);
+				if (!isError && (CODE_EDIT_TOOLS.has(toolCall.name) || toolCall.name === "tb_checks")) editedSinceSim = true;
 				let diagnosed = false;
 				if (toolCall.name === "run_sim") {
 					const sim = (result.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
 					const files = String((args as { files?: unknown } | undefined)?.files ?? "").split(/\s+/).filter(Boolean);
-					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), ...(sim?.startedAt !== undefined ? { startedAt: sim.startedAt } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [] }).catch(() => undefined);
+					const debug = await failureDebug.afterSim({ workspace: ctx.workspace, files, ok: !isError, ...(sim ? { status: sim.status } : {}), ...(sim?.startedAt !== undefined ? { startedAt: sim.startedAt } : {}), text, turn: activeTurn, protectedFiles: ctx.protect ?? [], ...(options.responseLanguage === "ja" ? { ja: true } : {}) }).catch(() => undefined);
 					if (debug?.text) { text = `${text}\n${debug.text}`; changed = true; }
 					diagnosed = debug?.diagnosed === true;
+					const stalled = repairs.note(files, sim, editedSinceSim, text.split("\n").slice(1).join("\n"), options.responseLanguage === "ja");
+					editedSinceSim = false;
+					if (stalled && stopFinal.state === "none") {
+						// The next model call answers without tools; reminders would only ask for more calls.
+						stopFinal = { state: "pending", reason: stalled };
+						reminded = verificationReminded = readReminded = benchReminded = changeReminded = casesReminded = true;
+						trace.write({ type: "guard", tool: toolCall.name, reason: "repairs without progress" });
+						text = `${text}\n${stalled}`;
+						changed = true;
+					}
 				}
 				const hint = guard.noteResult({ name: toolCall.name, args: (args ?? {}) as Record<string, string | number> }, !isError, text);
 				if (hint && !diagnosed) {
@@ -948,7 +1166,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
+				if (toolCall.name === "bd_apply") bdApplyCall = toolCall.id;
 				const typed = (args ?? {}) as Record<string, string | number>;
+				// Daily H5: after the loop guard stopped the turn, nothing runs, an unreadable call included; once the final
+				// answer call was made, any call ends the turn.
+				if (stopFinal.state !== "none") {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: stopFinal.reason, stop: stopFinal.state === "asked" });
+					return { block: true, reason: stopFinal.reason, ...(stopFinal.state === "asked" ? { terminate: true } : {}) };
+				}
 				// Project overview: nothing runs once the budget is spent or the final summary was asked for, including the rest
 				// of a multi-call reply and an unreadable call.
 				if (overview && (overview.final !== "none" || overviewSpent())) {
@@ -975,9 +1201,21 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (!verdict.allow) {
 					refused.set(toolCall.id, "blocked");
 					trace.write({ type: "guard", tool: toolCall.name, reason: verdict.reason });
+					if (verdict.stop && !overview) {
+						// The next model call answers without tools; reminders would only ask for more calls.
+						stopFinal = { state: "pending", reason: verdict.reason };
+						reminded = verificationReminded = readReminded = benchReminded = changeReminded = casesReminded = true;
+						return { block: true, reason: verdict.reason };
+					}
 					return { block: true, reason: verdict.reason, terminate: verdict.stop };
 				}
 				if (mcpNames.has(toolCall.name)) return undefined;
+				const benchRefusal = givenBench(toolCall.name, typed);
+				if (benchRefusal) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: looksLikeTestbench(String(typed.path ?? "")) ? "existing testbench kept" : "design under test kept" });
+					return { block: true, reason: benchRefusal };
+				}
 				const refusal = protectedRefusal(toolCall.name, typed, ctx) ?? await smallFileRefusal(toolCall.name, typed, ctx.workspace, agentFile.smallFileLines);
 				if (refusal) {
 					refused.set(toolCall.id, "blocked");
@@ -1128,6 +1366,20 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					: delegation
 					? { path: `ask_agent: ${String(typed.agent ?? "")}`, before: "", after: String(typed.content ?? ""), isNew: true }
 					: (plannedFiles = await planFileChanges(toolCall.name, typed, ctx, notesLimit))?.[0];
+				// Review TB-R1: a raw edit to a generated bench may change only its CHECKS section; refused before any preview.
+				const scaffoldBlock = plannedFiles?.[0] && scaffoldRefusal(toolCall.name, plannedFiles[0], activeRequest?.request ?? turnPrompt, options.responseLanguage === "ja");
+				if (scaffoldBlock) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: "generated bench structure kept" });
+					return { block: true, reason: scaffoldBlock };
+				}
+				// t08 493466b-s1: an edit that leaves a Python block broken (orphan decorator or else) is refused before preview.
+				const pythonBlock = plannedFiles?.[0] && pythonStructureRefusal(plannedFiles[0], options.responseLanguage === "ja");
+				if (pythonBlock) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: "python block structure kept" });
+					return { block: true, reason: pythonBlock };
+				}
 				if (preview && (!delegation || askFirst || yolo)) {
 					const accepted = await requestApproval({
 						type: "proposal",
@@ -1147,6 +1399,17 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 				}
 				if (isEdit) {
+					// TB-R4: after approval (a rejected edit runs no compiler) and before the bytes are rechecked below, an edit
+					// that would stop a compiling generated bench from compiling is refused; the file stays as it is. The compiler
+					// runs only for a bench this session already compiled or simulated with its own tools.
+					const compileBlock = plannedFiles?.[0] && await sectionCompileRegression(ctx, plannedFiles[0], benchInputs.get(inputKey(plannedFiles[0].path)), options.responseLanguage === "ja", specs.some((spec) => spec.name === "compile" || spec.name === "run_sim"));
+					if (compileBlock) {
+						refused.set(toolCall.id, "blocked");
+						const card = proposals.get(toolCall.id);
+						if (card) emit({ ...card, state: "rejected" });
+						trace.write({ type: "guard", tool: toolCall.name, reason: "generated bench would stop compiling" });
+						return { block: true, reason: compileBlock };
+					}
 					// Every file the call will write, resolved the same way as for the approval card.
 					const relPath = toolCall.name === "update_notes" ? NOTES_PATH : String(typed.path ?? "");
 					const resolved = resolveInWorkspace(ctx.workspace, relPath);
@@ -1211,7 +1474,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					executionGenerationMs = 0;
 					executionUsageEstimated = false;
 					publishExecution(activeTurn, null, true);
-					saved = reminded = verificationReminded = readReminded = benchReminded = false;
+					saved = reminded = verificationReminded = readReminded = benchReminded = changeReminded = casesReminded = false;
+					verificationReminderKey = undefined;
+					turnOpen = [];
+					stopFinal = { state: "none", reason: "" };
+					licenceFailures = 0;
+					simRuns.clear();
 				}
 			}
 			if (event.type === "message_end" && event.message.role !== "assistant") session.onHistoryChange?.();
@@ -1222,6 +1490,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					modelCalls++;
 					outputTokens += message.usage.output;
 					lastContextTokens = message.usage.input;
+					contextMeter.noteReported(message.usage.input);
 					emit({ type: "usage", modelCalls, contextTokens: message.usage.input, outputTokens, server: currentServerName, model: currentServer.model, ...usageLimits(currentServer) });
 				}
 				const reasoning = message.content.filter((b) => b.type === "thinking").map((b) => (b as { thinking: string }).thinking);
@@ -1265,6 +1534,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						agent.followUp({ role: "user", content: READ_BEFORE_ANSWER_REMINDER, timestamp: Date.now() });
 						return;
 					}
+					// RFSoC board t01: an answer to "which values can I choose" that states values but nothing about choosing. One reminder.
+					if (!choicesReminded && !options.factory && message.provider !== HARNESS_PROVIDER) {
+						const found = choicesUnanswered(turnPrompt, text.join("\n"));
+						if (found) {
+							choicesReminded = true;
+							unreadAnswers.add(message);
+							agent.state.messages = agent.state.messages.filter(item => item !== message);
+							trace.write({ type: "guard", reason: choicesReminder(found, false), stop: false });
+							guardNote(choicesReminder(found, false), "選べる値を尋ねる依頼に、使われている値だけを答えていたため、値の渡り先をたどって選択肢を探すようモデルに求めました。");
+							agent.followUp({ role: "user", content: choicesReminder(found, options.responseLanguage === "ja"), timestamp: Date.now() });
+							return;
+						}
+					}
 					// REL3-A6 K2: an answer that says what a bench expects needs that bench read in this turn, and one that says what a
 					// bench run gave needs that run. One bounded reminder; then the unsupported sentences are withheld from the
 					// answer, the history and so the handoff, with a localized note and no further model call.
@@ -1275,42 +1557,130 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						for (const e of events.slice(currentTurnStart)) if (e.type === "step") latest.set(e.id, e);
 						const claims = checkBenchClaims(text.join("\n"), [...latest.values()]);
 						const vivado = checkVivadoClaims(text.join("\n"), [...latest.values()]);
-						const benchOut = claims.some((c) => c.verdict !== "supported"), vivadoOut = vivado.some((c) => !c.supported);
-						if (benchOut || vivadoOut) {
+						// A fix claim is supported by a file change anywhere in the session, not only this turn.
+						const sessionSteps = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+						for (const e of events) if (e.type === "step") sessionSteps.set(e.id, e);
+						const fixes = checkFixClaims(text.join("\n"), [...sessionSteps.values()]);
+						const benchOut = claims.some((c) => c.verdict !== "supported"), vivadoOut = vivado.some((c) => !c.supported), fixOut = fixes.some((c) => !c.supported);
+						if (benchOut || vivadoOut || fixOut) {
 							{
 								if (!benchReminded) {
 									benchReminded = true;
+									// The fix-claim reminder already asks for the change: one such reminder per turn.
+									if (fixOut) changeReminded = true;
 									unreadAnswers.add(message);
 									agent.state.messages = agent.state.messages.filter(item => item !== message);
-									const reminder = [benchOut ? BENCH_EVIDENCE_REMINDER : "", vivadoOut ? VIVADO_EVIDENCE_REMINDER : ""].filter(Boolean).join("\n\n");
+									const reminder = [benchOut ? BENCH_EVIDENCE_REMINDER : "", vivadoOut ? VIVADO_EVIDENCE_REMINDER : "", fixOut ? FIX_EVIDENCE_REMINDER : ""].filter(Boolean).join("\n\n");
 									trace.write({ type: "guard", reason: reminder, stop: false });
 									guardNote(reminder, [
 										benchOut ? "回答がテストベンチの期待や結果に触れていましたが、このターンでベンチを読んでも実行してもいなかったため、該当するベンチを読んでから答えるようモデルに求めました。" : "",
-										vivadoOut ? "回答が Vivado での検証・保存・ビルドの結果に触れていましたが、このターンで Vivado は実行されていなかったため、書いた内容と未実行であることを答えるようモデルに求めました。" : "",
+										vivadoOut ? "回答が Vivado での検証・保存・ビルドの結果に触れていましたが、このターンで成功した Vivado の実行がなかったため、書いた内容と未実行であることを答えるようモデルに求めました。" : "",
+										fixOut ? "回答は修正済みと述べていましたが、ファイルは変更されていなかったため、修正するか、何も変更していないことを明記するようモデルに求めました。" : "",
 									].filter(Boolean).join("\n"));
 									agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
 									return;
 								}
-								withheld = withholdVivadoClaims(benchOut ? withholdBenchClaims(text.join("\n").trim(), claims, options.responseLanguage === "ja") : text.join("\n").trim(), vivado, options.responseLanguage === "ja");
-								trace.write({ type: "guard", reason: "unsupported claim withheld", stop: false, withheld: [...claims.filter((c) => c.verdict !== "supported"), ...vivado.filter((c) => !c.supported)] });
+								const ja = options.responseLanguage === "ja";
+								withheld = withholdFixClaims(withholdVivadoClaims(benchOut ? withholdBenchClaims(text.join("\n").trim(), claims, ja) : text.join("\n").trim(), vivado, ja), fixes, ja);
+								trace.write({ type: "guard", reason: "unsupported claim withheld", stop: false, withheld: [...claims.filter((c) => c.verdict !== "supported"), ...vivado.filter((c) => !c.supported), ...fixes.filter((c) => !c.supported)] });
 								const blocks = message.content.filter((b) => b.type !== "text");
 								message.content = [{ type: "text", text: withheld }, ...blocks] as typeof message.content;
 							}
 						}
 					}
-					if (mode !== "plan" && options.verifyAfterEdit === true && !verificationReminded) {
-						// Same function as the walkthrough card, over this turn's events so far.
-						const verdict = buildWalkthrough({ id: "verdict", events: events.slice(currentTurnStart), modelCalls: 0, seconds: 0, checkTools: projectToolNames, ...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}) })?.verdict;
-						if (verdict && (verdict.state === "not-run" || verdict.state === "stale" || verdict.state === "incomplete" && verdict.remaining.length > 0)) {
-							verificationReminded = true;
-							const reminder = verificationReminder(verdict);
-							trace.write({ type: "guard", reason: reminder, stop: false });
-							guardNote(reminder, "最後の編集の後に必要な検証がまだ実行されていないため、実行するようモデルに求めました。");
-							agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
-							return;
+					// Daily H8: a change or repair request with no changed project file in this turn. One bounded reminder, then the
+					// answer carries a status line. Judged from the request and real file events, not the answer's wording.
+					const requested = operationOf(turnPrompt);
+					const changedNow = events.slice(currentTurnStart).flatMap((e) => e.type === "file" ? [e.path] : []);
+					const changeMissing = mode !== "plan" && canWrite && turnScope === "any" && !options.factory && message.provider !== HARNESS_PROVIDER && asksForChange(turnPrompt) && missingRequestedChange(requested, changedNow);
+					if (changeMissing && !changeReminded) {
+						changeReminded = true;
+						unreadAnswers.add(message);
+						agent.state.messages = agent.state.messages.filter(item => item !== message);
+						const unchanged = existingFilesNamed(turnPrompt, folderPath).filter((rel) => !changedNow.includes(rel));
+						const reminder = changeReminder(requested, false, unchanged);
+						trace.write({ type: "guard", reason: reminder, stop: false });
+						guardNote(reminder, changeReminder(requested, true, unchanged));
+						agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
+						return;
+					}
+					// Daily H4: parameter values the request reports ("fails when LIMIT is 8") must be set by a simulation in this
+					// turn. A passing default run does not cover them. One reminder when a simulator is available, then a status.
+					// Also when nothing was changed: "already fixed, the simulation passed" is exactly that claim (c6d8-s1 t05).
+					let casesOpen: ParameterCase[] = [];
+					let casesFailing: ParameterCase[] = [];
+					if (mode !== "plan" && !options.factory && message.provider !== HARNESS_PROVIDER && ["debug", "modify", "verify"].includes(requested)) {
+						const turnSteps = new Map<string, Extract<SessionEvent, { type: "step" }>>();
+						for (const e of events.slice(currentTurnStart)) if (e.type === "step") turnSteps.set(e.id, e);
+						const hdl = (rel: string) => /\.(?:v|sv|vh|svh|vhd|vhdl)$/i.test(rel);
+						const touched = new Set([...changedNow, ...[...turnSteps.values()].flatMap((st) => st.status === "ok" && st.target && (st.tool === "read_file" || EDIT_TOOLS.has(st.tool)) ? [st.target] : [])].filter(hdl));
+						const readText = (rel: string) => readFile(path.join(folderPath, rel), "utf8").catch(() => "");
+						const touchedFiles = await Promise.all([...touched].map(async (rel) => ({ rel, text: await readText(rel) })));
+						const cases = requestedParameterCases(turnPrompt, touchedFiles.map((file) => file.text));
+						if (cases.length) {
+							// Only simulations that ran count, as their inputs were then; one that failed exercised a case, not passed it.
+							// A run before the turn's last design change says nothing about the design as it is now (Codex CR-04).
+							const lastDesign = events.findLastIndex((e, i) => i >= currentTurnStart && e.type === "file" && hdl(e.path) && !looksLikeTestbench(e.path));
+							const runs = (await Promise.all([...turnSteps.keys()].flatMap((id) => simRuns.get(id) ?? []))).filter((run) => run.at > lastDesign);
+							({ open: casesOpen, failing: casesFailing } = caseCoverage(cases, runs));
+							if (casesOpen.length && !casesReminded && specs.some((spec) => spec.name === "run_sim")) {
+								casesReminded = true;
+								unreadAnswers.add(message);
+								agent.state.messages = agent.state.messages.filter(item => item !== message);
+								const design = caseDesign(casesOpen, touchedFiles);
+								const reminder = casesReminder(casesOpen, false, design);
+								trace.write({ type: "guard", reason: reminder, stop: false });
+								guardNote(reminder, casesReminder(casesOpen, true, design));
+								agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
+								return;
+							}
 						}
 					}
-					const answer = withheld ?? text.join("\n").trim();
+					// RV1c: every file changed this turn is of a type no built-in tool checks (compile, run_sim and vivado_build cover
+					// HDL and constraints) and the project lists no check, so a reminder can only buy a pointless call (t08, t09). The
+					// answer then says the change was not checked instead.
+					const changedSet = [...new Set(changedNow)];
+					const uncheckable = noAvailableCheck(changedSet, projectToolNames.size, project.config.requiredChecks, ctx.tclCheck);
+					let uncheckedFiles: string[] = [];
+					if (mode !== "plan" && options.verifyAfterEdit === true && (uncheckable || !verificationReminded)) {
+						// Same function as the walkthrough card, over this turn's events so far.
+						const verdict = buildWalkthrough({ id: "verdict", events: events.slice(currentTurnStart), modelCalls: 0, seconds: 0, checkTools: projectToolNames, ...(project.config.requiredChecks ? { requiredChecks: project.config.requiredChecks } : {}) })?.verdict;
+						const unverified = !!verdict && (verdict.state === "not-run" || verdict.state === "stale" || verdict.state === "incomplete" && verdict.remaining.length > 0);
+						if (uncheckable) {
+							if (unverified) {
+								uncheckedFiles = changedSet;
+								trace.write({ type: "guard", reason: "verification reminder skipped: no available check covers the changed files", stop: false, files: changedSet });
+							}
+						} else {
+							const bench = verdict?.remaining.includes("simulation") && specs.some((spec) => spec.name === "run_sim") && specs.some((spec) => spec.name === "tb_skeleton") ? await benchForEditedDesign(changedNow, folderPath) : undefined;
+							const key = verdict ? `${verdict.state}:${verdict.remaining.join(",")}` : "";
+							// One reminder; a second only when a check ran since (the verdict changed) and a bench can be named.
+							if (verdict && unverified && (verificationReminderKey === undefined || bench && key !== verificationReminderKey)) {
+								verificationReminded = verificationReminderKey !== undefined;
+								verificationReminderKey = key;
+								const reminder = verificationReminder(verdict, bench);
+								trace.write({ type: "guard", reason: reminder, stop: false });
+								guardNote(reminder, "最後の編集の後に必要な検証がまだ実行されていないため、実行するようモデルに求めました。");
+								agent.followUp({ role: "user", content: reminder, timestamp: Date.now() });
+								return;
+							}
+						}
+					}
+					// Codex CR-09: when this turn's evidence says the request is not done (no requested change, or reported cases no
+					// passing simulation set), a sentence saying the result works leaves the answer and the history; the rest stays.
+					if ((changeMissing || casesOpen.length || casesFailing.length) && !options.factory && message.provider !== HARNESS_PROVIDER) {
+						const base = withheld ?? text.join("\n").trim();
+						const success = successSentences(base);
+						if (success.length) {
+							withheld = withholdSuccessClaims(base, success, options.responseLanguage === "ja");
+							trace.write({ type: "guard", reason: "success claim contradicted by this turn's evidence withheld", stop: false, withheld: success });
+							const blocks = message.content.filter((b) => b.type !== "text");
+							message.content = [{ type: "text", text: withheld }, ...blocks] as typeof message.content;
+						}
+					}
+					turnOpen = openRequirements(casesOpen, casesFailing, changeMissing, options.responseLanguage === "ja");
+					const answer = [withheld ?? text.join("\n").trim(), changeMissing ? changeStatus(options.responseLanguage === "ja") : "", casesOpen.length || casesFailing.length ? casesStatus(casesOpen, options.responseLanguage === "ja", casesFailing) : "", uncheckedFiles.length ? uncheckedStatus(uncheckedFiles, options.responseLanguage === "ja") : ""].filter(Boolean).join("\n\n");
+					if (changeMissing) trace.write({ type: "guard", reason: "requested change missing at the final answer", stop: false });
 					const thought = reasoning.join("\n\n").trim();
 					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(thought ? { thinking: thought } : {}), ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
 					// A reply that hit the reply-token limit looks finished but is not: say so.
@@ -1359,6 +1729,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				}
 				trace.write({ type: "tool_result", tool: event.toolName, ok: !event.isError, ms: event.durationMs ?? 0, text: result, ...(netResult ? { netResult } : {}), ...(plotData ? { plotData } : {}) });
 				if (step) emit({ ...step, status, result, ...(buildEvidence ? { buildEvidence } : {}), ...(event.durationMs !== undefined ? { ms: Math.round(event.durationMs) } : {}), ...(netResult ? { netResult } : {}), ...(inputs ? { inputs } : {}), ...(revision ? { revision } : {}), ...(simOutcome ? { simOutcome } : {}), ...(plotData ? { plotData } : {}), ...(workflowDraft ? { workflowDraft } : {}) });
+				if (event.toolName === "run_sim" && inputs?.length && (simOutcome?.status === "passed" || simOutcome?.status === "failed")) {
+					const passed = simOutcome.status === "passed" && status === "ok";
+					const at = events.length;
+					simRuns.set(event.toolCallId, Promise.all(inputs.map((rel) => readFile(path.join(folderPath, rel), "utf8").catch(() => ""))).then((texts) => ({ passed, texts, at })));
+				}
+				if ((event.toolName === "run_sim" || event.toolName === "compile") && inputs?.length) for (const rel of inputs) benchInputs.set(inputKey(rel), inputs);
 				const changedPaths = actualChanges.get(event.toolCallId);
 				actualChanges.delete(event.toolCallId);
 				if (changedPaths) {
@@ -1382,8 +1758,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			saved = false;
 			reminded = false;
 			verificationReminded = false;
+			verificationReminderKey = undefined;
 			readReminded = false;
 			benchReminded = false;
+			choicesReminded = false;
 			turnPrompt = text;
 			questions.reset();
 			guard = new LoopGuard({ maxCalls: agentFile.maxTurns ?? 40 });
@@ -1428,7 +1806,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			if (guard.blocked > 0 && guard.allowed >= (agentFile.maxTurns ?? 40)) note(`Stopped after ${guard.allowed} tool calls. Tell the agent how to continue.`, "bad");
 			// A request stopped before dispatch has no new execution to summarize.
 			const dispatched = !requestMessage || !cancelledRequests.has(requestMessage);
-			const wt = dispatched ? executionWalkthrough(finishedTurn, turnEventEnd) : null;
+			const wt = dispatched ? executionWalkthrough(finishedTurn, turnEventEnd, turnOpen) : null;
 			if (dispatched) publishExecution(finishedTurn, wt, false);
 			if (sessionBranch) {
 				if (wt) wt.branch = sessionBranch;
@@ -1451,7 +1829,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			if (wt) emit(wt as unknown as SessionEvent);
 			const next = afterFinalization.shift();
 			if (next !== undefined && !progressClosed) void run(next.text, next.turn, next.start);
-			else { busy = false; finalizing = false; emit({ type: "status", state: "idle" }); }
+			else { busy = false; finalizing = false; emit({ type: "status", state: "idle" }); for (const resolve of idleWaiters.splice(0)) resolve(); }
 		};
 
 		emit({ type: "status", state: "idle" });
@@ -1495,7 +1873,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				replaying = false;
 				void refreshBuildProgress().catch(() => undefined);
 			},
-			close() { progressClosed = true; if (progressTimer) clearTimeout(progressTimer); void mcp?.close(); void hostManager.stopAll(ctx); },
+			async close() {
+				progressClosed = true;
+				if (progressTimer) clearTimeout(progressTimer);
+				// A closed session stops its working turn (pending approvals are declined) and returns once it has ended.
+				if (busy) {
+					const ended = new Promise<void>((resolve) => idleWaiters.push(resolve));
+					for (const resolve of waiting.values()) resolve(false);
+					agent.abort();
+					await ended;
+				}
+				await Promise.allSettled([mcp?.close(), hostManager.stopAll(ctx)]);
+			},
 			setMode(next) { applyMode(next); },
 			setEffort(next) {
 				effort = next;

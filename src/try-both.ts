@@ -273,8 +273,8 @@ export async function collectTryBothChanges(run: TryBothRun, choice: "a" | "b"):
 async function cleanupTryBoth(run: TryBothRun): Promise<void> {
 	if (run.cleaned) return;
 	run.cleaned = true;
-	(run.sessionA as Partial<ResumableSession>).close?.();
-	(run.sessionB as Partial<ResumableSession>).close?.();
+	// Both sessions have stopped writing before their copies are removed.
+	await Promise.allSettled([(run.sessionA as Partial<ResumableSession>).close?.(), (run.sessionB as Partial<ResumableSession>).close?.()]);
 	if (run.isGit) {
 		await removeWorktree(run.folder, run.copyA).catch(() => {});
 		await removeWorktree(run.folder, run.copyB).catch(() => {});

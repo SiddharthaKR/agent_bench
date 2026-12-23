@@ -36,8 +36,8 @@ const beforeExampleChange = (text: string) => text
 	.replace("\nReplace each <name> with a real value from your task or an earlier result.", "")
 	.replace(/^(\w+): <\1>$/gm, (_line, name: string) => `${name}: ${name === "from" || name === "to" ? "1" : "notes.txt"}`);
 /**
- * Since DEFAULT_PROFILE_HASH the full profile gained exactly two tool-help changes: the rtl_lint tool (REL3-H) and
- * search_code's literal=true option with its longer summary. Each must appear exactly once, word for word, and is mapped
+ * Since DEFAULT_PROFILE_HASH the full profile gained exactly three tool-help changes: the rtl_lint tool (REL3-H),
+ * search_code's literal=true option with its longer summary, and tb_skeleton's parameters argument. Each must appear exactly once, word for word, and is mapped
  * back to the earlier shape; any other change to the default prompt still fails the hash.
  */
 const RTL_LINT_SECTION = [
@@ -60,6 +60,8 @@ const SEARCH_CODE_SECTION = {
 	].join("\n"),
 	before: ["- search_code: Search the project's text files for a regex (or literal text). Prints path:line: text.", ...SEARCH_CODE_ARGS].join("\n"),
 };
+/** RFSoC board t05 (361c58f): tb_skeleton takes parameter values for the instance. One argument line, nothing else. */
+const TB_SKELETON_PARAMETERS = "    parameters (optional, text): parameter values for the design instance, e.g. WIDTH=8, DEPTH=16";
 const replaceOnce = (text: string, from: string, to: string) => {
 	expect(text.split(from).length - 1, from).toBe(1);
 	return text.replace(from, () => to);
@@ -67,6 +69,7 @@ const replaceOnce = (text: string, from: string, to: string) => {
 const beforeProfileAdditions = (text: string) => {
 	let out = replaceOnce(text, `\n${RTL_LINT_SECTION}\n- `, "\n- ");
 	out = replaceOnce(out, `\n${SEARCH_CODE_SECTION.now}\n- `, `\n${SEARCH_CODE_SECTION.before}\n- `);
+	out = replaceOnce(out, `\n${TB_SKELETON_PARAMETERS}`, "");
 	expect(out).not.toContain("rtl_lint");
 	expect(out).not.toContain("literal=true");
 	expect(out).not.toMatch(/^ {4}literal \(/m);

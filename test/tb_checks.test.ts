@@ -15,6 +15,62 @@ async function setup(text = SKELETON) {
 }
 
 describe("tb_checks", () => {
+	// Chain-10/11 t03 (4 of 4 rounds): the model wrapped its statements in initial begin ... end, was refused, and sent
+	// the same text until the repeat guard stopped the run. One whole wrapper is removed and the statements written.
+	it("writes statements sent inside one initial begin ... end wrapper and says the wrapper was removed (EN/JA)", async () => {
+		for (const ja of [false, true]) {
+			const { dir, ctx } = await setup();
+			(ctx as { ja?: boolean }).ja = ja;
+			const body = "    // Stimulus and checks\n    initial begin\n        // Reset case\n        d = 4'hF; en = 1; reset = 1; tick;\n        check_hex(\"q\", q, 4'h0);\n    end\n";
+			const result = await tbChecks.run({ path: "tb.v", content: body }, ctx);
+			expect(result.ok, result.text).toBe(true);
+			expect(result.text).toContain("with 1 checks");
+			expect(result.text).toMatch(ja ? /initial begin/ : /removed the initial begin/);
+			if (ja) expect(result.text).toMatch(/取り除きました/);
+			const written = await readFile(path.join(dir, "tb.v"), "utf8");
+			expect(written).toContain("check_hex(\"q\", q, 4'h0);");
+			expect(written.match(/initial begin/g)).toHaveLength(1);
+		}
+	});
+
+	it("still refuses an always block, a second initial block, or a wrapper with text after its end", async () => {
+		for (const body of [
+			"always @(posedge clk) q2 <= q;\ntick; check(\"q\", q, 0);\n",
+			"initial begin\ntick; check(\"q\", q, 0);\nend\ninitial begin\ntick;\nend\n",
+			"initial begin\ntick; check(\"q\", q, 0);\nend\ntick;\n",
+		]) {
+			const { dir, ctx } = await setup();
+			const result = await tbChecks.run({ path: "tb.v", content: body }, ctx);
+			expect(result.ok, body).toBe(false);
+			expect(await readFile(path.join(dir, "tb.v"), "utf8")).toBe(SKELETON);
+		}
+	});
+
+	// RFSoC board t03: the model sent back the template's comment lines; the reply said "14 lines with 6 checks" because
+	// check( inside // comments was counted, and the run then failed with "no checks ran".
+	it("does not count check calls inside comments, and refuses a section with no statements", async () => {
+		const { dir, ctx } = await setup();
+		const comments = "// Example: tick; check(\"q\", q, 0);\n// Use check(\"name\", got, wanted); for signed values\n/* check(\"x\", y, 1); */\n";
+		const result = await tbChecks.run({ path: "tb.v", content: comments }, ctx);
+		expect(result.ok).toBe(false);
+		expect(result.text).toMatch(/only comments/);
+		expect(await readFile(path.join(dir, "tb.v"), "utf8")).toBe(SKELETON);
+		const mixed = await tbChecks.run({ path: "tb.v", content: "// check(\"old\", q, 1);\ntick; check(\"q\", q, 0);\n" }, ctx);
+		expect(mixed.ok).toBe(true);
+		expect(mixed.text).toContain("with 1 checks");
+	});
+
+	// RFSoC board t03: the bench was rewritten without its markers; tb_checks sent the model to tb_skeleton, which refused
+	// because the file exists, and the two refusals alternated until the 40-call limit.
+	it("sends an existing bench without markers to edit_text or replace_lines, not back to tb_skeleton", async () => {
+		const { ctx } = await setup("module tb;\n\tinitial begin\n\t\t$finish;\n\tend\nendmodule\n");
+		const result = await tbChecks.run({ path: "tb.v", content: "tick;\ncheck(\"q\", q, 0);\n" }, ctx);
+		expect(result.ok).toBe(false);
+		expect(result.text).not.toMatch(/tb_skeleton/);
+		expect(result.text).toMatch(/edit_text/);
+		expect(result.text).toMatch(/replace_lines/);
+	});
+
 	it("replaces only the marked section and counts checks", async () => {
 		const { dir, ctx } = await setup();
 		const result = await tbChecks.run({ path: "tb.v", content: "din = 5; tick;\ncheck(\"five\", dout, 5);\n" }, ctx);

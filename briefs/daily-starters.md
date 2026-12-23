@@ -38,7 +38,7 @@ A starter writes files into a folder, **never overwriting an existing file**. It
   - `scripts/export_bd.tcl`, which writes `write_bd_tcl` for every BD, so the BD lives as text in git
   - `AGENTS.md`, filled from what it found: part, top, BDs, IP list (parsed from the `.xpr` XML or the Tcl)
   - `.gitignore`
-- **`rfsoc-ref`:** for the RFSoC-PYNQ RFSoC board base design, or a copy of it. It writes:
+- **`rfsoc-ref`:** for the RFSoC-PYNQ base design, or a copy of it. It writes:
   - `project.json` with the real flow found in `makefile`, `build_bitstream.tcl` and `check_timing.tcl` (for example `vivado -mode batch -source build_bitstream.tcl`, the timing check, the XSA/hwh export, and the bd picture through the `bd_image` preset)
   - `AGENTS.md` describing this design: the block design in `base.tcl`, the main IPs (RFDC, DMA, interrupt controller, clocking), the address map, where to add a new IP (a free address range found from `base.tcl`), and that the bitstream/hwh pair goes to the board for PYNQ
 - **`vitis-hls-new`:** name, top function, part (presets as above), clock period. It writes:

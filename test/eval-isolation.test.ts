@@ -1,18 +1,22 @@
 import { execFile } from "node:child_process";
-import { cp, mkdtemp, rm, stat, symlink } from "node:fs/promises";
+import { cp, mkdtemp, stat, symlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
+import { childTracker, removeTestDir } from "./child-cleanup.ts";
 import type { Workflow } from "../src/shared/api.ts";
 import { createWorkflowRun } from "../src/workflow.ts";
 
 const execFileAsync = promisify(execFile);
+// Children of the isolation copy test, stopped before its folder is removed (see child-cleanup.ts).
+const children = childTracker();
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+	await children.stop();
 	for (const dir of tempDirs.splice(0)) {
-		await rm(dir, { recursive: true, force: true });
+		await removeTestDir(dir);
 	}
 });
 
@@ -77,12 +81,12 @@ describe("core without examples/eval", () => {
 			// Root checking and the web pipeline are independent. Join both before
 			// cleanup, including on failure, so neither compiler holds the copy open.
 			const checks = await Promise.allSettled([
-				execFileAsync(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env }).then(() => console.log("isolation root check ms", Date.now() - started)),
+				children.run(process.execPath, [path.join(copyDir, "node_modules/typescript/bin/tsc"), "--noEmit"], { cwd: copyDir, env }).then(() => console.log("isolation root check ms", Date.now() - started)),
 				// web:build already runs the web tsc before Vite; do not run it twice.
-				execFileAsync(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" }).then(() => console.log("isolation web build ms", Date.now() - started)),
+				children.run(npmCmd, ["run", "web:build"], { cwd: copyDir, env, shell: process.platform === "win32" }).then(() => console.log("isolation web build ms", Date.now() - started)),
 			]);
 			for (const check of checks) if (check.status === "rejected") throw check.reason;
-			await execFileAsync(
+			await children.run(
 				process.execPath,
 				[path.join(copyDir, "node_modules/vitest/vitest.mjs"), "run", "--testTimeout=60000", "--hookTimeout=60000", "test/eval-isolation.test.ts", "test/workflow.test.ts", "test/server.test.ts"],
 				{ cwd: copyDir, env },

@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { blankAttributes } from "../verilog-attributes.ts";
 import path from "node:path";
 import { isIPv6 } from "node:net";
 import type { HostConfig } from "../config.ts";
@@ -35,7 +36,7 @@ function isSkippedDir(name: string): boolean {
 }
 
 function stripVerilogComments(source: string): string {
-	return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
+	return blankAttributes(source).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
 }
 
 function addIdentifier(set: Set<string>, name: string): void {

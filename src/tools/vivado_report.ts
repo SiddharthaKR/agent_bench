@@ -20,6 +20,29 @@ const PRODUCER: Record<string, string> = {
 
 type Found = { ok: true; abs: string; rel: string } | { ok: false; text: string };
 
+/** RFSoC board t10: .rpt files outside runs/vivado_build, newest first, from a bounded walk that skips hidden and dependency folders. */
+function projectReports(workspace: string, limit = 5): string[] {
+	const found: { rel: string; time: number }[] = [];
+	let seen = 0;
+	const walk = (dir: string, rel: string): void => {
+		let entries;
+		try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+		for (const e of entries) {
+			if (++seen > 20000) return;
+			const childRel = rel ? `${rel}/${e.name}` : e.name;
+			if (e.isDirectory()) { if (!e.name.startsWith(".") && e.name !== "node_modules" && childRel !== BUILD_ROOT) walk(path.join(dir, e.name), childRel); }
+			else if (/\.rpt$/i.test(e.name)) { try { found.push({ rel: childRel, time: statSync(path.join(dir, e.name)).mtimeMs }); } catch { /* gone */ } }
+		}
+	};
+	walk(workspace, "");
+	return found.sort((a, b) => b.time - a.time).slice(0, limit).map((r) => r.rel);
+}
+
+function projectReportsHint(workspace: string): string {
+	const existing = projectReports(workspace);
+	return existing.length ? ` Report files already in the project (vivado_report reads only vivado_build's output; read these with read_file): ${existing.join(", ")}.` : "";
+}
+
 function pickDir(workspace: string, args: Record<string, string | number>): Found {
 	const dirArg = String(args.dir ?? "").trim();
 	const top = String(args.top ?? "").trim();
@@ -44,7 +67,9 @@ function pickDir(workspace: string, args: Record<string, string | number>): Foun
 			if (!newest || time > newest.time) newest = { name: e.name, time };
 		}
 	} catch { /* none */ }
-	if (!newest) return { ok: false, text: `No reports found under ${BUILD_ROOT}/. Run vivado_build first.` };
+	if (!newest) {
+		return { ok: false, text: `No reports found under ${BUILD_ROOT}/. Run vivado_build first.${projectReportsHint(workspace)}` };
+	}
 	return resolveInWorkspace(workspace, `${BUILD_ROOT}/${newest.name}`);
 }
 
@@ -207,7 +232,9 @@ export const vivadoReport: ToolSpec = {
 		const dir = pickDir(ctx.workspace, args);
 		if (!dir.ok) return { ok: false, text: dir.text };
 		const record = readBuildRecord(dir.abs);
-		const fail = (r: { missing: string }) => ({ ok: false, text: r.missing });
+		// RFSoC board t10: a folder that is not vivado_build output holds the project's own reports under other names.
+		const outside = !record && dir.rel !== BUILD_ROOT && !dir.rel.startsWith(`${BUILD_ROOT}/`);
+		const fail = (r: { missing: string }) => ({ ok: false, text: r.missing + (outside ? projectReportsHint(ctx.workspace) : "") });
 		const lines: string[] = [record
 			? `Reading reports from build attempt ${record.attempt} (stage ${record.stage}, ${record.ok ? "OK" : "FAILED"}: ${record.lastStage})`
 			: `No build record (build.json) in ${dir.rel}; these files may come from an older attempt.`];

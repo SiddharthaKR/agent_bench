@@ -1,6 +1,7 @@
 import type { SessionEvent, TurnVerdict, VerificationKind, VerificationSummary } from "./shared/api.ts";
 import { isInconclusiveSim, simOutcomeFromText } from "./fpga/tool-output.ts";
 import { FILE_EDIT_TOOLS } from "./tools/file_changes.ts";
+import { tclCheckRan } from "./tools/tcl_check.ts";
 import { buildToolVerification, defaultRequiredChecks, turnVerdict, type ToolCheckInput } from "./fpga/evidence.ts";
 
 /** Code a check (test, build, compile, simulation) can verify; a page or note such as index.html is not. */
@@ -56,6 +57,8 @@ export interface BuildWalkthroughInput {
 	/** From project.json; defaults to compile+simulation for RTL edits. */
 	requiredChecks?: readonly VerificationKind[];
 	checkpoint?: string;
+	/** What the turn's answer reports as not done (reported cases not simulated, a requested change not made): never "passed". */
+	open?: readonly string[];
 }
 
 const CHECK_TOOLS = new Set(["compile", "lint", "synth", "run_sim", "vivado_build", "vivado_job", "terminal-free"]);
@@ -141,7 +144,9 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 		const step = steps[i]!;
 		// A report reads an existing run; it never checks the edit.
 		const isCheck = step.tool !== "vivado_report" && (CHECK_TOOLS.has(step.tool) || input.checkTools?.has(step.tool)
-			|| (step.tool === "run_shell" && CHECK_SHELL_CALL_RE.test(step.call)));
+			|| (step.tool === "run_shell" && CHECK_SHELL_CALL_RE.test(step.call))
+			// RV6: a safe Tcl run checks the plain-Tcl part; "not checkable here" (Vivado commands) or unavailable is no check.
+			|| (step.tool === "tcl_check" && tclCheckRan(step.result)));
 		if (!isCheck || step.status === "running" || step.status === "waiting") continue;
 		// run_sim says what it established; only a checked pass is a pass. Older records fall back to the runner's wording.
 		const simOutcome = step.tool === "run_sim" ? step.simOutcome ?? simOutcomeFromText(step.result, step.status === "ok") : undefined;
@@ -175,7 +180,8 @@ export function buildWalkthrough(input: BuildWalkthroughInput): WalkthroughEvent
 	// No card for a turn that only wrote pages or notes (an index.html from a plain chat): nothing ran, nothing is required.
 	const required = input.requiredChecks ?? defaultRequiredChecks([...fileMap.keys()]);
 	const needsVerification = checks.length > 0 || (fileMap.size > 0 && (required.length > 0 || [...fileMap.keys()].some((file) => SOURCE_FILE_RE.test(file))));
-	const evidence = needsVerification ? buildToolVerification(fileMap.size > 0, evidenceInputs, required, { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) : undefined;
+	let evidence = needsVerification ? buildToolVerification(fileMap.size > 0, evidenceInputs, required, { changedFiles: [...fileMap.keys()], ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}) }) : undefined;
+	if (evidence && input.open?.length) evidence = { ...evidence, completion: "unverified", unverified: [...evidence.unverified, ...input.open] };
 	const verdict = evidence ? turnVerdict(evidence, { hasEdits: fileMap.size > 0 }) : undefined;
 	if (verdict?.state === "stale" && lastEditPath) verdict.staleAfter = lastEditPath;
 	const out: WalkthroughEvent = {

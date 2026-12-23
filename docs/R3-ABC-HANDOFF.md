@@ -1,26 +1,6 @@
-# R3 handoff for Claude — target selection, independent verification and repair decisions
+# R3 handoff for Claude — target selection, verification contracts and independent checks
 
-Use alongside the active R3 checkout's execution queue. Inspect current jobs, branch and uncommitted work first. Preserve other sessions' files and results. The A–D follow-up starts from R3 `47ca579`. Review the latest evidence before launching a new trial.
-
-## D — Improve the next repair decision
-
-1. Replay the rejected revision with the same project checks. Confirm the first failed signal, expected and actual bits, occupancy, round and changed lines. A timeout has no measured value. A coverage miss, invalid bench, stale input or missing tool gets no arithmetic diagnosis. Leave the existing retry budget, scope and approvals intact.
-2. Use the existing error hints setting. In the small-file retry path of `src/workflow.ts`, bind the diagnostic to that round's exact single .sv revision. Ask `src/factory/repair-width.ts` only about a named mismatch in that source. Skip ambiguous declarations, casts, macros and unsupported expressions. Show the worker the operands, declared range, comparison context and a question about wrap. Never supply the solution or infer the configured depth from a default.
-3. Check the actual worker request. First attempt, hints disabled, different file or revision, timeout alone and unrelated signals must receive no width hint. A matching failed subtraction against a typed int receives one. Count generated, attached and delivered separately. Preserve the first failure and prior attempts. Keep English and Japanese requests on the same code path.
-4. Keep A–C controls green. Exercise nested parents whose module names differ from instance names. Require a sampled reset when declared and a checked full boundary without a drain. Disallow unknown observations as proof. An end snapshot cannot transfer data. A different elaborated numeric parameter, bench-printed monitor line or later clock after failure cannot authorize repair. Keep the public scoreboard and wrong-wrap negative control unchanged.
-5. Freeze the revision. Compare one separately labelled public Agent → Work handoff → Factory run to abc-2 with the same GPT-OSS 20B LM Studio profile, 16,384 context, temperature 0.2, default reasoning and three repair attempts. Check Icarus and Vivado availability first. Approve only the chosen child definition and synthesis. Record route, actual hint receipt, revisions, rejection reasons, simulation verdict, build proof and original hashes. A pass without hint receipt demonstrates the path and gives no evidence of hint effectiveness.
-6. Stop at the first blocker. If no hint fired, inspect the actual rejected expression and replay it offline before expanding detection. If delivered but ineffective, compare the next decision against the same saved failure. Do not add a general RTL prompt, increase retries or expose a reference implementation. One verified trial earns a single-run result. Assess repeatability separately.
-
-## D2 — Offline simultaneous-transfer replay
-
-Live d-1 (`8e1aa1c`) delivered the hint and drew a relevant edit but ended 0/1. The third candidate wrote the counter in separate nonblocking statements, so simultaneous transfers lost increments. Implemented offline at `28582d4` and `9d9f020`: the replay localizes candidate 3 (1/1) with 0/3 false positives. Live d2-1 and d2-2 stopped on LM Studio infrastructure. Live d2-3 verified 1/1 with real Vivado synthesis; the hint was delivered once. See the evidence log.
-
-1. Build a synthetic replay of a simultaneous read and write on the saved d-1 failure. Prove with Icarus, in EN and JA, that the later nonblocking assignment wins.
-2. Put the first divergence (cycle, signal, expected and actual, occupancy, changed lines) in the failed-candidate review.
-3. Distinguish mutually exclusive conditions from ones that can hold together. Only a reachable overlap gets the diagnosis.
-4. Derive everything from the rejected source. No hardcoded module, signal or instance names and no supplied solution.
-5. Send no hint once the repair budget is spent.
-6. Require a measurable candidate-decision improvement on the saved failures before any new live trial.
+Use alongside the active R3 checkout's execution queue. Baseline `5958de1` recorded no active job at 06:05 IST. Check again before starting. Preserve other sessions' files and results. This assignment covers A, B and C only.
 
 ## Outcome to demonstrate
 

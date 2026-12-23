@@ -1,4 +1,5 @@
 import { readdir, readFile, stat } from "node:fs/promises";
+import { blankAttributes } from "./verilog-attributes.ts";
 import path from "node:path";
 import { CHARS_PER_TOKEN } from "./context.ts";
 import { GENERATED_DIR } from "./tools/paths.ts";
@@ -31,7 +32,7 @@ const VERILOG_KEYWORDS = new Set([
 ]);
 
 function stripVerilogComments(source: string): string {
-	return source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
+	return blankAttributes(source).replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
 }
 
 export function parseVerilogPorts(portList: string): string[] {

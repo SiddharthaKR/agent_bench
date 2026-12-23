@@ -27,7 +27,7 @@ const PRESET_DEFINITIONS: Record<string, PresetDefinition> = {
 	bd_tcl: { label: "Export block design Tcl", body: "file mkdir bd\nwrite_bd_tcl -force bd/design_1.tcl" },
 	// A short text view of the design for an agent or a person, instead of reading the .bd JSON.
 	bd_info: {
-		label: "Summarize block design (cells, debug cores, clocks, streams)",
+		label: "Summarize block design (cells, debug cores, clocks, resets, streams)",
 		body: String.raw`file mkdir reports
 set ::_info {}
 proc _p {s} { lappend ::_info $s; puts $s }
@@ -78,6 +78,13 @@ foreach n [lsort [get_bd_nets -hierarchical -quiet]] {
   if {$src eq ""} { continue }
   set s [lindex $src 0]
   _p "$n  from $s  FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $s]  CLK_DOMAIN=[get_property -quiet CONFIG.CLK_DOMAIN $s]  loads=[llength [get_bd_pins -quiet -of_objects $n -filter {DIR == I}]]"
+}
+_p "== Reset nets"
+foreach n [lsort [get_bd_nets -hierarchical -quiet]] {
+  set src [concat [get_bd_pins -quiet -of_objects $n -filter {DIR == O && TYPE == rst}] [get_bd_ports -quiet -of_objects $n -filter {DIR == I && TYPE == rst}]]
+  if {$src eq ""} { continue }
+  set s [lindex $src 0]
+  _p "$n  from $s  POLARITY=[get_property -quiet CONFIG.POLARITY $s]  loads=[llength [get_bd_pins -quiet -of_objects $n -filter {DIR == I}]]"
 }
 _p "== AXI4-Stream nets"
 foreach n [lsort [get_bd_intf_nets -hierarchical -quiet]] {
@@ -163,6 +170,9 @@ save_bd_design`,
 	hls_csim: { label: "Simulate HLS design", body: "csim_design" },
 	hls_csynth: { label: "Synthesize HLS design", body: "csynth_design" },
 };
+
+/** IL4: the bd_info preset's body, run by the bd_info tool after it opens the project read-only. */
+export const BD_INFO_TCL = PRESET_DEFINITIONS.bd_info!.body;
 
 export const templates = Object.entries(PRESET_DEFINITIONS).map(([name, def]) => ({
 	name,

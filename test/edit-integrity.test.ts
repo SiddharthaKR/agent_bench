@@ -165,3 +165,37 @@ endmodule
 	const after = before.replace("mem[p] <= d;", "mem[p[1:0]] <= d;");
 	assert.equal(editIntegrity({ path: "r.sv", before, after }).text, "");
 });
+
+// Daily H3.2, b711-s2 t04: the vendor file starts with `timescale, so the check abstained and the removed SIZE and
+// DELAY parameters went unnamed. Directives that do not change the module's structure no longer count as macros.
+describe("compiler directives", () => {
+	const before = "`timescale 1ns / 1ps\n`default_nettype none\nmodule d #(parameter SIZE = 4, DELAY = 3)(input wire clk, input wire [SIZE-1:0] d, output reg [SIZE-1:0] q);\nalways @(posedge clk) q <= d;\nendmodule\n";
+	const after = "module d (input wire clk, input wire clear, input wire [7:0] d, output reg [7:0] q);\nalways @(posedge clk) q <= clear ? 8'b0 : d;\nendmodule\n";
+	it("checks a file that starts with `timescale or `default_nettype", () => {
+		const r = editIntegrity({ path: "d.v", before, after });
+		assert.isUndefined(r.abstained);
+		assert.includeMembers(r.findings, ["Interface changed: parameter SIZE removed", "Interface changed: parameter DELAY removed"]);
+	});
+	it("still abstains on a real macro", () => {
+		assert.equal(editIntegrity({ path: "d.v", before: before.replace("q <= d;", "q <= `NEXT(d);"), after }).abstained, "before: macros or generate blocks");
+	});
+});
+
+// Codex CR-11: in "input [7:0] a, b" the packed range carries to b until a new declaration resets it.
+describe("grouped port declarations", () => {
+	const body = "\nalways @(posedge clk) q <= a ^ b;\nendmodule\n";
+	const grouped = "module g(input clk, input [7:0] a, b, output reg [7:0] q);" + body;
+	it("treats spelling out b's unchanged width as no change", () => {
+		const r = editIntegrity({ path: "g.v", before: grouped, after: "module g(input clk, input [7:0] a, input [7:0] b, output reg [7:0] q);" + body });
+		assert.deepEqual(r.findings.filter((f) => f.startsWith("Interface")), []);
+	});
+	it("names b narrowed to one bit", () => {
+		const r = editIntegrity({ path: "g.v", before: grouped, after: "module g(input clk, input [7:0] a, input b, output reg [7:0] q);" + body });
+		assert.include(r.findings, "Interface changed: port b width [7:0] -> 1");
+	});
+	it("resets the range at a new direction keyword", () => {
+		const before = "module g(input clk, input [7:0] a, output b, output reg [7:0] q);\nalways @(posedge clk) q <= a;\nassign b = a[0];\nendmodule\n";
+		const r = editIntegrity({ path: "g.v", before, after: before.replace("output b,", "output wire b,") });
+		assert.deepEqual(r.findings.filter((f) => f.startsWith("Interface")), []);
+	});
+});

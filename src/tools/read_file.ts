@@ -68,7 +68,10 @@ export const readFile: ToolSpec = {
 		const shown = numbered(lines.slice(from - 1, end), from);
 		let text = `${p.rel}, lines ${from}-${end} of ${total}\n${shown.join("\n")}`;
 		if (end < wanted) {
-			text += `\n(${wanted - end} more lines. Ask again with from: ${end + 1}.)`;
+			// RFSoC board t01/t07: paging a long file 200 lines at a time ran out of calls before the needed line.
+			// Only past five more pages: on a 630-line register file the hint replaced reading with guessed searches (t02).
+			const searchHint = wanted - end > 5 * MAX_LINES ? " To find a name in a long file, search for it instead of reading every page." : "";
+			text += `\n(${wanted - end} more lines. Ask again with from: ${end + 1}.${searchHint})`;
 		}
 		return { ok: true, text, revision: { path: p.rel, sha256 } };
 	},

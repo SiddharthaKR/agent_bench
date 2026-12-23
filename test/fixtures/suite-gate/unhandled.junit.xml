@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="5" failures="1" errors="0" time="0.2254283">
+    <testsuite name="test/zz-probe-a.test.ts" timestamp="2026-12-21T16:05:16.685Z" hostname="host" tests="3" failures="1" errors="0" skipped="1" time="0.1175349">
+        <testcase classname="test/zz-probe-a.test.ts" name="probe &gt; passes" time="0.0012225">
+        </testcase>
+        <testcase classname="test/zz-probe-a.test.ts" name="probe &gt; nested &gt; times out" time="0.1150196">
+            <failure message="Test timed out in 100ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with &quot;testTimeout&quot;." type="Error">
+Error: Test timed out in 100ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with &quot;testTimeout&quot;.
+ ❯ test/zz-probe-a.test.ts:4:29
+            </failure>
+        </testcase>
+        <testcase classname="test/zz-probe-a.test.ts" name="probe &gt; skipped" time="0">
+            <skipped/>
+        </testcase>
+    </testsuite>
+    <testsuite name="test/zz-probe-d.test.ts" timestamp="2026-12-21T16:05:16.690Z" hostname="host" tests="2" failures="0" errors="0" skipped="0" time="0.1078934">
+        <testcase classname="test/zz-probe-d.test.ts" name="leaks" time="0.0009681">
+        </testcase>
+        <testcase classname="test/zz-probe-d.test.ts" name="waits" time="0.1057696">
+        </testcase>
+    </testsuite>
+</testsuites>

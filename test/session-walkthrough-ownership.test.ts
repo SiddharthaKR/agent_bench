@@ -64,5 +64,5 @@ it.each(["edit", "question", "edit-after-check", "stop", "stop-steered"])("isola
    expect(reopened.events.filter(e => e.type === "walkthrough")).toEqual([a]);
    expect(JSON.stringify(reopened.snapshot().messages)).not.toContain("request-B");
   }
- } finally { session.close(); reopened?.close(); await rm(root, {recursive:true,force:true}); }
+ } finally { session.close(); await reopened?.close(); await rm(root, {recursive:true,force:true}); }
 }, 10000);

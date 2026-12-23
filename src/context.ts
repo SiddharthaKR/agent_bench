@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import { readReply, toChatMessages, type ServerConfig } from "./model.ts";
+import { readReply, replyTokenLimit, toChatMessages, type ServerConfig } from "./model.ts";
 import type { SessionEvent } from "./shared/api.ts";
 import { OMITTED_FILE_CONTENT } from "./omitted-content.ts";
 
@@ -113,8 +113,8 @@ function shortenResult(message: AgentMessage, cap: number): AgentMessage {
 }
 
 /** Last resort when protected messages alone overflow: cut the largest tool results to one shared cap, keeping each first line and its end. */
-function shortenToolResults(messages: AgentMessage[], systemPrompt: string, limit: number): AgentMessage[] {
-	if (estimateMessagesTokens(messages, systemPrompt) <= limit) return messages;
+function shortenToolResults(messages: AgentMessage[], systemPrompt: string, limit: number, estimate: (list: AgentMessage[], systemPrompt: string) => number = estimateMessagesTokens): AgentMessage[] {
+	if (estimate(messages, systemPrompt) <= limit) return messages;
 	const longest = Math.max(0, ...messages.map((message) => resultText(message).length));
 	if (longest <= MIN_RESULT_CHARS) return messages;
 	const apply = (cap: number) => messages.map((message) => shortenResult(message, cap));
@@ -122,7 +122,7 @@ function shortenToolResults(messages: AgentMessage[], systemPrompt: string, limi
 	let high = longest;
 	while (high - low > 64) {
 		const mid = Math.floor((low + high) / 2);
-		if (estimateMessagesTokens(apply(mid), systemPrompt) <= limit) low = mid;
+		if (estimate(apply(mid), systemPrompt) <= limit) low = mid;
 		else high = mid;
 	}
 	return apply(low);
@@ -152,6 +152,277 @@ export function fitContext(messages: AgentMessage[], options: FitOptions = {}): 
 	}
 	const fitted = dropped.size === 0 ? working : working.filter((_, index) => !dropped.has(index));
 	return shortenToolResults(fitted, systemPrompt, limit);
+}
+
+// RV3: trim by need, not age. Nothing is cut while the request fits; then old results are shortened, then whole old
+// call/result groups dropped, while the current request, the recent tail, the newest failing check and the current view of
+// each file being edited stay.
+
+/** The prompt may use the window minus the reply and a 5% margin: the server silently cuts a longer prompt. */
+export function promptLimit(contextTokens: number, replyTokens: number): number {
+	return Math.max(1, Math.floor(contextTokens - replyTokens - contextTokens * 0.05));
+}
+
+/** promptLimit for a server: its reply cap (at most half the window), or a quarter of the window up to 8192 when unset. */
+export function serverPromptLimit(server: ServerConfig): number {
+	const budget = server.contextTokens ?? DEFAULT_CONTEXT_TOKENS;
+	const reply = replyTokenLimit(server);
+	return promptLimit(budget, typeof reply === "number" && reply > 0 ? Math.min(reply, Math.floor(budget / 2)) : Math.min(8192, Math.floor(budget / 4)));
+}
+
+type CharCounts = { ascii: number; nonAscii: number };
+const countCache = new WeakMap<AgentMessage, CharCounts>();
+function countText(text: string): CharCounts {
+	let nonAscii = 0;
+	for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) > 0x7f) nonAscii++;
+	return { ascii: text.length - nonAscii, nonAscii };
+}
+/** The characters a message adds to the request as the model reads it (rendered @tool and @result text, and the blank
+ * line that joins it to the message before). */
+function sentCounts(message: AgentMessage): CharCounts {
+	let counts = countCache.get(message);
+	if (!counts) {
+		counts = countText(toChatMessages([message] as never[]).map((m) => m.content).join("\n\n"));
+		counts.ascii += 2;
+		countCache.set(message, counts);
+	}
+	return counts;
+}
+
+/** The low end of the calibrated range. Text added since the last reported request has not been
+ * measured, and code tokenizes denser than the prose that dominates a prompt (replay: about 2.8 for read_file output against
+ * 3.8 for the system prompt), so it is counted at the safe end. */
+const MIN_CHARS_PER_TOKEN = 2.5;
+const MAX_CHARS_PER_TOKEN = 4;
+
+/** Token estimate for one session's requests. Japanese and other non-ASCII text count one token a character. ASCII uses 3
+ * characters a token until the server reports a request's prompt tokens; then the text that request carried uses the ratio
+ * that report implies (clamped to 2.5–4.0), and text it did not carry counts at 2.5. */
+export class ContextMeter {
+	charsPerToken = CHARS_PER_TOKEN;
+	calibrated = false;
+	private last?: CharCounts;
+	private measured = new WeakSet<AgentMessage>();
+	private measuredPrompt = "";
+	private sending = new WeakSet<AgentMessage>();
+	private sendingPrompt = "";
+	private ratioFor(isMeasured: boolean): number {
+		return this.calibrated && !isMeasured ? Math.min(this.charsPerToken, MIN_CHARS_PER_TOKEN) : this.charsPerToken;
+	}
+	messageTokens(message: AgentMessage): number {
+		const c = sentCounts(message);
+		return c.nonAscii + c.ascii / this.ratioFor(this.measured.has(message));
+	}
+	promptTokens(systemPrompt: string): number {
+		const c = countText(systemPrompt);
+		return c.nonAscii + c.ascii / this.ratioFor(systemPrompt === this.measuredPrompt);
+	}
+	estimate(messages: readonly AgentMessage[], systemPrompt = ""): number {
+		let tokens = this.promptTokens(systemPrompt);
+		// A given systemPrompt replaces the messages' own system message when sent; count it once.
+		for (const m of messages) if (!(systemPrompt && m.role === "system")) tokens += this.messageTokens(m);
+		return Math.ceil(tokens);
+	}
+	/** The request about to be sent, so the next usage report can be matched to it. */
+	noteSent(messages: readonly AgentMessage[], systemPrompt = ""): void {
+		const total = countText(systemPrompt);
+		for (const m of messages) {
+			if (systemPrompt && m.role === "system") continue;
+			const c = sentCounts(m);
+			total.ascii += c.ascii;
+			total.nonAscii += c.nonAscii;
+		}
+		this.last = total;
+		this.sending = new WeakSet(messages);
+		this.sendingPrompt = systemPrompt;
+	}
+	/** The prompt tokens the server reported for the last request sent; 0 or missing (no usage reported) keeps the estimate. */
+	noteReported(promptTokens: number | undefined): void {
+		if (!this.last || !promptTokens || promptTokens <= 0) return;
+		const asciiTokens = promptTokens - this.last.nonAscii;
+		if (asciiTokens <= 0 || this.last.ascii <= 0) return;
+		this.charsPerToken = Math.min(MAX_CHARS_PER_TOKEN, Math.max(MIN_CHARS_PER_TOKEN, this.last.ascii / asciiTokens));
+		this.calibrated = true;
+		this.measured = this.sending;
+		this.measuredPrompt = this.sendingPrompt;
+	}
+}
+
+export interface LimitOptions {
+	/** Prompt tokens allowed (promptLimit). */
+	limit: number;
+	systemPrompt?: string;
+	/** The current request, which must survive. */
+	keep?: readonly AgentMessage[];
+	meter?: ContextMeter;
+	/** Japanese for the note that ends a shortened result. */
+	ja?: boolean;
+}
+export interface LimitResult {
+	messages: AgentMessage[];
+	/** Every message sent unchanged. */
+	whole: boolean;
+	shortened: number;
+	dropped: number;
+	estimate: number;
+}
+
+const CHECK_RESULT_TOOLS = new Set(["compile", "run_sim", "cocotb_sim", "rtl_lint", "vivado_build", "vivado_job", "run_python", "run_shell"]);
+const FILE_EDIT_TOOLS = new Set(["write_file", "edit_text", "replace_lines", "tb_checks"]);
+const SHORT_RESULT_CHARS = 600;
+export const TRIMMED_NOTE_EN = "(output trimmed to fit the context; call the tool again to see all of it)";
+export const TRIMMED_NOTE_JA = "（コンテキストに収めるため出力を省略しました。全体を見るにはツールをもう一度呼んでください）";
+const LICENCE_RE = /copyright|licen[cs]e|spdx/i;
+
+/** Drops a leading licence comment (after an optional header line and read_file line numbers): it costs room and says nothing. */
+function withoutLicence(text: string): string {
+	const lines = text.split("\n");
+	const body = (l: string) => l.replace(/^\s*\d+\| ?/, "");
+	const comment = (l: string) => /^\s*(?:\/\/|#|--|;|\/\*|\*|\*\/)/.test(body(l)) || body(l).trim() === "";
+	for (const start of [0, 1]) {
+		let end = start;
+		while (end < lines.length && comment(lines[end]!)) end++;
+		if (end > start && LICENCE_RE.test(lines.slice(start, end).join("\n"))) return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+	}
+	return text;
+}
+
+function trimResult(message: AgentMessage, ja: boolean): AgentMessage {
+	const text = withoutLicence(resultText(message));
+	const note = ja ? TRIMMED_NOTE_JA : TRIMMED_NOTE_EN;
+	const cut = text.slice(0, SHORT_RESULT_CHARS);
+	const head = cut.length < text.length && cut.lastIndexOf("\n") > SHORT_RESULT_CHARS / 2 ? cut.slice(0, cut.lastIndexOf("\n")) : cut;
+	return { ...message, content: [{ type: "text" as const, text: `${head}\n${note}` }, ...(message as { content: { type: string }[] }).content.filter((block) => block.type !== "text")] } as AgentMessage;
+}
+
+function callOf(messages: readonly AgentMessage[], resultIndex: number): { name: string; args: Record<string, unknown>; index: number } | undefined {
+	for (let i = resultIndex - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "toolResult") continue;
+		if (m.role !== "assistant" || !Array.isArray(m.content)) return undefined;
+		const call = m.content.find((b) => b.type === "toolCall");
+		return call && call.type === "toolCall" ? { name: call.name, args: call.arguments ?? {}, index: i } : undefined;
+	}
+	return undefined;
+}
+
+/** The messages that hold the current text of each file edited since the current request, and of each file the newest
+ * failing check ran: its newest full view and every later successful edit. Each file's set, most recently used first. */
+function fileViews(messages: readonly AgentMessage[], since: number, checked: { files: string[]; at: number } | undefined): Set<number>[] {
+	const lastEdit = new Map<string, number>();
+	for (const file of checked?.files ?? []) lastEdit.set(file.split("\\").join("/"), checked!.at);
+	for (let i = since + 1; i < messages.length; i++) {
+		const m = messages[i]!;
+		if (m.role !== "toolResult" || m.isError) continue;
+		const call = callOf(messages, i);
+		const created = m.toolName === "tb_skeleton" ? /^Created (\S+)/.exec(resultText(m))?.[1] : undefined;
+		const file = created ?? (call && FILE_EDIT_TOOLS.has(call.name) && typeof call.args.path === "string" ? call.args.path : undefined);
+		if (file) {
+			const key = file.split("\\").join("/");
+			lastEdit.set(key, Math.max(i, lastEdit.get(key) ?? -1));
+		}
+	}
+	const sets: { at: number; set: Set<number> }[] = [];
+	for (const [file, at] of lastEdit) {
+		let view = -1;
+		const edits: number[] = [];
+		for (let i = messages.length - 1; i >= 0 && view < 0; i--) {
+			const m = messages[i]!;
+			if (m.role !== "toolResult" || m.isError) continue;
+			const call = callOf(messages, i);
+			const path = typeof call?.args.path === "string" ? call.args.path.split("\\").join("/") : undefined;
+			const full = m.toolName === "read_file" && new RegExp(`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, lines 1-(\\d+) of \\1\\n`).test(resultText(m));
+			if (full || (m.toolName === "write_file" && path === file)) view = i;
+			else if (path === file && FILE_EDIT_TOOLS.has(m.toolName)) edits.push(i);
+		}
+		if (view < 0) continue;
+		const set = new Set<number>();
+		for (const i of [view, ...edits]) {
+			set.add(i);
+			const call = callOf(messages, i);
+			if (call) set.add(call.index);
+		}
+		sets.push({ at, set });
+	}
+	return sets.sort((a, b) => b.at - a.at).map((x) => x.set);
+}
+
+/** RV3: fit a request into the prompt limit by need. Sent unchanged when it fits; otherwise old tool results are shortened
+ * oldest first, then whole old call/result groups dropped oldest first (a pair is never split). Protected: the system
+ * prompt, the first and the current request, the last four messages, the newest failing check, and the current view of
+ * each file edited in this request (at most half the limit; the least recently edited file is released first). If the
+ * protected messages alone are too long, the longest results share one cap. The caller compacts if it is still over. */
+export function fitToLimit(messages: AgentMessage[], options: LimitOptions): LimitResult {
+	const meter = options.meter ?? new ContextMeter();
+	const systemPrompt = options.systemPrompt ?? "";
+	const limit = options.limit;
+	const estimate = (list: readonly AgentMessage[]) => meter.estimate(list, systemPrompt);
+	const first = estimate(messages);
+	if (first <= limit) return { messages, whole: true, shortened: 0, dropped: 0, estimate: first };
+
+	const firstUser = messages.findIndex((m) => m.role === "user");
+	// A loop, not findLastIndex: the web build compiles this file for an older library target.
+	let current = -1;
+	for (let i = messages.length - 1; i >= 0 && options.keep?.length; i--) if (options.keep.includes(messages[i]!)) { current = i; break; }
+	const since = current >= 0 ? current : firstUser;
+	const guarded = new Set<number>();
+	messages.forEach((m, i) => { if (m.role === "system" || i === firstUser || i === current || i >= messages.length - 4) guarded.add(i); });
+	let checked: { files: string[]; at: number } | undefined;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "toolResult" && m.isError && CHECK_RESULT_TOOLS.has(m.toolName)) {
+			guarded.add(i);
+			const call = callOf(messages, i);
+			if (call) {
+				guarded.add(call.index);
+				// The files it ran (a files list or one path) keep their current text too: the next step reads them.
+				const named = [call.args.files, call.args.path, call.args.top].filter((v): v is string => typeof v === "string").join(" ");
+				checked = { files: named.split(/[\s,]+/).filter((p) => /\.[A-Za-z0-9]+$/.test(p)), at: i };
+			}
+			break;
+		}
+	}
+	// Files being edited keep their current text, within half the limit, most recently edited first.
+	let fileTokens = 0;
+	for (const set of fileViews(messages, since, checked)) {
+		const extra = [...set].filter((i) => !guarded.has(i));
+		const cost = extra.reduce((sum, i) => sum + meter.messageTokens(messages[i]!), 0);
+		if (fileTokens + cost > limit / 2) continue;
+		fileTokens += cost;
+		for (const i of extra) guarded.add(i);
+	}
+
+	const working = [...messages];
+	const tokens = working.map((m) => (systemPrompt && m.role === "system" ? 0 : meter.messageTokens(m)));
+	const fixed = meter.promptTokens(systemPrompt);
+	const total = () => Math.ceil(fixed + tokens.reduce((sum, t) => sum + t, 0));
+	const dropped = new Set<number>();
+	let shortened = 0;
+	const ja = options.ja === true;
+	for (let i = 0; i < working.length && total() > limit; i++) {
+		if (guarded.has(i)) continue;
+		const m = working[i]!;
+		if (m.role === "toolResult" && resultText(m).length > SHORT_RESULT_CHARS + 200) {
+			working[i] = trimResult(m, ja);
+		} else if (m.role === "assistant" && Array.isArray(m.content) && m.content.some((b) => b.type === "toolCall" && typeof b.arguments?.content === "string" && b.arguments.content.length > 400)) {
+			working[i] = { ...m, content: m.content.map((b) => b.type === "toolCall" && typeof b.arguments?.content === "string" && b.arguments.content.length > 400 ? { ...b, arguments: { ...b.arguments, content: OMITTED_FILE_CONTENT } } : b) } as AgentMessage;
+		} else continue;
+		tokens[i] = meter.messageTokens(working[i]!);
+		shortened++;
+	}
+	if (total() > limit) {
+		for (const group of messageGroups(working)) {
+			if (total() <= limit) break;
+			if (group.some((i) => guarded.has(i))) continue;
+			for (const i of group) {
+				dropped.add(i);
+				tokens[i] = 0;
+			}
+		}
+	}
+	let sent = dropped.size ? working.filter((_, i) => !dropped.has(i)) : working;
+	if (estimate(sent) > limit) sent = shortenToolResults(sent, systemPrompt, limit, (list, prompt) => meter.estimate(list, prompt));
+	return { messages: sent, whole: false, shortened, dropped: dropped.size, estimate: estimate(sent) };
 }
 
 export type Summarizer = (messages: readonly AgentMessage[]) => Promise<string>;

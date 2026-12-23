@@ -124,7 +124,11 @@ export class RepairStall {
 		const read = this.tools.has("read_file")
 			? (this.ja ? `まず正確な行を読んでください: read_file path: ${rel} from: ${from} to: ${to} (ファイルは ${total} 行)。` : `Read the exact lines first: read_file path: ${rel} from: ${from} to: ${to} (the file has ${total} lines).`)
 			: "";
-		const fix = this.tools.has("replace_lines")
+		// Codex review of 493466b-s1 t03: a generated bench is repaired through its section, never by line ranges.
+		const generated = file.includes("CHECKS BEGIN") && file.includes("CHECKS END") && this.tools.has("tb_checks");
+		const fix = generated
+			? (this.ja ? `${rel} は生成されたテストベンチです。tb_checks path: ${rel} で CHECKS の間をまとめて書き直してください (刺激とチェックの文だけ。マーカーや $finish は書かない)。` : `${rel} is a generated bench: rewrite its CHECKS section with tb_checks path: ${rel} (stimulus and check statements only, no markers or $finish).`)
+			: this.tools.has("replace_lines")
 			? (this.ja ? `次に、read_file が示す行番号で replace_lines path: ${rel} from: <最初の行> to: <最後の行> を使って、その範囲だけを置き換えてください。` : `Then replace only that range with replace_lines path: ${rel} from: <first line> to: <last line>, using the line numbers read_file shows.`)
 			: (this.ja ? `次に、表示された行をそのまま old_text にコピーし、======= 行の後に新しいテキストを書いて edit_text を使ってください。` : `Then use edit_text with the lines copied exactly as shown, a line =======, and the new text.`);
 		const head = this.ja

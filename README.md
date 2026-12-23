@@ -20,6 +20,10 @@ Start with the kit if you are new: it is the same loop (rules, compile every dra
 
 ## Status
 
+**REL2 local candidate — 0.2.0-preview.7.** Local master now contains the REL2 implementation; production source `1a9f0e51033122b48bd825f49cabd419d71c8491`. Existing-XPR/RTL project understanding, attempt-bound background Vivado jobs/signoff, checkpoint/Stop/restart ownership and execution-consistent traces are implemented and locally qualified. Integrated Linux: 2,867 passed / 47 skipped / zero failures; both typechecks and Linux package checks pass. Installed Vivado/Qwen/GPT-OSS/sandbox acceptance and the retained +37.18% RTL write slowdown remain open. Historical V1 failure and corrected V2 adjudication remain distinct. See the [authoritative execution queue](docs/HARNESS-IMPROVEMENT-PLAN.md#execution-queue) and [qualification](docs/REL2-QUALIFICATION-20261216.md). Finish REL2 before R3 or factory expansion; no external publication is implied.
+
+**Development priority** — [Active implementation queue and acceptance criteria](docs/HARNESS-IMPROVEMENT-PLAN.md) · [Instructions for coding assistants](AGENTS.md). Fix shared tool use, feedback and measurement first. Then improve factory repairs and prove the gains on independent projects.
+
 Work in progress, developed on one Windows PC and meant to run on Linux. The code is on GitHub (`master`). Current state and immediate handoff are in [HANDOFF.md](HANDOFF.md); the prioritized FPGA milestones are in [docs/FPGA-ROADMAP.md](docs/FPGA-ROADMAP.md); the earlier application plan is retained in [docs/plan-big-models.md](docs/plan-big-models.md), and older history is in [PLAN.md](PLAN.md).
 
 What it offers today:
@@ -31,7 +35,7 @@ What it offers today:
 - **Optional, off by default**: escalate to a bigger model after failed checks, speculative decoding on LM Studio, git option and Try on both, a private **cloud helper** (`ask_cloud`) with redaction, and [AMD Ross](docs/HOWTO.md#use-amd-ross-in-agent-bench) (Vivado guides, Vivado MCP connection, and offline document search).
 - **Also**: traces for chats and workflows, an **Evals** screen (model and hardware performance, model quality) in the example plug-in, `bench` terminal chat, a Settings menu, an in-app **Help** reference, and the desktop app.
 
-At the office the cloud models are **GitHub Copilot** (through the Copilot CLI) and the **Gemini API**; there is no Claude or Codex. See [Cloud helper](docs/GUIDE.md#11-cloud-helper) and [HOWTO](docs/HOWTO.md#set-up-the-private-cloud-helper). Existing-RTL debugging (item 12) is now the next FPGA milestone. The Copilot MCP server (item 10b) and enterprise RAG connector are deferred.
+At the office the cloud models are **GitHub Copilot** (through the Copilot CLI) and the **Gemini API**. See [Cloud helper](docs/GUIDE.md#11-cloud-helper) and [HOWTO](docs/HOWTO.md#set-up-the-private-cloud-helper). Existing-RTL debugging remains a product goal. The active queue sets the implementation order. The Copilot MCP server (item 10b) and enterprise RAG connector are deferred.
 
 Measured on 2026-11-15 with a small local model (Gemma 4 E4B on Ollama, thinking off), VerilogEval specification-to-RTL, one run each:
 

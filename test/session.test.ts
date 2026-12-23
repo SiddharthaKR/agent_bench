@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { promptLimit, TRIMMED_NOTE_EN } from "../src/context.ts";
 import { lineDiff } from "../src/diff.ts";
 import { createSession, READ_BEFORE_ANSWER_REMINDER } from "../src/session.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
@@ -203,6 +204,24 @@ describe("session", () => {
 		const walkthroughs = session.events.filter((e) => e.type === "walkthrough");
 		expect(walkthroughs).toHaveLength(1);
 		expect(walkthroughs[0]).toMatchObject({ verification: "incomplete" });
+	});
+
+	// RFSoC board t04 c7880aa4-s1: the one reminder fired before the compile; after it, simulation was still missing, and the
+	// answer said no bench was run. With tb_skeleton and run_sim available, a second reminder names a ready bench.
+	it("reminds again when only simulation is left, naming a ready bench for the edited design", async () => {
+		await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "FPGA agent", tools: ["read_file", "write_file", "compile", "run_sim", "tb_skeleton", "tb_checks"] }));
+		await mkdir(path.join(workspace, "rtl"), { recursive: true });
+		const write = "@tool write_file\npath: rtl/ff.v\n---\nmodule ff(input clk, input clear, output reg q);\nendmodule\n@end";
+		const model = fakeModel([write, "Done.", "@tool compile\nfiles: rtl/ff.v\n@end", "Compiled.", "Done again."]);
+		const session = await open(model, false, okExec, undefined, false, true);
+		const done = idleAfterWork(session);
+		session.send("Add a clear input to rtl/ff.v.");
+		await done;
+		const reminders = model.requests.at(-1)!.messages.filter((m, i) => i > 0 && m.role === "user" && /has not run|no successful check/i.test(m.content));
+		expect(reminders).toHaveLength(2);
+		expect(reminders[1]!.content).toContain("Required simulation has not run after the last edit.");
+		expect(reminders[1]!.content).toContain("@tool tb_skeleton\ndesign: rtl/ff.v\npath: rtl/tb_ff_check.sv\n@end");
+		expect(model.requests).toHaveLength(5);
 	});
 
 	it("does not remind after compile and run_sim both passed", async () => {
@@ -529,6 +548,19 @@ describe("session", () => {
 			expect(String(model.requests[1]!.messages.at(-1)!.content)).toContain(READ_BEFORE_ANSWER_REMINDER);
 			expect(session.events.filter((e) => e.type === "note").map((e) => (e as { text: string }).text)).toContain(shown);
 		});
+		// RFSoC board t01: "Where are the LMK and LMX clocks set up?" was answered with no tool call, citing an invented
+		// hw/clocks/lmk.bd path; the reminder only knew files that exist and a fixed list of extensions.
+		it.each([
+			["English", "Where are the reference clocks set up, and which frequencies can I choose?", "They are set in `hw/clocks/lmk.bd`; see hw/clocks/lmk.tcl for the choices."],
+			["Japanese", "リファレンスクロックはどこで設定されていますか？", "`hw/clocks/lmk.bd` で設定されています。"],
+		])("reminds an answer that names a path inside the project without reading anything (%s)", async (_locale, question, guess) => {
+			const { model, reminded } = await ask(question, [guess, "@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "Not found in the files I read."]);
+			expect(reminded).toBe(true);
+			expect(model.requests).toHaveLength(3);
+		});
+		it("leaves a path outside the project, such as a URL or a general folder name, alone", async () => {
+			expect((await ask("Where does Vivado keep its logs?", ["Usually in ~/.Xilinx/Vivado or the run folder, see https://docs.amd.com/r/en-US/ug835."])).reminded).toBe(false);
+		});
 		it("leaves an answer that read the module, or names none, alone", async () => {
 			expect((await ask("Which output ports does sync_fifo have?", ["@tool read_file\npath: hw/rtl/sync_fifo.sv\n@end", "rd_data, full and empty."])).reminded).toBe(false);
 			expect((await ask("What does a FIFO do?", ["It stores data in order."])).reminded).toBe(false);
@@ -672,17 +704,39 @@ describe("session", () => {
 		expect(session.events.some((event) => event.type === "step" && event.result.includes("Same result 3 times."))).toBe(true);
 	});
 
-	it("trims session history unless disabled", async () => {
-		await writeFile(path.join(workspace, "long.md"), "one\ntwo\nthree\n" + "x".repeat(600));
-		for (const enabled of [true, false]) {
+	it("sends session history whole while it fits, trims only what does not fit, and never when disabled (RV3)", async () => {
+		// Small: six reads fit the default window, so nothing is trimmed by age.
+		await writeFile(path.join(workspace, "short.md"), "one\ntwo\nthree\n" + "x".repeat(600));
+		// Large: six reads of a 100-line file, 60 characters a line, do not fit an 8000-token window.
+		await writeFile(path.join(workspace, "long.md"), Array.from({ length: 100 }, (_, i) => `line ${i} ${"y".repeat(50)}`).join("\n"));
+		const reads = (file: string) => Array.from({ length: 6 }, (_, index) => `@tool read_file\npath: ${file}\nfrom: ${index + 1}\n@end`).concat("Done.");
+		const runOnce = async (file: string, enabled: boolean, contextTokens?: number) => {
 			await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"], trimContext: enabled }));
-			const model = fakeModel(Array.from({ length: 6 }, (_, index) => `@tool read_file\npath: long.md\nfrom: ${index + 1}\n@end`).concat("Done."));
-			const session = await open(model, false);
+			const model = fakeModel(reads(file));
+			const session = await createSession({
+				id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace,
+				server: { baseUrl: "http://fake/v1", model: "fake", ...(contextTokens ? { contextTokens, maxTokens: 1000 } : {}) },
+				commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir: path.join(root, "runs"), askFirst: false, exec: okExec, fetchFn: model.fetchFn,
+			});
 			const done = idleAfterWork(session);
 			session.send("Read it.");
 			await done;
-			expect(model.requests.at(-1)!.messages.some((message) => message.content.includes("(older output trimmed)"))).toBe(enabled);
-		}
+			return model.requests.at(-1)!.messages.map((message) => message.content).join("\n");
+		};
+		const fits = await runOnce("short.md", true);
+		expect(fits).not.toContain("(older output trimmed)");
+		expect(fits).not.toContain(TRIMMED_NOTE_EN);
+		// from: 1-4 each show the 600-character line in full (from: 5 and 6 are past the end).
+		expect(fits.match(/x{600}/g)?.length).toBe(4);
+		const over = await runOnce("long.md", true, 8000);
+		expect(over).toContain(TRIMMED_NOTE_EN);
+		expect(over.length / 3).toBeLessThan(promptLimit(8000, 1000));
+		// The trace records what was shortened or dropped and the estimate; the model is not told.
+		const traces = (await readdir(path.join(root, "runs"), { recursive: true })).filter((p) => String(p).endsWith("trace.jsonl"));
+		const records = (await Promise.all(traces.map((p) => readFile(path.join(root, "runs", String(p)), "utf8")))).join("\n").split("\n").filter((l) => l.includes('"type":"context"')).map((l) => JSON.parse(l));
+		expect(records.some((r) => r.shortened > 0 && r.limit === promptLimit(8000, 1000) && r.estimate <= r.limit)).toBe(true);
+		expect(over).not.toMatch(/"shortened"|estimate/);
+		expect(await runOnce("long.md", false, 8000)).not.toContain(TRIMMED_NOTE_EN);
 	});
 
 	it("uses skills without requesting edit approval", async () => {
@@ -847,6 +901,24 @@ describe("session", () => {
 				expect(JSON.stringify(model.requests[2])).toContain("Writing a script does not run it");
 			});
 		}
+
+		// RFSoC board t05 rerun: "The issue has been successfully fixed" with no file changed.
+		it.each([["English", false], ["Japanese", true]] as const)("reminds, then withholds, a fix claim when nothing was changed (%s)", async (_locale, ja) => {
+			await writeFile(path.join(workspace, "counter.sv"), "module counter; endmodule\n");
+			const claim = ja ? "問題を修正しました。" : "The issue has been successfully fixed.";
+			const model = fakeModel(["@tool read_file\npath: counter.sv\n@end", claim, claim]);
+			const session = await createSession({ id: "s1", agentDir: path.join(root, "agents", "fpga"), workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: false, fetchFn: model.fetchFn, exec: okExec, ...(ja ? { responseLanguage: "ja" as const } : {}) });
+			const done = idleAfterWork(session);
+			session.send(ja ? "counter.sv のバグを直して" : "Fix the bug in counter.sv.");
+			await done;
+			expect(model.requests).toHaveLength(3);
+			expect(JSON.stringify(model.requests[2])).toContain("no file was changed");
+			const answer = (session.events.filter((e) => e.type === "agent").at(-1) as { text: string }).text;
+			expect(answer).not.toContain(claim);
+			expect(answer).toContain(ja ? "未確認" : "Not confirmed");
+			const notes = session.events.filter((e) => e.type === "note").map((e) => (e as { text: string }).text);
+			expect(notes.some((t) => ja ? /修正済み/.test(t) : /no file was changed/.test(t))).toBe(true);
+		});
 
 		it("keeps a Vivado result claim only after a successful Vivado run", async () => {
 			await writeFile(path.join(root, "agents", "fpga", "agent.json"), JSON.stringify({ name: "FPGA agent", tools: ["read_file", "write_file", "run_shell"] }));

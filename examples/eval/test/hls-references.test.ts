@@ -17,8 +17,10 @@ for (const id of ids) {
 			await mkdir(path.dirname(path.join(folder, file)), { recursive: true });
 			await copyFile(path.join(source, file), path.join(folder, file));
 		}
-		const check = () => checkHlsTask(task, folder, path.join(dir, "check"), path.join(folder, "build"));
-		const before = await check();
+		// Each run builds in its own folder: in the chain-11 gate the reference run reused the starting design's csim build
+		// and printed its exact wrong result (dot16 got -12832).
+		const check = (label: string) => checkHlsTask(task, folder, path.join(dir, "check"), path.join(folder, `build-${label}`));
+		const before = await check("start");
 		console.log(`hls/${id} start: ${before.text.replaceAll("\n", " | ")}`);
 		expect(before.ok).toBe(false);
 		const file = path.join(folder, task.files[0]!);
@@ -29,7 +31,7 @@ for (const id of ids) {
 			design = design.replace(from, () => to);
 		}
 		await writeFile(file, design);
-		const after = await check();
+		const after = await check("reference");
 		console.log(`hls/${id} reference: ${after.text}`);
 		expect(after.ok, after.text).toBe(true);
 	}, 600_000);

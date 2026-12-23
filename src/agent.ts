@@ -18,7 +18,7 @@ import { Agent } from "@earendil-works/pi-agent-core";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import { LoopGuard } from "./guard.ts";
-import { fitContext, trimContext } from "./context.ts";
+import { ContextMeter, fitToLimit, serverPromptLimit } from "./context.ts";
 import { agentSkillEnabled, loadAgentSkillCatalog, skillTool, validateSkillNames } from "./skills.ts";
 import { createSubagentRunner, subagentTool } from "./subagent.ts";
 import type { SubagentRunner } from "./subagent.ts";
@@ -232,6 +232,7 @@ export function hasUnsavedCode(message: AssistantMessage): boolean {
 export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 	ctx.specTexts ??= new Map();
 	ctx.editViews ??= new Map();
+	ctx.writtenFiles ??= new Set();
 	const props: Record<string, any> = {};
 	for (const arg of spec.args) {
 		const base = arg.type === "number" ? Type.Number() : Type.String();
@@ -563,6 +564,7 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			systemPromptSha256: createHash("sha256").update(systemPrompt).digest("hex"),
 		});
 
+		const contextMeter = new ContextMeter();
 		const agent = new Agent({
 			initialState: {
 				systemPrompt,
@@ -572,9 +574,15 @@ export async function runAgent(options: RunOptions): Promise<RunResult> {
 			// Each request is counted when it is sent (onSend, next to its trace event), so one stopped by the time limit still counts.
 			streamFn: (model, context, streamOptions) => currentStreamFn(model, context, streamOptions),
 			toolExecution: "sequential",
+			// RV3: sent whole while it fits; old output, then old steps, give way only when it does not.
 			transformContext: agentFile.trimContext === false
 				? undefined
-				: async (messages) => fitContext(trimContext(messages), { budget: currentServer.contextTokens, systemPrompt }),
+				: async (messages) => {
+					const fitted = fitToLimit(messages, { limit: serverPromptLimit(currentServer), systemPrompt, meter: contextMeter });
+					if (!fitted.whole) trace.write({ type: "context", shortened: fitted.shortened, dropped: fitted.dropped, estimate: fitted.estimate });
+					contextMeter.noteSent(fitted.messages, systemPrompt);
+					return fitted.messages;
+				},
 			afterToolCall: async ({ toolCall, args, result, isError }) => {
 				let text = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 				let changed = false;
@@ -695,6 +703,7 @@ ${denial.text}` : refusal, ...(denial.stop ? { terminate: true } : {}) };
 		agent.subscribe((event) => {
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const message = event.message as AssistantMessage;
+				contextMeter.noteReported(message.usage.input);
 				if (!firstPromptTokens) firstPromptTokens = message.usage.input;
 				lastPromptTokens = message.usage.input || lastPromptTokens;
 				outputTokens += message.usage.output;

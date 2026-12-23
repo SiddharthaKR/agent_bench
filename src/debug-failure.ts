@@ -6,6 +6,7 @@ import { LoopGuard, type FailureFingerprint } from "./guard.ts";
 export { fingerprintKey, type FailureFingerprint } from "./guard.ts";
 import { looksLikeTestbench } from "./tools/edit_policy.ts";
 import { portMismatches } from "./tools/port_mismatch.ts";
+import { otherErrors, unresolvedModules } from "./tools/edit_compile.ts";
 import { waveformFailureContext } from "./wave/failure.ts";
 
 
@@ -29,7 +30,7 @@ export function fingerprintSimFailure(text: string, files: string[]): FailureFin
 }
 
 
-export type FailureKind = "rtl-defect" | "bench-defect" | "interface-mismatch" | "unknown";
+export type FailureKind = "rtl-defect" | "bench-defect" | "interface-mismatch" | "missing-files" | "unknown";
 
 export interface ClassifyInput {
 	status: "failed" | "compile-error";
@@ -44,6 +45,7 @@ export interface ClassifyInput {
 	protectedFiles?: string[];
 	/** Files edited since the previous run, as context for an interface mismatch. */
 	editedFiles?: string[];
+	ja?: boolean;
 }
 
 export interface FailureVerdict { kind: FailureKind; evidence: string; advice: string }
@@ -68,6 +70,13 @@ export function classifyFailure(input: ClassifyInput): FailureVerdict {
 	const rtl = (evidence: string): FailureVerdict => ({ kind: "rtl-defect", evidence, advice: rtlAdvice });
 
 	if (input.status === "compile-error") {
+		// IL3a: only modules the compiler could not find means files were left out, not that the design is wrong.
+		const lines = input.output.split(/\r?\n/);
+		if (unresolvedModules(lines).size > 0 && otherErrors(lines).length === 0) return {
+			kind: "missing-files",
+			evidence: input.ja ? "コンパイルの誤りは、見つからないモジュールだけです" : "the only compile errors are modules the compiler could not find",
+			advice: input.ja ? "コンパイル結果が挙げたファイルを追加して再実行してください。このために設計を編集する必要はありません。" : "Add the files the compile result names and rerun; the design needs no edit for this.",
+		};
 		// A missing named port is reported at the instance; its cause may be an edit to the module header.
 		const mismatches = portMismatches(input.output.split(/\r?\n/));
 		if (mismatches.length) {
@@ -129,6 +138,7 @@ export interface AfterSimInput {
 	startedAt?: number;
 	/** Runs the bench against a known-good reference when one exists; true when it passes. */
 	runReference?: () => Promise<boolean>;
+	ja?: boolean;
 }
 
 const MAX_WAVE_CHARS = 1500;
@@ -170,7 +180,7 @@ export class FailureDebugger {
 			if (wave) parts.push(wave.length > MAX_WAVE_CHARS ? `${wave.slice(0, MAX_WAVE_CHARS)}\n(waveform trimmed)` : wave);
 		}
 		const refResult = input.runReference ? await input.runReference().then((p) => (p ? "passes" : "fails") as "passes" | "fails").catch(() => undefined) : undefined;
-		const verdict = classifyFailure({ status: input.status as "failed" | "compile-error", output: input.text, ...(fp ? { fingerprint: fp } : {}), benchFiles: Object.keys(texts), benchText: texts, ...(refResult ? { reference: refResult } : {}), protectedFiles: input.protectedFiles ?? [], editedFiles: edited });
+		const verdict = classifyFailure({ status: input.status as "failed" | "compile-error", output: input.text, ...(fp ? { fingerprint: fp } : {}), benchFiles: Object.keys(texts), benchText: texts, ...(refResult ? { reference: refResult } : {}), protectedFiles: input.protectedFiles ?? [], editedFiles: edited, ...(input.ja ? { ja: true } : {}) });
 		if (verdict.kind !== "unknown" || diagnosis) parts.push(`Diagnosis: ${verdict.kind} (${verdict.evidence}). ${verdict.advice}`);
 		if (diagnosis) parts.push(diagnosis);
 		return { text: parts.join("\n"), diagnosed: diagnosis !== undefined };

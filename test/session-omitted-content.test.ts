@@ -17,7 +17,7 @@ it.each([false,true])("refuses a copied tb_checks placeholder without approval, 
  const session=await createSession({id:"placeholder",agentDir,workspace:root,runsDir:path.join(root,"runs"),askFirst,commands:{compile:["fixture-compiler","{files}"],simulate:["fixture-simulator"]},server:{baseUrl:"http://fake",model:"fixture"},exec:async()=>({code:0,stdout:"PASS original\n",stderr:"",timedOut:false,notFound:false}),fetchFn:async()=>Response.json({choices:[{message:{content:replies.shift()??"Done."},finish_reason:"stop"}],usage:{prompt_tokens:50,completion_tokens:10}})});
  session.subscribe(e=>{if(e.type==="proposal"&&e.state==="pending")session.resolve(e.id,true);});
  try{
-  const done=new Promise<void>(r=>session.subscribe(e=>{if(e.type==="status"&&e.state==="idle")r();}));session.send("Check then apply the proposed update.");await done;
+  const done=new Promise<void>(r=>session.subscribe(e=>{if(e.type==="status"&&e.state==="idle")r();}));session.send("Check then apply the proposed update to the testbench.");await done;
   expect(await readFile(path.join(root,"tb.sv"),"utf8")).toBe(bench);
   expect(session.events.filter(e=>e.type==="proposal")).toEqual([]);
   const blocked=session.events.find(e=>e.type==="step"&&e.tool==="tb_checks");

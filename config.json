@@ -11,7 +11,7 @@
 			"model": "gemma4-e4b-ctx32768:latest",
 			"temperature": 0.2
 		},
-		"office": {
+		"GPU": {
 			"baseUrl": "http://172.20.1.126:1234/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
 			"temperature": 0.2,
@@ -30,6 +30,13 @@
 		},
 		"mac-qwen": {
 			"baseUrl": "http://172.20.1.187:1234/v1",
+			"model": "SET-THE-LM-STUDIO-MODEL-ID",
+			"temperature": 0.2,
+			"seconds": 3600,
+			"maxTokens": 32768
+		},
+		"mac-1235": {
+			"baseUrl": "http://172.20.1.187:1235/v1",
 			"model": "SET-THE-LM-STUDIO-MODEL-ID",
 			"temperature": 0.2,
 			"seconds": 3600,

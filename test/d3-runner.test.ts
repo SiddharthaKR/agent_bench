@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runAgent, type RunOptions } from "../src/agent.ts";
 import type { Exec } from "../src/types.ts";
+import * as runner from "../evals/d3/run.ts";
 import { CONFIGS, countTrace, failureIdentity, protectFor, refUsed, retryPrompt, runMatrix, runTask, summaryTable, type CaseJson, type Deps, type JudgeResult } from "../evals/d3/run.ts";
 
 const okExec: Exec = async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false });
@@ -184,6 +185,27 @@ describe("D3 runner", () => {
 		const row = await runTask(base("A", d));
 		expect(row.verdict).toBe("infra");
 		expect(row.infraReason).toContain("8192");
+	});
+
+	it("budget plumbing: every arm records the same explicit attempt seconds, distinct from the server timeout", async () => {
+		const ATTEMPT_SECONDS = (runner as Record<string, unknown>).ATTEMPT_SECONDS;
+		expect(typeof ATTEMPT_SECONDS, "evals/d3/run.ts must export ATTEMPT_SECONDS").toBe("number");
+		const slowServer = { ...server, seconds: 900 };
+		const rows = [];
+		const seen: RunOptions[] = [];
+		for (const config of ["C", "D0", "D", "E"] as const) {
+			const d = deps(scripted([]).fetchFn, seen, ["fail"]);
+			d.retrieveFrozen = () => []; d.formatFrozen = () => "";
+			rows.push(await runTask(base(config, d, { maxAttempts: 1, server: slowServer })));
+		}
+		// The agent receives the explicit attempt limit, never undefined (which silently means agent.json's 600 s).
+		expect(seen.map((o) => o.maxSeconds)).toEqual([ATTEMPT_SECONDS, ATTEMPT_SECONDS, ATTEMPT_SECONDS, ATTEMPT_SECONDS]);
+		for (const r of rows) {
+			const row = r as unknown as Record<string, unknown>;
+			expect(row.attemptSeconds).toBe(ATTEMPT_SECONDS);
+			expect(row.serverTimeoutSeconds).toBe(900);
+			for (const a of r.attempts) expect((a as unknown as Record<string, unknown>).attemptSeconds).toBe(ATTEMPT_SECONDS);
+		}
 	});
 
 	for (const lang of ["en", "ja"] as const) {

@@ -266,6 +266,21 @@ describe("read_file", () => {
 		expect(lines).toHaveLength(202);
 		expect(lines.at(-1)).toBe("(50 more lines. Ask again with from: 201.)");
 	});
+	// RFSoC board t01/t07: the model paged base.tcl (3223 lines) and base.bd 200 lines at a time, never reached the line
+	// it needed, and answered a wrong clock frequency or hit the call limit.
+	// Daily H1.3: after that hint fired on a 630-line register file (430 lines left), t02 r3 and ab1 searched for guessed
+	// words and missed the map that r1 and r2 had read in four pages. Paging a few pages is fine; more than five is not.
+	it("suggests searching instead of paging when much of a long file is left", async () => {
+		const short = (await (async () => { await put("regs.v", numbers(630)); return readFile.run({ path: "regs.v" }, plainCtx()); })()).text.split("\n").at(-1)!;
+		expect(short).toContain("Ask again with from: 201.");
+		expect(short).not.toMatch(/search/);
+		await put("long.tcl", numbers(1500));
+		const first = (await readFile.run({ path: "long.tcl" }, plainCtx())).text.split("\n").at(-1)!;
+		expect(first).toContain("Ask again with from: 201.");
+		expect(first).toMatch(/search/);
+		const last = (await readFile.run({ path: "long.tcl", from: 1001 }, plainCtx())).text.split("\n").at(-1)!;
+		expect(last).not.toMatch(/search/);
+	});
 	it("reports not found", async () => {
 		expect(await readFile.run({ path: "no.v" }, plainCtx())).toEqual({ ok: false, text: "File not found: no.v" });
 	});
@@ -591,7 +606,8 @@ describe("run_sim", () => {
 		const { ctx } = fakeCtx([res(), res({ code: null, timedOut: true })]);
 		expect(await runSim.run({ files: "a.v t.v" }, ctx)).toEqual({
 			ok: false,
-			text: "Simulation timed out after 120 s.",
+			// Codex CR-12: a timeout names what can keep the simulation running (here: nothing calls $finish).
+			text: "Simulation timed out after 120 s.\nNo file calls $finish or $stop, so nothing ends the simulation before the limit.\nA given testbench waits for what the design should produce: find why the design never does. In a testbench of your own, add a time limit such as `initial #1000000 $finish;`.",
 			simOutcome: { status: "timeout" },
 		});
 	});

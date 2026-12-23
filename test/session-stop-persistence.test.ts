@@ -52,7 +52,7 @@ it.each(["inference", "finalization"])("Stop removes all undispatched messages t
 		const beforeReuse = requests.length;
 		for (const text of ["fresh-turn-1", "fresh-turn-2"]) { done = idle(session); session.send(text); await done; }
 		expect(requests.length).toBe(beforeReuse + 2);
-		session.close();
+		await session.close();
 		for (const saved of ["immediate", "snapshot"]) {
 			reopened = await createSession({ ...options, id: `reopened-${saved}` });
 			reopened.restore(JSON.parse(await readFile(path.join(root, `${saved}.json`), "utf8")));
@@ -62,7 +62,7 @@ it.each(["inference", "finalization"])("Stop removes all undispatched messages t
 			expect(reopened.events.filter(e => e.type === "user" && /^pending-/.test(e.text))).toHaveLength(3);
 			reopened.close(); reopened = undefined;
 		}
-	} finally { release(); session.close(); reopened?.close(); spy?.mockRestore(); await rm(root, { recursive: true, force: true }); }
+	} finally { release(); await session.close(); reopened?.close(); spy?.mockRestore(); await rm(root, { recursive: true, force: true }); }
 }, 10000);
 
 it("Stop before initial dispatch prevents inference and persistence of that undispatched request", async () => {
@@ -80,5 +80,5 @@ it("Stop before initial dispatch prevents inference and persistence of that undi
 		expect(JSON.stringify(session.snapshot().messages)).not.toContain("cancel-before-dispatch");
 		expect(session.events.find(e => e.type === "user")).toMatchObject({ cancelled: true });
 		expect(await session.listCheckpoints!()).toEqual([]);
-	} finally { session.close(); await rm(root, { recursive: true, force: true }); }
+	} finally { await session.close(); await rm(root, { recursive: true, force: true }); }
 }, 10000);

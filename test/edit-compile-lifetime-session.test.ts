@@ -56,9 +56,11 @@ describe.skipIf(!ICARUS)("static-lifetime warning in a Work session (real Icarus
 			expect(fed(1)).toContain(`rtl/c.sv:5: ${LIFETIME}`);
 			expect(fed(2)).toMatch(/Compile: PASS/);
 			expect(fed(2)).not.toContain(LIFETIME);
-			expect(requests.length).toBe(5);
+			// Turn 2's write is byte-identical, so the turn changed nothing: Daily H8 asks once for the requested change.
+			expect(requests.length).toBe(6);
 			expect(fed(4)).toMatch(/Compile: PASS/);
 			expect(fed(4)).toContain(`rtl/c.sv:5: ${LIFETIME}`);
+			expect(fed(5)).toMatch(/no project file has been changed/);
 		}, 60_000);
 	}
 });

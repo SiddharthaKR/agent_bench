@@ -1,12 +1,14 @@
 ﻿# Hybrid FPGA Factory: implementation plan
 
-**Status:** proposal for review  
-**Primary reviewer:** Claude  
+**Current execution order, 2026-12-09** — Follow the [active harness improvement plan](HARNESS-IMPROVEMENT-PLAN.md#execution-queue). Shared reliability comes first. Use §39 for the implementation record. The original review request and earlier milestones below are historical context.
+
+**Original status:** proposal for review
+**Primary reviewer:** the project reviewer  
 **Product:** Agent Bench  
 **Date:** 2026-12-05  
 **Scope:** a long-running, local-first FPGA development workflow that coordinates specialist agents, deterministic tools, two model servers, fresh replicas, takeover policies, optional human intervention, persistent evidence, and safe recovery.
 
-## Review request for Claude
+## Review request
 
 Please review this as an architecture and delivery plan, not as a request to implement it immediately. In particular, challenge:
 
@@ -1275,7 +1277,7 @@ The feature is done when a user can start a factory run from a bounded FPGA goal
 
 Until those conditions are met, describe the implementation as an experimental factory workflow, not a fully autonomous FPGA factory.
 
-## 31. Review (Claude, 2026-12-05)
+## 31. Review (2026-12-05)
 
 The direction is sound, and the claims about existing code mostly hold. The main problem is order: phases 2 to 5 build a large engine before anything shows that replicas and takeover improve results, and earlier measurements suggest they may not.
 
@@ -1336,9 +1338,9 @@ The direction is sound, and the claims about existing code mostly hold. The main
 3. Run it through the Evals project tasks against the current `fpga` agent, recording each side's setup. VerilogEval app runs already save `setup.json`; project-task runs need the same snapshot added.
 4. Continue to phase 2 only if the ladder passes more held-out tasks without a large time cost.
 
-## 32. Building the full plan (Claude, 2026-12-05)
+## 32. Building the full plan (2026-12-05)
 
-The decision is to build the whole plan in one effort (with Codex), not only the first slice in 31.6. That is reasonable: most building blocks exist, as 31.1 shows. This section changes the plan so that a full build stays safe and still tells us which parts help. It replaces the advice in 31.6 to stop after the first slice, but keeps everything else in section 31.
+The decision is to build the whole plan in one effort (with a coding agent), not only the first slice in 31.6. That is reasonable: most building blocks exist, as 31.1 shows. This section changes the plan so that a full build stays safe and still tells us which parts help. It replaces the advice in 31.6 to stop after the first slice, but keeps everything else in section 31.
 
 ### 32.1 Changes to the phase order
 
@@ -1508,7 +1510,7 @@ The factory (loop 1) works on one goal and does not change itself. Improving the
 
 **Build order.** This loop needs the measurement harness from 32.1, item 1, the comparison variants and `setup.json`, and the summary script, all of which exist or are planned first. Build it after phase 3, once the factory's own capabilities are being measured the same way.
 
-### 32.7 Rules for the builder (Codex)
+### 32.7 Rules for the builder
 
 - One phase (or one small fix from 32.1) per pull request into the `factory` branch (34.4), each with its own tests (fake model, no server). The comparison numbers come from the single measurement session in 34.4.
 - Existing workflows, saved runs and the Evals add-on must behave exactly as before with the factory flag off; the full test suite must pass on every pull request.
@@ -1626,9 +1628,9 @@ For the board test, record DAC playback on the baseline design. After the change
 - The survey, baseline and regression gates come before the replica and child-job work, because every kind A task and every integration needs them.
 - Phase 6 becomes "reference tasks": it runs a held-out mix of both kinds from 33.6. The DMA (section 21) and BRAM to DDR (33.7) are two tasks in that mix, not the targets of the phase.
 
-## 34. Size, difficulty and value (Claude, 2026-12-05)
+## 34. Size, difficulty and value (2026-12-05)
 
-An estimate for building with a coding agent (Codex) while the user reviews and tests. The bottleneck is not writing code but slow Vivado builds, model runs that take hours, and review time.
+An estimate for building with a coding agent while the user reviews and tests. The bottleneck is not writing code but slow Vivado builds, model runs that take hours, and review time.
 
 | Part | Size | Difficulty | Likely value |
 |---|---|---|---|
@@ -1703,7 +1705,7 @@ Testing on the office servers takes the user's time and effort, so the plan is b
 
 **What the factory is, for the user.** A workflow, not a new screen: it is picked in the Workflows screen, given a goal, and started like any workflow; its stages appear in the graph view and run history. The supervisor works behind the workflow runner. Its status and questions appear inside the Workflows screen, and measurement uses the existing Evals screen.
 
-## 35. Lessons from other agent systems (Claude, 2026-12-05)
+## 35. Lessons from other agent systems (2026-12-05)
 
 A review of how other long-running agent systems are built (Anthropic's harness and multi-agent work, Claude Code, Factory, Grok 4 Heavy, SWE-agent, and work on small local models), checked against this plan. Sources are listed in 35.6.
 
@@ -1781,7 +1783,7 @@ The plan's section 6 already covers most local-model failure modes. Add these:
 
 Notes: Factory's material is self-reported; xAI has published little about Grok 4 Heavy beyond parallel agents with a leader that combines their work; the Grok description above comes from xAI's documentation and press coverage.
 
-## 36. YOLO mode: run without interruptions inside hard walls (Claude, 2026-12-05)
+## 36. YOLO mode: run without interruptions inside hard walls (2026-12-05)
 
 A fourth human mode next to the three in section 17, for runs the user starts and leaves alone. The factory makes the decisions it would normally ask about, keeps going, and reports everything at the end. What it can never do is fixed in code, not in prompts, and YOLO cannot turn any of it off.
 
@@ -1845,7 +1847,7 @@ In YOLO the factory may change what its agents can do without asking, but only f
 - Tests: a scripted fake model tries each forbidden action (writing outside the workspace, `cd ..`, a network command, a hardware Tcl command, editing a protected file or the goal contract, editing a global skill) and each must be refused and logged, while the run continues.
 - YOLO runs are measured like any variant (34.4): pass rate, false completions, and how often the user would have chosen differently from YOLO's recorded decisions.
 
-## 37. Lessons from our own runs (Claude, 2026-12-05)
+## 37. Lessons from our own runs (2026-12-05)
 
 Sections 31 and 35 used a few of this project's own measurements. This section collects all of them that bear on the factory, from `results.tsv`, `docs/rounds/ideas.md` and the round reports in `docs/rounds/`. They weigh more than outside advice, because they are this harness, these tasks and these models.
 
@@ -1894,7 +1896,7 @@ Several pieces section 33.5 lists as new already exist in part. Extend these ins
 - Checkpoints with restore preview and conflict detection (`src/checkpoints.ts`): stage checkpoints and recovery.
 - `examples/eval/workflows/cheap-first.json`: the first rung of every stage (37.2, item 2).
 
-## 38. Models for each role (Claude, 2026-12-05)
+## 38. Models for each role (2026-12-05)
 
 A starting assignment for the two models on the servers now: gpt-oss-120b, and qwen4 35B-A3B (35B total, about 3B active per token). It replaces the default in 32.2, item 1. Like every default it lives in configuration and workflow settings, not in code, and each line holds only until it is measured (14.3).
 
@@ -1938,7 +1940,7 @@ The assignment in 38.1 works today when testbench, diagnosis and review are sepa
 1. Factory workflows run testbench, diagnosis and review as separate steps. No code change, and it matches the supervisor starting every worker (7.3).
 2. Only if subagent calls inside a step turn out to matter in measurements: an optional server in the subagent's `agent.json`, used by the subagent runner instead of the parent's.
 
-## 39. Implementation plan: the one build specification (Claude, 2026-12-05)
+## 39. Implementation plan: the one build specification (2026-12-05)
 
 This section is the single current specification for building the factory. It replaces the phases in section 24, the first slices in 28 and 31.6, the phase order in 32.1 (item 5) and 34.3, and the schema example in section 18. The earlier sections stay as background and reasons; where they disagree with this section, this section wins. It adds the code review of 2026-12-05 (`HANDOFF.md`) and the model plan (section 38).
 
@@ -2387,9 +2389,11 @@ Same model (Gemma 4 E4B), same workflows and fixtures; only factory error hints 
 |---|---|---|
 | Counter wrap | 2/2, 14, 42.7 s | 2/2, 15, 47.7 s |
 | Valid/ready deadlock | 1/2, 25, 99.5 s | 2/2, 17, 75.0 s |
-| FIFO full flag | 1/2, 8, 90.7 s | 2/2, 13, 75.3 s |
+| FIFO full flag | 1/2, 13, 90.7 s | 2/2, 13, 75.3 s |
 | Pulse stretcher (new design) | 2/2, 10, 49.0 s | 2/2, 13, 40.4 s |
-| SCU35 capture (`93e2ef04` on, `d403fee2` off) | 0/1, 20, 288 s | 0/1, 21, 215 s |
-| KCU116 press counter (`bfb3426c` on, `4fa244f2` off) | 0/1, 44, 450 s | 0/1, 46, 351 s |
+| SCU35 capture (`93e2ef04` on, `d403fee2` off) | 0/1, 20, 281 s | 0/1, 21, 212 s |
+| KCU116 press counter (`4fa244f2` on, `bfb3426c` off) | 0/1, 46, 448 s | 0/1, 44, 347 s |
+
+**Trace audit, 2026-12-09.** The C-on and C-off logs identify the runs above. The original table reversed their IDs and calls. Board durations now use saved workflow start to end, rounded to seconds. A uses solver seconds from the TSV. The A-on FIFO TSV counted eight calls across both trials and missed five requests in the aborted worker `20261209-194254-fpga`. Its two worker summaries in trial 1 show five calls each, and trial 2 used three. Preserve the original raw results. Across A, traces show 62 requests on and 58 off.
 
 The repair and design totals were 6/8 with hints on and 8/8 with hints off, each verdict being the public check plus the separate judge. No hint of any kind, including the late, early, stuck and x-after-reset detectors, appeared in any of the 10 attempts or runs of the hints-on arm. The failing messages were assertion text without a run of expected/got rows, or compile errors, so there was no fired hint to follow, and the effect of a fired hint on the next attempt was not measured. The two hints-on failures were a valid/ready attempt that repeated the same stalled-payload assertion in all three rounds and a FIFO attempt that hit the 75-second limit after a syntax error. Neither SCU35 nor KCU116 published in either arm (the SCU35 hints-off run passed the capture checks and failed board simulation, the hints-on run failed the capture check in all four rounds), and the KCU116 fixture stayed byte-identical to the frozen copy before and after. With a 2-pass difference on 8 attempts and a known run-to-run noise of that size, this is no measurable effect of hints on this set, because the detectors never fired; a set whose benches print repeated expected/got rows is needed to test them.

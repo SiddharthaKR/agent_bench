@@ -89,7 +89,7 @@ it.each(cases)("owns edits and restores files/history/evidence before turn $targ
 		}
 		expect(saved.events.some(e => e.type === "proposal" && e.state === "pending")).toBe(false);
 		for (const e of saved.events.filter(e => e.type === "step" || e.type === "walkthrough")) expect(e.turn).toBeLessThan(target);
-	} finally { release(); session.close(); spy?.mockRestore(); await rm(root, { recursive: true, force: true }); }
+	} finally { release(); await session.close(); spy?.mockRestore(); await rm(root, { recursive: true, force: true }); }
 }, 10000);
 
 it("keeps one ownership sequence across approval, execution and finalization arrivals", async () => {
@@ -106,7 +106,10 @@ it("keeps one ownership sequence across approval, execution and finalization arr
 		return original(...args);
 	});
 	const session = await createSession({ id: "mixed", agentDir, workspace: root, runsDir: path.join(root, "runs"), server: { baseUrl: "http://fake", model: "fixture" }, commands: { compile: ["mock-compiler", "{files}"], simulate: [] }, askFirst: true,
-		exec: async () => {
+		exec: async (_program, _args, opts) => {
+			// The design-file compile guard (b707b0d) compiles a.v in a tb-r4- temp folder before the write; this test
+			// times arrivals on the agent's own compile call, so the guard's calls are answered without side effects.
+			if (opts?.cwd?.includes("tb-r4-")) return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
 			if (!sentExecution) { sentExecution = true; session.send("request-3"); }
 			return { code: 0, stdout: "", stderr: "", timedOut: false, notFound: false };
 		},

@@ -198,3 +198,60 @@ describe("REL2-QA10 a tool call written only in the thinking is never run", () =
 		expect(events.flatMap((e) => e.message?.content ?? []).filter((b) => b.type === "toolCall")).toEqual([]);
 	});
 });
+
+// RFSoC board (all ten recorded cut-offs, t03 and t05): a call body that repeats one step dozens of times runs to the reply
+// limit, about a minute each. The reader stops it once the repetition is clear; the call is then a cut-off call.
+describe("a runaway repetition in a streamed call", () => {
+	const stream = (head: string, line: (i: number) => string, n: number) => sse([delta({ content: head }), ...Array.from({ length: n }, (_, i) => delta({ content: line(i) })), delta({ content: "@end\n" }, { finish_reason: "stop" }), DONE]);
+	it("stops a multi-line counting step and an exact repeat after 40, as cut off", async () => {
+		const counting = await readReply(stream("@tool tb_checks\npath: tb.v\n---\n", (i) => `\td = ${i}; en = 1; tick;\n\tcheck_hex("q", q, ${i});\n`, 200));
+		expect(counting).toMatchObject({ finish: "length", generationStopped: "repetition" });
+		expect(counting.text.split("check_hex").length - 1).toBeLessThan(60);
+		const exact = await readReply(stream("@tool edit_text\npath: tb.v\n---\n", () => "tick; check(\"q\", q, 0);\n", 200));
+		expect(exact).toMatchObject({ finish: "length", generationStopped: "repetition" });
+	});
+	it("lets a one-line table of 100 entries, a data file and a plain answer run", async () => {
+		const table = await readReply(stream("@tool write_file\npath: rom.v\n---\n", (i) => `\t8'd${i}: y = 8'd${(i * 7) % 256};\n`, 100));
+		expect(table.finish).toBe("stop");
+		expect(table.generationStopped).toBeUndefined();
+		const data = await readReply(stream("@tool write_file\npath: init.mem\n---\n", () => "00\n", 200));
+		expect(data.finish).toBe("stop");
+		const answer = await readReply(sse([delta({ content: Array.from({ length: 80 }, (_, i) => `| reg${i} | 0x${i} |\n`).join("") }, { finish_reason: "stop" }), DONE]));
+		expect(answer.finish).toBe("stop");
+	});
+	// Review 2026-12-22: legitimate HDL often repeats one shape: ROMs, coefficient tables, generated case items. Values that
+	// do not move by a constant step are data, never a runaway, whatever the length or literal style.
+	it("lets long lookup tables, hex ROMs and multi-line coefficient blocks run, and still stops counts and exact repeats", async () => {
+		const sine = (i: number) => Math.round(127.5 + 127.5 * Math.sin((2 * Math.PI * i) / 256));
+		const decimal = await readReply(stream("@tool write_file\npath: sine_rom.v\n---\n", (i) => `\t8'd${i}: y = 8'd${sine(i)};\n`, 256));
+		expect(decimal).toMatchObject({ finish: "stop" });
+		expect(decimal.generationStopped).toBeUndefined();
+		const hex = await readReply(stream("@tool write_file\npath: rom.v\n---\n", (i) => `\t8'h${i.toString(16).padStart(2, "0")}: y = 16'h${((i * i * 2654435761) >>> 16).toString(16).padStart(4, "0")};\n`, 256));
+		expect(hex.generationStopped).toBeUndefined();
+		const coefficients = await readReply(stream("@tool write_file\npath: fir.v\n---\n", (i) => `\tassign tap[${i}] =\n\t\t18'sd${(i * i * 37) % 9001};\n`, 120));
+		expect(coefficients.generationStopped).toBeUndefined();
+		const vhdl = await readReply(stream("@tool edit_text\npath: lut.vhd\n---\n", (i) => `\t${i} => x"${((i * 2654435761) >>> 24).toString(16).padStart(2, "0")}",\n`, 200));
+		expect(vhdl.generationStopped).toBeUndefined();
+		// A plain count in hex and an exact clock toggle are still runaways.
+		const hexCount = await readReply(stream("@tool tb_checks\npath: tb.v\n---\n", (i) => `\td = 8'h${i.toString(16)}; tick;\n\tcheck_hex("q", q, 8'h${i.toString(16)});\n`, 200));
+		expect(hexCount.generationStopped).toBe("repetition");
+		const clock = await readReply(stream("@tool write_file\npath: tb.v\n---\n", () => "\tclk = 1; #5;\n\tclk = 0; #5;\n", 200));
+		expect(clock.generationStopped).toBe("repetition");
+	});
+	it("stops a long exact cycle and a repeat after a few opening cases, but not one instance block per channel", async () => {
+		// t03 c7880aa4-s2: a 10-line cycle of five cases, repeated until the reply limit.
+		const cases = [[0, 0, 0], [1, 1, 0], [0, 1, 5], [0, 0, 0], [1, 0, 0]];
+		const cycle = cases.map(([reset, en, q]) => `\td = 5; en = ${en}; reset = ${reset}; tick;\n\tcheck_hex("q", q, ${q});\n`).join("");
+		const cycled = await readReply(stream("@tool tb_checks\npath: tb.v\n---\n", () => cycle, 30));
+		expect(cycled.generationStopped).toBe("repetition");
+		// t03 r3: two different opening checks, then one 3-line step repeated.
+		const opening = "\ttick;\n\tcheck(\"q\", q, 1'd0);\n\tcheck(\"q\", q, 1'd0);\n";
+		const settled = await readReply(stream(`@tool tb_checks\npath: tb.v\n---\n${opening}`, () => "\ttick;\n\tcheck(\"q\", q, 1'd1);\n\tcheck(\"q\", q, 1'd1);\n", 100));
+		expect(settled.generationStopped).toBe("repetition");
+		// t05 c6d8-s3: a count written as 5'b22, 5'b23 ... that wraps from 31 to 0.
+		const wrapped = await readReply(stream("@tool write_file\npath: tb.sv\n---\n", (i) => `\tcounter = 5'b${(i + 20) % 32};\n\t#10;\n`, 80));
+		expect(wrapped.generationStopped).toBe("repetition");
+		const channels = await readReply(stream("@tool write_file\npath: top.v\n---\n", (i) => [`\tadc_channel #(.ID(${i})) u_ch${i} (`, "\t\t.clk(clk),", "\t\t.rst(rst),", `\t\t.din(din[${16 * i + 15}:${16 * i}]),`, `\t\t.dout(dout_${i})`, "\t);", ""].join("\n"), 16));
+		expect(channels.generationStopped).toBeUndefined();
+	});
+});

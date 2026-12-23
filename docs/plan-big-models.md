@@ -193,7 +193,7 @@ Siddhartha has two model machines (2026-11-28): the Mac Studio on .187 (gpt-oss-
 - **Cheap-first workflow:** answer once, check it, and start the agent loop only on failure. Kept only if it beats raw and the plain harness on dev and held-out, per model.
 - **Project task set:** real changes in your Vivado projects, each with a hidden check, so project work gets a score like VerilogEval. Projects chosen 2026-11-28:
   - **PyRPL** (FPGA design for the Red Pitaya).
-  - **RFSoC-PYNQ RFSoC board base design:** `Study/RFSoC-PYNQ/boards/RFSoC board/base` (Vivado project).
+  - **RFSoC-PYNQ base design:** `<RFSoC folder>/RFSoC-PYNQ/boards/rfsoc/base` (Vivado project).
 
   Tasks are changes or new features you would really make there. Each is checked by a simulation, a Vivado batch build or a script.
 - Later: notes per project, and lint in the loop.

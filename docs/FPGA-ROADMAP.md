@@ -1,10 +1,12 @@
 # FPGA-first roadmap
 
-Last updated: 2026-12-02.
+**Current release checkpoint (2026-12-16):** REL2 Preview.7 is implemented and locally qualified on local master. REL1 and the dated milestones below are historical/product context. Installed-server/model/sandbox acceptance and the retained write-cost limitation remain release blockers; use the [Execution queue](HARNESS-IMPROVEMENT-PLAN.md#execution-queue) and [qualification report](REL2-QUALIFICATION-20261216.md). R3 and new factory features wait for REL2 acceptance.
+
+Product roadmap dated 2026-12-02. For current engineering order and acceptance criteria, follow the [active harness improvement plan](HARNESS-IMPROVEMENT-PLAN.md#execution-queue). The milestones below describe longer-term product scope.
 
 ## Product focus
 
-Agent Bench is a local-first FPGA engineering harness. Its job is to turn an FPGA specification or failure into a small, reviewable change backed by tool evidence: compile, simulation, lint, synthesis, implementation, timing and resource results as applicable.
+Agent Bench is a local-first FPGA engineering harness. Its [long-term goal](HARNESS-IMPROVEMENT-PLAN.md#autonomous-design-from-specification-to-bitstream) is to generate an entire design from a specification and approved board facts, then deliver a timing-clean bitstream that can be rebuilt and independently checked. Existing-project repair remains a core capability. Report starter completion, clean-start design and physical hardware validation separately.
 
 For now the supported product scope is:
 

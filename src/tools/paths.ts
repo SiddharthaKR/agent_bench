@@ -90,6 +90,11 @@ export function resolveInWorkspace(workspace: string, relPath: string): PathResu
 	}
 }
 
+/** RV1b: records a file a tool wrote in this session, so later advice can tell the agent's files from the user's. */
+export function noteWritten(ctx: { writtenFiles?: Set<string> }, rel: string): void {
+	ctx.writtenFiles?.add(rel.split("\\").join("/"));
+}
+
 export async function writeWorkspaceText(workspace: string, relative: string, text: string): Promise<void> {
 	const root = realpathSync.native(workspace);
 	const checked = () => {

@@ -80,6 +80,68 @@ async function writeFullLog(workspace: string, tool: string, output: string, now
 	}
 }
 
+/** The scripts a command passes with -source, as written (quotes removed). */
+export function sourcedScripts(command: string): string[] {
+	return [...command.matchAll(/(?:^|\s)-source\s+(?:"([^"]+)"|'([^']+)'|(\S+))/g)].map((m) => m[1] ?? m[2] ?? m[3] ?? "");
+}
+
+const samePath = (a: string, b: string) => {
+	const norm = (p: string) => p.replace(/\\/g, "/").replace(/^(?:\.\/)+/, "").toLowerCase();
+	const x = norm(a), y = norm(b);
+	return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
+};
+/** The first line of a Tcl error message (Tcl's own wording, or a Vivado ERROR line). */
+const TCL_MESSAGE_START = /^(?:ERROR:\s*\[|invalid command name|can't |couldn't |wrong # args|expected |missing |unknown |no such |bad |syntax error|extra characters|unmatched |divide by zero|integer value too large|list element|unbalanced |invalid )/;
+/** Lines that are not part of an error message: Vivado's echo of the script, its messages, prompt and banner. */
+const NOT_MESSAGE = /^(?:#|INFO:|WARNING:|CRITICAL WARNING:|Vivado%|\s*\*{2,})/;
+
+export interface ScriptCrash {
+	/** The script as the trace names it. */
+	script: string;
+	/** Line of the script where the error escaped. */
+	line: number;
+	/** First error line (a message over several lines is joined), at most 200 characters. */
+	message: string;
+	/** 1-based line of the output (and of the saved log) where the message starts. */
+	outputLine: number;
+}
+
+/**
+ * IL1: a Tcl error that escaped a script the command ran with -source. Vivado reports it as the message, "while
+ * executing", the command, and "(file \"<script>\" line N)", then keeps going (-mode tcl) and can exit 0. Only a trace
+ * that ends in a script the command itself sourced counts: an error the script caught never reaches that line, and a
+ * trace naming another file is one the script printed.
+ */
+export function scriptCrash(command: string, output: string): ScriptCrash | undefined {
+	const scripts = sourcedScripts(command);
+	if (!scripts.length) return undefined;
+	const lines = output.replace(/\r\n?/g, "\n").split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		const end = /^\s*\(file "(.+)" line (\d+)\)\s*$/.exec(lines[i]!);
+		if (!end || !scripts.some((s) => samePath(s, end[1]!))) continue;
+		let executing = -1;
+		for (let k = i - 1; k >= 0; k--) if (/^\s+while executing\s*$/.test(lines[k]!)) { executing = k; break; }
+		if (executing < 1) continue;
+		// The message ends just before "while executing"; it may run over many lines (a command that was a whole file).
+		let start = executing - 1;
+		for (let k = executing - 1; k >= Math.max(0, executing - 20_000); k--) {
+			const text = lines[k]!;
+			if (TCL_MESSAGE_START.test(text)) { start = k; break; }
+			if (NOT_MESSAGE.test(text)) { start = Math.min(k + 1, executing - 1); break; }
+		}
+		const message = lines.slice(start, executing).map((l) => l.trim()).filter(Boolean).join(" ").slice(0, 200);
+		return { script: end[1]!, line: Number(end[2]), message, outputLine: start + 1 };
+	}
+	return undefined;
+}
+
+/** The line a crashed script's result starts with, in the session's language. */
+export function scriptCrashLead(crash: ScriptCrash, logged: boolean, ja = false): string {
+	return ja
+		? `Vivado は ${crash.script} の ${crash.line} 行目で止まりました: ${crash.message}（${logged ? "ログ" : "出力"}の ${crash.outputLine} 行目）。Vivado はスクリプトのエラーの後も動き続けるため終了コードは 0 でしたが、その行より後は実行されていません。`
+		: `Vivado stopped at ${crash.script} line ${crash.line}: ${crash.message} (line ${crash.outputLine} of the ${logged ? "log" : "output"}). The exit code was 0 only because Vivado keeps running after a script error; nothing after that line ran.`;
+}
+
 export interface DigestOptions {
 	command: string;
 	output: string;
@@ -177,4 +239,26 @@ export async function digestXilinxLog(options: DigestOptions): Promise<DigestRes
 		hasMatches: true,
 		text: parts.join("\n"),
 	};
+}
+
+/** IL3b: Vivado's own message for a missing licence; the word "license" alone is not enough. */
+const LICENCE_MISSING = /\[Common 17-345\] A valid license was not found/;
+
+/** True when a failed tool result carries Vivado's missing-licence error. A run that succeeded is not stopped by it. */
+export function missingLicence(text: string, failed: boolean): boolean {
+	return failed && LICENCE_MISSING.test(text);
+}
+
+/** The first time in a turn: what it is and what to do. */
+export function licenceNote(ja = false): string {
+	return ja
+		? "Vivado の有効なライセンスがこのマシンにありません ([Common 17-345])。設計ではなくマシンのライセンスの問題なので、ファイルを編集しても再実行しても解決しません。ライセンスが必要な Vivado の手順はやめて、このことをユーザーに報告してください。シミュレーションとブロックデザインの編集は引き続き使えます。"
+		: "Vivado has no valid licence on this machine ([Common 17-345]). This is the machine's licence, not the design: editing files or running it again will not help. Stop the Vivado steps that need it and report it to the user; simulation and block design edits still work.";
+}
+
+/** The second time in a turn: why the tool calls stop. */
+export function licenceStop(ja = false): string {
+	return ja
+		? "このターンで Vivado のライセンスがないというエラー ([Common 17-345]) が 2 回出ました。このマシンには有効な Vivado のライセンスが必要だと報告してください。"
+		: "Vivado reported the missing licence ([Common 17-345]) twice in this turn. Report that this machine needs a valid Vivado licence.";
 }

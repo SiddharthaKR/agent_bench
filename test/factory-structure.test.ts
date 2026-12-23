@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { outsideRuns } from "./fixture-copy.ts";
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +30,7 @@ afterEach(async () => {
 
 async function copyFixture(name: string): Promise<string> {
 	const target = path.join(root, name);
-	await cp(path.join(repo, "examples", "factory", name), target, { recursive: true, filter: src => !/[\\/]runs(?:[\\/]|$)/.test(src) });
+	await cp(path.join(repo, "examples", "factory", name), target, { recursive: true, filter: outsideRuns(path.join(repo, "examples", "factory", name)) });
 	return target;
 }
 const read = (workspace: string, rel: string) => readFile(path.join(workspace, rel), "utf8");

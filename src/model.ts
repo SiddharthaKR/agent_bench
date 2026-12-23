@@ -71,6 +71,124 @@ const ZERO_COST = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 }
  */
 export const LOCAL_OLLAMA_REPLY_CAP = 4096;
 
+/** Verilog sized/based literals, hex and decimal numbers: masked to compare step shapes, parsed to compare values. */
+const NUMBER = /\d*'[sS]?[bBoOdDhH][0-9a-fA-F_xXzZ?]+|\b0[xX][0-9a-fA-F_]+|\d+/g;
+
+const BASED = /^\d*'[sS]?([bBoOdDhH])([0-9a-fA-F_]+)$/;
+const RADIX = { b: 2, o: 8, d: 10, h: 16 } as const;
+
+/** A based literal whose digits its base cannot hold: 5'b22, a decimal the model wrote with a binary prefix. */
+function misbased(token: string): boolean {
+	const based = BASED.exec(token);
+	if (!based) return false;
+	const radix = RADIX[based[1]!.toLowerCase() as keyof typeof RADIX];
+	return !new RegExp(`^[0-${Math.min(radix, 10) - 1}_${radix > 10 ? "a-fA-F" : ""}]+$`).test(based[2]!);
+}
+
+/** A number token's value; asDecimal reads a based literal's digits as decimal (its column holds a misbased literal). */
+function numberValue(token: string, asDecimal = false): number {
+	const based = BASED.exec(token);
+	if (based) {
+		const digits = based[2]!.replace(/_/g, "");
+		if (asDecimal) return /^\d+$/.test(digits) ? Number(digits) : NaN;
+		return parseInt(digits, RADIX[based[1]!.toLowerCase() as keyof typeof RADIX]);
+	}
+	if (/^0[xX]/.test(token)) return parseInt(token.slice(2).replace(/_/g, ""), 16);
+	return /^\d+$/.test(token) ? Number(token) : NaN;
+}
+
+/** A power of two above every value involved: the size of the range a wrapped count went round. */
+function wrapsTo(gap: number, top: number): boolean {
+	return gap > top && gap >= 2 && (gap & (gap - 1)) === 0;
+}
+
+/**
+ * How many of a run's last repetitions move every number position by one constant step (a count, or no change at all).
+ * Counted from the end, so a few different opening cases before a runaway do not hide it. A count may wrap round a power
+ * of two (31, then 0 for a 5-bit value), but only now and then: a value that "wraps" at most steps is data, not a count.
+ */
+function arithmeticTail(lines: string[], start: number, period: number, times: number): number {
+	if (times < 2) return times;
+	const tokens = Array.from({ length: times }, (_, k) => lines.slice(start + k * period, start + (k + 1) * period).flatMap((line) => line.match(NUMBER) ?? []));
+	const decimal = tokens[0]!.map((_, c) => tokens.some((row) => misbased(row[c] ?? "")));
+	const rows = tokens.map((row) => row.map((token, c) => numberValue(token, decimal[c])));
+	const last = rows[times - 1]!, before = rows[times - 2]!;
+	const delta = last.map((value, c) => value - before[c]!);
+	const tail = (wrap: boolean) => {
+		let k = times - 2, wraps = 0;
+		for (; k > 0; k--) {
+			let ok = true;
+			for (let c = 0; c < delta.length && ok; c++) {
+				const prev = rows[k - 1]![c]!, value = rows[k]![c]!, d = delta[c]!;
+				if (value - prev === d) continue;
+				if (wrap && d !== 0 && wrapsTo(prev + d - value, Math.max(prev, value))) wraps++;
+				else ok = false;
+			}
+			if (!ok) break;
+		}
+		return { steps: times - k, wraps };
+	};
+	const wrapped = tail(true);
+	return wrapped.wraps * 4 <= wrapped.steps ? wrapped.steps : tail(false).steps;
+}
+
+/**
+ * RFSoC board t03 c7880aa4-s2: a cut-off call whose text repeats one short step many times (d = 5, 6, ... 107) is a runaway
+ * count, not a long file; asking only for "less text" brought the same count back. Steps compare with numbers masked.
+ * A run whose values do not move by a constant step (a lookup table, a ROM, generated coefficients) is data, never a
+ * runaway: only exact repeats and plain counts are named.
+ */
+export function repeatedStep(text: string): { lines: number; times: number; counting: boolean } | undefined {
+	const body = text.slice(text.lastIndexOf("@tool"));
+	const lines = body.split("\n").slice(1).map((line) => line.trim()).filter((line) => line && line !== "---" && !/^\w+:\s/.test(line));
+	const shape = lines.map((line) => line.replace(NUMBER, "#"));
+	let best: { lines: number; times: number; counting: boolean } | undefined;
+	// Up to 12 lines per step: a runaway can cycle through several cases (t03 c7880aa4-s2 repeated a 10-line cycle).
+	for (let period = 1; period <= 12; period++) {
+		for (let start = 0; start + period < shape.length; ) {
+			let run = 0;
+			while (start + run + period < shape.length && shape[start + run] === shape[start + run + period]) run++;
+			const all = Math.floor(run / period) + 1;
+			const times = all >= 4 ? arithmeticTail(lines, start, period, all) : 0;
+			const first = start + (all - times) * period;
+			const counting = times >= 2 && lines.slice(first, first + period).some((line, j) => line !== lines[first + period + j]);
+			// At least 10 steps, or an exact multi-line block seen 4 times; the longest repeated text wins.
+			if ((times >= 10 || (!counting && period > 1 && times >= 4)) && (!best || times * period > best.times * best.lines)) best = { lines: period, times, counting };
+			start += run + 1;
+		}
+	}
+	return best;
+}
+
+/** Data files may hold long runs of same-shaped lines on purpose. */
+const DATA_FILE = /\.(?:mem|hex|coe|mif|dat|txt|csv|bin)$/i;
+
+/**
+ * A runaway inside a text call: 40 repeats of a step, 80 lines of an exact multi-line block, or 150 of a one-line counting
+ * step (a lookup table can look like that). A counting multi-line block (one instance per channel) needs 40 repeats. Not for
+ * plain answers or data files.
+ */
+export function runaway(text: string): boolean {
+	const at = text.lastIndexOf("@tool");
+	if (at === -1 || !/^@tool\s/m.test(text.slice(at))) return false;
+	const target = /^\s*(?:path|file|out):\s*(\S+)/m.exec(text.slice(at))?.[1] ?? "";
+	if (DATA_FILE.test(target)) return false;
+	const step = repeatedStep(text);
+	if (!step) return false;
+	if (!step.counting && step.lines > 1 && step.times * step.lines >= 80) return true;
+	return step.times >= (step.lines === 1 && step.counting ? 150 : 40);
+}
+
+export function cutOffProblem(call: string, text: string): string {
+	const base = `Your ${call} call was cut off by the reply length limit, so it was not run.`;
+	const step = repeatedStep(text);
+	return step
+		? step.counting
+			? `${base} Its text repeats one ${step.lines}-line step ${step.times} times with a counting value. Send it again with a few different cases (at most 10 steps), each testing something else, not a count through values.`
+			: `${base} Its text repeats one ${step.lines}-line step ${step.times} times. Send it again with that part written once (inside repeat (n) begin ... end if it must run many times).`
+		: `${base} Send it again with less text, or split it into smaller steps.`;
+}
+
 /** REL3-A6: an error this module reports when the server itself failed (unreachable, crashed engine, 5xx), as opposed to a
  * request the server refused. Matches only the harness's own messages below, never model text. */
 export function isModelServerFailure(errorMessage: string | undefined): boolean {
@@ -211,7 +329,7 @@ function usageOf(raw: unknown): Usage {
 }
 
 interface Reply {
-	generationStopped?: "complete_tool";
+	generationStopped?: "complete_tool" | "repetition";
 	text: string;
 	reasoning: string;
 	usage: unknown;
@@ -339,6 +457,7 @@ export async function readReply(response: Response, onDelta?: DeltaListener, sto
 		if (choice?.finish_reason) reply.finish = choice.finish_reason;
 		if (data?.usage) reply.usage = data.usage;
 	};
+	let checkedRepeat = 0;
 	for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
 		buffer += decoder.decode(chunk, { stream: true });
 		let newline = buffer.indexOf("\n");
@@ -353,6 +472,16 @@ export async function readReply(response: Response, onDelta?: DeltaListener, sto
 			reply.generationStopped = "complete_tool";
 			reply.finish = "stop";
 			break;
+		}
+		// RFSoC board: a call whose text repeats one step dozens of times is a runaway; stop it as cut off instead of waiting
+		// for the reply limit (about a minute each in the recorded rounds).
+		if (!reply.finish && (phase as string) === "text" && reply.text.length - checkedRepeat > 300) {
+			checkedRepeat = reply.text.length;
+			if (runaway(reply.text)) {
+				reply.generationStopped = "repetition";
+				reply.finish = "length";
+				break;
+			}
 		}
 		// A call written only in the reasoning is a draft, never an instruction (REL2-QA10): the
 		// model may have rejected it. Only the visible reply or an explicit tool_calls event runs.
@@ -397,6 +526,17 @@ export function nativeCallText(name: string, argsJson: string): string {
 	}
 	const lines = [`@tool ${name.trim()}`];
 	let body: string | undefined;
+	// Find-and-replace arguments become the old text, a ======= line and the new text (edit_text's body), so neither
+	// is flattened. Not when the old text itself has such a line: that split would be ambiguous, so the tool reports it.
+	// Only for edit_text, and only with both texts given: a missing new_text is never read as a deletion (Codex CR-01).
+	const { old_text: oldText, new_text: newText } = args;
+	if (name.trim() === "edit_text" && (oldText !== undefined || newText !== undefined)) {
+		// Any other old/new pair is dropped whole, never used as the body, where a separator or --- line inside it would
+		// be read as the split (Codex CR-01, review 2). The tool then reports the missing text and changes nothing.
+		if (typeof oldText === "string" && typeof newText === "string" && args.content === undefined && !/^\s*={5,}\s*$/m.test(oldText)) body = `${oldText}\n=======\n${newText}`;
+		delete args.old_text;
+		delete args.new_text;
+	}
 	for (const [key, value] of Object.entries(args)) {
 		const text = typeof value === "string" ? value : JSON.stringify(value);
 		if (body === undefined && (text.includes("\n") || ["content", "text", "body"].includes(key))) body = text;
@@ -647,7 +787,7 @@ export function createStreamFn(options: StreamFnOptions): StreamFn {
 					id: `call_${callTag}_${n}`,
 					name: INVALID_CALL,
 					arguments: {
-						problem: `Your ${reply.cutOffCall} call was cut off by the reply length limit, so it was not run. Send it again with less text, or split it into smaller steps.`,
+						problem: cutOffProblem(reply.cutOffCall, text),
 						raw: `(${reply.cutOffCall}${CUT_OFF_SUFFIX}`,
 					},
 				});

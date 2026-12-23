@@ -14,6 +14,8 @@ import { withIcarusOnPath } from "../../desktop/icarus-path.mjs";
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 export const CONTEXT = 16384;
 export const MAX_ATTEMPTS = 3;
+/** Agent time limit per attempt, identical for every arm and recorded per row. Equals agents/fpga/agent.json maxSeconds, which the 2026-12-20 comparison ran under. Not the server request timeout. */
+export const ATTEMPT_SECONDS = 600;
 
 export type ConfigId = "A" | "B" | "C" | "D" | "D0" | "E";
 /** A existing baseline; B +edit lint; C +edit integrity; D +references in the task; D0 = D with the original 0808918 retrieval (frozen copy, original query, no dedup); E +run_sim for the worker. */
@@ -49,6 +51,8 @@ export interface Deps {
 }
 
 export interface Row {
+	/** Explicit per-attempt agent limit; `serverTimeoutSeconds` is the separate model-request timeout. */
+	attemptSeconds: number; serverTimeoutSeconds?: number;
 	case: string; family: string; split: string; config: string; lang: string; repeat: number; model: string;
 	verdict: "pass" | "fail" | "infra"; attemptsUsed: number; firstJudgePassAttempt: number | null; firstAttemptSuccess: boolean;
 	publicPass: boolean; publicPassLost: boolean; compileCalls: number; simCalls: number; interactiveSimRequests: number; interactiveSimMs: number; simGuardSkips: number; publicMs: number; judgeMs: number; lintFindings: number; integrityFindings: number;
@@ -60,6 +64,7 @@ export interface Row {
 	reproduction?: { simCalls: number; ms: number; pass: boolean; infra: boolean };
 }
 export interface AttemptRow {
+	attemptSeconds: number;
 	attempt: number; judge: string; publicPass: boolean; stop: string; serverFailure: boolean; modelCalls: number; toolCalls: number; compileCalls: number; simCalls: number; interactiveSimRequests: number; interactiveSimMs: number; simGuardSkips: number; publicMs: number; judgeMs: number;
 	lintFindings: number; integrityFindings: number; refIds: string[]; refScores: number[]; refsUsed: number; edits: number; wholeFileRewrites: number; linesChanged: number;
 	promptTokensFirst: number; promptTokensLast: number; outputTokens: number; ms: number; traceDir: string;
@@ -192,7 +197,7 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 	const c = loadCaseJson(a.caseDir);
 	const cfg = CONFIGS[a.config];
 	const maxAttempts = a.maxAttempts ?? MAX_ATTEMPTS;
-	const base: Row = { case: c.id, family: c.family, split: c.split, config: a.config, lang: a.lang, repeat: a.repeat, model: a.model, verdict: "fail", attemptsUsed: 0, firstJudgePassAttempt: null, firstAttemptSuccess: false, publicPass: false, publicPassLost: false, compileCalls: 0, simCalls: 0, interactiveSimRequests: 0, interactiveSimMs: 0, simGuardSkips: 0, publicMs: 0, judgeMs: 0, lintFindings: 0, integrityFindings: 0, refsDelivered: 0, refsUsed: 0, refIds: [], modelCalls: 0, promptTokensFirst: 0, promptTokensLast: 0, outputTokens: 0, ms: 0, edits: 0, wholeFileRewrites: 0, linesChanged: 0, infra: false, attempts: [], refsUsedMethod: "text-match-heuristic" };
+	const base: Row = { case: c.id, family: c.family, split: c.split, config: a.config, lang: a.lang, repeat: a.repeat, model: a.model, verdict: "fail", attemptsUsed: 0, firstJudgePassAttempt: null, firstAttemptSuccess: false, publicPass: false, publicPassLost: false, compileCalls: 0, simCalls: 0, interactiveSimRequests: 0, interactiveSimMs: 0, simGuardSkips: 0, publicMs: 0, judgeMs: 0, lintFindings: 0, integrityFindings: 0, refsDelivered: 0, refsUsed: 0, refIds: [], modelCalls: 0, promptTokensFirst: 0, promptTokensLast: 0, outputTokens: 0, ms: 0, edits: 0, wholeFileRewrites: 0, linesChanged: 0, infra: false, attempts: [], refsUsedMethod: "text-match-heuristic", attemptSeconds: a.seconds ?? ATTEMPT_SECONDS, ...((a.server as { seconds?: number }).seconds !== undefined ? { serverTimeoutSeconds: (a.server as { seconds?: number }).seconds } : {}) };
 	const t0 = Date.now();
 	const infra = (reason: string): Row => ({ ...base, verdict: "infra", infra: true, infraReason: reason, ms: Date.now() - t0 });
 	if (a.deps.checkContext) {
@@ -253,7 +258,7 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 			const options: RunOptions & { editLint?: boolean; editIntegrity?: boolean } = {
 				agentDir: path.join(REPO, "agents", "fpga"), workspace: ws, task: text, server: a.server, serverName: a.serverName, commands: a.commands, runsDir,
 				overrides: { tools }, protect: protectFor(c.publicBench), compileAfterEdit: true, errorLibraryHints: true, captureEdits: true,
-				exec: a.exec, fetchFn: a.deps.fetchFn, maxSeconds: a.seconds, editLint: cfg.editLint, editIntegrity: cfg.editIntegrity,
+				exec: a.exec, fetchFn: a.deps.fetchFn, maxSeconds: base.attemptSeconds, editLint: cfg.editLint, editIntegrity: cfg.editIntegrity,
 			};
 			const res = await a.deps.runAgent(options);
 			const events = res.traceDir ? await readTrace(res.traceDir) : [];
@@ -267,7 +272,7 @@ async function runTaskInner(a: TaskArgs): Promise<Row> {
 				compileCalls: (res.features?.compileAfterEdit.checks ?? 0) + tc.compileTool, simCalls: tc.simTool + 1, interactiveSimRequests: tc.simRequests, interactiveSimMs: tc.simMs, simGuardSkips: tc.simGuardSkips, publicMs: pub.ms, judgeMs: judged.ms, lintFindings: tc.lint, integrityFindings: tc.integrity,
 				refIds: refs.map(refId), refScores: refs.map((r) => Number(r.score ?? 0)), refsUsed: refUsed(refs, tc.workerText, res.finalText),
 				edits: tc.edits, wholeFileRewrites: tc.rewrites, linesChanged: changedLines(before, after), promptTokensFirst: res.firstPromptTokens, promptTokensLast: res.lastPromptTokens,
-				outputTokens: res.outputTokens, ms: res.ms, traceDir: res.traceDir,
+				outputTokens: res.outputTokens, ms: res.ms, traceDir: res.traceDir, attemptSeconds: base.attemptSeconds,
 				refReason, refEvidence: evidence ? "public-failure" : "none", refsSuppressed: excludeIds, judgePassPublicFail: judged.verdict === "pass" && !pub.pass && !pub.infra,
 			};
 			base.attempts.push(ar);

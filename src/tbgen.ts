@@ -242,3 +242,24 @@ export function checkHarnessStatements(body: string, subset: HarnessSubset): str
 	if (!/\bcheck_\w+\s*\(/.test(code)) return `Write at least one check: ${subset.checks.map((name) => `${name}(expected)`).join(", ")}.`;
 	return undefined;
 }
+
+/**
+ * RFSoC board t03: the ports a tb_skeleton bench drives and checks, and statements to start its CHECKS section from, read from
+ * the bench itself. Empty when the bench declares no input or no output.
+ */
+export function sectionGuide(bench: string): string {
+	const head = bench.split(/^\s*task\b/m)[0] ?? bench;
+	const clock = /always\s*#\s*[\d.]+\s*([A-Za-z_]\w*)\s*=\s*~/.exec(head)?.[1];
+	const declared = (kind: string) => [...head.matchAll(new RegExp(`^\\s*${kind}\\s+(?:signed\\s+)?(\\[[^\\]]*\\]\\s*)?([A-Za-z_][\\w$]*)\\s*;`, "gm"))].map((m) => ({ name: m[2]!, vector: Boolean(m[1]) }));
+	const inputs = declared("reg").filter((port) => port.name !== clock);
+	const outputs = declared("wire");
+	if (!inputs.length || !outputs.length) return "";
+	const reset = /repeat\s*\(\s*(\d+)\s*\)\s*tick;\s*\n\s*([A-Za-z_]\w*)\s*=/.exec(bench);
+	const driven = inputs.filter((port) => port.name !== reset?.[2]);
+	const names = driven.map((port) => port.name).join(", ");
+	const drive = reset ? `${names ? `${names}, and ` : ""}${reset[2]}, which the bench releases after ${reset[1]} clocks` : names;
+	const value = (port: { vector: boolean }) => (port.vector ? 5 : 1);
+	const stimulus = `\t${driven.map((port) => `${port.name} = ${value(port)}; `).join("")}tick;`;
+	const checks = outputs.slice(0, 3).map((port) => `\tcheck_hex("${port.name}", ${port.name}, ${value(port)});`);
+	return [`Inputs to drive: ${drive}. Outputs to check: ${outputs.map((port) => port.name).join(", ")}. Write 4 to 10 such steps, each a different case (for example reset, holding, loading), not a count through values. A step looks like this; use your own values, and give each check the value the design should have then:`, stimulus, ...checks].join("\n");
+}

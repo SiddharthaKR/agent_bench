@@ -111,6 +111,13 @@ export function parseReply(text: string): ParsedReply {
 				args[pair[1]!] = pair[2]!;
 				continue;
 			}
+			// ...or before the files list ("files a/tb.sv b/x.sv", Daily H1): only that key, every word a path, so a file body
+			// that starts with path-like words keeps its first line; never after path:, which body tools give first (Codex CR-07).
+			const list = /^(files)[ \t]+(\S+(?:[ \t]+\S+)+)$/.exec(t);
+			if (list && args.path === undefined && list[2]!.split(/[ \t]+/).every((word) => /^[\w.\-/\\]+$/.test(word) && /[/\\]|\.\w+$/.test(word))) {
+				args[list[1]!] = list[2]!;
+				continue;
+			}
 			// A file written without the --- line: with @end to close it, what follows is the body (an inline "text:" value starts it).
 			if (Object.keys(args).length > 0 && lines.slice(i).some((rest) => rest.trim().startsWith("@end"))) {
 				const last = Object.keys(args).at(-1);

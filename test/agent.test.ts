@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runAgent } from "../src/agent.ts";
+import { TRIMMED_NOTE_EN } from "../src/context.ts";
 import type { ChatMessage } from "../src/model.ts";
 import type { Exec, ExecResult } from "../src/types.ts";
 
@@ -298,14 +299,24 @@ describe("runAgent with a scripted model", () => {
 		expect(model.requests[5]!.messages.at(-1)!.content).toContain("Same result 3 times.");
 	});
 
-	it("trims older output in model requests and can disable trimming", async () => {
-		await writeFile(path.join(workspace, "long.md"), "first\nsecond\nthird\n" + "x".repeat(600));
-		for (const enabled of [true, false]) {
+	it("sends model requests whole while they fit, trims what does not fit, and can disable trimming (RV3)", async () => {
+		await writeFile(path.join(workspace, "short.md"), "first\nsecond\nthird\n" + "x".repeat(600));
+		await writeFile(path.join(workspace, "long.md"), Array.from({ length: 100 }, (_, i) => `line ${i} ${"y".repeat(50)}`).join("\n"));
+		const runOnce = async (file: string, enabled: boolean, contextTokens?: number) => {
 			await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "Test", tools: ["read_file"], trimContext: enabled }));
-			const model = fakeModel(Array.from({ length: 6 }, (_, index) => `@tool read_file\npath: long.md\nfrom: ${index + 1}\n@end`).concat("Done."));
-			await run(model);
-			expect(model.requests.at(-1)!.messages.some((message) => message.content.includes("(older output trimmed)"))).toBe(enabled);
-		}
+			const model = fakeModel(Array.from({ length: 6 }, (_, index) => `@tool read_file\npath: ${file}\nfrom: ${index + 1}\n@end`).concat("Done."));
+			await runAgent({
+				agentDir, workspace, task: "Read it.", server: { baseUrl: "http://fake/v1", model: "fake", ...(contextTokens ? { contextTokens, maxTokens: 1000 } : {}) },
+				commands: { compile: [], simulate: [] }, runsDir, exec: okExec, fetchFn: model.fetchFn,
+			});
+			return model.requests.at(-1)!.messages.map((message) => message.content).join("\n");
+		};
+		const fits = await runOnce("short.md", true);
+		expect(fits).not.toContain("(older output trimmed)");
+		// from: 1-4 each show the 600-character line in full (from: 5 and 6 are past the end).
+		expect(fits.match(/x{600}/g)?.length).toBe(4);
+		expect(await runOnce("long.md", true, 8000)).toContain(TRIMMED_NOTE_EN);
+		expect(await runOnce("long.md", false, 8000)).not.toContain(TRIMMED_NOTE_EN);
 	});
 
 	it("aborts a never-ending model at the option time limit, overriding the agent default", async () => {

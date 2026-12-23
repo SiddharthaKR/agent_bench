@@ -6,6 +6,7 @@ import { splitLines, trimLine } from "./util.ts";
 import { lintVerilog, qualityLint } from "./lint.ts";
 import { checkInterface, isTestbench } from "./interface.ts";
 import { checkRegisters } from "./register_check.ts";
+import { missingFilesText, missingModuleFiles, otherErrors } from "./edit_compile.ts";
 import { interfaceMismatchText, isProtectedPath, portMismatches } from "./port_mismatch.ts";
 import { compileRuleHint, libraryHints, lineRuleHint, observeCheck, diagnosticRuleHint } from "../error-library/index.ts";
 
@@ -153,8 +154,13 @@ async function compileCore(filesArg: unknown, ctx: ToolContext & { smallFileLine
 	const protect = (ctx as ToolContext & { protect?: string[] }).protect ?? [];
 	const shown = await withSource(lines.slice(0, SHOWN), rels, ctx.workspace, ctx.smallFileLines ?? 150, lines, 2 - interfaces.length, protect);
 	let text = `Compile failed, ${lines.length} message lines.\n${shown.join("\n")}`;
-	const attribution = await failureLocation(lines, rels, ctx.workspace, protect);
+	// IL3a: modules left out of the file list are named with the files that define them; a compile whose only errors are
+	// those is not a design error. Other errors keep their own attribution.
+	const missing = await missingModuleFiles(lines, rels, ctx.workspace).catch(() => undefined);
+	const others = missing ? otherErrors(lines) : lines;
+	const attribution = others.length ? await failureLocation(others, rels, ctx.workspace, protect) : undefined;
 	if (attribution) text = `${attribution}\n${text}`;
+	if (missing) text = `${missingFilesText(missing, others.length === 0, ctx.ja)}\n${text}`;
 	if (lines.length > SHOWN) text += `\n(${lines.length - SHOWN} more lines not shown)`;
 	const remaining = 2 - interfaces.length - shown.filter(line => line.startsWith("Hint: ")).length;
 	text += [...interfaces, ...(await lintFiles(rels, ctx.workspace)).slice(0, remaining)].map(hint => `\n${hint}`).join("");

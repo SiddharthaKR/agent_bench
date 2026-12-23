@@ -25,6 +25,71 @@ export function taskWantsTestbench(task: string): boolean {
 	return /test\s?-?bench|\btb\b|\btb[_\/]|_tb\b|run_sim|simulat/i.test(positive);
 }
 
+const CHANGE_VERBS = "write|create|add|update|modify|edit|fix|change|extend|improve|rewrite|make|build|generate|complete|correct|repair|adjust|replace";
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Codex CR-12: whether the request asks to write or change a testbench, or names this bench file as something to change
+ * (English and Japanese). Asking for a simulation, a check or a fix of the design does not. Negated clauses do not count.
+ */
+export function asksToChangeTestbench(request: string, benchNames: readonly string[] = []): boolean {
+	const names = benchNames.filter(Boolean).flatMap((name) => [name, name.replace(/\.[^.]+$/, "")]).map(escape);
+	const bench = `test\\s?-?bench(?:es)?|benches|bench|tb${names.length ? `|${names.join("|")}` : ""}`;
+	const positive = request
+		.replace(new RegExp(`\\b(?:do not|don't|never|must not|without)\\b[^.!?\\n]{0,80}?(?:${bench})\\b`, "gi"), "")
+		.replace(/テストベンチ[^。！？\n]{0,20}?(?:変更|修正|編集|書き換え|触)(?:し|せ|さ)(?:ない|ず)[^。！？\n]*/g, "");
+	// Codex review 8: an instruction to keep the bench, or to put new tests in another file, wins over generic words such as
+	// "add tests"; only a change aimed at this bench by its file name still counts.
+	const keep = new RegExp(`\\b(?:do not|don't|never|must not)\\s+(?:[\\w'-]+\\s+){0,2}?(?:change|modify|edit|touch|alter|rewrite|update|replace)\\w*\\s+(?:[\\w'-]+\\s+){0,3}?(?:${bench})\\b|\\b(?:keep|leave)\\s+(?:[\\w'-]+\\s+){0,3}?(?:${bench})\\s+(?:as\\s+it\\s+is|as\\s+is|unchanged|intact|untouched)`, "i").test(request)
+		|| /テストベンチ[^。！？\n]{0,20}?(?:変更|修正|編集|書き換え|触)(?:し|せ|さ)(?:ない|ず)/.test(request)
+		|| /\b(?:separate|new|another|different)\s+(?:test\s?-?bench\s+|test\s+)?files?\b|別(?:の)?ファイル|新しい(?:テストベンチ)?ファイル/i.test(request);
+	if (keep) {
+		if (!names.length) return false;
+		const named = names.join("|");
+		return new RegExp(`\\b(?:${CHANGE_VERBS})\\s+(?:[\\w'-]+\\s+){0,3}?(?:${named})(?!\\w)`, "i").test(positive)
+			|| new RegExp(`(?:${named})\\s*(?:を|に|へ)[^。、！？\\n]{0,8}?(?:修正|変更|追加|更新|直し|直す|編集|書き換え)`).test(positive);
+	}
+	// The bench is the verb's object: "write a self-checking testbench", "fix tb_x.sv", "add a case to the testbench".
+	// "Fix the design so the testbench passes" names the bench as the judge, not as something to change.
+	if (new RegExp(`\\b(?:${CHANGE_VERBS})\\s+(?:[\\w'-]+\\s+){0,3}?(?:${bench})\\b`, "i").test(positive)) return true;
+	if (new RegExp(`\\b(?:add|append|insert|put)\\b[^.!?\\n]{0,60}?\\b(?:to|in|into)\\s+(?:the\\s+|this\\s+|that\\s+|its\\s+|existing\\s+)*(?:${bench})\\b`, "i").test(positive)) return true;
+	if (new RegExp(`(?:${bench})\\b[^.!?\\n]{0,30}?\\b(?:needs?|should|must)\\s+(?:to\\s+)?(?:be\\s+)?(?:fixed|changed|updated|extended|rewritten|corrected)`, "i").test(positive)) return true;
+	// "Add checks", "write tests", "add assertions": authoring verification, which lives in the bench.
+	if (/\b(?:add|write|create|extend)\s+(?:[\w'-]+\s+){0,2}?(?:checks?|tests?|assertions?|test\s?cases?)\b/i.test(positive)) return true;
+	if (/(?:チェック|テスト|アサーション)(?:ケース)?\s*(?:を|に)[^。、！？\n]{0,8}?(?:追加|作成|書)/.test(positive)) return true;
+	return new RegExp(`(?:テストベンチ|${names.length ? names.join("|") : "(?!)"})\\s*(?:ファイル)?\\s*(?:を|に|へ)[^。、！？\\n]{0,8}?(?:作成|作っ|作る|作り|書い|書く|書き|修正|変更|追加|更新|直し|直す|改善|拡張|編集)`).test(positive);
+}
+
+/** Codex CR-12: the refusal for an existing testbench on a request that does not ask to change it. */
+export function givenBenchRefusal(rel: string, ja: boolean): string {
+	const name = rel.split("/").at(-1) ?? rel;
+	const extra = name.replace(/^(tb_?|test_?)?(.*?)(\.[^.]+)$/i, (_m, prefix: string | undefined, stem: string, ext: string) => `${prefix ? prefix : "tb_"}${stem}_cases${ext}`);
+	return ja
+		? `${rel} はプロジェクトに既にあるテストベンチで、依頼はその変更を求めていないため、変更しませんでした。このベンチは判定基準としてそのまま使い、デザインを修正してください。このベンチが扱わない場合 (別のパラメータ値など) を確かめるには、新しいファイル (例: ${extra}) にテストベンチを書き、デザインと一緒に run_sim で実行してください。元のベンチも run_sim で実行してください。`
+		: `${rel} is the project's existing testbench, and the request does not ask to change it, so nothing was written. Keep it as the judge and fix the design. To check cases it does not cover (for example other parameter values), write a new testbench file such as ${extra} and run it with the design in run_sim; run the original bench as well.`;
+}
+
+/**
+ * RFSoC board c6d8-s2 t03: whether a testbench is the only thing the request asks to write or change (English and Japanese).
+ * Asked only for a bench, the design it checks is the subject, not something to rewrite until the bench passes.
+ */
+export function asksOnlyForTestbench(request: string): boolean {
+	if (!asksToChangeTestbench(request)) return false;
+	const bench = "test\\s?-?bench(?:es)?|benches|bench|tb";
+	const rest = request
+		.replace(new RegExp(`\\b(?:${CHANGE_VERBS})\\s+(?:[\\w'-]+\\s+){0,3}?(?:${bench})\\b`, "gi"), "")
+		.replace(/テストベンチ\s*(?:ファイル)?\s*(?:を|に|へ)[^。、！？\n]{0,8}?(?:作成|作っ|作る|作り|書い|書く|書き|修正|変更|追加|更新|直し|直す|改善|拡張|編集)/g, "");
+	return !/\b(?:fix|fixes|fixing|repair|correct|debug|bugs?|broken|modify|change|update|implement|refactor|rewrite|edit|add|extend|improve)\b/i.test(rest)
+		&& !/修正|直し|直す|直して|変更|実装|追加|改善|バグ|不具合|書き換え/.test(rest);
+}
+
+/** RFSoC board c6d8-s2 t03: the refusal for an edit to the design on a request that asks only for a testbench. */
+export function designUnderTestRefusal(rel: string, ja: boolean): string {
+	return ja
+		? `${rel} はテストベンチが確かめるデザインで、依頼はテストベンチだけを求めているため、デザインは変更しませんでした。テストベンチを、書かれているとおりのデザインのポートと動作に合わせてください。デザインが誤っているように見える場合は変更せず、それを示すシミュレーション出力とともに回答で伝えてください。`
+		: `${rel} is the design the testbench checks, and the request asks only for a testbench, so the design was not changed. Make the testbench match the design's ports and behaviour as written. If the design looks wrong, leave it unchanged and say so in your answer, with the simulation output that shows it.`;
+}
+
 export function protectedRefusal(tool: string, args: Record<string, unknown>, ctx: ProtectedContext): string | undefined {
 	if (tool !== "write_file" && tool !== "replace_lines" && tool !== "edit_text") return undefined;
 	const resolved = resolveInWorkspace(ctx.workspace, String(args.path ?? ""));

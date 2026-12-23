@@ -181,6 +181,18 @@ describe("parseReply", () => {
 		expect(bare.call).toEqual({ name: "write_file", args: { path: "rtl/m.sv" }, body: "module m #(\n    input logic clk\n);\nendmodule" });
 	});
 
+	// Daily H1, RFSoC board t05 (b711-s2): "files a.sv b.sv" without the colon was refused four times in a row.
+	it("reads a missing colon before a list of file paths", () => {
+		const call = callOf(parseReply("@tool run_sim\nfiles boards/ip/x/sim_1/tb_x.sv boards/ip/x/sources_1/x.sv\n@end"));
+		expect(call.call).toEqual({ name: "run_sim", args: { files: "boards/ip/x/sim_1/tb_x.sv boards/ip/x/sources_1/x.sv" } });
+		// Words that are not paths stay an error, or a body after other arguments.
+		expect(parseReply("@tool run_sim\nfiles the testbench and design\n@end")).toMatchObject({ kind: "malformed" });
+		// Codex CR-07: only a files line is recovered; a file body that starts with path-like words keeps its first line.
+		const body = callOf(parseReply("@tool write_file\npath: rtl/m.sv\ninclude a.v b.v\nmodule m; endmodule\n@end"));
+		expect(body.call).toEqual({ name: "write_file", args: { path: "rtl/m.sv" }, body: "include a.v b.v\nmodule m; endmodule" });
+		const files = callOf(parseReply("@tool write_file\npath: notes.txt\nfiles a.v b.v\nsecond line\n@end"));
+		expect(files.call).toEqual({ name: "write_file", args: { path: "notes.txt" }, body: "files a.v b.v\nsecond line" });
+	});
 	it("still rejects a non key: value line when nothing closes the call", () => {
 		expect(parseReply("@tool write_file\npath: rtl/m.sv\nmodule m #(\n    parameter int W = 8")).toMatchObject({ kind: "malformed", problem: expect.stringContaining("is not \"key: value\"") });
 	});

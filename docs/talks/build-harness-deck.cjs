@@ -99,7 +99,7 @@ newSection("The idea");
   const s = slide("The whole idea in plain words");
   const items = [
     ["The job", "Write Verilog, the text that describes a chip circuit. One wrong line means a broken circuit, so the code must be exactly right."],
-    ["The writer", "A local AI model on our own PC or server (Gemma 4, server models on .127/.187). No cloud: designs stay in house. Small models make many mistakes."],
+    ["The writer", "A local AI model on our own PC or server (Gemma 4, server models on .126/.187). No cloud: designs stay in house. Small models make many mistakes."],
     ["The coach", "The harness: a program around the model. It gives a short brief, runs the real compiler on every draft and points to the mistake."],
     ["The exam", "VerilogEval: 156 public design questions from NVIDIA with hidden tests. A simulator, not a person and not the AI, decides pass or fail."],
     ["The result", "Every model we tried passed more questions with the harness. Gemma 4 E4B: 42% to 55% on 117 questions it was never tuned on."],
@@ -153,8 +153,8 @@ newSection("The idea");
   const lbl = (x, y, w, t, color = C.soft) => text(s, t, { x, y, w, h: 0.28, fontSize: 11, italic: true, color, align: "center" });
   box(0.4, 1.75, 1.5, 1.2, "Spec", "task text, ports", C.white);
   box(2.2, 1.75, 2.25, 1.2, "Prompt builder", "spec + short Verilog rules (+ skill guide)");
-  box(4.75, 1.75, 2.45, 1.2, "Agent loop", "asks for a draft, sends failures back; draft and time budget");
-  box(7.55, 1.75, 2.6, 1.2, "Local model server", ".127 / .187, OpenAI-compatible (LM Studio, Ollama)", C.blueBg, C.blue);
+  box(4.75, 1.75, 2.45, 1.2, "Agent loop (Pi)", "Pi agent core runs the turns: draft, tool results back; draft and time limits");
+  box(7.55, 1.75, 2.6, 1.2, "Local model server", ".126 / .187, OpenAI-compatible (LM Studio, Ollama)", C.blueBg, C.blue);
   box(4.75, 3.45, 2.45, 1.2, "Hint library", "compiler error → one-line cause");
   box(7.55, 3.45, 2.6, 1.2, "Guard + Icarus", "plain RTL only; compile every draft; public test if given");
   box(10.5, 3.45, 2.45, 1.2, "Independent judge", "hidden testbench, same for raw and harness", C.greenBg, C.green);
@@ -169,7 +169,7 @@ newSection("The idea");
   box(8.95, 5.3, 4.0, 1.25, "One general fix, then re-measure", "change prompt, hint or guard; keep only if it wins by 3+", C.white);
   arrow(4.75, 4.4, 2.6, 5.3); arrow(4.1, 5.92, 4.5, 5.92); arrow(8.55, 5.92, 8.95, 5.92); arrow(9.95, 5.3, 9.95, 4.65, C.amber);
   text(s, "OUTER LOOP  ·  days  ·  people improve the harness from evidence", { x: 0.4, y: 6.62, w: 8, h: 0.3, fontSize: 12, bold: true, color: C.amber });
-  s.addNotes("Read the top row left to right: the spec goes into the prompt builder, the agent loop asks the model on server .127 or .187, the guard filters the reply, Icarus compiles it, and the hint library turns the compiler error into a one-line cause that goes back to the model. The judge sits outside the harness: the model never sees its testbench. Bottom row: each run writes a trace; an engineer reads traces, finds a repeated failure and makes one general fix, then the dev set is rerun.\n\nCode: src/agent.ts (loop), src/tools/compile.ts and library/errors/ (hints), src/guard.ts, src/trace.ts; kit version in shareable-harness-v1/harness/.");
+  s.addNotes("Read the top row left to right: the spec goes into the prompt builder, the agent loop (built on the open-source Pi agent library, @earendil-works/pi-agent-core; the model calls tools as plain-text @tool blocks) asks the model on server .126 or .187, the guard filters the reply, Icarus compiles it, and the hint library turns the compiler error into a one-line cause that goes back to the model. The judge sits outside the harness: the model never sees its testbench. Bottom row: each run writes a trace; an engineer reads traces, finds a repeated failure and makes one general fix, then the dev set is rerun.\n\nCode: src/agent.ts (loop), src/tools/compile.ts and library/errors/ (hints), src/guard.ts, src/trace.ts; kit version in shareable-harness-v1/harness/.");
 }
 
 // ---------------------------------------------------------------- 6 General agent vs harness
@@ -426,6 +426,38 @@ newSection("What helped");
   s.addNotes("Grouping by the main agent's use_skill results in each held-out trace. Loaded a real skill: reset-and-state 43 calls, bus-registers 3, fixed-point 1. 'none' is not a skill: the prompt says 'Load none for plain combinational logic' and the model took it literally, so those are combinational problems where the rules and compiler mattered. Next: reword that prompt line and test skills on real project tasks where guides carry knowledge the model lacks.\n\nSource: trace census of runs/verilog-eval/2026-11-15T13-41-26-591Z-39272");
 }
 
+// ---------------------------------------------------------------- 19b Hints vs skills
+{
+  const s = slide("Hints vs skills: what reaches a small model best", "Four ways the harness gives the model knowledge, from before it writes to after it fails (Gemma 4 E4B)");
+  // timeline
+  s.addShape(pres.shapes.LINE, { x: 0.6, y: 2.0, w: 12.1, h: 0, line: { color: C.soft, width: 2, endArrowType: "triangle" } });
+  text(s, "before the model writes", { x: 0.6, y: 1.65, w: 4, h: 0.3, fontSize: 12, color: C.muted });
+  text(s, "after a failed check", { x: 8.7, y: 1.65, w: 4, h: 0.3, fontSize: 12, color: C.muted, align: "right" });
+  const cols = [
+    ["Rules, always in prompt", "7 short lines, every task", "helped", "8", "raw compile failures were right on the first harness draft", C.green,
+      "Short, always there, no choice needed."],
+    ["Skills, preloaded", "harness picks guides from spec keywords", "noise", "25.0 vs 24.0", "of 39 dev problems (3 runs each); about half the time per problem", C.amber,
+      "Same score, fewer replies than on demand."],
+    ["Skills, on demand", "model sees a menu and asks for a guide", "noise", "18 → 19", "solved on the 47 problems where it loaded one; 32 asks for a skill \"none\"", C.amber,
+      "The model must choose; small models choose badly, and each ask costs a reply."],
+    ["Hints, after an error", "one line next to the exact compiler error", "helped", "5", "held-out problems failed to compile, got the hint, then passed", C.green,
+      "Arrives at the moment of the mistake, about that mistake."],
+  ];
+  cols.forEach(([h, sub, kind, big, bigSub, color, why], i) => {
+    const x = 0.6 + i * 3.075, w = 2.9;
+    s.addShape(pres.shapes.OVAL, { x: x + w / 2 - 0.09, y: 1.91, w: 0.18, h: 0.18, fill: { color }, line: { color } });
+    s.addShape(pres.shapes.RECTANGLE, { x, y: 2.25, w, h: 4.15, fill: { color: C.card }, line: { color: C.card } });
+    text(s, h, { x: x + 0.2, y: 2.4, w: w - 0.4, h: 0.4, fontSize: 17, bold: true });
+    text(s, sub, { x: x + 0.2, y: 2.82, w: w - 0.4, h: 0.5, fontSize: 12, color: C.muted });
+    chip(s, x + 0.2, 3.4, 1.75, kind);
+    text(s, big, { x: x + 0.2, y: 3.9, w: w - 0.4, h: 0.65, fontSize: big.length > 6 ? 30 : 36, bold: true, color });
+    text(s, bigSub, { x: x + 0.2, y: 4.6, w: w - 0.4, h: 0.85, fontSize: 12, color: C.muted });
+    text(s, why, { x: x + 0.2, y: 5.5, w: w - 0.4, h: 0.8, fontSize: 13, italic: true });
+  });
+  note(s, "Takeaway: a small model uses knowledge best when it is short and arrives exactly when needed. Choosing a guide is itself a task it does badly. Try --skills auto and --skills ondemand on larger models with the kit.");
+  s.addNotes("A hint is a skill delivered at the moment of failure: one line, triggered by the compiler message, about the mistake just made. Skills are longer guides given up front, either preloaded by the harness or requested by the model.\nRules: 8 of the 13 raw compile errors that became passes were right on the first draft. Preloaded: experiment C, 2026-11-17, runs 22, 28, 25 vs baseline about 24; median about 17 s. On demand: held-out run, use_skill calls by the model; 32 of 79 calls asked for 'none' because the prompt says 'Load none for plain logic'. Hints: 5 problems with a failed compile followed by a pass in the same run.\nKit: --skills auto (preloaded) and --skills ondemand; hints in harness/hints.mjs.\n\nSources: docs/rounds/2026-11-17-experiments.md; held-out trace census");
+}
+
 // ---------------------------------------------------------------- 18 What didn't
 {
   const s = slide("What we tried that did not help", "Kept only if it beats the baseline by 3 or more of 39; identical runs differ by up to 5");
@@ -500,7 +532,7 @@ newSection("Scope and next steps");
   const s = slide("This is a research experiment", "What the results do and do not show");
   [["What was tested", "VerilogEval spec-to-RTL: small, single-module problems. Gemma 4 E4B (held-out and dev), Gemma 4 12B (dev only), one server model (all 156, one run). Mostly one run per arm.", C.blue],
    ["Limitations", "Run-to-run noise is up to 5 of 39. The harness costs time (median 3.7 s to 18.3 s). Logic that compiles but is wrong is still the largest failure group. Skills, hints and rules were changed together, so their shares are estimated, not isolated.", C.amber],
-   ["Not yet shown", "Real multi-file FPGA projects, timing closure and board behaviour. Retrieval (RAG). Held-out runs for 12B and the .127/.187 models. Results on other model families.", C.red]]
+   ["Not yet shown", "Real multi-file FPGA projects, timing closure and board behaviour. Retrieval (RAG). Held-out runs for 12B and the .126/.187 models. Results on other model families.", C.red]]
     .forEach(([h, b, color], i) => {
       const x = 0.6 + i * 4.1;
       s.addShape(pres.shapes.RECTANGLE, { x, y: 1.75, w: 3.9, h: 3.9, fill: { color: C.card }, line: { color: C.card } });
@@ -515,7 +547,7 @@ newSection("Scope and next steps");
 // ---------------------------------------------------------------- 23 Next
 {
   const s = slide("What comes next");
-  [["Same test, more models", "Run raw vs harness on the .127 and .187 server models, held-out split, 3 repeats each. Fill in the comparison table."],
+  [["Same test, more models", "Run raw vs harness on the .126 and .187 server models, held-out split, 3 repeats each. Fill in the comparison table."],
    ["One change at a time", "Switch rules, hints, skills and retrieval (RAG) on and off separately to measure each one's share."],
    ["Catch wrong logic", "A behaviour check for clocked designs that does not rely on a model-written testbench; show the waveform at the first failure."],
    ["Fix what the traces show", "Reword the 'Load none' line; stop testbench attempts earlier; cap runaway replies."],
@@ -528,25 +560,52 @@ newSection("Scope and next steps");
 // ---------------------------------------------------------------- 24 Kit
 {
   const s = slide("Try it yourself: shareable-harness-v1", "A small folder: Node.js + Icarus Verilog, no app, no install step");
-  code(s, 0.6, 1.65, 6.4, 4.1, [
+  code(s, 0.6, 1.65, 6.4, 5.0, [
     ["# replay real Gemma answers, no server needed", undefined], ["node bench.mjs replay", "good"], ["", undefined],
     ["# pick a model on a team server", undefined], ["node bench.mjs models  --server 187", "good"], ["", undefined],
     ["# raw only, harness only, or both", undefined], ["node bench.mjs raw     --server 187 --model ID", "good"], ["node bench.mjs harness --server 187 --model ID", "good"],
     ["node bench.mjs compare --server 187 --model ID", "good"], ["", undefined],
-    ["# full VerilogEval, held-out split", undefined], ["node bench.mjs compare --server 127 --model ID \\", "good"], ["  --verilogeval ../verilog-eval --split heldout", "good"]], 13);
-  text(s, "What is inside", { x: 7.4, y: 1.6, w: 5.3, h: 0.4, fontSize: 18, bold: true });
+    ["# with skills, or on the Pi agent like Agent Bench", undefined], ["node bench.mjs harness <same flags> --skills auto", "good"], ["npm install   # once, for Pi", "good"], ["node bench.mjs harness <same flags> --engine pi", "good"], ["", undefined],
+    ["# full VerilogEval, held-out split", undefined], ["node bench.mjs compare --server 126 --model ID \\", "good"], ["  --verilogeval ../verilog-eval --split heldout", "good"]], 13);
+  text(s, "What is inside", { x: 7.4, y: 1.55, w: 5.3, h: 0.4, fontSize: 18, bold: true });
   table(s, [
     ["File", "What it does"],
     [{ text: "harness/loop.mjs", options: { fontFace: MONO, fontSize: 12 } }, "draft, check, hint, revise, judge"],
     [{ text: "harness/prompts.mjs", options: { fontFace: MONO, fontSize: 12 } }, "raw prompt and Verilog rules"],
     [{ text: "harness/hints.mjs", options: { fontFace: MONO, fontSize: 12 } }, "compiler error → hint"],
     [{ text: "harness/icarus.mjs", options: { fontFace: MONO, fontSize: 12 } }, "compile, simulate, judge"],
+    [{ text: "harness/pi.mjs", options: { fontFace: MONO, fontSize: 12 } }, "--engine pi: Pi agent loop"],
+    [{ text: "skills/", options: { fontFace: MONO, fontSize: 12 } }, "guides: --skills auto | ondemand"],
     [{ text: "recorded/", options: { fontFace: MONO, fontSize: 12 } }, "6 real held-out runs"],
     [{ text: "tasks/", options: { fontFace: MONO, fontSize: 12 } }, "2 demo tasks with hidden judges"],
-  ], { x: 7.4, y: 2.1, w: 5.3, colW: [2.3, 3.0], rowH: 0.42, fontSize: 13 });
-  text(s, "Replay result: raw 1/6, harness 5/6, including one problem the harness lost. Every run writes a trace you can open.", { x: 7.4, y: 5.25, w: 5.3, h: 1.0, fontSize: 14, color: C.muted });
-  note(s, "Set HARNESS_SERVER_127 or HARNESS_SERVER_187 to the server's /v1 URL first. Live runs produce new measurements; the deck's numbers come from the full Agent Bench harness.");
+  ], { x: 7.4, y: 2.0, w: 5.3, colW: [2.3, 3.0], rowH: 0.38, fontSize: 13 });
+  text(s, "Replay: raw 1/6, harness 5/6. The default loop needs no install. To run it on Pi like Agent Bench: npm install, then add ‑‑engine pi (see PI.md).", { x: 7.4, y: 5.85, w: 5.3, h: 0.85, fontSize: 14, color: C.muted });
+  note(s, "Set HARNESS_SERVER_126 or HARNESS_SERVER_187 to the server's /v1 URL first. Live runs produce new measurements; the deck's numbers come from the full Agent Bench harness, which runs on Pi.");
   s.addNotes("The kit is a small, readable version of the Agent Bench loop: VerilogEval's own prompt for raw; the same prompt plus Verilog rules, compile after every draft, the built-in hint rules and up to 3 drafts for the harness; the same hidden judge for both. Replay plays back the real raw reply and the real harness drafts from the 2026-11-15 held-out run and re-checks them with Icarus now. Open runs/<run>/<task>/repeat-1/harness/trace.jsonl to walk through a case.\n\nSource: shareable-harness-v1/README.md");
 }
+// ---------------------------------------------------------------- 27b Python harness
+{
+  const s = slide("Build your own: a basic harness in one Python file", "python/basic_harness.py: about 300 lines, Python 3.9+, standard library only. Read it top to bottom.");
+  const m = t => ({ text: t, options: { fontFace: MONO, fontSize: 12 } });
+  const v = (t, color) => ({ text: t, options: { color, bold: true, fontSize: 13 } });
+  table(s, [
+    ["Part", "In the file", "Add your own", "Measured on Gemma 4 E4B"],
+    ["1  Model", m("chat()"), "change one function for another provider", v("—", C.soft)],
+    ["2  Tools", m("simulate(), EXTRA_TOOLS"), "a Python function (code, dir) → ok, log", v("helped; tools the model called itself: 151 of 655 calls wasted", C.green)],
+    ["3  Hints", m("HINTS"), "one (regex, one-line fix) pair", v("helped: 5 compile failures fixed", C.green)],
+    ["4  Skills", m("load_skills(), skill_menu()"), "a .md file in skills/ (preloaded or on demand)", v("no clear gain", C.amber)],
+    ["5  RAG", m("build_index(), retrieve()"), "--rag <folder of .md / .txt>", v("not measured yet", C.soft)],
+    ["6  Rules", m("RULES"), "one short line per common mistake", v("helped: 8 right on draft 1", C.green)],
+    ["7  Loop", m("solve()"), "drafts, what is fed back, the judge", v("compile errors 29 → 2", C.green)],
+  ], { x: 0.6, y: 1.6, w: 12.1, colW: [1.3, 3.0, 3.9, 3.9], rowH: 0.44, fontSize: 13 });
+  code(s, 0.6, 5.45, 7.4, 1.05, [
+    ["python basic_harness.py compare --server 187 --model ID", "good"],
+    ["python basic_harness.py harness <same flags> --skills ondemand", "good"],
+    ["python basic_harness.py harness <same flags> --rag ../skills", "good"]], 13);
+  text(s, "Same loop as the Node kit, kept small for learning. Its judge gives the same result on the recorded answers: raw 1/6, harness 5/6.", { x: 8.3, y: 5.45, w: 4.4, h: 1.05, fontSize: 14, color: C.muted, valign: "middle" });
+  note(s, "Guide: shareable-harness-v1/python/README.md walks through each part. Use the Node kit (bench.mjs) for numbers you report: it repeats runs and saves full traces.");
+  s.addNotes("The Python file is for people who want to see how a harness is built, or to try an idea quickly. Each numbered section in the file is one row of this table. Tools are run by the harness, not chosen by the model, because model-chosen tool calls were often wasted. RAG uses simple TF-IDF paragraph retrieval; replace build_index and retrieve for embeddings or AMD document search. Five unit tests run without a model server.\n\nSource: shareable-harness-v1/python/README.md; held-out trace census; docs/rounds/2026-11-17-experiments.md");
+}
+
 
 pres.writeFile({ fileName: out }).then(f => console.log("wrote", f));

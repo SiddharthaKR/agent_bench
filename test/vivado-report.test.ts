@@ -166,6 +166,33 @@ describe("vivado_report", () => {
 		tempDirs.push(empty);
 		expect((await vivadoReport.run({ kind: "drc" }, ctx(empty))).text).toContain("Run vivado_build first");
 	});
+	// RFSoC board t10: the user named an existing timing report; vivado_report said only "Run vivado_build first", and the
+	// model tried to build the whole block design instead of reading the report.
+	it("lists report files already in the project when vivado_build wrote none", async () => {
+		const ws = await mkdtemp(path.join(os.tmpdir(), "viv-user-"));
+		tempDirs.push(ws);
+		await mkdir(path.join(ws, "boards", "base", "reports"), { recursive: true });
+		await writeFile(path.join(ws, "boards", "base", "reports", "base_wrapper_timing_summary_routed.rpt"), TIMING);
+		const r = await vivadoReport.run({ kind: "timing" }, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("boards/base/reports/base_wrapper_timing_summary_routed.rpt");
+		expect(r.text).toMatch(/read_file/);
+	});
+	// RFSoC board t10 rerun: given dir: boards/base (not a vivado_build folder), the reply said only that timing_summary.rpt
+	// is missing and that vivado_build writes it; the model went back to vivado_build.
+	it("lists the project's report files when a folder that is not vivado_build output lacks the report", async () => {
+		const ws = await mkdtemp(path.join(os.tmpdir(), "viv-dir-"));
+		tempDirs.push(ws);
+		await mkdir(path.join(ws, "boards", "base", "reports"), { recursive: true });
+		await writeFile(path.join(ws, "boards", "base", "reports", "base_wrapper_timing_summary_routed.rpt"), TIMING);
+		const r = await vivadoReport.run({ kind: "timing", dir: "boards/base" }, ctx(ws));
+		expect(r.ok).toBe(false);
+		expect(r.text).toContain("boards/base/reports/base_wrapper_timing_summary_routed.rpt");
+		expect(r.text).toMatch(/read_file/);
+		// vivado_build's own folders keep the plain message.
+		const own = await vivadoReport.run({ kind: "power" }, ctx(await reports({ "post_synth_utilization.rpt": UTIL })));
+		expect(own.text).not.toMatch(/read_file/);
+	});
 	it("is chat-only for the FPGA agent", async () => {
 		const fpga = path.resolve("agents/fpga");
 		const workflow = await loadAgent(fpga);

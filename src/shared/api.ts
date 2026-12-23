@@ -161,6 +161,8 @@ export interface CreateSessionRequest {
 	loadNotes?: boolean;
 	projectContext?: boolean;
 	verifyAfterEdit?: boolean;
+	/** RV6: offer tcl_check (Settings → Safe Tcl check). */
+	tclCheck?: boolean;
 	notesLimit?: number;
 	ipPins?: boolean;
 	compileAfterEdit?: boolean;

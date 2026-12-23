@@ -2,7 +2,7 @@
 // When "Ask me before edits" is on, the session asks the user before every call (see src/session.ts).
 import type { ToolSpec } from "../types.ts";
 import { runShellCommand } from "./exec.ts";
-import { digestXilinxLog } from "./xilinx_digest.ts";
+import { digestXilinxLog, scriptCrash, scriptCrashLead } from "./xilinx_digest.ts";
 
 const MAX_LINES = 80;
 /** Vivado project/XML/JSON lines can be thousands of characters, so lines alone do not bound the context cost. */
@@ -39,8 +39,11 @@ export const runShell: ToolSpec = {
 			maxLines: MAX_LINES,
 			enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest,
 		});
+		// IL1: a script that stopped on a Tcl error is a failure even when Vivado exits 0; the error goes first.
+		const crash = !result.timedOut && result.code === 0 ? scriptCrash(command, raw) : undefined;
+		const lead = crash ? `${scriptCrashLead(crash, Boolean(digest), ctx.ja)}\n` : "";
 		if (digest) {
-			return { ok: !result.timedOut && result.code === 0, text: digest.text };
+			return { ok: !crash && !result.timedOut && result.code === 0, text: `${lead}${digest.text}` };
 		}
 		const lines = raw.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n");
 		let shown = lines.slice(-MAX_LINES).join("\n");
@@ -50,6 +53,6 @@ export const runShell: ToolSpec = {
 			cut += `\n(showing the last ${MAX_CHARS} of ${shown.length} characters)`;
 			shown = shown.slice(-MAX_CHARS);
 		}
-		return { ok: !result.timedOut && result.code === 0, text: `${head}${cut}\n${shown}`.trimEnd() };
+		return { ok: !crash && !result.timedOut && result.code === 0, text: `${lead}${head}${cut}\n${shown}`.trimEnd() };
 	},
 };

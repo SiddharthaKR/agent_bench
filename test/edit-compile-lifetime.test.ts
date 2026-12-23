@@ -120,3 +120,23 @@ it("source under test is untouched by the probe", async () => {
 	await writeFile(path.join(workspace, "rtl/c.sv"), staticInit);
 	expect(await readFile(path.join(workspace, "rtl/c.sv"), "utf8")).toBe(staticInit);
 });
+
+describe.skipIf(!hasIcarus)("Factory repair worker path (factoryOutputs, real Icarus)", () => {
+	for (const task of ["Repair rtl/c.sv", "rtl/c.sv を修復してください。"]) {
+		it(`[${/[\u3040-\u30ff]/.test(task) ? "ja" : "en"}] a factory step owning the HDL file gets the located warning on PASS`, async () => {
+			const agentDir = path.join(root, "factory-rtl");
+			await mkdir(agentDir, { recursive: true });
+			await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "factory-rtl", tools: ["read_file", "write_file"], smallFileLines: 0 }));
+			await writeFile(path.join(agentDir, "prompt.md"), "Repair the assigned file.\n");
+			const model = fakeModel([WRITE("rtl/c.sv", staticInit)]);
+			await runAgent({
+				agentDir, workspace, task, server: { baseUrl: "http://fake/v1", model: "fake" },
+				commands: { compile: ["iverilog", "-g2012", "-o", "{out}", "{files}"], simulate: [] },
+				runsDir: path.join(root, "runs"), factoryOutputs: ["rtl/c.sv"], exec: icarus, fetchFn: model.fetchFn,
+			});
+			const fed = model.requests[1]!.messages.at(-1)!.content;
+			expect(fed).toMatch(/Compile: PASS/);
+			expect(fed).toContain(`rtl/c.sv:5: ${LIFETIME}`);
+		});
+	}
+});

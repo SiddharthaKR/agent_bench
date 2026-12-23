@@ -1,3 +1,5 @@
+import { blankAttributes } from "../verilog-attributes.ts";
+
 export interface InterfacePort {
 	direction: "input" | "output" | "inout";
 	name: string;
@@ -12,7 +14,8 @@ export interface ModuleHeader {
 }
 
 function clean(text: string): string {
-	return text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, part => part.replace(/[^\n]/g, " "));
+	// IL2: attributes are blanked first (they may hold strings with "*)" or ","); positions stay the same.
+	return blankAttributes(text).replace(/"(?:\\.|[^"\\])*"|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, part => part.replace(/[^\n]/g, " "));
 }
 
 function closing(text: string, start: number): number {

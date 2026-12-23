@@ -22,7 +22,8 @@ export function classifyCheckText(text: string): VerificationKind {
 	return "command";
 }
 
-const TOOL_KINDS: Record<string, VerificationKind> = { compile: "compile", lint: "lint", synth: "synthesis", run_sim: "simulation" };
+// RV6: tcl_check is a plain command run against a sample report; its file name (check_timing.tcl) must not make it timing.
+const TOOL_KINDS: Record<string, VerificationKind> = { compile: "compile", lint: "lint", synth: "synthesis", run_sim: "simulation", tcl_check: "command" };
 
 export function classifyVerificationKind(step: CommandStep): VerificationKind {
 	return classifyCheckText(`${step.id} ${step.name} ${step.projectCommand ?? ""} ${(step.command ?? []).join(" ")}`);

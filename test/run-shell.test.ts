@@ -124,7 +124,7 @@ it("YOLO accepts pending commands and later edits and disclosures while keeping 
 		expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "ask_cloud", status: "ok", result: "Fake cloud reply" }));
 		expect(session.answer?.(question.type === "question" ? question.id : "", "Two")).toBe(true);
 		await until(session, (e) => e.type === "status" && e.state === "idle");
-	} finally { session.close(); }
+	} finally { await session.close(); }
 }, 10_000);
 
 it("writes the approval and the session id into the trace", async () => {

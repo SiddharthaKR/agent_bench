@@ -81,7 +81,7 @@ it("resolves use entries from the MCP library at session start and emits a one-l
 		const notes = session.snapshot().events.filter((e): e is Extract<SessionEvent, { type: "note" }> => e.type === "note");
 		expect(notes.some((n) => n.text.includes("unknown_lib") && n.tone === "bad" && !n.text.includes("\n"))).toBe(true);
 	} finally {
-		session.close();
+		await session.close();
 		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	}
 }, 20_000);
@@ -123,7 +123,7 @@ it("calls a Streamable HTTP MCP server tool inside a session", async () => {
 		expect(requests).toHaveLength(2);
 		expect(requests[1]!.messages.at(-1)!.content).toContain("PX-4471: 16-bit FIFO, depth 512, stock 37");
 	} finally {
-		session.close();
+		await session.close();
 		await srv.close();
 		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 	}

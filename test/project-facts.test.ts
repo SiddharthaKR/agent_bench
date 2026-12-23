@@ -217,3 +217,18 @@ describe("project facts: summary", () => {
 		expect(summarizeProjectFacts(await collectProjectFacts(dir))).toMatch(/top: ambiguous \(a, b\)/);
 	});
 });
+
+describe("project facts: a project added later (IL4)", () => {
+	it("lists a second .xpr added after the first call, although the chosen project is unchanged", async () => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), "facts-added-"));
+		try {
+			const xpr = (name: string) => `<?xml version="1.0" encoding="UTF-8"?>\n<Project Product="Vivado" Version="7" Minor="71" Path="${name}"><Configuration><Option Name="Part" Val="xc7a35tcpg236-1"/></Configuration></Project>\n`;
+			await mkdir(path.join(dir, "a"));
+			await writeFile(path.join(dir, "a", "one.xpr"), xpr("one"));
+			expect((await collectProjectFacts(dir)).xprCandidates).toEqual(["a/one.xpr"]);
+			await mkdir(path.join(dir, "b"));
+			await writeFile(path.join(dir, "b", "two.xpr"), xpr("two"));
+			expect((await collectProjectFacts(dir)).xprCandidates).toEqual(["a/one.xpr", "b/two.xpr"]);
+		} finally { await rm(dir, { recursive: true, force: true }); }
+	});
+});

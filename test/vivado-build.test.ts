@@ -119,6 +119,20 @@ describe("vivado_build argument checks", () => {
 		expect((await run({ stage: "weird" })).text).toContain("stage must be");
 		expect((await run({ xdc: "notes.txt" })).text).toContain("not an .xdc");
 	});
+
+	// RFSoC board t09/t10: a block-design project was offered to vivado_build 12 times; the refusal said only "not a .v file".
+	it("says how a block design, IP or VHDL source is built instead, and not to retry", async () => {
+		process.env.AGENT_BENCH_VIVADO = "does-not-matter";
+		const ws = await project();
+		const run = (a: Record<string, string | number>) => vivadoBuild.run({ ...base, ...a }, ctx(ws));
+		for (const source of ["bd/base/base.bd", "ip/fifo/fifo.xci", "rtl/top.vhd"]) {
+			const text = (await run({ sources: source })).text;
+			expect(text).toContain("not a .v");
+			expect(text).toMatch(/-mode batch -source/);
+			expect(text).toMatch(/Do not retry vivado_build/);
+		}
+		expect((await run({ sources: "notes.txt" })).text).not.toMatch(/-mode batch/);
+	});
 });
 
 describe("vivado_build Tcl", () => {

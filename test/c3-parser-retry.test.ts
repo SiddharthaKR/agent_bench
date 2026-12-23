@@ -71,7 +71,7 @@ it("recovers a malformed native call through Work chat and applies the approved 
 		expect(session.events).toContainEqual(expect.objectContaining({ type: "step", tool: "compile", status: "ok" }));
 		expect(session.events).toContainEqual(expect.objectContaining({ type: "walkthrough", verification: "incomplete" }));
 	} finally {
-		session.close();
+		await session.close();
 		await rm(workspace, { recursive: true, force: true });
 	}
 });

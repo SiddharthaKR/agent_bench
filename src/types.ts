@@ -78,6 +78,12 @@ export interface CommandConfig {
 }
 
 export interface ToolContext {
+	/** Japanese edition: tool guidance written for this turn is in Japanese (code, paths and logs stay verbatim). */
+	ja?: boolean;
+	/** IL4: asks the user before bd_apply touches the project, whatever the approval settings; absent means it cannot ask. */
+	approveBlockDesign?: (request: { bd: string; xpr: string; tcl: string; difference: string }) => Promise<boolean>;
+	/** false when the request limits the work to the files it names: a search then never looks past its path (Codex CR-05). */
+	widenSearch?: boolean;
 	/** UI-only progress; never appended to model context or treated as engineering success. */
 	onBuildProgress?: (job: import("./shared/api.ts").VivadoJobRecord) => void;
 	/** A check tool reports the project-relative files it actually used, once resolved; the session records them on the step. */
@@ -86,6 +92,10 @@ export interface ToolContext {
 	specTexts?: Map<string, string>;
 	/** Per accepted turn (a Work session keeps one context across turns): scopes per-task warning deduplication. */
 	warningScope?: object;
+	/** RV6: the user turned on the safe Tcl check, so tcl_check is offered and edit hints may name it. */
+	tclCheck?: boolean;
+	/** RV1b: project-relative files this session's tools wrote (created in toAgentTool, shared across calls). */
+	writtenFiles?: Set<string>;
 	/** Per file, what the model has seen since its first replace_lines in this run (see tools/edit_view.ts). */
 	editViews?: Map<string, import("./tools/edit_view.ts").EditView>;
 	onQuestion?: (question: Question, signal?: AbortSignal) => Promise<string | undefined>;

@@ -1,0 +1,58 @@
+Git Bash: GNU bash, version 5.3.15(2)-release (x86_64-pc-cygwin)
+Icarus: Icarus Verilog version 12.0 (devel) (s20150603-1539-g2693dd32b)
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/repo[39m
+
+ [32m✓[39m test/zz-probe-d.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 108[2mms[22m[39m
+ [31m❯[39m test/zz-probe-a.test.ts [2m([22m[2m3 tests[22m[2m | [22m[31m1 failed[39m[2m | [22m[33m1 skipped[39m[2m)[22m[32m 118[2mms[22m[39m
+   [32m✓[39m probe[2m > [22mpasses[32m 1[2mms[22m[39m
+[31m   [31m×[31m probe[2m > [22mnested[2m > [22mtimes out[39m[32m 115[2mms[22m[39m
+[31m     → Test timed out in 100ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".[39m
+   [2m[90m↓[39m[22m probe[2m > [22mskipped
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m test/zz-probe-a.test.ts[2m > [22mprobe[2m > [22mnested[2m > [22mtimes out
+[31m[1mError[22m: Test timed out in 100ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".[39m
+[36m [2m❯[22m test/zz-probe-a.test.ts:[2m4:29[22m[39m
+    [90m  2| [39m[34mdescribe[39m([32m"probe"[39m[33m,[39m () [33m=>[39m {
+    [90m  3| [39m [34mit[39m([32m"passes"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m)[33m;[39m })[33m;[39m
+    [90m  4| [39m describe("nested", () => { it("times out", async () => { await new Pr…
+    [90m   | [39m                            [31m^[39m
+    [90m  5| [39m it[33m.[39m[34mskip[39m([32m"skipped"[39m[33m,[39m () [33m=>[39m {})[33m;[39m
+    [90m  6| [39m})[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Unhandled Errors [49m[22m[31m⎯⎯⎯⎯⎯⎯[39m
+[31m[1m
+Vitest caught 1 unhandled error during the test run.
+This might cause false positive tests. Resolve unhandled errors to make sure your tests are not affected.[22m[39m
+
+[31m⎯⎯⎯⎯⎯[39m[1m[41m Uncaught Exception [49m[22m[31m⎯⎯⎯⎯⎯[39m
+[31m[1mError[22m: late boom[39m
+[36m [2m❯[22m Timeout._onTimeout test/zz-probe-d.test.ts:[2m2:46[22m[39m
+    [90m  1| [39m[35mimport[39m { it } [35mfrom[39m [32m"vitest"[39m[33m;[39m
+    [90m  2| [39mit("leaks", () => { setTimeout(() => { throw new Error("late boom"); }…
+    [90m   | [39m                                             [31m^[39m
+    [90m  3| [39mit("waits", async () => { await new Promise((r) => setTimeout(r, 100))…
+    [90m  4| [39m
+[90m [2m❯[22m listOnTimeout node:internal/timers:[2m685:17[22m[39m
+[90m [2m❯[22m processTimers node:internal/timers:[2m618:7[22m[39m
+
+[31mThis error originated in "[1mtest/zz-probe-d.test.ts[22m" test file. It doesn't mean the error was thrown inside the file itself, but while it was running.[39m
+[31mThe latest test that might've caused the error is "[1mwaits[22m". It might mean one of the following:
+- The error was thrown, while Vitest was running this test.
+- If the error occurred after the test had been completed, this was the last documented test before it was thrown.[39m
+[31m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m1 passed[39m[22m[90m (2)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m3 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (5)[39m
+[2m     Errors [22m [1m[31m1 error[39m[22m
+[2m   Start at [22m 21:35:15
+[2m   Duration [22m 774ms[2m (transform 57ms, setup 0ms, collect 59ms, tests 225ms, environment 0ms, prepare 473ms)[22m
+
+JUNIT report written to C:/repo/test/fixtures/suite-gate/unhandled.junit.xml

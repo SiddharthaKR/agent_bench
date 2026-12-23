@@ -3,7 +3,7 @@ import type { ProjectConfig } from "./project.ts";
 import { lineHint } from "./tools/compile.ts";
 import { runShellCommand } from "./tools/exec.ts";
 import { simHints } from "./tools/sim_hints.ts";
-import { digestXilinxLog } from "./tools/xilinx_digest.ts";
+import { digestXilinxLog, scriptCrash, scriptCrashLead } from "./tools/xilinx_digest.ts";
 import type { ToolSpec } from "./types.ts";
 
 const MAX_OUTPUT_LINES = 80;
@@ -32,7 +32,9 @@ export function buildProjectCommandTools(config: ProjectConfig): ToolSpec[] {
 				const allProblems = parseProblems(combined, cmd.name);
 				const hasErrorProblem = allProblems.some((p) => p.severity === "error");
 				const problems = allProblems.slice(0, MAX_PROBLEMS);
-				const ok = !result.timedOut && !result.notFound && result.code === 0 && !hasErrorProblem;
+				// IL1: a script that stopped on a Tcl error is a failure even when Vivado exits 0.
+				const crash = !result.timedOut && result.code === 0 ? scriptCrash(cmd.run, combined) : undefined;
+				const ok = !crash && !result.timedOut && !result.notFound && result.code === 0 && !hasErrorProblem;
 
 				const digest = await digestXilinxLog({
 					command: cmd.run,
@@ -44,7 +46,7 @@ export function buildProjectCommandTools(config: ProjectConfig): ToolSpec[] {
 					maxLines: MAX_OUTPUT_LINES,
 					enabled: (ctx as { vivadoLogDigest?: boolean }).vivadoLogDigest,
 				});
-				const parts: string[] = [];
+				const parts: string[] = crash ? [scriptCrashLead(crash, Boolean(digest), ctx.ja)] : [];
 				if (digest) {
 					parts.push(digest.text);
 				} else {

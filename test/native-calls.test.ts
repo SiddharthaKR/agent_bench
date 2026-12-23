@@ -85,3 +85,62 @@ it("reads a Qwen call closed by </NAME> with <key>value</key> arguments", () => 
 	expect(recovered.source).toBe("qwen-xml");
 	expect(parseReply(recovered.text)).toMatchObject({ kind: "call", call: { name: "run_shell", args: { command: 'cd /home/u/vv && python3 -c "import json;print(1)" | head -120' } } });
 });
+
+describe("native edit_text arguments (Daily H1.2)", () => {
+	const run = async (argsJson: string) => {
+		const { nativeCallText, checkCall } = await import("../src/model.ts");
+		const { editText, editTexts } = await import("../src/tools/edit_text.ts");
+		const parsed = parseReply(nativeCallText("edit_text", argsJson));
+		if (parsed.kind !== "call") throw new Error("not a call");
+		const checked = checkCall(parsed.call, [editText]);
+		if (!checked.ok) throw new Error(checked.problem);
+		return editTexts(checked.args);
+	};
+	it("keeps multi-line old_text and new_text apart instead of flattening one of them", async () => {
+		expect(await run(JSON.stringify({ path: "a.v", old_text: "input wire en,\noutput q", new_text: "input wire en,\ninput wire clear,\noutput q" })))
+			.toEqual({ ok: true, oldText: "input wire en,\noutput q", newText: "input wire en,\ninput wire clear,\noutput q" });
+	});
+	it("handles a one-line old_text, an empty new_text, and the Hermes wrapper", async () => {
+		expect(await run(JSON.stringify({ path: "a.v", old_text: "wire x;", new_text: "wire x;\nwire y;" }))).toEqual({ ok: true, oldText: "wire x;", newText: "wire x;\nwire y;" });
+		expect(await run(JSON.stringify({ path: "a.v", old_text: "wire x;\nwire y;", new_text: "" }))).toEqual({ ok: true, oldText: "wire x;\nwire y;", newText: "" });
+		const hermes = recoverNativeCall('<tool_call>{"name":"edit_text","arguments":{"path":"a.v","old_text":"a\\nb","new_text":"c\\nd"}}</tool_call>');
+		expect(hermes.source).toBe("hermes");
+		expect(hermes.text).toContain("a\nb\n=======\nc\nd");
+	});
+});
+
+describe("native edit_text arguments: no inferred deletion (Codex CR-01)", () => {
+	const text = async (name: string, args: Record<string, unknown>) => (await import("../src/model.ts")).nativeCallText(name, JSON.stringify(args));
+	it("does not turn a missing new_text into an empty replacement", async () => {
+		const { editTexts } = await import("../src/tools/edit_text.ts");
+		const parsed = parseReply(await text("edit_text", { path: "a.v", old_text: "wire x;\nwire y;" }));
+		if (parsed.kind !== "call") throw new Error("not a call");
+		const args = { ...parsed.call.args, ...(parsed.call.body !== undefined ? { content: parsed.call.body } : {}) };
+		expect(editTexts(args).ok).toBe(false);
+		expect(editTexts({ path: "a.v", old_text: "wire x;" }).ok).toBe(false);
+	});
+	it("keeps an indented separator line in old_text out of the body, and leaves other tools alone", async () => {
+		expect(await text("edit_text", { path: "a.v", old_text: "a\n  =======  \nb", new_text: "c" })).not.toContain("a\n  =======  \nb\n=======\nc");
+		expect(await text("write_file", { path: "a.v", old_text: "a\nb", new_text: "c\nd" })).not.toContain("=======");
+	});
+	it("never proposes an edit from an edit_text whose old and new text cannot be kept apart (Codex CR-01, review 2)", async () => {
+		const { nativeCallText, checkCall } = await import("../src/model.ts");
+		const { editText, editTexts } = await import("../src/tools/edit_text.ts");
+		const source = "a\nx\nb\ny\n";
+		const through = (args: Record<string, unknown>) => {
+			const parsed = parseReply(nativeCallText("edit_text", JSON.stringify(args)));
+			if (parsed.kind !== "call") throw new Error("not a call");
+			const checked = checkCall(parsed.call, [editText]);
+			return checked.ok ? editTexts(checked.args, source) : { ok: false as const, text: checked.problem };
+		};
+		for (const sep of ["=======", "  =======  ", "========="]) {
+			expect(through({ path: "a.v", old_text: `a\n${sep}\nb`, new_text: "c" }).ok).toBe(false);
+			expect(through({ path: "a.v", old_text: `a\n${sep}\nb` }).ok).toBe(false);
+		}
+		// A bare --- line in a lone old_text is not read as the old/new split either.
+		expect(through({ path: "a.v", old_text: "x\n---\ny" }).ok).toBe(false);
+		expect(through({ path: "a.v", new_text: "c\nd" }).ok).toBe(false);
+		// An explicit empty replacement still deletes.
+		expect(through({ path: "a.v", old_text: "a\nx", new_text: "" })).toEqual({ ok: true, oldText: "a\nx", newText: "" });
+	});
+});

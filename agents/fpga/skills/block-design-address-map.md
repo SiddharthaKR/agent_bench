@@ -17,6 +17,11 @@ Use this when editing a Vivado block design (BD) kept in Tcl (`create_bd_design`
 - Check existing `assign_bd_address` lines in the BD Tcl before picking a new offset; keep ranges aligned to their size (e.g. 64K at `0x...0000`).
 - Always run `validate_bd_design` and `save_bd_design` after modifying the BD.
 
+## Adding a Debug Core (ILA)
+- One core per clock, with its reset.
+- `create_bd_cell -type ip -vlnv xilinx.com:ip:system_ila:1.1 <ila>`; CONFIG.C_MON_TYPE INTERFACE, C_NUM_MONITOR_SLOTS n, C_SLOT_<i>_INTF_TYPE xilinx.com:interface:axis_rtl:1.0.
+- Slot i: `connect_bd_intf_net [get_bd_intf_pins -of_objects <stream net> -filter {MODE == Master}] [get_bd_intf_pins <ila>/SLOT_<i>_AXIS]`; clk/resetn: `connect_bd_net -net <net> <pin>`.
+
 ## Handoff and Verification
 - Run implementation and check the routed timing summary for WNS >= 0 before exporting hardware.
 - Export the hardware platform after implementation and the bitstream: `open_run impl_1`, then `write_hw_platform -fixed -include_bit -force -file <name>.xsa`. `-include_bit` needs a written bitstream; before implementation, run `generate_target all [get_files <bd>.bd]` and export without `-include_bit`.

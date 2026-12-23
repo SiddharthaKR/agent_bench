@@ -16,9 +16,20 @@ const DEFAULT_SECONDS = 900;
 const MAX_SECONDS = 7200;
 const MAX_CHARS = 2_000_000;
 const NOT_FOUND = "Vivado not found; put vivado on PATH or set AGENT_BENCH_VIVADO";
+export const VIVADO_NOT_FOUND = NOT_FOUND;
 const STAGES = ["synth", "impl", "bitstream"] as const;
 export type BuildStage = (typeof STAGES)[number];
 const HDL = /\.(v|sv|vh|svh)$/i;
+
+/** RFSoC board t09/t10: a block design, IP or VHDL source cannot go to vivado_build; say what builds it, so it is not retried. */
+function notHdlText(rel: string, ja = false): string {
+	const base = `${rel} is not a .v, .sv, .vh or .svh file.`;
+	const kind = /\.bd$/i.test(rel) ? "a block design" : /\.xci$/i.test(rel) ? "an IP" : /\.xpr$/i.test(rel) ? "a Vivado project" : /\.vhdl?$/i.test(rel) ? "VHDL" : undefined;
+	if (!kind) return base;
+	// IL4: when bd_info and bd_apply are offered, they read and change a block design.
+	const bd = kind === "a block design" ? (ja ? " ブロックデザインを読むには bd_info、変更するには bd_apply を使ってください (使える場合。コピーで試し、差分を見せ、ユーザーの承認後に適用します)。" : " Read a block design with bd_info and change it with bd_apply when they are offered (bd_apply tries the change on a copy, shows the difference and applies it after the user approves).") : "";
+	return `${base} vivado_build synthesizes Verilog and SystemVerilog sources only; ${kind} is built by the project's own Tcl script in Vivado batch mode (vivado -mode batch -source <that script>.tcl, with run_shell, which asks the user first).${bd} Do not retry vivado_build with it.`;
+}
 const HEADER = /\.(vh|svh)$/i;
 
 /** Fixed Tcl template. Arguments (-tclargs): <output folder> <bitstream path> <xdc or -> <source files...>. */
@@ -126,7 +137,7 @@ function findOnPath(): string | undefined {
 	return undefined;
 }
 
-function findVivado(root?: string): string | undefined {
+export function findVivado(root?: string): string | undefined {
 	const fromEnv = (process.env.AGENT_BENCH_VIVADO ?? process.env.FACTORY_VIVADO)?.trim();
 	if (fromEnv) return fromEnv;
 	if (root) {
@@ -164,7 +175,7 @@ function isFile(abs: string): boolean {
 interface Captured { code: number | null; output: string; timedOut: boolean; aborted?: boolean; spawnError?: string }
 interface RunHooks { onSpawn?: (pid: number | undefined) => void; onOutput?: (output: string) => void }
 
-function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal, hooks?: RunHooks): Promise<Captured> {
+export function runVivado(vivado: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal, hooks?: RunHooks): Promise<Captured> {
 	return new Promise((resolve) => {
 		let output = "";
 		let timedOut = false;
@@ -291,7 +302,7 @@ export const vivadoBuild: ToolSpec = {
 		const sources: string[] = [];
 		const sourceRels: string[] = [];
 		for (const rel of expanded.rels) {
-			if (!HDL.test(rel)) return { ok: false, text: `${rel} is not a .v, .sv, .vh or .svh file.` };
+			if (!HDL.test(rel)) return { ok: false, text: notHdlText(rel, ctx.ja === true) };
 			const resolved = resolveInWorkspace(ctx.workspace, rel);
 			if (!resolved.ok) return { ok: false, text: resolved.text };
 			if (!isFile(resolved.abs)) return { ok: false, text: `The source ${resolved.rel} does not exist.` };

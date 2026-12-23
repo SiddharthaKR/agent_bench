@@ -55,7 +55,7 @@ export async function readTrace(runsDir: string, id: string): Promise<TraceDetai
 		detail.verification = summary.verification as VerificationSummary;
 	}
 	const checkTools = new Set(["compile", "lint", "synth", "run_sim"]);
-	const editTools = new Set(["write_file", "replace_lines"]);
+	const editTools = new Set(["write_file", "replace_lines", "edit_text"]);
 	let hasSourceEdits = false;
 	const pendingChecks: { tool: string; target: string }[] = [];
 	const toolChecks: ToolCheckInput[] = [];

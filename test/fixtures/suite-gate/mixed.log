@@ -1,0 +1,71 @@
+Git Bash: GNU bash, version 5.3.15(2)-release (x86_64-pc-cygwin)
+Icarus: Icarus Verilog version 12.0 (devel) (s20150603-1539-g2693dd32b)
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mC:/repo[39m
+
+ [31m❯[39m test/zz-probe-a.test.ts [2m([22m[2m3 tests[22m[2m | [22m[31m1 failed[39m[2m | [22m[33m1 skipped[39m[2m)[22m[32m 114[2mms[22m[39m
+   [32m✓[39m probe[2m > [22mpasses[32m 1[2mms[22m[39m
+[31m   [31m×[31m probe[2m > [22mnested[2m > [22mtimes out[39m[32m 111[2mms[22m[39m
+[31m     → Test timed out in 100ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".[39m
+   [2m[90m↓[39m[22m probe[2m > [22mskipped
+ [31m❯[39m test/zz-probe-b.test.ts [2m([22m[2m1 test[22m[2m | [22m[31m1 failed[39m[2m)[22m[32m 162[2mms[22m[39m
+[31m   [31m×[31m asserts slowly[39m[32m 160[2mms[22m[39m
+[31m     → expected 1 to be 2 // Object.is equality[39m
+
+[31m⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Suites 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m test/zz-probe-c.test.ts[2m [ test/zz-probe-c.test.ts ][22m
+[31m[1mError[22m: Cannot find module './zz-missing-module.ts' imported from 'C:/repo/test/zz-probe-c.test.ts'[39m
+[36m [2m❯[22m test/zz-probe-c.test.ts:[2m2:1[22m[39m
+    [90m  1| [39m[35mimport[39m { it } [35mfrom[39m [32m"vitest"[39m[33m;[39m
+    [90m  2| [39m[35mimport[39m [32m"./zz-missing-module.ts"[39m[33m;[39m
+    [90m   | [39m[31m^[39m
+    [90m  3| [39m[34mit[39m([32m"never"[39m[33m,[39m () [33m=>[39m {})[33m;[39m
+    [90m  4| [39m
+
+[31m[1mCaused by: Error[22m: Failed to load url ./zz-missing-module.ts (resolved id: ./zz-missing-module.ts) in C:/repo/test/zz-probe-c.test.ts. Does the file exist?[39m
+[90m [2m❯[22m loadAndTransform node_modules/vite/dist/node/chunks/config.js:[2m22907:33[22m[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯[22m[39m
+
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 2 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m test/zz-probe-a.test.ts[2m > [22mprobe[2m > [22mnested[2m > [22mtimes out
+[31m[1mError[22m: Test timed out in 100ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".[39m
+[36m [2m❯[22m test/zz-probe-a.test.ts:[2m4:29[22m[39m
+    [90m  2| [39m[34mdescribe[39m([32m"probe"[39m[33m,[39m () [33m=>[39m {
+    [90m  3| [39m [34mit[39m([32m"passes"[39m[33m,[39m () [33m=>[39m { [34mexpect[39m([34m1[39m)[33m.[39m[34mtoBe[39m([34m1[39m)[33m;[39m })[33m;[39m
+    [90m  4| [39m describe("nested", () => { it("times out", async () => { await new Pr…
+    [90m   | [39m                            [31m^[39m
+    [90m  5| [39m it[33m.[39m[34mskip[39m([32m"skipped"[39m[33m,[39m () [33m=>[39m {})[33m;[39m
+    [90m  6| [39m})[33m;[39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯[22m[39m
+
+[41m[1m FAIL [22m[49m test/zz-probe-b.test.ts[2m > [22masserts slowly
+[31m[1mAssertionError[22m: expected 1 to be 2 // Object.is equality[39m
+
+[32m- Expected[39m
+[31m+ Received[39m
+
+[32m- 2[39m
+[31m+ 1[39m
+
+[36m [2m❯[22m test/zz-probe-b.test.ts:[2m2:92[22m[39m
+    [90m  1| [39m[35mimport[39m { expect[33m,[39m it } [35mfrom[39m [32m"vitest"[39m[33m;[39m
+    [90m  2| [39mit("asserts slowly", async () => { await new Promise((r) => setTimeout…
+    [90m   | [39m                                                                                           [31m^[39m
+    [90m  3| [39m
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m3 failed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[31m2 failed[39m[22m[2m | [22m[1m[32m1 passed[39m[22m[2m | [22m[33m1 skipped[39m[90m (4)[39m
+[2m   Start at [22m 21:35:13
+[2m   Duration [22m 815ms[2m (transform 122ms, setup 0ms, collect 92ms, tests 276ms, environment 1ms, prepare 715ms)[22m
+
+JUNIT report written to C:/repo/test/fixtures/suite-gate/mixed.junit.xml

@@ -138,7 +138,8 @@ const STMT_PREV = new Set([";", ")", ":", "begin", "end", "else"]);
 const ASSIGN_RE = /\b([A-Za-z_]\w*)((?:\s*\[(?:[^\[\];=]|\[[^\[\];=]*\])*\])*)\s*(<=|=)(?![=>])/g;
 
 function parse(source: string): Parsed | string {
-	const text = blank(source.replace(/\r\n?/g, "\n"));
+	// Directives that leave the module's structure alone are blanked (same length, so offsets hold); other macros abstain.
+	const text = blank(source.replace(/\r\n?/g, "\n")).replace(/^[ \t]*`(?:timescale|default_nettype|resetall|celldefine|endcelldefine)\b[^\n]*/gm, (line) => " ".repeat(line.length));
 	if (/`|\bgenerate\b|\bgenvar\b/.test(text)) return "macros or generate blocks";
 	const modules = [...text.matchAll(/\bmodule\s+(\w+)/g)];
 	if (modules.length !== 1) return modules.length === 0 ? "no module found" : "several modules in one file";
@@ -174,6 +175,8 @@ function parse(source: string): Parsed | string {
 		if (first && /^(input|output|inout)\b/.test(first)) {
 			ports = new Map();
 			let dir = "";
+			// "input [7:0] a, b": b continues a's declaration and its packed range (Codex CR-11).
+			let inherited = "";
 			for (const item of items) {
 				const s = item.replace(/=[\s\S]*$/, "").trim();
 				const d = /^(input|output|inout)\b/.exec(s);
@@ -185,7 +188,9 @@ function parse(source: string): Parsed | string {
 				if (!name) return "unparsable port";
 				const nameAt = s.lastIndexOf(name);
 				const packed = [...s.slice(0, nameAt).matchAll(/\[[^\]]*\]/g)].map((r) => compact(r[0]));
-				ports.set(name, { dir, range: (packed.length ? packed : ranges.slice(0, 0)).join("") });
+				const range = packed.join("");
+				if (d) inherited = range;
+				ports.set(name, { dir, range: d || range ? range : inherited });
 			}
 		}
 		cur = close + 1;
