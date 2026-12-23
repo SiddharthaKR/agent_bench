@@ -32,7 +32,8 @@
 		"wave_find",
 		"wave_diff",
 		"regmap_generate",
-		"run_workflow"
+		"run_workflow",
+		"knowledge_search"
 	],
 	"chatTools": [
 		"run_shell",

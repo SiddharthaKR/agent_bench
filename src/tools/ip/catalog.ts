@@ -148,11 +148,14 @@ function loadIpInterface(xmlPath: string, name: string): IpInterfaceData {
 }
 
 function formatIpInterface(data: IpInterfaceData, trim: boolean, linesPerIp = 40): string {
+	// "*_decl" entries are the catalog's declarations for ports the IP makes when configured, not pins of a block.
+	const declared = data.interfaces.some((i) => i.name.endsWith("_decl"));
+	const interfaces = data.interfaces.filter((i) => !i.name.endsWith("_decl"));
 	const lines = [
 		`${data.vlnv} (${path.basename(data.source)} in ${path.basename(path.dirname(data.source))})${trim ? " [already in the design; only the interfaces the request names]" : ""}`,
-		"  interfaces (get_bd_intf_pins):",
+		...(interfaces.length ? ["  interfaces (get_bd_intf_pins):"] : []),
 	];
-	for (const i of data.interfaces) {
+	for (const i of interfaces) {
 		const singlePort = i.ports.length === 1 ? i.ports[0]! : "";
 		const extra = (["clock", "reset", "interrupt"].includes(i.type) && singlePort ? ` pin ${singlePort}` : "")
 			+ (i.associatedBusif ? ` for ${i.associatedBusif}` : "");
@@ -164,8 +167,8 @@ function formatIpInterface(data: IpInterfaceData, trim: boolean, linesPerIp = 40
 			lines.push(`    ${p.name} ${p.direction}${p.enabledWhen ? ` only if ${p.enabledWhen}` : ""}`);
 		}
 	}
-	if (data.interfaces.some((i) => i.name.endsWith("_decl"))) {
-		lines.push("  note: this IP generates its ports at configuration time; the catalog cannot list them");
+	if (declared) {
+		lines.push("  note: this IP makes its pins when it is configured, so the catalog cannot list them. Create and configure it with bd_apply; if a pin name is wrong there, bd_apply lists the block's real pins.");
 	}
 	if (lines.length > linesPerIp) {
 		const omitted = lines.length - linesPerIp;
@@ -191,8 +194,16 @@ export function ipSearch(query: string, root?: string): string {
 	return matches.map((entry) => `${entry.name}  ${entry.vlnv}${entry.displayName ? `  ${entry.displayName}` : ""}`).join("\n");
 }
 
-export function ipPins(name: string, version?: string, root?: string): string {
-	if (!/^[A-Za-z0-9_]+$/.test(name)) return "Use a plain IP name.";
+/** A full VLNV (vendor:library:name:version, as ip_search prints it) stands for its name and version. */
+function plainIp(name: string, version?: string): { name: string; version?: string } {
+	const vlnv = /^[\w.-]+:[\w.-]+:(\w+)(?::(\d+(?:\.\d+)*))?$/.exec(name.trim());
+	return vlnv ? { name: vlnv[1]!, version: version || vlnv[2] } : { name: name.trim(), version };
+}
+const PLAIN_IP = "Use a plain IP name such as axi_dma, or a full VLNV such as xilinx.com:ip:axi_dma:7.1.";
+
+export function ipPins(rawName: string, rawVersion?: string, root?: string): string {
+	const { name, version } = plainIp(rawName, rawVersion);
+	if (!/^[A-Za-z0-9_]+$/.test(name)) return PLAIN_IP;
 	const vivadoRoot = findVivadoRoot(root);
 	if (!vivadoRoot) return missingVivadoMessage();
 	const paths = findIpPaths(vivadoRoot, name, version);
@@ -201,8 +212,9 @@ export function ipPins(name: string, version?: string, root?: string): string {
 	return formatIpInterface(data, false);
 }
 
-export function ipParams(name: string, filter = "", offset = 0, limit = 20, root?: string): string {
-	if (!/^[A-Za-z0-9_]+$/.test(name)) return "Use a plain IP name.";
+export function ipParams(rawName: string, filter = "", offset = 0, limit = 20, root?: string): string {
+	const { name } = plainIp(rawName);
+	if (!/^[A-Za-z0-9_]+$/.test(name)) return PLAIN_IP;
 	const vivadoRoot = findVivadoRoot(root);
 	if (!vivadoRoot) return missingVivadoMessage();
 	const paths = findIpPaths(vivadoRoot, name);
@@ -211,7 +223,12 @@ export function ipParams(name: string, filter = "", offset = 0, limit = 20, root
 	const vlnv = ["vendor", "library", "name", "version"].map((tag) => value(doc, tag)).join(":");
 	const needle = filter.toLowerCase();
 	const params = children(doc, "parameters", "parameter")
-		.map((p) => ({ name: value(p, "name"), default: value(p, "value") }))
+		.map((p) => {
+			// The catalog's allowed range, when it gives one (C_NUM_MONITOR_SLOTS: 0 to 16).
+			const attrs = children(p, "value")[0]?.attrs ?? {};
+			const range = attrs.minimum !== undefined && attrs.maximum !== undefined ? ` (${attrs.minimum} to ${attrs.maximum})` : "";
+			return { name: value(p, "name"), default: value(p, "value") + range };
+		})
 		.filter((p) => p.name.toLowerCase().includes(needle));
 	const start = Math.max(0, Math.floor(Number.isFinite(offset) ? offset : 0));
 	const pageSize = Math.max(1, Math.min(Math.floor(Number.isFinite(limit) ? limit : 20), 50));

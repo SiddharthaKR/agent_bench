@@ -26,3 +26,5 @@ examples/eval/plugin.bundle.mjs
 __pycache__/
 *.pyc
 !test/fixtures/**/*.log
+# Knowledge library embeddings (rebuilt from the documents)
+/knowledge/.index/

@@ -35,7 +35,8 @@
 		"@modelcontextprotocol/sdk": "^1.32.2",
 		"node-pty": "^1.1.0",
 		"typebox": "^1.0.0",
-		"undici": "^7.30.5"
+		"undici": "^7.30.5",
+		"unpdf": "3.1.0"
 	},
 	"devDependencies": {
 		"@types/node": "^24.0.0",
@@ -87,6 +88,11 @@
 			{
 				"from": "library",
 				"to": "library"
+			},
+			{
+				"from": "knowledge",
+				"to": "knowledge",
+				"filter": ["**/*", ".agents.json", "!.index/**"]
 			},
 			{
 				"from": "config.json",

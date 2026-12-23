@@ -31,6 +31,7 @@ describe("connectors config", () => {
 			webFetch: { enabled: false },
 			knowledge: [],
 			learnHarness: { enabled: false },
+			library: { dir: path.join(root, "knowledge") },
 		});
 	});
 

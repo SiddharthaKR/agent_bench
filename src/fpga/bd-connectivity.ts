@@ -2004,7 +2004,14 @@ export interface BdDesignDiff {
 	addedIntfConnections: BdConnectionPair[];
 	removedIntfConnections: BdConnectionPair[];
 	changedConfig: Record<string, Record<string, BdPropertyDiff>>;
+	/** GP3a: per net, the pins newly on it (each once), its driver (write_bd_tcl lists it first) and its other pins. */
+	newNetPins?: BdNewPins[];
+	newIntfPins?: BdNewPins[];
+	/** Added pairs that no new pin explains: two existing nets joined. */
+	joinedNetConnections?: BdConnectionPair[];
 }
+
+export interface BdNewPins { net: string; driver: string; pins: string[]; others: string[] }
 
 function asciiCompare(a: string, b: string): number {
 	return a < b ? -1 : a > b ? 1 : 0;
@@ -2042,6 +2049,36 @@ function diffConnectionMaps(
 	added.sort(sortPairs);
 	removed.sort(sortPairs);
 	return { added, removed };
+}
+
+/**
+ * GP3a: a pin is new on a net when none of the pins it shared a net with before are on it now. A new driver of a net
+ * that keeps older pins is listed with the new pins, so every added pair has a new pin at one end, except pairs from
+ * two whole nets joined, which are returned apart.
+ */
+function newPinsOf(base: Record<string, { endpoints: BdEndpoint[] }>, cand: Record<string, { name: string; endpoints: BdEndpoint[] }>, added: BdConnectionPair[]): { lines: BdNewPins[]; joined: BdConnectionPair[] } {
+	const peers = new Map<string, Set<string>>();
+	for (const net of Object.values(base)) {
+		const raws = [...new Set(net.endpoints.map((ep) => ep.raw))];
+		for (const r of raws) peers.set(r, new Set([...(peers.get(r) ?? []), ...raws.filter((o) => o !== r)]));
+	}
+	const lines: BdNewPins[] = [];
+	const on = new Map<string, BdNewPins>();
+	for (const net of Object.values(cand)) {
+		const raws = [...new Set(net.endpoints.map((ep) => ep.raw))];
+		if (raws.length < 2) continue;
+		const fresh = new Set(raws.filter((r) => ![...(peers.get(r) ?? [])].some((o) => raws.includes(o))));
+		if (!fresh.size) continue;
+		const driver = raws[0]!;
+		const pins = raws.filter((r) => fresh.has(r) && (r !== driver || raws.some((o) => o !== driver && !fresh.has(o)))).sort(asciiCompare);
+		if (!pins.length) pins.push(driver);
+		const line = { net: net.name, driver, pins, others: raws.filter((r) => r !== driver && !pins.includes(r)).sort(asciiCompare) };
+		lines.push(line);
+		for (const r of raws) on.set(r, line);
+	}
+	lines.sort((a, b) => asciiCompare(a.pins[0]!, b.pins[0]!));
+	const joined = added.filter(([a, b]) => { const line = on.get(a); return !(line && line === on.get(b) && (line.pins.includes(a) || line.pins.includes(b))); });
+	return { lines, joined };
 }
 
 /** Diff two Vivado write_bd_tcl scripts by cells, hierarchical net/interface connections, and cell CONFIG properties. */
@@ -2094,7 +2131,12 @@ export function diffBlockDesigns(baselineTcl: string, candidateTcl: string): BdD
 		intfDiff.removed.length > 0 ||
 		Object.keys(changedConfig).length > 0;
 
+	const nets = newPinsOf(base.nets, cand.nets, netDiff.added);
+	const intfs = newPinsOf(base.intfNets, cand.intfNets, intfDiff.added);
 	return {
+		newNetPins: nets.lines,
+		newIntfPins: intfs.lines,
+		joinedNetConnections: [...nets.joined, ...intfs.joined],
 		hasChanges,
 		addedCells,
 		removedCells,
@@ -2143,6 +2185,32 @@ export function formatBlockDesignDiff(diff: BdDesignDiff): string {
 		lines.push("Removed interface connections:");
 		for (const [a, b] of diff.removedIntfConnections) lines.push(`- ${a} <-> ${b}`);
 	}
+	return lines.join("\n");
+}
+
+/**
+ * GP3a: the difference for the approval card and bd_apply's result: removed connections first, as pairs; then each pin
+ * newly connected once, with its net and driver; interfaces one line each. formatBlockDesignDiff keeps the pair form.
+ */
+export function formatBlockDesignChanges(diff: BdDesignDiff, ja: boolean): string {
+	if (!diff.hasChanges) return ja ? "ブロックデザインに変更はありません。" : "Block design matches baseline.";
+	const lines = [ja ? "ブロックデザインの変更:" : "Block design changed compared to baseline:"];
+	const section = (title: string, titleJa: string, items: string[]) => { if (items.length) lines.push(ja ? titleJa : title, ...items.map((i) => `- ${i}`)); };
+	const pair = ([a, b]: BdConnectionPair) => `${a} <-> ${b}`;
+	section("Removed connections:", "削除された接続:", [...diff.removedNetConnections, ...diff.removedIntfConnections].map(pair));
+	section("Added cells:", "追加されたブロック:", diff.addedCells);
+	section("Removed cells:", "削除されたブロック:", diff.removedCells);
+	section("Changed CONFIG properties:", "変更された CONFIG プロパティ:", Object.entries(diff.changedConfig).flatMap(([cell, props]) => Object.entries(props).map(([prop, c]) => `${cell} ${prop}: ${c.before ?? "<unset>"} -> ${c.after ?? "<unset>"}`)));
+	const net = (l: BdNewPins) => {
+		const also = l.pins.slice(1);
+		return l.pins[0] === l.driver
+			? (ja ? `${l.driver} -> ネット ${l.net} (同じネット: ${l.others.join(", ")})` : `${l.driver} -> net ${l.net} (also on it: ${l.others.join(", ")})`)
+			: ja ? `${l.pins[0]} <- ネット ${l.net} (駆動元 ${l.driver}${also.length ? `。同じネット: ${also.join(", ")}` : ""})`
+				: `${l.pins[0]} <- net ${l.net} (driven by ${l.driver}${also.length ? `; also ${also.join(", ")}` : ""})`;
+	};
+	const intf = (l: BdNewPins) => `${l.pins.join(", ")} <- ${ja ? "インターフェースネット" : "interface net"} ${l.net} (${[l.driver, ...l.others].filter((r) => !l.pins.includes(r)).join(", ")})`;
+	section("New connections:", "新しい接続:", [...(diff.newNetPins ?? []).map(net), ...(diff.newIntfPins ?? []).map(intf)]);
+	section("Joined nets:", "つながったネット:", (diff.joinedNetConnections ?? []).map(pair));
 	return lines.join("\n");
 }
 

@@ -13,7 +13,7 @@ import { checkFixClaims, FIX_EVIDENCE_REMINDER, successSentences, withholdFixCla
 import { asksForChange, caseCoverage, caseDesign, openRequirements, limitsToNamedFiles, casesReminder, casesStatus, changeReminder, changeStatus, uncheckedStatus, missingRequestedChange, requestedParameterCases, type ParameterCase } from "./completion.ts";
 import { checkVivadoClaims, VIVADO_EVIDENCE_REMINDER, withholdVivadoClaims } from "./vivado-claims.ts";
 import { choicesReminder, choicesUnanswered } from "./choice-defaults.ts";
-import { shellCommandText } from "./tools/run_shell.ts";
+import { blockDesignTclRefusal, isBlockDesignTcl, shellCommandText } from "./tools/run_shell.ts";
 import { createDeadline } from "./deadline.ts";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { GENERATED_DIR, SKIP_DIRS } from "./tools/paths.ts";
@@ -23,7 +23,7 @@ import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { makeLibraryContext } from "./error-library/index.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { hasUnsavedCode, invalidTool, loadAgent, SAVE_REMINDER, toAgentTool } from "./agent.ts";
+import { hasUnsavedCode, loadAgent, makeInvalidTool, SAVE_REMINDER, toAgentTool } from "./agent.ts";
 import { FILE_EDIT_TOOLS, planFileChanges, changedSince, snapshotFiles } from "./tools/file_changes.ts";
 import { scaffoldRefusal } from "./tools/tb_checks.ts";
 import { sectionCompileRegression } from "./tools/tb_compile_guard.ts";
@@ -64,6 +64,7 @@ import { ipPinsEnabled } from "./tools/ip/settings.ts";
 import { compileAfterEditEnabled } from "./tools/compile_settings.ts";
 import { tclCheck, withTclCheck } from "./tools/tcl_check.ts";
 import { withBlockDesignTools } from "./tools/block_design.ts";
+import { BdVivado } from "./tools/bd_vivado.ts";
 import { compileAfterEdit } from "./tools/edit_compile.ts";
 import { ESCALATE_AFTER_FAILS, EscalationTracker } from "./escalate.ts";
 import { buildProjectContext, CODING_WORKFLOW_GUIDANCE } from "./project-context.ts";
@@ -581,6 +582,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		/** The scope of an accepted request; an overview gets a new controller once per request and explanation-only tools. */
 		const scopeFor = (owner: number, request: string): TurnScope => {
 			ctx.widenSearch = !limitsToNamedFiles(request);
+			ctx.request = request;
 			if (!isOverviewTurn(request)) {
 				overview = undefined;
 				return options.factory ? "any" : turnScopeOf(request);
@@ -611,6 +613,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			askRemote: options.askRemote,
 			hostManager,
 			tclCheck: specs.some((spec) => spec.name === tclCheck.name),
+			// Started on the first bd_info or bd_apply only; closed with the session.
+			bdVivado: new BdVivado(),
 		};
 		// Per-session reasoning effort overrides the server's extra.reasoning_effort; undefined keeps the server config.
 		let effort = options.effort;
@@ -673,7 +677,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let turnOpen: string[] = [];
 		// Daily H5 (RFSoC board t02): after the loop guard stops a turn, one model call without tools answers from the evidence;
 		// "pending" until that call, "asked" once it is made. No reminders follow it.
-		let stopFinal: { state: "none" | "pending" | "asked"; reason: string } = { state: "none", reason: "" };
+		// answer: the final reply, written by the harness from a tool result instead of asked of the model (GP2a).
+		let stopFinal: { state: "none" | "pending" | "asked"; reason: string; answer?: string } = { state: "none", reason: "" };
 		// IL3b: failed results carrying Vivado's missing-licence error in this turn.
 		let licenceFailures = 0;
 		const unreadAnswers = new WeakSet<AgentMessage>();
@@ -795,8 +800,18 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			}
 		};
 		const nextId = (prefix: string) => `${prefix}${++counter}`;
+		// GP2b: requests the user declined, until their next message. The same request again is refused without a card;
+		// a remembered "no" is never turned into an approval.
+		const declined = new Set<string>();
+		// GP3b: block design changes bd_apply saved in this turn. They are the requested change, and the answer lists them.
+		let bdSaves: import("./types.ts").BdSaved[] = [];
 		// `always` (IL4 bd_apply) asks even when the user chose to allow everything.
 		const requestApproval = async (request: Omit<Extract<SessionEvent, { type: "proposal" }>, "state">, ask: boolean, always = false): Promise<boolean> => {
+			const key = JSON.stringify([request.kind, request.path, request.command ?? "", request.diff ?? ""]);
+			if (declined.has(key)) {
+				note(options.responseLanguage === "ja" ? `このターンで断られたものと同じ依頼のため、確認せずに断りました: ${request.path}` : `Declined without asking, as you declined the same request in this turn: ${request.path}`);
+				return false;
+			}
 			const proposal = { ...request, state: ask && (always || !yolo) ? "pending" as const : "accepted" as const };
 			proposals.set(proposal.id, proposal);
 			if (request.isNew && request.kind !== "command") {
@@ -815,6 +830,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			const accepted = await decision;
 			waiting.delete(proposal.id);
 			emit({ ...proposal, state: accepted ? "accepted" : "rejected" });
+			if (!accepted) declined.add(key);
 			if (busy) emit({ type: "status", state: "working" });
 			if (accepted && step) emit({ ...step, status: "running" });
 			return accepted;
@@ -953,7 +969,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			initialState: {
 				systemPrompt: activePrompt(),
 				model: makeModel(currentServer),
-				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool],
+				tools: [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), makeInvalidTool(activeSpecs)],
 			},
 			streamFn: (model, context, streamOptions) => {
 				// REL3-G: an explicit change, debug or verify request (or REL3-H3: continuing a stopped run) in a Factory session goes to run_workflow without
@@ -1014,6 +1030,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				// first system message carries the prompt, so the prompt is sent once.
 				const firstSystem = context.messages.findIndex((m) => m.role === "system");
 				const kept = context.messages.filter((m, i) => !(m.role === "system" && i !== firstSystem && !(typeof m.content === "string" ? m.content : "").trim()));
+				// GP2a: a stop whose answer the harness wrote from a tool result ends the turn with that answer, not a model call.
+				if (stopFinal.state === "pending" && stopFinal.answer !== undefined) {
+					stopFinal.state = "asked";
+					trace.write({ type: "note", text: `Loop guard: ${stopFinal.reason} The harness wrote the final answer.` });
+					return scriptedTextStream(model, stopFinal.answer);
+				}
 				// Project overview: when the budget is spent, one real model call with no tools writes the answer from the evidence.
 				if (stopFinal.state === "pending") {
 					stopFinal.state = "asked";
@@ -1151,6 +1173,19 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (hint && !diagnosed) {
 					text = `${text}\n${hint}`;
 					changed = true;
+				}
+				// GP2a: bd_apply failures of one kind are counted over the turn; the sixth ends bd_apply with an answer from the result.
+				const bdTrial = toolCall.name === "bd_apply" ? (result.details as { bdTrial?: import("./types.ts").BdTrial } | undefined)?.bdTrial : undefined;
+				if (bdTrial) {
+					const counted = guard.noteBdTrial(bdTrial, options.responseLanguage === "ja");
+					if (counted.stop && stopFinal.state === "none") {
+						stopFinal = { state: "pending", reason: counted.text!, answer: counted.text! };
+						reminded = verificationReminded = readReminded = benchReminded = changeReminded = casesReminded = true;
+						trace.write({ type: "guard", tool: toolCall.name, reason: `bd_apply stopped: repeated failures of one kind (${bdTrial.kind})` });
+					} else if (counted.text) {
+						text = `${text}\n${counted.text}`;
+						changed = true;
+					}
 				}
 				const move = await escalation.noteToolResult(toolCall.name, !isError);
 				if (move.moved) {
@@ -1357,6 +1392,12 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					return undefined;
 				}
 				const shell = toolCall.name === "run_shell";
+				// Block-design Tcl sent to the shell would only fail; it is turned back before the user is asked.
+				if (shell && isBlockDesignTcl(shellCommandText(typed))) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: "block-design Tcl is not a shell command" });
+					return { block: true, reason: blockDesignTclRefusal(options.responseLanguage === "ja") };
+				}
 				const delegation = toolCall.name === "ask_agent" || shell;
 				const isEdit = EDIT_TOOLS.has(toolCall.name);
 				if (!delegation && !isEdit) return undefined;
@@ -1478,6 +1519,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					verificationReminderKey = undefined;
 					turnOpen = [];
 					stopFinal = { state: "none", reason: "" };
+					declined.clear();
+					bdSaves = [];
 					licenceFailures = 0;
 					simRuns.clear();
 				}
@@ -1592,7 +1635,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					// answer carries a status line. Judged from the request and real file events, not the answer's wording.
 					const requested = operationOf(turnPrompt);
 					const changedNow = events.slice(currentTurnStart).flatMap((e) => e.type === "file" ? [e.path] : []);
-					const changeMissing = mode !== "plan" && canWrite && turnScope === "any" && !options.factory && message.provider !== HARNESS_PROVIDER && asksForChange(turnPrompt) && missingRequestedChange(requested, changedNow);
+					const changeMissing = mode !== "plan" && canWrite && turnScope === "any" && !options.factory && message.provider !== HARNESS_PROVIDER && asksForChange(turnPrompt) && missingRequestedChange(requested, [...changedNow, ...bdSaves.map((saved) => saved.bd)]);
 					if (changeMissing && !changeReminded) {
 						changeReminded = true;
 						unreadAnswers.add(message);
@@ -1679,7 +1722,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						}
 					}
 					turnOpen = openRequirements(casesOpen, casesFailing, changeMissing, options.responseLanguage === "ja");
-					const answer = [withheld ?? text.join("\n").trim(), changeMissing ? changeStatus(options.responseLanguage === "ja") : "", casesOpen.length || casesFailing.length ? casesStatus(casesOpen, options.responseLanguage === "ja", casesFailing) : "", uncheckedFiles.length ? uncheckedStatus(uncheckedFiles, options.responseLanguage === "ja") : ""].filter(Boolean).join("\n\n");
+					const answer = [withheld ?? text.join("\n").trim(), ...bdSaves.map((saved) => saved.text), changeMissing ? changeStatus(options.responseLanguage === "ja") : "", casesOpen.length || casesFailing.length ? casesStatus(casesOpen, options.responseLanguage === "ja", casesFailing) : "", uncheckedFiles.length ? uncheckedStatus(uncheckedFiles, options.responseLanguage === "ja") : ""].filter(Boolean).join("\n\n");
 					if (changeMissing) trace.write({ type: "guard", reason: "requested change missing at the final answer", stop: false });
 					const thought = reasoning.join("\n\n").trim();
 					if (answer) emit({ type: "agent", id: nextId("a"), text: answer, ...(thought ? { thinking: thought } : {}), ...(mode === "plan" ? { plan: true } : {}) } as SessionEvent);
@@ -1719,6 +1762,8 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const buildEvidence = (event.result?.details as { buildEvidence?: import("./shared/api.ts").BuildEvidence } | undefined)?.buildEvidence;
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const simOutcome = (event.result?.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
+				const bdSaved = event.toolName === "bd_apply" && !event.isError ? (event.result?.details as { bdSaved?: import("./types.ts").BdSaved } | undefined)?.bdSaved : undefined;
+				if (bdSaved) bdSaves.push(bdSaved);
 				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
 				const step = steps.get(event.toolCallId);
 				const proposal = proposals.get(event.toolCallId);
@@ -1842,7 +1887,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 			mode = next;
 			const nextSpecs = mode === "plan" ? planSpecs : actSpecs.filter((spec) => scopeAllows(spec.name));
 			activeSpecs.splice(0, activeSpecs.length, ...nextSpecs);
-			agent.state.tools = [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), invalidTool];
+			agent.state.tools = [...activeSpecs.map((spec) => toAgentTool(spec, ctx)), makeInvalidTool(activeSpecs)];
 		};
 
 		const session: ResumableSession = {
@@ -1883,7 +1928,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					agent.abort();
 					await ended;
 				}
-				await Promise.allSettled([mcp?.close(), hostManager.stopAll(ctx)]);
+				await Promise.allSettled([mcp?.close(), hostManager.stopAll(ctx), ctx.bdVivado?.close()]);
 			},
 			setMode(next) { applyMode(next); },
 			setEffort(next) {

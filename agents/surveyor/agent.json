@@ -4,7 +4,8 @@
 		"repo_map",
 		"read_file",
 		"search_code",
-		"write_file"
+		"write_file",
+		"knowledge_search"
 	],
 	"maxTurns": 25,
 	"maxSeconds": 240

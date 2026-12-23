@@ -10,6 +10,10 @@ import { hostname, networkInterfaces } from "node:os";
 import { createEngine, type CoreEngine } from "../engine.ts";
 import { createAppServer, type RouteHandler } from "./http.ts";
 import { recoverJobs } from "../tools/vivado_job.ts";
+import { embedKnowledge, knowledgeDir, seedKnowledge } from "../knowledge/library.ts";
+import { embedSetupOf } from "../knowledge/embeddings.ts";
+import { loadConnectors } from "../config.ts";
+import { autoChooseEmbedding } from "../knowledge/auto-embed.ts";
 
 export interface StartServerOptions {
 	root: string;
@@ -26,6 +30,14 @@ export interface ServerHandle {
 
 export async function startServer(options: StartServerOptions): Promise<ServerHandle> {
 	const dataDir = options.dataDir ?? options.root;
+	await seedKnowledge(options.root, dataDir).catch(() => { /* the library starts empty when the copy fails */ });
+	// With no embedding model chosen yet, the first one a configured server offers is chosen. Then documents copied into
+	// the library folder by hand get their vectors too. All of it runs in the background.
+	const localConfig = path.join(dataDir, "config.local.json");
+	void autoChooseEmbedding(options.root, localConfig).catch(() => undefined).then(() => loadConnectors(options.root, localConfig)).then((connectors) => {
+		const setup = embedSetupOf(connectors?.library?.embed);
+		if (setup) void embedKnowledge(knowledgeDir(options.root, path.join(dataDir, "config.local.json")), setup).catch(() => {});
+	}).catch(() => {});
 	const allowedHosts = options.host === "0.0.0.0"
 		? [hostname(), ...Object.values(networkInterfaces()).flatMap((addresses) => (addresses ?? []).filter((address) => address.family === "IPv4").map((address) => address.address))]
 		: [options.host];

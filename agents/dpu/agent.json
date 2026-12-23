@@ -5,7 +5,8 @@
 		"read_file",
 		"search_code",
 		"write_file",
-		"replace_lines"
+		"replace_lines",
+		"knowledge_search"
 	],
 	"skills": [
 		"dpu-deploy-flow"

@@ -22,6 +22,20 @@ interface PresetDefinition {
 	body: string;
 }
 
+/**
+ * The pins of a block that are single wires, not members of one of its interfaces (SLOT_0_AXI_araddr of SLOT_0_AXI,
+ * s_axis_tdata of S_AXIS), ignoring case. Shared by bd_info's report and bd_apply's safe interpreter.
+ */
+export const SINGLE_WIRE_TCL = String.raw`proc _ab_single {pins intfs} {
+  set out {}
+  foreach p $pins {
+    set t [file tail $p]; set member 0
+    foreach i $intfs { if {[string first [string tolower "[file tail $i]_"] [string tolower $t]] == 0} { set member 1; break } }
+    if {!$member} { lappend out $p }
+  }
+  return $out
+}`;
+
 const PRESET_DEFINITIONS: Record<string, PresetDefinition> = {
 	bd_image: { label: "Export block design SVG", body: "write_bd_layout -force -format svg bd.svg" },
 	bd_tcl: { label: "Export block design Tcl", body: "file mkdir bd\nwrite_bd_tcl -force bd/design_1.tcl" },
@@ -39,6 +53,8 @@ proc _width {p} {
 proc _driver {n} {
   return [join [concat [get_bd_pins -quiet -of_objects $n -filter {DIR == O}] [get_bd_ports -quiet -of_objects $n -filter {DIR == I}]] {, }]
 }
+${SINGLE_WIRE_TCL}
+set ::_listed {}
 proc _others {objs self} {
   set out {}
   foreach o $objs { if {$o ne $self} { lappend out $o } }
@@ -77,6 +93,7 @@ foreach n [lsort [get_bd_nets -hierarchical -quiet]] {
   set src [concat [get_bd_pins -quiet -of_objects $n -filter {DIR == O && TYPE == clk}] [get_bd_ports -quiet -of_objects $n -filter {DIR == I && TYPE == clk}]]
   if {$src eq ""} { continue }
   set s [lindex $src 0]
+  lappend ::_listed $s
   _p "$n  from $s  FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $s]  CLK_DOMAIN=[get_property -quiet CONFIG.CLK_DOMAIN $s]  loads=[llength [get_bd_pins -quiet -of_objects $n -filter {DIR == I}]]"
 }
 _p "== Reset nets"
@@ -84,6 +101,7 @@ foreach n [lsort [get_bd_nets -hierarchical -quiet]] {
   set src [concat [get_bd_pins -quiet -of_objects $n -filter {DIR == O && TYPE == rst}] [get_bd_ports -quiet -of_objects $n -filter {DIR == I && TYPE == rst}]]
   if {$src eq ""} { continue }
   set s [lindex $src 0]
+  lappend ::_listed $s
   _p "$n  from $s  POLARITY=[get_property -quiet CONFIG.POLARITY $s]  loads=[llength [get_bd_pins -quiet -of_objects $n -filter {DIR == I}]]"
 }
 _p "== AXI4-Stream nets"
@@ -95,6 +113,22 @@ foreach n [lsort [get_bd_intf_nets -hierarchical -quiet]] {
   set m [lindex [concat [get_bd_intf_pins -quiet -of_objects $n -filter {MODE == Master}] [get_bd_intf_ports -quiet -of_objects $n -filter {MODE == Slave}]] 0]
   if {$m eq ""} { set m [lindex $ends 0] }
   _p "$n  from $m  to [_others $ends $m]  FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $m]  CLK_DOMAIN=[get_property -quiet CONFIG.CLK_DOMAIN $m]  TDATA_NUM_BYTES=[get_property -quiet CONFIG.TDATA_NUM_BYTES $m]"
+}
+# GP1c: the single wires that are neither in an interface nor shown above as a clock or reset (a clock or reset
+# source, or a connected clock or reset input, whose net is listed above), such as a clocking wizard's locked.
+_p "== Other single-wire pins (per block: width, direction, net)"
+foreach c [lsort [get_bd_cells -hierarchical -quiet]] {
+  set on {}; set off {}
+  foreach p [lsort [_ab_single [get_bd_pins -quiet -of_objects $c] [get_bd_intf_pins -quiet -of_objects $c]]] {
+    set n [get_bd_nets -quiet -of_objects $p]
+    if {[lsearch -exact $::_listed $p] >= 0 || ($n ne "" && [get_property -quiet TYPE $p] in {clk rst})} { continue }
+    set w "[get_property NAME $p] \[[_width $p]\] [string tolower [get_property -quiet DIR $p]]"
+    if {$n eq ""} { lappend off $w } else { lappend on "$w -> $n" }
+  }
+  if {![llength $on] && ![llength $off]} { continue }
+  _p $c
+  foreach l $on { _p "  $l" }
+  if {[llength $off]} { _p "  not connected: [join $off {, }]" }
 }
 set _fp [open reports/bd_info.txt w]
 puts $_fp [join $::_info "\n"]

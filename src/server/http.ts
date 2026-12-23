@@ -28,7 +28,7 @@ import type { TraceInfo } from "../shared/trace.ts";
 import { wavePage } from "../wave/tools.ts";
 import { findGtkWave, openGtkWave } from "./gtkwave.ts";
 import { findWireshark, openWireshark, resolveLocalPcap } from "./wireshark.ts";
-import { loadCloudSettings, loadConfig, saveCloudSettings } from "../config.ts";
+import { loadCloudSettings, loadConfig, saveCloudSettings, saveKnowledgeEmbedding } from "../config.ts";
 import { DEFAULT_REDACTION_KINDS, normalizeRedactionConfig, type CloudSettings } from "../shared/cloud.ts";
 import { regmapTool } from "../regmap/generate.ts";
 import { realExec } from "../tools/exec.ts";
@@ -38,6 +38,10 @@ import { buildRepoMap } from "../repo-map.ts";
 import { applyStarter, detectStarter, isStarterId, listStarters } from "../starters/index.ts";
 import { archiveNotes, readNotes, writeNotes } from "../notes.ts";
 import { formatSessionTranscript } from "../context.ts";
+import { checkKnowledgeName, deleteKnowledge, embedKnowledge, isPdf, KNOWLEDGE_PDF_MAX_BYTES, KnowledgeError, knowledgeDir, knowledgeEmbedStatus, listKnowledge, readKnowledge, saveKnowledge, saveKnowledgePdf, searchKnowledgeDetailed, setKnowledgeAgents } from "../knowledge/library.ts";
+import { embedSetupOf } from "../knowledge/embeddings.ts";
+import { autoChooseEmbedding } from "../knowledge/auto-embed.ts";
+import { allServerModels } from "../knowledge/embed-models.ts";
 
 export interface RouteContext {
 	request: IncomingMessage;
@@ -481,6 +485,92 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 				if (detail) return sendJson(response, detail);
 			}
 			throw new HttpError(404, "No such trace.");
+		}
+		// The knowledge library shared by all agents (knowledge_search). Documents are plain text beside config.local.json.
+		if (pathname === "/api/knowledge" || pathname === "/api/knowledge/search" || pathname.startsWith("/api/knowledge/")) {
+			if (!options.root && !options.configLocalPath) throw new HttpError(500, "The knowledge library folder is not configured.");
+			const dir = knowledgeDir(options.root ?? "", options.configLocalPath);
+			const embedSetup = async () => embedSetupOf((await loadConnectors(options.root, options.configLocalPath))?.library?.embed);
+			// Embedding runs in the background after a change; the card polls the status. Failures show in the status.
+			const embedInBackground = async () => { const setup = await embedSetup(); if (setup) void embedKnowledge(dir, setup).catch(() => {}); };
+			const settings = async () => {
+				const config = options.root ? await loadConfig(options.root, options.configLocalPath).catch(() => undefined) : undefined;
+				const saved = config?.connectors?.library?.embed;
+				const setup = embedSetupOf(saved);
+				return {
+					server: saved?.server ?? "", model: saved?.model ?? "",
+					servers: Object.keys(config?.servers ?? {}),
+					status: setup ? await knowledgeEmbedStatus(dir, setup) : null,
+				};
+			};
+			try {
+				if (pathname === "/api/knowledge") { method(request, "GET"); return sendJson(response, await listKnowledge(dir)); }
+				if (pathname === "/api/knowledge/search") {
+					method(request, "GET");
+					const setup = await embedSetup();
+					// agent: search as that agent would, leaving out documents tagged for other agents.
+					const agent = query.get("agent")?.trim() || undefined;
+					return sendJson(response, await searchKnowledgeDetailed(dir, query.get("q") ?? "", 5, { agent, ...(setup ? { embed: setup } : {}) }));
+				}
+				if (pathname === "/api/knowledge/agents") {
+					// Which agents search a document; an empty list means every agent.
+					method(request, "PUT");
+					const body = record(await readJson(request));
+					if (typeof body.name !== "string" || !Array.isArray(body.agents) || body.agents.some((a) => typeof a !== "string")) throw new HttpError(400, "Give a document name and a list of agents.");
+					return sendJson(response, { name: body.name, agents: await setKnowledgeAgents(dir, body.name, body.agents as string[]) });
+				}
+				if (pathname === "/api/knowledge/models") {
+					method(request, "GET");
+					const config = options.root ? await loadConfig(options.root, options.configLocalPath) : undefined;
+					return sendJson(response, { servers: await allServerModels(config?.servers ?? {}) });
+				}
+				if (pathname === "/api/knowledge/settings") {
+					// No choice saved yet: take the first embedding model a configured server offers (at most once a minute).
+					if (request.method === "GET" && options.root && options.configLocalPath && await autoChooseEmbedding(options.root, options.configLocalPath).catch(() => undefined)) await embedInBackground();
+					if (request.method !== "GET") {
+						method(request, "PUT");
+						if (!options.configLocalPath) throw new HttpError(500, "Local settings path is missing.");
+						const body = record(await readJson(request));
+						if (Object.keys(body).some((key) => key !== "server" && key !== "model")) throw new HttpError(400, "Unknown knowledge setting.");
+						const server = typeof body.server === "string" ? body.server.trim() : "";
+						const model = typeof body.model === "string" ? body.model.trim() : "";
+						const known = (await settings()).servers;
+						if (server && !known.includes(server)) throw new HttpError(400, `No model server named "${server}" in config.json.`);
+						if (server && !model) throw new HttpError(400, "Choose an embedding model, or turn embedding search off.");
+						await saveKnowledgeEmbedding(options.configLocalPath, server, model);
+						await embedInBackground();
+					}
+					return sendJson(response, await settings());
+				}
+				if (pathname === "/api/knowledge/embed") {
+					method(request, "POST");
+					const setup = await embedSetup();
+					if (!setup) throw new HttpError(400, "Choose an embedding model first.");
+					void embedKnowledge(dir, setup).catch(() => {});
+					return sendJson(response, await settings());
+				}
+				const name = decodeURIComponent(pathname.slice("/api/knowledge/".length));
+				if (request.method === "GET") return sendJson(response, { name: checkKnowledgeName(name), text: await readKnowledge(dir, name) });
+				if (request.method === "PUT") {
+					let saved;
+					if (isPdf(name) && String(request.headers["content-type"] ?? "").startsWith("application/pdf")) {
+						saved = await saveKnowledgePdf(dir, name, await readRawBody(request, KNOWLEDGE_PDF_MAX_BYTES, `"${name}" is larger than 20 MB. Split it into smaller documents.`));
+					} else {
+						const body = record(await readJson(request));
+						if (typeof body.text !== "string") throw new HttpError(400, "Document text is missing.");
+						saved = await saveKnowledge(dir, name, body.text);
+					}
+					await embedInBackground();
+					return sendJson(response, saved);
+				}
+				method(request, "DELETE");
+				await deleteKnowledge(dir, name);
+				await embedInBackground();
+				return sendJson(response, { deleted: name });
+			} catch (error) {
+				if (error instanceof KnowledgeError) throw new HttpError(400, error.message);
+				throw error;
+			}
 		}
 		if (pathname === "/api/mcp-servers") {
 			if (request.method === "GET") {
@@ -1398,4 +1488,21 @@ export function createAppServer(engine: Engine, options: ServerOptions = {}): Se
 		for (const meta of runMeta.values()) meta.unsubscribe();
 	});
 	return server;
+}
+
+/** A raw request body (an uploaded PDF) up to limit bytes. */
+function readRawBody(request: IncomingMessage, limit: number, tooLarge: string): Promise<Buffer> {
+	return new Promise((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		let bytes = 0;
+		let oversized = false;
+		request.on("error", reject);
+		request.on("data", (chunk: Buffer) => {
+			bytes += chunk.length;
+			if (oversized) return;
+			if (bytes > limit) { oversized = true; chunks.length = 0; reject(new HttpError(413, tooLarge)); return; }
+			chunks.push(chunk);
+		});
+		request.on("end", () => { if (!oversized) resolve(Buffer.concat(chunks)); });
+	});
 }

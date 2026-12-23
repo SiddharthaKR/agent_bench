@@ -44,6 +44,43 @@ it.each(["en", "ja"] as const)("renders the %s edition without translating proje
 	const tools = renderToStaticMarkup(createElement(ToolsCard, { tools: [{ name: "Save", summary: "Save", enabled: true }], onChange: () => {} }));
 	expect(tools).toContain(language === "ja" ? "無効化" : "Disable");
 	expect(tools).toContain('agents-tool">Save</span>');
+	const { KnowledgeCard } = await import("./agents/KnowledgeCard.tsx");
+	const knowledge = renderToStaticMarkup(createElement(KnowledgeCard, { toolEnabled: true, toolAvailable: true, onToolChange: () => {} }));
+	expect(knowledge).toContain(language === "ja" ? "<h2>ナレッジ</h2>" : "<h2>Knowledge</h2>");
+	expect(knowledge).toContain(language === "ja" ? "+ 新規ドキュメント" : "+ New document");
+	expect(knowledge).toContain(language === "ja" ? "ファイルをアップロード" : "Upload files");
+	expect(knowledge).toContain(">knowledge_search</span>");
+	expect(knowledge).toContain(language === "ja" ? "検索の設定" : "Search settings");
+	const { agentTagText } = await import("./agents/KnowledgeCard.tsx");
+	const agentList = [{ id: "fpga", name: language === "ja" ? "FPGA エージェント" : "FPGA agent" }, { id: "general", name: "General" }];
+	expect(agentTagText([], agentList)).toBe(language === "ja" ? "すべてのエージェント" : "All agents");
+	expect(agentTagText(["fpga", "general"], agentList)).toBe(language === "ja" ? "対象：FPGA エージェント、General" : "Only for: FPGA agent, General");
+	const { KnowledgeSearchSettings, embedStatusText } = await import("./agents/KnowledgeSettings.tsx");
+	expect(renderToStaticMarkup(createElement(KnowledgeSearchSettings, {}))).toContain(language === "ja" ? "検索方法：キーワードのみ" : "Search: keywords only");
+	expect(embedStatusText({ server: "local", model: "nomic-embed-text", embedded: 3, total: 13, running: true })).toBe(language === "ja" ? "埋め込み中… 13 件中 3 件" : "Embedding… 3 of 13 documents");
+	expect(embedStatusText({ server: "local", model: "nomic-embed-text", embedded: 13, total: 13, running: false })).toBe(language === "ja" ? "13 件中 13 件を nomic-embed-text で埋め込み済み。" : "Embedded 13 of 13 documents with nomic-embed-text.");
+	if (language === "ja") {
+		const { ja } = await import("./ja.ts");
+		const fs = await import("node:fs");
+		const source = ["./agents/KnowledgeCard.tsx", "./agents/KnowledgeSettings.tsx"].map((file) => fs.readFileSync(new URL(file, import.meta.url), "utf8")).join("\n");
+		const labels = [...source.matchAll(/\bt\("([^"]+)"\)/g)].map((m) => m[1]!);
+		expect(labels.length).toBeGreaterThan(25);
+		expect(labels.filter((label) => !ja[label])).toEqual([]);
+		const { tMessage } = await import("./i18n.ts");
+		expect(tMessage('"x.png" is not a text document. Use one of: .md, .txt.')).toBe("「x.png」はテキストのドキュメントではありません。使える拡張子: .md, .txt");
+		// Every sentence the library and its embedding code can send to the card has a Japanese form.
+		const serverMessages = [
+			'"scan.pdf" has no text to search. It may be scanned images.', '"a.pdf" is a PDF. Upload the PDF file; its text cannot be edited here.',
+			'"a.pdf" is not a PDF.', '"a.pdf" is larger than 20 MB. Split it into smaller documents.', '"a.pdf" could not be read as a PDF.',
+			"The embedding server local could not be reached.", "The embedding server local refused model m (HTTP 404). Choose an embedding model.",
+			"Model chat did not return embeddings. Choose an embedding model.", "Model m returned vectors of different lengths.",
+			"No document is embedded with m yet.", "Unknown knowledge setting.", "Choose an embedding model, or turn embedding search off.",
+			"Choose an embedding model first.", 'No model server named "x" in config.json.',
+			'"../x" is not an agent name.', "Give a document name and a list of agents.",
+		];
+		expect(serverMessages.filter((message) => tMessage(message) === message)).toEqual([]);
+		expect(tMessage('"scan.pdf" has no text to search. It may be scanned images.')).toBe("「scan.pdf」には検索できる文字がありません。スキャンした画像の可能性があります。");
+	}
 	const { TraceScreen } = await import("./trace/TraceScreen.tsx");
 	const traces = renderToStaticMarkup(createElement(TraceScreen, { config: { agents: [], servers: [], defaultFolder: "/project" }, agent: "one", server: "local", model: "model", folder: "/project", setFolder: () => {}, settings: (await import("./settings.tsx")).DEFAULT_SETTINGS, sessionId: "", visible: true }));
 	expect(traces).toContain(language === "ja" ? "トレース" : "Trace");

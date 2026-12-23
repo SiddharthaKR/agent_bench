@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { createSession } from "../src/session.ts";
 import type { SessionEvent } from "../src/shared/api.ts";
 import type { Session } from "../src/shared/engine.ts";
-import { runShell, shellCommandText } from "../src/tools/run_shell.ts";
+import { isBlockDesignTcl, runShell, shellCommandText } from "../src/tools/run_shell.ts";
 import { checkCall } from "../src/model.ts";
 import { parseReply } from "../src/protocol.ts";
 import type { Exec } from "../src/types.ts";
@@ -87,6 +87,34 @@ it("asks before running a shell command when 'ask me before edits' is on, and a 
 	await until(session, (e) => e.type === "status" && e.state === "idle");
 	const { existsSync } = await import("node:fs");
 	expect(existsSync(path.join(workspace, "made.txt"))).toBe(false);
+}, 30_000);
+
+it("recognises block-design Tcl sent to the shell, but not a command that runs Vivado or mentions a command", async () => {
+	for (const tcl of [
+		"tcl\nset ila [create_bd_cell -type ip -vlnv vendor:ip:core:1.0 core_0]\nconnect_bd_intf_net [get_bd_intf_pins /a/M] [get_bd_intf_pins core_0/S]",
+		"tcl\n# Connect the clock\nconnect_bd_net -object core_0 -pin clk\nvalidate_bd_design",
+		"connect_bd_net [get_bd_pins /a/clk] [get_bd_pins /b/clk]",
+	]) expect(isBlockDesignTcl(tcl)).toBe(true);
+	for (const command of ["vivado -mode batch -source add_core.tcl", "echo connect_bd_net [get_bd_pins /a/clk]", "git status", "set_property is used in xdc files", "python make.py"]) expect(isBlockDesignTcl(command)).toBe(false);
+	const en = await runShell.run({ command: "tcl", content: "connect_bd_net [get_bd_pins /a/clk] [get_bd_pins /b/clk]" }, ctx());
+	expect(en).toEqual({ ok: false, text: "This is Vivado block-design Tcl, not a shell command, so run_shell cannot run it and nothing was run. Put this Tcl in the body of bd_apply (after ---)." });
+	const ja = await runShell.run({ command: "connect_bd_net [get_bd_pins /a/clk] [get_bd_pins /b/clk]" }, { ...ctx(), ja: true });
+	expect(ja.text).toBe("これは Vivado のブロックデザイン用 Tcl で、シェルのコマンドではありません。run_shell では実行できないので、何も実行していません。この Tcl は bd_apply の本文 (--- の後) に書いてください。");
+});
+
+it.each([undefined, "ja"] as const)("turns block-design Tcl back before asking the user to approve a shell command (%s)", async (responseLanguage) => {
+	const agentDir = path.join(root, "agents", "general");
+	const workspace = path.join(root, "work");
+	await mkdir(agentDir, { recursive: true });
+	await mkdir(workspace);
+	await writeFile(path.join(agentDir, "agent.json"), JSON.stringify({ name: "General", tools: ["run_shell"] }));
+	await writeFile(path.join(agentDir, "prompt.md"), "You are a helpful assistant.\n");
+	const model = fakeModel(["@tool run_shell\ncommand: tcl\n---\nconnect_bd_net [get_bd_pins /a/clk] [get_bd_pins /b/clk]\n@end", "Stopped."]);
+	const session = await createSession({ id: "s", agentDir, workspace, server: { baseUrl: "http://fake/v1", model: "fake" }, commands: { compile: ["iverilog"], simulate: ["vvp"] }, runsDir: path.join(root, "runs"), askFirst: true, exec: ctx().exec, fetchFn: model.fetchFn, ...(responseLanguage ? { responseLanguage } : {}) });
+	session.send("connect the clock");
+	await until(session, (e) => e.type === "status" && e.state === "idle");
+	expect(session.events.filter((e) => e.type === "proposal")).toEqual([]);
+	expect(JSON.stringify(model.requests[1])).toContain(responseLanguage === "ja" ? "bd_apply の本文" : "Put this Tcl in the body of bd_apply");
 }, 30_000);
 
 it("ships a General agent with a plain prompt and edit + shell tools", async () => {

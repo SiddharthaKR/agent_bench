@@ -9,6 +9,7 @@ export const jaAgentText: Readonly<Record<string, string>> = {
 	"Find exact text in a file and replace it. Prefer this to replace_lines for small changes: no line numbers.": "ファイル内の正確なテキストを探して置き換えます。小さな変更では行番号が不要なこちらを replace_lines より優先します。",
 	"Search the project's text files for a regex (or literal text). Prints path:line: text.": "プロジェクトのテキストファイルを正規表現（または文字列）で検索し、path:line: text 形式で表示します。",
 	"Search the web via SearXNG. Returns up to 5 numbered hits with title, URL, and snippet.": "SearXNG でウェブを検索し、タイトル・URL・抜粋付きで最大 5 件を返します。",
+	"Search the knowledge library (documents the user added) and any office knowledge sources. Ask a plain question or give key words; returns up to 5 passages with their sources.": "ナレッジ（ユーザーが追加したドキュメント）と社内のナレッジソースを検索します。質問文かキーワードで検索し、出典付きで最大 5 件の該当箇所を返します。",
 	"Fetch one web page and return readable text (capped).": "ウェブページを 1 件取得し、読みやすいテキストを返します（上限あり）。",
 	"Ask one short question when an unclear requirement changes the design. State your assumption if nobody can answer.": "要件が不明確で設計が変わる場合に、短い質問を1つします。誰も答えられない場合は前提を明記します。",
 	"Ask the cloud helper a question with optional context.": "必要に応じて文脈を添えて、クラウドヘルパーに質問します。",

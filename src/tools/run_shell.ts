@@ -14,6 +14,26 @@ export function shellCommandText(args: Record<string, unknown>): string {
 	return [args.command, args.content].map((part) => String(part ?? "").trim()).filter(Boolean).join("\n");
 }
 
+const BD_TCL_WORD = /^(?:(?:create|connect|disconnect|delete|get|validate|save|open|close)_bd_\w+|set_property|assign_bd_address)$/;
+
+/**
+ * True when the shell text is Vivado block-design Tcl itself rather than a command that runs it: a line starts with a
+ * block-design command (or sets a variable from one) and nothing starts Vivado. cmd.exe and sh cannot run it.
+ */
+export function isBlockDesignTcl(text: string): boolean {
+	if (/\bvivado\b/i.test(text)) return false;
+	const lines = text.split(/\r?\n/).map((l) => l.trim());
+	const bd = lines.some((l) => /_bd_/.test(l));
+	return bd && lines.some((l) => BD_TCL_WORD.test(l.split(/\s/)[0] ?? "") || /^set\s+\w+\s+\[(?:create|get)_bd_\w+/.test(l));
+}
+
+/** Why block-design Tcl is refused before it is run or shown to the user for approval. */
+export function blockDesignTclRefusal(ja?: boolean): string {
+	return ja
+		? "これは Vivado のブロックデザイン用 Tcl で、シェルのコマンドではありません。run_shell では実行できないので、何も実行していません。この Tcl は bd_apply の本文 (--- の後) に書いてください。"
+		: "This is Vivado block-design Tcl, not a shell command, so run_shell cannot run it and nothing was run. Put this Tcl in the body of bd_apply (after ---).";
+}
+
 export const runShell: ToolSpec = {
 	name: "run_shell",
 	summary: "Run a shell command in the project folder and see its output.",
@@ -26,6 +46,7 @@ export const runShell: ToolSpec = {
 		// Models often send a multi-line script as the body; join it to the command line (heredocs keep working).
 		const command = shellCommandText(args);
 		if (!command) return { ok: false, text: "Give a command to run." };
+		if (isBlockDesignTcl(command)) return { ok: false, text: blockDesignTclRefusal(ctx.ja) };
 		const seconds = Number(args.seconds) > 0 ? Number(args.seconds) : DEFAULT_SECONDS;
 		const result = await runShellCommand(command, { cwd: ctx.workspace, timeoutMs: seconds * 1000, signal: ctx.signal });
 		const raw = [result.stdout, result.stderr].filter(Boolean).join("\n");

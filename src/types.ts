@@ -38,7 +38,16 @@ export interface ToolOutput {
 	factoryFinal?: FactoryFinal;
 	/** REL3-A6/J3: sha256 of the whole file a successful read_file read, from the same bytes it showed. */
 	revision?: { path: string; sha256: string };
+	/** GP2a: the outcome of a bd_apply trial on a copy, counted by kind over the turn by the loop guard. */
+	bdTrial?: BdTrial;
+	bdSaved?: BdSaved;
 }
+
+/** A trial that did not validate (failed) or one that did (any later outcome: open pins, a question, applied). */
+export interface BdTrial { failed: boolean; kind?: string; last?: string; saved?: true }
+
+/** GP3b: a bd_apply change saved in the project, and what was saved, read back from Vivado, in the session's language. */
+export interface BdSaved { bd: string; text: string }
 
 export interface FactoryFinal {
 	run: string;
@@ -82,6 +91,10 @@ export interface ToolContext {
 	ja?: boolean;
 	/** IL4: asks the user before bd_apply touches the project, whatever the approval settings; absent means it cannot ask. */
 	approveBlockDesign?: (request: { bd: string; xpr: string; tcl: string; difference: string }) => Promise<boolean>;
+	/** The session's one Vivado for bd_info and bd_apply trials (tools/bd_vivado.ts); absent means a one-shot Vivado per call. */
+	bdVivado?: import("./tools/bd_vivado.ts").BdVivado;
+	/** GP3c: the user's request this turn, as written; bd_apply notes a pin it names that the change leaves out. */
+	request?: string;
 	/** false when the request limits the work to the files it names: a search then never looks past its path (Codex CR-05). */
 	widenSearch?: boolean;
 	/** UI-only progress; never appended to model context or treated as engineering success. */

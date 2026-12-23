@@ -25,6 +25,8 @@ export function fingerprintKey(fp: FailureFingerprint): string {
 
 const LONG_VALUE = 200;
 const MAX_CYCLE = 4;
+/** GP2a: failures of one kind before bd_apply stops for the turn (the 20 live runs: no run reached a change after 6). */
+const BD_STOP = 6;
 
 /** A stable string for "the same call": tool name plus sorted args. */
 export function signature(call: GuardCall): string {
@@ -62,6 +64,8 @@ export class LoopGuard {
 	private readonly checkTools: Set<string>;
 	private failure?: { key: string; count: number; revisions: Set<string> };
 	private readonly results = new Map<string, { text: string; count: number }>();
+	private readonly bdKinds = new Map<string, number>();
+	private bdSaved = false;
 
 	constructor(options: GuardOptions = {}) {
 		this.maxRepeats = options.maxRepeats ?? 2;
@@ -78,6 +82,30 @@ export class LoopGuard {
 		this.results.set(call.name, { text, count });
 		if (count >= 3) return "Same result 3 times. Your edits are not fixing it. Read the whole file, then rewrite it completely with write_file.";
 		return undefined;
+	}
+
+	/**
+	 * GP2a: bd_apply failures are counted by kind (command and error, without names and values) over the turn, so
+	 * rewording a call or alternating two errors does not hide a repeat. A trial that validates resets every count.
+	 * From the third of a kind the reply names it; the sixth stops bd_apply, with a final answer written from the result.
+	 */
+	noteBdTrial(trial: import("./types.ts").BdTrial, ja: boolean): { text?: string; stop?: true } {
+		if (!trial.failed) { this.bdKinds.clear(); if (trial.saved) this.bdSaved = true; return {}; }
+		const kind = trial.kind ?? "";
+		const count = (this.bdKinds.get(kind) ?? 0) + 1;
+		this.bdKinds.set(kind, count);
+		// GP3b: after a save earlier in the turn, "nothing was changed" would be false; the failed calls changed nothing.
+		if (count >= BD_STOP) return { stop: true, text: this.bdSaved
+			? ja
+				? `同じ種類のエラー (${kind}) で ${count} 回失敗したため、このターンの bd_apply を止めました。失敗した呼び出しは何も変更していません。このターンで先に保存した変更はそのままです。最後のエラー: ${trial.last ?? ""}`
+				: `bd_apply was stopped for this turn after ${count} failures of the same kind (${kind}); those calls changed nothing. The change saved earlier in this turn stays. The last error: ${trial.last ?? ""}`
+			: ja
+				? `何も変更していません。同じ種類のエラー (${kind}) で ${count} 回失敗したため、このターンの bd_apply を止めました。最後のエラー: ${trial.last ?? ""}`
+				: `Nothing was changed. bd_apply was stopped for this turn after ${count} failures of the same kind (${kind}). The last error: ${trial.last ?? ""}` };
+		if (count >= 3) return { text: ja
+			? `bd_apply が同じ種類のエラー (${kind}) で ${count} 回失敗しました。同じ呼び出しを繰り返しても直りません。ブロックの実際のピンと設定 (bd_info, ip_pins, ip_params) を読むか、別の方法を試してください。`
+			: `bd_apply failed ${count} times with the same kind of error (${kind}). Sending it again will not fix it: read the block's real pins and settings (bd_info, ip_pins, ip_params) or try another way.` };
+		return {};
 	}
 
 	/**

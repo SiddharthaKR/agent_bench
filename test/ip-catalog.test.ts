@@ -49,8 +49,18 @@ it("reads mapped pins, inherited conditions, associated buses, standalone pins a
 	expect(pins).toContain("CLK [clock slave] pin aclk for M_AXI only if (USE_CLK = 1)");
 	expect(pins).toContain("irq out");
 	expect(pins).not.toContain("m_axi_data");
-	expect(ipPins("blk_mem_gen", undefined, fixture)).toContain("configuration time");
+	// Catalog declarations ("*_decl") are not pins of a block: they are left out, with where the real names come from.
+	const generated = ipPins("blk_mem_gen", undefined, fixture);
+	expect(generated).toContain("this IP makes its pins when it is configured, so the catalog cannot list them");
+	expect(generated).toContain("bd_apply lists the block's real pins");
+	expect(generated).not.toMatch(/_decl/);
 	expect(ipPins("axi_dma", "9.0", fixture)).toMatch(/not found.*9\.0/i);
+	// The VLNV ip_search prints works as the name; its version counts unless one is given.
+	expect(ipPins("xilinx.com:ip:axi_dma:7.1", undefined, fixture)).toBe(pins);
+	expect(ipPins("xilinx.com:ip:axi_dma:9.0", undefined, fixture)).toMatch(/not found.*9\.0/i);
+	expect(ipPins("xilinx.com:ip:axi_dma", "7.1", fixture)).toBe(pins);
+	expect(ipParams("xilinx.com:ip:axi_dma:7.1", "width", 0, 20, fixture)).toContain("DATA_WIDTH = 32");
+	expect(ipPins("axi dma; rm", undefined, fixture)).toBe("Use a plain IP name such as axi_dma, or a full VLNV such as xilinx.com:ip:axi_dma:7.1.");
 });
 it("pages and filters component parameters without including bus parameters", () => {
 	const page = ipParams("axi_dma", "", 0, 1, fixture);
@@ -59,6 +69,15 @@ it("pages and filters component parameters without including bus parameters", ()
 	expect(page).not.toContain("DATA_WIDTH");
 	expect(ipParams("axi_dma", "width", 0, 20, fixture)).toContain("DATA_WIDTH = 32");
 	expect(ipParams("axi_dma", "", 0, 20, fixture)).not.toContain("ASSOCIATED_BUSIF");
+});
+it("shows a parameter's allowed range when the catalog gives one", () => {
+	const root = temp();
+	const base = path.join(root, "data/ip/xilinx/axi_dma_v7_1");
+	cpSync(path.join(direct, "data/ip/xilinx/axi_dma_v7_1"), base, { recursive: true });
+	const file = path.join(base, "component.xml");
+	writeFileSync(file, readFileSync(file, "utf8").replace(/(<s:name>DATA_WIDTH<\/s:name>\s*<s:value)/, '$1 s:minimum="8" s:maximum="1024"'));
+	expect(ipParams("axi_dma", "width", 0, 20, root)).toContain("DATA_WIDTH = 32 (8 to 1024)");
+	expect(ipParams("axi_dma", "use_clk", 0, 20, root)).toMatch(/USE_CLK = 1$/m);
 });
 it("uses numeric versions and caps long pin listings with an omitted count", () => {
 	const root = temp();

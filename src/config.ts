@@ -7,6 +7,8 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import path from "node:path";
+import { knowledgeDir } from "./knowledge/library.ts";
+import type { EmbedSetup } from "./knowledge/embeddings.ts";
 import { isHttpMcpUrl, type McpServer } from "./mcp.ts";
 import type { McpLibraryInfo } from "./shared/agents.ts";
 import type { ServerConfig } from "./model.ts";
@@ -55,6 +57,11 @@ export interface ConnectorsConfig {
 	webFetch?: WebFetchConfig;
 	knowledge?: KnowledgeSourceConfig[];
 	learnHarness?: LearnHarnessConfig;
+	/**
+	 * The knowledge library. config.local.json saves only `embed: { server, model }` (the embedding model, optional);
+	 * loading adds the folder and the chosen server's address, so search can embed questions.
+	 */
+	library?: { dir?: string; embed?: { server: string; model: string } | EmbedSetup };
 }
 
 export interface McpLibraryServer {
@@ -278,9 +285,37 @@ export async function loadConfig(root: string, configLocal?: string): Promise<Co
 		...(hosts ? { hosts } : {}),
 		...(local.mcpEnv ? { mcpEnv: local.mcpEnv } : {}),
 		mcpServers: mergeMcpServers(shared.mcpServers, local.mcpServers),
-		connectors: mergeConnectors(shared.connectors, local.connectors),
+		connectors: { ...mergeConnectors(shared.connectors, local.connectors), library: libraryConfig(local.connectors?.library?.embed, servers, knowledgeDir(root, configLocal)) },
 		...(cloud ? { cloud } : {}),
 	};
+}
+
+/** The library folder plus the embedding setup, when the saved server still exists in config.json. */
+function libraryConfig(embed: { server: string; model: string } | undefined, servers: Record<string, ServerConfig>, dir: string): NonNullable<ConnectorsConfig["library"]> {
+	const server = embed?.model ? servers[embed.server] : undefined;
+	if (!embed || !server) return { dir };
+	return { dir, embed: { server: embed.server, model: embed.model, baseUrl: server.baseUrl, ...(server.apiKey ? { apiKey: server.apiKey } : {}) } };
+}
+
+/**
+ * Saves the knowledge library's embedding model in config.local.json. An empty server or model is saved as
+ * `{ server: "", model: "" }`: turned off on purpose, so the automatic choice (auto-embed.ts) leaves it off.
+ * With onlyIfUnset, nothing is written when a choice (or "off") is already saved.
+ */
+export async function saveKnowledgeEmbedding(configLocalPath: string, server: string, model: string, onlyIfUnset = false): Promise<boolean> {
+	return serializePerFile(configLocalPath, async () => {
+		const local = await readLocalConfig(configLocalPath);
+		if (onlyIfUnset && local.connectors?.library?.embed) return false;
+		const library = local.connectors?.library ?? {};
+		const connectors = { ...local.connectors, library: { ...library, embed: server && model ? { server, model } : { server: "", model: "" } } } as ConnectorsConfig;
+		await writeTextAtomic(configLocalPath, JSON.stringify({ ...local, connectors }, null, "\t") + "\n");
+		return true;
+	});
+}
+
+/** True when config.local.json holds an embedding choice, including "off". */
+export async function hasKnowledgeEmbeddingChoice(configLocalPath: string): Promise<boolean> {
+	return Boolean((await readLocalConfig(configLocalPath)).connectors?.library?.embed);
 }
 
 export async function setServerDraftModel(
@@ -366,14 +401,14 @@ export async function readAgentMcpEnv(configLocalPath: string, agentId: string):
 
 const writeQueues = new Map<string, Promise<void>>();
 
-function serializePerFile(filePath: string, task: () => Promise<void>): Promise<void> {
+function serializePerFile<T = void>(filePath: string, task: () => Promise<T>): Promise<T> {
 	const resolved = path.resolve(filePath);
 	const key = process.platform === "win32" ? resolved.toLowerCase() : resolved;
 	const previous = writeQueues.get(key) ?? Promise.resolve();
 	const current = previous.catch(() => {}).then(task);
-	writeQueues.set(key, current);
+	writeQueues.set(key, current as Promise<unknown> as Promise<void>);
 	void current.finally(() => {
-		if (writeQueues.get(key) === current) writeQueues.delete(key);
+		if (writeQueues.get(key) === (current as Promise<unknown>)) writeQueues.delete(key);
 	}).catch(() => {});
 	return current;
 }

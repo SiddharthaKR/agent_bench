@@ -112,6 +112,13 @@ describe("checkCall", () => {
 		expect(result).toEqual({ ok: false, problem: 'There is no tool named "open_file". The tools are: replace_lines, read_file.' });
 	});
 
+	it("says a block-design Tcl command written as a tool call goes in bd_apply's body, only when bd_apply is offered", () => {
+		const withBd = [...tools, { name: "bd_apply", args: [] }] as typeof tools;
+		expect(checkCall({ name: "get_bd_pins", args: {} }, withBd)).toEqual({ ok: false, problem: 'There is no tool named "get_bd_pins". get_bd_pins is a Vivado Tcl command, not a tool: write it inside the Tcl body of bd_apply (after ---). The tools are: replace_lines, read_file, bd_apply.' });
+		expect(checkCall({ name: "get_bd_pins", args: {} }, tools)).toEqual({ ok: false, problem: 'There is no tool named "get_bd_pins". The tools are: replace_lines, read_file.' });
+		expect((checkCall({ name: "open_file", args: {} }, withBd) as { problem: string }).problem).not.toContain("Vivado Tcl");
+	});
+
 	it("ignores an empty --- section on a tool without text but rejects real text", () => {
 		expect(checkCall({ name: "read_file", args: { path: "a.v" }, body: "\n" }, tools)).toEqual({ ok: true, args: { path: "a.v" } });
 		expect(checkCall({ name: "read_file", args: { path: "a.v" }, body: "module" }, tools).ok).toBe(false);

@@ -250,7 +250,7 @@ export function toAgentTool(spec: ToolSpec, ctx: ToolContext): AgentTool {
 				const out = await spec.run(params as Record<string, string | number>, { ...ctx, signal, recordInputs: (files) => { inputs = [...files]; } });
 				return {
 					content: [{ type: "text", text: out.text }],
-					details: { ok: out.ok, ...(out.buildEvidence ? { buildEvidence: out.buildEvidence } : {}), ...(inputs ? { inputs } : {}), ...(out.revision ? { revision: out.revision } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}), ...(out.simOutcome ? { simOutcome: out.simOutcome } : {}), ...(out.factoryFinal ? { factoryFinal: out.factoryFinal } : {}) },
+					details: { ok: out.ok, ...(out.buildEvidence ? { buildEvidence: out.buildEvidence } : {}), ...(inputs ? { inputs } : {}), ...(out.revision ? { revision: out.revision } : {}), ...(out.netResult ? { netResult: out.netResult } : {}), ...(out.plotData ? { plotData: out.plotData } : {}), ...(out.simOutcome ? { simOutcome: out.simOutcome } : {}), ...(out.factoryFinal ? { factoryFinal: out.factoryFinal } : {}), ...(out.bdTrial ? { bdTrial: out.bdTrial } : {}), ...(out.bdSaved ? { bdSaved: out.bdSaved } : {}) },
 					isError: !out.ok,
 				};
 			} catch (error) {
@@ -371,7 +371,8 @@ export async function loadAgent(agentDir: string, options: LoadAgentOptions = {}
 	const requestedTools = [...(selected ?? agentFile.tools), ...(options.chat === true && selected === undefined ? chatTools.filter((name) => !agentFile.tools.includes(name)) : [])];
 	const specs = pickTools(requestedTools.filter((name) => name !== "ask_cloud" && name !== "use_skill" && name !== "ask_agent" && name !== "repo_map" && name !== "run_workflow" && name !== "propose_workflow" && !researchNames.has(name) && !projectNames.has(name) && !(name === "ask_user" && (options.depth ?? 0) > 0)), options.vivadoRoot);
 	if (options.cloud?.enabled === true && requestedTools.includes("ask_cloud")) specs.push(createCloudTool(options.cloud, options.hosts, options.sendCloud));
-	for (const tool of buildResearchTools(options.connectors, options.fetchFn)) {
+	// The agent's folder name is its id for the library's agent tags.
+	for (const tool of buildResearchTools(options.connectors, options.fetchFn, path.basename(agentDir))) {
 		if (requestedTools.includes(tool.name)) specs.push(tool);
 	}
 	// Workflow preloads can override a local skill's setting. Global skills require agent activation.

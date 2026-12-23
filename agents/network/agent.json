@@ -16,7 +16,8 @@
 		"net_counters",
 		"net_capture",
 		"net_latency",
-		"net_expect"
+		"net_expect",
+		"knowledge_search"
 	],
 	"maxTurns": 30,
 	"maxSeconds": 300

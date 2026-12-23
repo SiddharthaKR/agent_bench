@@ -5,7 +5,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadAgent } from "../src/agent.ts";
 import { realExec } from "../src/tools/index.ts";
-import { generateVivadoBuildTcl, vivadoBuild } from "../src/tools/vivado_build.ts";
+import { findVivado, generateVivadoBuildTcl, vivadoBuild } from "../src/tools/vivado_build.ts";
+import { findVivadoRoot } from "../src/tools/ip/discovery.ts";
 import { vivadoReport } from "../src/tools/vivado_report.ts";
 import type { ToolContext } from "../src/types.ts";
 
@@ -462,5 +463,49 @@ describe("vivado-batch skill", () => {
 		const skill = await readFile(path.resolve("agents/fpga/skills/vivado-batch.md"), "utf8");
 		expect(skill).toContain("read_verilog -sv");
 		expect(skill).not.toMatch(/`read_sv`/);
+	});
+});
+
+describe("GP1d one way to find Vivado", () => {
+	const exe = process.platform === "win32" ? "vivado.bat" : "vivado";
+	const keep = { xil: process.env.XILINX_VIVADO, search: process.env.AGENT_BENCH_VIVADO_SEARCH };
+	afterEach(() => {
+		for (const [k, v] of [["XILINX_VIVADO", keep.xil], ["AGENT_BENCH_VIVADO_SEARCH", keep.search]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+	});
+	/** A Vivado install as the IP search recognizes it: bin/vivado and data/ip/xilinx, never started. */
+	const install = async () => {
+		const root = await tmp("viv-install-");
+		await mkdir(path.join(root, "bin"), { recursive: true });
+		await mkdir(path.join(root, "data", "ip", "xilinx"), { recursive: true });
+		await writeFile(path.join(root, "bin", exe), "");
+		return root;
+	};
+	it("with nothing configured and nothing on PATH, finds the Vivado the IP search finds", async () => {
+		const root = await install();
+		delete process.env.AGENT_BENCH_VIVADO; delete process.env.FACTORY_VIVADO; delete process.env.AGENT_BENCH_VIVADO_SEARCH;
+		process.env.PATH = await tmp("viv-empty-");
+		process.env.XILINX_VIVADO = root;
+		expect(findVivadoRoot()).toBe(root);
+		expect(findVivado()).toBe(path.join(root, "bin", exe));
+	});
+	it("keeps the order: environment variable, configured folder, PATH, then the IP search's folders", async () => {
+		const [configured, onPath, searched] = [await install(), await install(), await install()];
+		delete process.env.AGENT_BENCH_VIVADO_SEARCH; delete process.env.FACTORY_VIVADO;
+		process.env.XILINX_VIVADO = searched;
+		process.env.PATH = path.join(onPath, "bin");
+		process.env.AGENT_BENCH_VIVADO = "C:/from/env/vivado";
+		expect(findVivado(configured)).toBe("C:/from/env/vivado");
+		delete process.env.AGENT_BENCH_VIVADO;
+		expect(findVivado(configured)).toBe(path.join(configured, "bin", exe));
+		expect(findVivado()).toBe(path.join(onPath, "bin", exe));
+		process.env.PATH = await tmp("viv-empty-");
+		expect(findVivado()).toBe(path.join(searched, "bin", exe));
+	});
+	it("AGENT_BENCH_VIVADO_SEARCH=off leaves the IP search's folders out, so a test never finds the installed Vivado", async () => {
+		delete process.env.AGENT_BENCH_VIVADO; delete process.env.FACTORY_VIVADO;
+		process.env.XILINX_VIVADO = await install();
+		process.env.PATH = await tmp("viv-empty-");
+		process.env.AGENT_BENCH_VIVADO_SEARCH = "off";
+		expect(findVivado()).toBeUndefined();
 	});
 });

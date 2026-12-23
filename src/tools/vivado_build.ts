@@ -10,6 +10,7 @@ import { killTree } from "./exec.ts";
 import { resolveInWorkspace } from "./paths.ts";
 import { jobId, registerJob, setJob, type JobRecord, type JobState } from "./vivado_job.ts";
 import { digestXilinxLog } from "./xilinx_digest.ts";
+import { findVivadoRoot } from "./ip/discovery.ts";
 import { captureBuildInputs, buildJobEvidence } from "../fpga/build-evidence.ts";
 
 const DEFAULT_SECONDS = 900;
@@ -137,14 +138,22 @@ function findOnPath(): string | undefined {
 	return undefined;
 }
 
+/**
+ * The Vivado executable: AGENT_BENCH_VIVADO (or FACTORY_VIVADO), the configured folder, PATH, then (GP1d) the folders
+ * the IP search looks in (XILINX_VIVADO and the standard install folders), so bd_info finds the Vivado ip_search finds.
+ * AGENT_BENCH_VIVADO_SEARCH=off leaves out that last step (tests that need "Vivado not found").
+ */
 export function findVivado(root?: string): string | undefined {
 	const fromEnv = (process.env.AGENT_BENCH_VIVADO ?? process.env.FACTORY_VIVADO)?.trim();
 	if (fromEnv) return fromEnv;
-	if (root) {
-		const exe = process.platform === "win32" ? "vivado.bat" : "vivado";
-		for (const candidate of [path.join(root, "bin", exe), path.join(root, "Vivado", "bin", exe)]) if (existsSync(candidate)) return candidate;
-	}
-	return findOnPath();
+	const exe = process.platform === "win32" ? "vivado.bat" : "vivado";
+	const inRoot = (dir: string) => [path.join(dir, "bin", exe), path.join(dir, "Vivado", "bin", exe)].find((candidate) => existsSync(candidate));
+	const configured = root ? inRoot(root) : undefined;
+	if (configured) return configured;
+	const onPath = findOnPath();
+	if (onPath || process.env.AGENT_BENCH_VIVADO_SEARCH === "off") return onPath;
+	const searched = findVivadoRoot();
+	return searched ? inRoot(searched) : undefined;
 }
 
 function expandSources(workspace: string, text: string): { ok: true; rels: string[] } | { ok: false; text: string } {

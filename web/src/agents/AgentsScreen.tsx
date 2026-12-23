@@ -4,6 +4,7 @@ import type { ScreenProps } from "../App.tsx";
 import type { AgentDetail, McpLibraryInfo, McpServerInfo, SkillInfo, ToolInfo } from "../../../src/shared/agents.ts";
 import { api } from "../api.ts";
 import { agentExtraApi, type SkillPreviewCandidate } from "./api.ts";
+import { KnowledgeCard } from "./KnowledgeCard.tsx";
 import { agentUpdate, allMcpToolsEnabled, filterAgentItems, formatMcpArguments, parseMcpArguments, toggleMcpTool, type McpServerWithTools } from "./logic.ts";
 import "./agents.css";
 
@@ -500,6 +501,12 @@ export function AgentsScreen(props: ScreenProps & { onChanged: () => void | Prom
 							</>}
 						</div>}
 					</section>
+					<KnowledgeCard
+						agentId={agent.id}
+						agents={agents.map((item) => ({ id: item.id, name: agentName(item) }))}
+						toolAvailable={agent.tools.some((tool) => tool.name === "knowledge_search")}
+						toolEnabled={agent.tools.some((tool) => tool.name === "knowledge_search" && tool.enabled)}
+						onToolChange={(enabled) => edit({ ...agent, tools: agent.tools.map((tool) => tool.name === "knowledge_search" ? { ...tool, enabled } : tool) }, true)} />
 					<section className="card agents-card"><h2>{t("Sub-agents")}</h2>{agent.subagents.length ? agent.subagents.map((subagent) => <label className="check" key={subagent.id}><input type="checkbox" checked={subagent.enabled} onChange={(event) => edit({ ...agent, subagents: agent.subagents.map((item) => item.id === subagent.id ? { ...item, enabled: event.target.checked } : item) })} />{agentName(agents.find((item) => item.id === subagent.id) ?? subagent)}</label>) : <p className="muted">{t("No other agents yet.")}</p>}</section>
 					<McpCard key={`mcp:${agent.id}`} agentId={agent.id} servers={agent.mcp as McpServerWithTools[]} onChange={(mcp) => edit({ ...agent, mcp: mcp as McpServerInfo[] })} />
 				</fieldset>

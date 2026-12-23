@@ -1,7 +1,12 @@
 import type { KnowledgeSourceConfig, LearnHarnessConfig } from "../../config.ts";
 import { resolveConnectorHeaders } from "../../config.ts";
 import type { ToolSpec } from "../../types.ts";
+import { hasKnowledge, searchKnowledgeDetailed } from "../../knowledge/library.ts";
+import type { EmbedSetup } from "../../knowledge/embeddings.ts";
 import { MAX_RESEARCH_HITS, clipHit, combineSignals, isTimeoutError } from "./shared.ts";
+
+/** Model-facing; English only, like the other tool summaries. */
+export const KNOWLEDGE_SEARCH_SUMMARY = "Search the knowledge library (documents the user added) and any office knowledge sources. Ask a plain question or give key words; returns up to 5 passages with their sources.";
 
 interface KnowledgeHit {
 	text: string;
@@ -135,18 +140,22 @@ async function queryLearnHarness(
 	return hits;
 }
 
-/** Builds the `knowledge_search` tool from enabled HTTP knowledge sources and LearnHarness. */
+/** Builds the `knowledge_search` tool from the knowledge library, enabled HTTP knowledge sources and LearnHarness. */
 export function createKnowledgeSearchTool(
 	sources: readonly KnowledgeSourceConfig[],
 	learnHarness: LearnHarnessConfig | undefined,
 	fetchFn: typeof fetch = globalThis.fetch,
+	libraryDir?: string,
+	libraryEmbed?: EmbedSetup,
+	/** The agent this tool belongs to: library documents tagged for other agents are not searched. */
+	agent?: string,
 ): ToolSpec {
 	const lhEnabled = Boolean(learnHarness?.enabled && learnHarness.url);
-	const enabledNames = [...sources.map((s) => s.name), ...(lhEnabled ? ["learn-harness"] : [])];
+	const enabledNames = [...(libraryDir ? ["library"] : []), ...sources.map((s) => s.name), ...(lhEnabled ? ["learn-harness"] : [])];
 
 	return {
 		name: "knowledge_search",
-		summary: "Search office knowledge sources (RAG, n8n, Learning Harness). Returns up to 5 hits with sources.",
+		summary: KNOWLEDGE_SEARCH_SUMMARY,
 		args: [
 			{ name: "query", type: "string", required: true, help: "search query" },
 			{ name: "source", type: "string", required: false, help: `optional source name (${enabledNames.join(", ")})` },
@@ -161,6 +170,15 @@ export function createKnowledgeSearchTool(
 
 			const allHits: KnowledgeHit[] = [];
 			const errors: string[] = [];
+
+			// The library is read on every call, so documents added or edited in the Agents screen count at once.
+			if (libraryDir && (!wanted || wanted === "library") && hasKnowledge(libraryDir)) {
+				// With an embedding model, keyword and vector rankings are fused; if its server is down, keywords still answer.
+				const found = await searchKnowledgeDetailed(libraryDir, query, MAX_RESEARCH_HITS, { agent, ...(libraryEmbed ? { embed: libraryEmbed, fetchFn } : {}) });
+				for (const hit of found.hits) {
+					allHits.push({ text: hit.text, source: `library: ${hit.name}${hit.heading ? ` § ${hit.heading}` : ""}` });
+				}
+			}
 
 			for (const src of sources) {
 				if (wanted && src.name !== wanted) continue;
@@ -185,7 +203,7 @@ export function createKnowledgeSearchTool(
 				return { ok: true, text: "No knowledge hits found." };
 			}
 
-			const lines = capped.map((hit, i) => `${i + 1}. [${hit.source}] ${hit.text}`);
+			const lines = capped.map((hit, i) => `${i + 1}. [${hit.source}]${hit.source.startsWith("library: ") ? "\n" : " "}${hit.text}`);
 			return { ok: true, text: lines.join("\n") };
 		},
 	};

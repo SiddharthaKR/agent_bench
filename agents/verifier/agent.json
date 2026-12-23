@@ -1,4 +1,4 @@
 {
 	"name": "Verifier",
-	"tools": ["read_file", "run_sim"]
+	"tools": ["read_file", "run_sim", "knowledge_search"]
 }

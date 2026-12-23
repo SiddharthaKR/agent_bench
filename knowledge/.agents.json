@@ -1,0 +1,26 @@
+{
+	"agent-bench-add-new-module.md": [
+		"fpga",
+		"fpga-cocotb"
+	],
+	"agent-bench-change-block-design.md": [
+		"fpga",
+		"fpga-cocotb"
+	],
+	"agent-bench-debug.md": [
+		"fpga",
+		"fpga-cocotb"
+	],
+	"agent-bench-learn-about-ip.md": [
+		"fpga",
+		"fpga-cocotb"
+	],
+	"agent-bench-modify-existing-code.md": [
+		"fpga",
+		"fpga-cocotb"
+	],
+	"agent-bench-which-tool.md": [
+		"fpga",
+		"fpga-cocotb"
+	]
+}

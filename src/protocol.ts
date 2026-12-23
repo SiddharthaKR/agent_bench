@@ -95,6 +95,13 @@ export function parseReply(text: string): ParsedReply {
 	for (; i < lines.length; i++) {
 		const line = lines[i]!;
 		const t = line.trim();
+		// The tool list writes a body as "then a --- line and <help>"; a small model may copy those words instead of the line.
+		const copied = /^then a --- line and\s+(\S.*)$/i.exec(t);
+		if (copied) {
+			lines[i] = copied[1]!;
+			hasBody = true;
+			break;
+		}
 		if (t === "---") {
 			hasBody = true;
 			i++;
