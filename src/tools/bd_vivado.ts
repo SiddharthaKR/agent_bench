@@ -200,7 +200,12 @@ export class BdVivado {
 	/** For tests and the log: how many times Vivado was started and the design opened. */
 	readonly stats = { starts: 0, opens: 0, restores: 0, restarts: 0 };
 
-	constructor(private readonly options: { idleMs?: number; startMs?: number } = {}) {}
+	// Written out in full: the task runners start with plain Node, which cannot read a parameter property.
+	private readonly options: { idleMs?: number; startMs?: number };
+
+	constructor(options: { idleMs?: number; startMs?: number } = {}) {
+		this.options = options;
+	}
 
 	get usable(): boolean { return !this.failed && process.env.AGENT_BENCH_BD_SESSION !== "off"; }
 
