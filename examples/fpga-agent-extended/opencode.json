@@ -1,0 +1,13 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "glob", "resource": "*", "effect": "allow" },
+    { "action": "grep", "resource": "*", "effect": "allow" },
+    { "action": "edit", "resource": "rtl/*", "effect": "allow" },
+    { "action": "shell", "resource": "tclsh check.tcl", "effect": "allow" },
+    { "action": "rtl_lint", "resource": "*", "effect": "allow" },
+    { "action": "skill", "resource": "debug-sim", "effect": "allow" }
+  ]
+}

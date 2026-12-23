@@ -2697,6 +2697,14 @@ This order supersedes older instructions to wait for the original matrix or keep
   - Checks for `94d75e9`: typecheck clean; `block-design-il4` 25/25 (new: System ILA reset, restart when a design stays open, exit cleanup; the ILA test fails with the old reset); with session and BD regressions 199/199. Original and copy asc.bd MD5 `f7c775ec642f08a77466a177d2999ee6` before and after; copies, config copy and launch entry removed; no Vivado left.
 - Status stays "works in a scripted test": asked to, the model uses the library and finds the right core and slot names, but it still cannot connect the streams by itself.
 
+### 2026-12-23: extended standalone FPGA agent and teaching deck (user request, outside the queue)
+
+- `examples/fpga-agent-extended/`: PWM task, custom tool `rtl_lint` (OpenCode plugin), skill `debug-sim`, and a check that also compiles the RTL without the testbench. EN and JA README.
+- Check with hand-written RTL (Icarus): correct passes; duty-not-held, off-by-one and a testbench `force` are rejected.
+- Real runs (OpenCode 2.1.4, `opencode/big-pickle`, Windows, scratch copies): planted bug repaired in 1 attempt with tool and skill both used (14 tool calls); clean start passed the first check. A plugin tool without `options: { codemode: false }` was not listed and no error appeared.
+- Deck `docs/talks/fpga-agent-guide.pptx` (20 slides, English only), generator `docs/talks/build-fpga-agent-deck.cjs`.
+- Open: `fpga-agent/check.tcl` still accepts RTL that forces testbench signals. Linux, synthesis and hardware are untested.
+
 ### 2026-12-23: knowledge library and RAG on the Agents screen (user request, outside the queue)
 
 - Branch `claude/knowledge-library` from master `f1ba69b`: `07c6b4e` library (Knowledge card: add, edit, upload, delete, try a search; `knowledge_search` searches it first, BM25 over heading/paragraph passages, English words and CJK character pairs; tool added to 12 agents, each can switch it off in the card), `ab37d13` 13 starter documents (public information, generic names, a "Use this when" line and Japanese keywords each), `1186bcb` embedding search (as `rag.py ingest --embed`: vectors from the chosen server's `/embeddings`, fused with keywords by RRF k=60, keyword fallback with a note when no model, nothing embedded or the server is down), PDF upload page by page (`unpdf` 3.1.0, MIT; scanned PDFs refused), search settings in the card, embedding models detected from Ollama capabilities, LM Studio types or names, first one chosen automatically while nothing is chosen ("off" is a saved choice and is kept).
