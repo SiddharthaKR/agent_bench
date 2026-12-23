@@ -590,7 +590,7 @@ endmodule
 	}, 120000);
 
 	// REL3-G4: an add task is verified only when Vivado has the file in the active set of the project it came from.
-	const liveVivado = Boolean(findVivado());
+	const liveVivado = process.env.RUN_SLOW_TESTS === "1" && Boolean(findVivado());
 	it.skipIf(!hasSimulator).each([
 		["Vivado is not available", false],
 		...(liveVivado ? [["the installed Vivado integrates it", true] as const] : []),
@@ -833,7 +833,8 @@ endmodule
 	}, 60000);
 
 	// Live Vivado 2025.2 on a disposable copy of a project Vivado itself wrote (non-default active set, path with a space).
-	describe.skipIf(!findVivado())("with the installed Vivado", () => {
+	// Starts the real Vivado, so only with RUN_SLOW_TESTS=1.
+	describe.skipIf(process.env.RUN_SLOW_TESTS !== "1" || !findVivado())("with the installed Vivado", () => {
 		it.each([
 			["instantiated", true, 0, /BENCH_AUTO integration PASS \(hw\/rtl\/pkt_counter.sv in the active design source set of hw\/vivado\/demo_prj\/demo_prj.xpr; pkt_counter under stream_top in Vivado\)/],
 			["added but never instantiated", false, 1, /pkt_counter is not instantiated under stream_top in Vivado's elaborated design/],

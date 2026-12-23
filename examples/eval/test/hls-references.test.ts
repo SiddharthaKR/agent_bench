@@ -6,10 +6,12 @@ import { findVitisBin } from "../../../src/fpga/hls-flow.ts";
 import { checkHlsTask } from "../src/hls-check.ts";
 
 const ids = ["dot-accumulator", "float-accumulate", "window-ports"];
+// Slow: two real Vitis HLS builds per task. Runs only when Vitis is installed and RUN_SLOW_TESTS=1 is set.
+const enabled = process.env.RUN_SLOW_TESTS === "1" && !!findVitisBin();
 const source = path.resolve("examples/eval/fixtures/hls");
 
 for (const id of ids) {
-	it.skipIf(!findVitisBin())(`hls/${id} rejects the starting design and accepts the reference`, async () => {
+	it.skipIf(!enabled)(`hls/${id} rejects the starting design and accepts the reference`, async () => {
 		const dir = path.resolve("examples/eval/tasks/hls", id);
 		const task = JSON.parse(await readFile(path.join(dir, "task.json"), "utf8")) as { files: string[]; check: { file: string } };
 		const folder = await mkdtemp(path.join(os.tmpdir(), "hls-reference-"));

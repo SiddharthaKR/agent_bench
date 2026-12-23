@@ -884,7 +884,7 @@ Add the handler in `route()` in `src/server/http.ts` using `method()`, `readJson
 
 | Command | Purpose |
 |---|---|
-| `npm test` | `vitest run` across `test/`, `web/src/**/*.test.*`, `examples/eval/test` etc. `vitest.config.ts` excludes `shareable-harness-v1/**` and `.build/**`. |
+| `npm test` | `vitest run` across `test/`, `web/src/` and `examples/eval/test` only, so repository copies under `runs/` or in worktrees are never collected (`vitest.config.ts`). At most 6 workers; temporary files are removed after the run. Tests that start the real Vivado or Vitis are skipped unless `RUN_SLOW_TESTS=1`, which also runs one test file at a time. |
 | `npm run test:windows -- <files>` | Windows wrapper `scripts/test-windows.mjs`: prefers an installed Git Bash over the WSL alias, finds Icarus, reports missing optional tools, then runs Vitest. Use this on Windows (`AGENTS.md`). |
 | `npm run typecheck` | `tsc --noEmit` for the root. |
 | `npm --prefix web run typecheck` | Web typecheck. `npm run web:build` also type-checks. |

@@ -2571,6 +2571,13 @@ This order supersedes older instructions to wait for the original matrix or keep
 
 ## Evidence log
 
+### 2026-12-23: TEST-RUN1, full test runs no longer start Vivado in parallel or fill the disk (user request, `master`)
+
+- **Cause.** A full run collected 10,874 test files, of which 427 were this checkout's: the rest were repository copies under `runs/zcu208-tasks` (6,376), `.r3-*` and `.claude/worktrees`. Each copy's `factory-auto` tests started the installed Vivado (temp folders show 6, 7 and 9 started in the same second) and each `hls-references` started real Vitis builds. Tests also left about 9,000 folders in the temp folder.
+- **Fix.** `vitest.config.ts` collects only `test/`, `examples/eval/test/` and `web/src/` (a new test folder must be added there), at most 6 workers. Real Vivado/Vitis tests run only with `RUN_SLOW_TESTS=1`, one file at a time. `scripts/test-temp.mjs` gives a run one temp folder, removes it afterwards and clears those of interrupted runs.
+- **Checks.** `test/test-run-hygiene.test.ts` (3 of 4 failed before the config change; 4/4 after). Collection: the same 427 files plus the new one. Targeted Windows runs: 245 passed / 10 skipped and 557 passed; typecheck clean. Japanese: no interface text changed; the EN/JA cases in those files pass.
+- **Not run.** The full suite (the user asked not to) and the now opt-in real Vivado/Vitis tests: 3 HLS, 3 Factory integration, 5 timing. A default run no longer covers them. Next: run them with `RUN_SLOW_TESTS=1` before a release.
+
 ### 2026-12-23: GP1–GP4, gaps from the live block design runs (`claude/bd-gaps`; works in tests and replays, not measured)
 
 - Throwaway design for every Vivado check: `tiny` (xcku3p, block design `sys`: clk_wiz `clkgen` with `locked`, proc_sys_reset `rstgen`, two axis_data_fifo `fifo_a` → `fifo_b`), made in the session scratchpad, never the user's project. Live checks use scripts/session-check.ts with the app's model (gemma4-e4b-ctx32768), limits unchanged, a fresh copy each, and one request written before the first run: "Add an ILA to the block design that watches the clocking wizard's locked signal and the FIFO reset."
