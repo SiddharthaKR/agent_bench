@@ -2577,6 +2577,7 @@ This order supersedes older instructions to wait for the original matrix or keep
 - **Fix.** `vitest.config.ts` collects only `test/`, `examples/eval/test/` and `web/src/` (a new test folder must be added there), at most 6 workers. Real Vivado/Vitis tests run only with `RUN_SLOW_TESTS=1`, one file at a time. `scripts/test-temp.mjs` gives a run one temp folder, removes it afterwards and clears those of interrupted runs.
 - **Checks.** `test/test-run-hygiene.test.ts` (3 of 4 failed before the config change; 4/4 after). Collection: the same 427 files plus the new one. Targeted Windows runs: 245 passed / 10 skipped and 557 passed; typecheck clean. Japanese: no interface text changed; the EN/JA cases in those files pass.
 - **Not run.** The full suite (the user asked not to) and the now opt-in real Vivado/Vitis tests: 3 HLS, 3 Factory integration, 5 timing. A default run no longer covers them. Next: run them with `RUN_SLOW_TESTS=1` before a release.
+- **Follow-up.** Applied to `claude/zcu208-live-fixes` as `601ce42`, since the chain scripts run the whole suite there: factory-auto 176 passed / 2 skipped, no Vivado started by it. Other worktrees still lack it: cherry-pick `1bd830f` before a full run there. `scripts/git-hooks/pre-commit` (`fbaede6`) runs the typecheck and the guard test before code commits; a deliberate type error was blocked.
 
 ### 2026-12-23: GP1–GP4, gaps from the live block design runs (`claude/bd-gaps`; works in tests and replays, not measured)
 
