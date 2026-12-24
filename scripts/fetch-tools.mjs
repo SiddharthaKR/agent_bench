@@ -3,6 +3,7 @@
 // ripgrep (Windows and Linux) and Verilator (Linux; there is no official Windows build).
 // Every download is pinned by URL and SHA-256 and checked before use. A user's own installation
 // on PATH still wins at run time; the bundled copy is only the fallback (desktop/icarus-path.mjs).
+// So a tool that cannot be fetched never stops the build: it is left out and listed in <out>.missing.txt.
 // Usage: node scripts/fetch-tools.mjs [win32|linux]   (default: this platform)
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -45,11 +46,30 @@ function run(program, args, cwd) {
 	if (result.error || result.status !== 0) throw new Error(`${program} ${args.join(" ")} failed: ${result.error?.message ?? result.stderr}`);
 }
 
-async function download(tool, dir) {
+/** Node's fetch ignores https_proxy and the system's certificates; curl uses both, so it is tried when fetch fails. */
+async function fetchBytes(tool, file) {
+	let reason;
+	try {
+		const response = await fetch(tool.url);
+		if (response.ok) return Buffer.from(await response.arrayBuffer());
+		reason = `HTTP ${response.status}`;
+	} catch (error) {
+		reason = error.cause?.message || error.cause?.code || error.message;
+	}
+	console.log(`Node could not download it (${reason}); trying curl...`);
+	const curl = spawnSync("curl", ["-fsSL", "--retry", "2", "--connect-timeout", "20", "-o", file, tool.url], { encoding: "utf8", windowsHide: true });
+	if (!curl.error && curl.status === 0) return readFileSync(file);
+	throw new Error([
+		`${tool.name}: could not download ${tool.url}`,
+		`  Node: ${reason}`,
+		`  curl: ${curl.error?.message ?? (curl.stderr.trim() || `exit ${curl.status}`)}`,
+		"Behind a proxy, set https_proxy and http_proxy, then build again.",
+	].join("\n"));
+}
+
+export async function download(tool, dir) {
 	const file = path.join(dir, path.basename(new URL(tool.url).pathname));
-	const response = await fetch(tool.url);
-	if (!response.ok) throw new Error(`${tool.name}: download failed (${response.status}) from ${tool.url}`);
-	const bytes = Buffer.from(await response.arrayBuffer());
+	const bytes = await fetchBytes(tool, file);
 	const digest = createHash("sha256").update(bytes).digest("hex");
 	if (digest !== tool.sha256) throw new Error(`${tool.name}: SHA-256 ${digest} does not match the pinned ${tool.sha256}; nothing was installed`);
 	writeFileSync(file, bytes);
@@ -95,32 +115,41 @@ async function fetchTool(tool, out, work) {
 	}
 }
 
-export async function fetchTools(platform = process.platform, out = path.join(ROOT, "vendor", "tools", platform)) {
-	const tools = TOOLS[platform];
+export async function fetchTools(platform = process.platform, out = path.join(ROOT, "vendor", "tools", platform), tools = TOOLS[platform]) {
 	if (!tools) throw new Error(`No bundled tools are defined for ${platform}.`);
 	const manifest = path.join(out, "MANIFEST.json");
-	const wanted = JSON.stringify(tools.map(({ name, version, sha256 }) => ({ name, version, sha256 })), null, "\t");
-	if (existsSync(manifest) && readFileSync(manifest, "utf8") === wanted) {
+	const list = (some) => JSON.stringify(some.map(({ name, version, sha256 }) => ({ name, version, sha256 })), null, "\t");
+	const note = `${out}.missing.txt`; // beside the folder, so it is not packed into the app
+	rmSync(note, { force: true });
+	if (existsSync(manifest) && readFileSync(manifest, "utf8") === list(tools)) {
 		console.log(`Bundled tools for ${platform} are already in ${out}.`);
 		return out;
 	}
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(out, { recursive: true });
-	const work = mkdtempSync(path.join(tmpdir(), "agent-bench-tools-"));
-	try {
-		for (const tool of tools) {
+	const bundled = [];
+	const missing = [];
+	for (const tool of tools) {
+		const work = mkdtempSync(path.join(tmpdir(), "agent-bench-tools-"));
+		try {
 			console.log(`Fetching ${tool.name} ${tool.version} for ${platform}...`);
 			await fetchTool(tool, out, work);
+			bundled.push(tool);
+		} catch (error) {
+			for (const part of [path.join("licenses", tool.name), tool.name, ...Object.values(tool.files ?? {})]) rmSync(path.join(out, part), { recursive: true, force: true });
+			missing.push(`- ${tool.name} ${tool.version}\n  ${error.message.replaceAll("\n", "\n  ")}`);
+			console.log(`${tool.name} is left out of this build; continuing.`);
+		} finally {
+			rmSync(work, { recursive: true, force: true });
 		}
-		writeFileSync(path.join(out, "THIRD-PARTY.txt"), tools.map((t) => `${t.name} ${t.version}\nLicense: ${t.license}\nFrom: ${t.url}\nSHA-256: ${t.sha256}${t.source ? `\nSource: ${t.source}` : ""}\nLicense texts: licenses/${t.name}/\n`).join("\n"));
-		writeFileSync(manifest, wanted);
-	} catch (error) {
-		rmSync(out, { recursive: true, force: true });
-		throw error;
-	} finally {
-		rmSync(work, { recursive: true, force: true });
 	}
-	console.log(`Bundled tools for ${platform} are in ${out}.`);
+	writeFileSync(path.join(out, "THIRD-PARTY.txt"), bundled.map((t) => `${t.name} ${t.version}\nLicense: ${t.license}\nFrom: ${t.url}\nSHA-256: ${t.sha256}${t.source ? `\nSource: ${t.source}` : ""}\nLicense texts: licenses/${t.name}/\n`).join("\n"));
+	writeFileSync(manifest, list(bundled)); // a missing tool makes this differ from the full list, so the next build tries again
+	if (missing.length) {
+		const text = `WARNING: this build does not include these optional tools:\n${missing.join("\n")}\nThe app works without them and uses the ones installed on the computer it runs on.\n`;
+		writeFileSync(note, text);
+		console.log(`\n${text}`);
+	} else console.log(`Bundled tools for ${platform} are in ${out}.`);
 	return out;
 }
 

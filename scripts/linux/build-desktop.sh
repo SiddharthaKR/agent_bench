@@ -81,4 +81,6 @@ if [ -n "$DEB" ]; then
 	echo
 	echo ".deb install:  sudo apt install \"$ROOT/$DEB\""
 fi
+# Last, so it is not missed: the optional tools this build could not include (scripts/fetch-tools.mjs).
+if [ -f vendor/tools/linux.missing.txt ]; then echo; cat vendor/tools/linux.missing.txt; fi
 exit 0
