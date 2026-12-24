@@ -21,7 +21,7 @@ describe("test collection", () => {
 	it("collects this checkout's own tests and never a repository copy", async () => {
 		const { include } = await config("");
 		const collected = (file: string) => include.some((glob) => path.matchesGlob(file, glob));
-		for (const file of ["runs/zcu208-tasks/h0/rev-1/test/a.test.ts", ".r3-k/test/a.test.ts", ".claude/worktrees/x/web/src/a.test.ts", ".build/test/a.test.ts"]) expect(collected(file), file).toBe(false);
+		for (const file of ["runs/rfsoc-tasks/h0/rev-1/test/a.test.ts", ".r3-k/test/a.test.ts", ".claude/worktrees/x/web/src/a.test.ts", ".build/test/a.test.ts"]) expect(collected(file), file).toBe(false);
 		const git = spawnSync("git", ["ls-files"], { encoding: "utf8", windowsHide: true, maxBuffer: 1 << 26 });
 		if (git.status !== 0) return; // an exported copy without git history
 		const tracked = git.stdout.split(/\r?\n/).filter((file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) && !file.startsWith("shareable-harness-v1/"));
