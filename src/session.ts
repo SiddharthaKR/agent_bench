@@ -165,6 +165,8 @@ const READ_ONLY_TOOLS = new Set([
 	"net_expect",
 	"propose_workflow",
 ]);
+/** Looking something up online changes no file, so a question may do it. A project overview and plan mode stay on local files. */
+const WEB_TOOLS = new Set(["web_search", "web_fetch"]);
 /** RV1c: files a built-in tool can check (compile, run_sim, rtl_lint for HDL; vivado_build for HDL and constraints). */
 const BUILTIN_CHECKED_RE = /\.(?:v|sv|vh|svh|vhd|vhdl|xdc|sdc)$/i;
 /** RV1c: true when files changed and none of them can be checked here: no built-in check for its type, no project check. */
@@ -562,7 +564,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		let overview: { turn: number; controller: ProjectOverview; routed: boolean; final: "none" | "asked" | "done"; refusals: number; noTools: boolean } | undefined;
 		// REL3-A6 K1: an explanation turn is told only its inspection tools, as plan mode is; a no-edit turn, its checks.
 		const scopedPrompt = (allowed: typeof actSpecs, note: string) => systemPrompt.replace(renderToolHelp(actSpecs), () => renderToolHelp(allowed)).replace(actPromptBody, () => promptFor(new Set(allowed.map((spec) => spec.name)))) + note;
-		const explainSystemPrompt = scopedPrompt(planSpecs, "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Do not say what a testbench expects or shows unless you read or ran it in this turn. Suggest any change in words only.");
+		const explainNote = "\n\n## This turn: explanation only\nThe user asked a question, not for a change. Writing, command and workflow tools are off for this turn. Read what you need, answer with the file and line you saw, and say what is still unknown. Do not say what a testbench expects or shows unless you read or ran it in this turn. Suggest any change in words only.";
+		const overviewSystemPrompt = scopedPrompt(planSpecs, explainNote);
+		const explainSpecs = actSpecs.filter((spec) => READ_ONLY_TOOLS.has(spec.name) || WEB_TOOLS.has(spec.name));
+		const explainSystemPrompt = scopedPrompt(explainSpecs, explainNote + (explainSpecs.some((spec) => WEB_TOOLS.has(spec.name)) ? " For something you looked up online, give the page address." : ""));
 		const noEditSystemPrompt = scopedPrompt(actSpecs.filter((spec) => !EDIT_TOOLS.has(spec.name) && spec.name !== "run_workflow"), "\n\n## This turn: no changes\nThe user asked you not to change anything. File-writing and workflow tools are off for this turn. Run checks if they help, then report what you found.");
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
@@ -584,7 +589,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				: "The user asked you not to change anything. Nothing was written. Report what you found instead.";
 		};
 		const activePrompt = () => {
-			const prompt = mode === "plan" ? planSystemPrompt : turnScope === "explain" ? explainSystemPrompt : turnScope === "no-edit" ? noEditSystemPrompt : actSystemPrompt;
+			const prompt = mode === "plan" ? planSystemPrompt : turnScope === "explain" ? (overview ? overviewSystemPrompt : explainSystemPrompt) : turnScope === "no-edit" ? noEditSystemPrompt : actSystemPrompt;
 			return withProfile(overview ? prompt + "\n\n" + overview.controller.guidance : prompt);
 		};
 		function withProfile(prompt: string): string {
@@ -1918,9 +1923,9 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 
 		emit({ type: "status", state: "idle" });
 
-		/** REL3-A6 K1: an explanation turn gets inspection tools only; a no-edit turn keeps checks but no writes or workflows. */
+		/** REL3-A6 K1: an explanation turn gets inspection and web lookup tools only; a no-edit turn keeps checks but no writes or workflows. */
 		const scopeAllows = (name: string) => turnScope === "any" ? true
-			: turnScope === "explain" ? READ_ONLY_TOOLS.has(name)
+			: turnScope === "explain" ? READ_ONLY_TOOLS.has(name) || (!overview && WEB_TOOLS.has(name))
 			: !EDIT_TOOLS.has(name) && name !== "run_workflow";
 		const applyMode = (next: SessionMode) => {
 			mode = next;

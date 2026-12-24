@@ -11,20 +11,28 @@ const SOURCE = "module blinker(input wire clk, output reg led);\nalways @(posedg
 const EDIT = "I will add an input.\n@tool edit_text\nfile_path: rtl/blinker.v\nstart_line: 1\ntext: |\n  module blinker(input wire en);\n@end";
 const GOOD_EDIT = "@tool edit_text\npath: rtl/blinker.v\nold_text: led <= ~led\nnew_text: led <= 1'b0\n@end";
 const MADE_UP = "@tool make_file\npath: rtl/new.v\n@end";
+const SEARCH = "http://search.test";
+const LOOK_UP = "@tool web_search\nquery: current simulator version\n@end";
 const ANSWER = "The LED toggles at rtl/blinker.v line 2.";
 
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "question-turn-")); });
 afterEach(async () => { await rm(root, { recursive: true, force: true }); });
 
-async function start(replies: string[], options: { language?: "ja"; mode?: "plan" } = {}) {
+async function start(replies: string[], options: { language?: "ja"; mode?: "plan"; agent?: string; web?: boolean } = {}) {
+	const agent = options.agent ?? "general";
 	const workspace = path.join(root, "work");
 	await mkdir(path.join(workspace, "rtl"), { recursive: true });
 	await writeFile(path.join(workspace, "rtl", "blinker.v"), SOURCE);
-	const agentDir = path.join(root, "agents", "general");
-	await cp(path.resolve("agents/general"), agentDir, { recursive: true });
+	const agentDir = path.join(root, "agents", agent);
+	await cp(path.resolve("agents"), path.join(root, "agents"), { recursive: true });
 	const requests: { messages: { role: string; content: unknown }[] }[] = [];
-	const fetchFn = (async (_u: unknown, init?: { body?: unknown }) => {
+	const searches: string[] = [];
+	const fetchFn = (async (url: unknown, init?: { body?: unknown }) => {
+		if (String(url).startsWith(SEARCH)) {
+			searches.push(String(url));
+			return new Response(JSON.stringify({ results: [{ title: "Release notes", url: "https://docs.example/notes", content: "Version 9.1 is current." }] }), { status: 200, headers: { "content-type": "application/json" } });
+		}
 		requests.push(JSON.parse(String(init?.body)));
 		const content = replies[requests.length - 1] ?? ANSWER;
 		return new Response(JSON.stringify({ choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }] }), { status: 200, headers: { "content-type": "application/json" } });
@@ -33,6 +41,7 @@ async function start(replies: string[], options: { language?: "ja"; mode?: "plan
 		id: "question-turn", agentDir, workspace, server: { baseUrl: "http://fake/v1", model: "fake" },
 		commands: { compile: [], simulate: [] }, runsDir: path.join(root, "runs"), askFirst: true, verifyAfterEdit: false, fetchFn,
 		...(options.language ? { responseLanguage: options.language } : {}), ...(options.mode ? { mode: options.mode } : {}),
+		...(options.web ? { connectors: { searxng: { enabled: true, url: SEARCH }, webFetch: { enabled: true } } } : {}),
 		exec: async () => ({ code: 0, stdout: "", stderr: "", timedOut: false, notFound: false }),
 	});
 	const events: { type: string; [k: string]: unknown }[] = [];
@@ -49,7 +58,7 @@ async function start(replies: string[], options: { language?: "ja"; mode?: "plan
 		});
 		session.send(text, text);
 	});
-	return { events, requests, turn, source: () => readFile(path.join(workspace, "rtl", "blinker.v"), "utf8") };
+	return { events, requests, searches, turn, source: () => readFile(path.join(workspace, "rtl", "blinker.v"), "utf8") };
 }
 
 type Run = Awaited<ReturnType<typeof start>>;
@@ -114,5 +123,48 @@ describe.each(LANGS)("[$lang] a tool that is off for this turn", ({ language, qu
 		expect(system(run, asked)).toContain("- edit_text: ");
 		expect(system(run, asked)).toContain("make a focused change");
 		expect(system(run, asked)).not.toContain("[needs:");
+	});
+});
+
+const WEB_LANGS = [
+	{ lang: "en", language: undefined, question: "What is the current simulator version?", overview: "Can you explain this project?", change: "Add the current simulator version to notes.md." },
+	{ lang: "ja", language: "ja" as const, question: "現在のシミュレータのバージョンは何ですか？", overview: "このプロジェクトの概要を説明してください。", change: "現在のシミュレータのバージョンを notes.md に追加してください。" },
+];
+const webTools = (prompt: string) => ["web_search", "web_fetch"].filter((name) => prompt.includes(`- ${name}: `));
+
+describe.each(WEB_LANGS)("[$lang] looking things up on the web for a question", ({ language, question, overview, change }) => {
+	const opts = { ...(language ? { language } : {}), web: true };
+
+	for (const agent of ["general", "web-research", "fpga"]) {
+		it(`${agent}: a question can search the web, and still cannot write or run anything`, async () => {
+			const run = await start([LOOK_UP, "Version 9.1 (https://docs.example/notes)."], { ...opts, agent });
+			await run.turn(question);
+			expect(webTools(system(run))).toEqual(["web_search", "web_fetch"]);
+			expect(system(run)).toContain("You can search the internet");
+			for (const tool of ["write_file", "replace_lines", "edit_text", "run_shell", "run_workflow", "bd_apply", "bd_edit"]) expect(system(run)).not.toContain(`- ${tool}: `);
+			expect(run.searches.length).toBe(1);
+			expect(told(run)).toContain("Version 9.1 is current.");
+			expect(lastSteps(run).map((s) => [s.tool, s.status])).toEqual([["web_search", "ok"]]);
+		});
+	}
+
+	it("offers no web tools when they are not set up, in plan mode or for a project overview", async () => {
+		const unset = await start([ANSWER], { ...opts, web: false });
+		await unset.turn(question);
+		expect(webTools(system(unset))).toEqual([]);
+		const planned = await start([ANSWER], { ...opts, mode: "plan" });
+		await planned.turn(change);
+		expect(webTools(system(planned))).toEqual([]);
+		const broad = await start([ANSWER, ANSWER, ANSWER], { ...opts, agent: "fpga" });
+		await broad.turn(overview);
+		expect(system(broad)).toContain("- read_file: ");
+		expect(webTools(system(broad))).toEqual([]);
+	});
+
+	it("keeps the web tools together with the edit tools when a change is asked for", async () => {
+		const run = await start(["Done."], opts);
+		await run.turn(change);
+		expect(webTools(system(run))).toEqual(["web_search", "web_fetch"]);
+		expect(system(run)).toContain("- write_file: ");
 	});
 });
