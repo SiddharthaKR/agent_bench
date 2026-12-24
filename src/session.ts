@@ -23,7 +23,7 @@ import path from "node:path";
 import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
 import { makeLibraryContext } from "./error-library/index.ts";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
-import { hasUnsavedCode, loadAgent, makeInvalidTool, SAVE_REMINDER, toAgentTool } from "./agent.ts";
+import { extractToolName, hasUnsavedCode, loadAgent, makeInvalidTool, SAVE_REMINDER, toAgentTool } from "./agent.ts";
 import { FILE_EDIT_TOOLS, planFileChanges, changedSince, snapshotFiles } from "./tools/file_changes.ts";
 import { scaffoldRefusal } from "./tools/tb_checks.ts";
 import { sectionCompileRegression } from "./tools/tb_compile_guard.ts";
@@ -566,6 +566,23 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		const noEditSystemPrompt = scopedPrompt(actSpecs.filter((spec) => !EDIT_TOOLS.has(spec.name) && spec.name !== "run_workflow"), "\n\n## This turn: no changes\nThe user asked you not to change anything. File-writing and workflow tools are off for this turn. Run checks if they help, then report what you found.");
 		let mode: SessionMode = options.mode ?? "act";
 		const activeSpecs = [...(mode === "plan" ? planSpecs : actSpecs)];
+		/** The agent's own tool that a reply tried to call while plan mode or the turn's scope has it switched off. */
+		const switchedOff = (raw: unknown): string | undefined => {
+			const name = extractToolName(String(raw ?? ""));
+			return name && actSpecs.some((spec) => spec.name === name) && !activeSpecs.some((spec) => spec.name === name) ? name : undefined;
+		};
+		const offReason = (): string => {
+			const ja = options.responseLanguage === "ja";
+			if (mode === "plan") return ja
+				? "計画モードは読み取り専用です。ファイルの変更やコマンドの実行には実行モードに切り替えてください。"
+				: "Plan mode is read-only; switch to Act mode to change files or run commands.";
+			if (turnScope === "explain") return ja
+				? "ユーザーは変更ではなく説明を求めています。何も書き込んでいません。読んだ内容から回答し、ファイルと行を示し、まだ不明な点を述べてください。変更案は言葉だけで示してください。"
+				: "The user asked for an explanation, not a change. Nothing was written. Answer from what you have read, cite the file and line, and say what is still unknown. Suggest a change in words only.";
+			return ja
+				? "ユーザーは何も変更しないように指示しています。何も書き込んでいません。分かったことを報告してください。"
+				: "The user asked you not to change anything. Nothing was written. Report what you found instead.";
+		};
 		const activePrompt = () => {
 			const prompt = mode === "plan" ? planSystemPrompt : turnScope === "explain" ? explainSystemPrompt : turnScope === "no-edit" ? noEditSystemPrompt : actSystemPrompt;
 			return withProfile(overview ? prompt + "\n\n" + overview.controller.guidance : prompt);
@@ -1224,15 +1241,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				if (mode === "plan" && toolCall.name !== INVALID_CALL && !READ_ONLY_TOOLS.has(toolCall.name)) {
 					refused.set(toolCall.id, "blocked");
 					if (overview) overview.refusals++;
-					return { block: true, reason: "Plan mode is read-only; switch to Act mode to change files or run commands." };
+					return { block: true, reason: offReason() };
 				}
 				if (mode !== "plan" && toolCall.name !== INVALID_CALL && !scopeAllows(toolCall.name)) {
 					refused.set(toolCall.id, "blocked");
 					if (overview) overview.refusals++;
 					trace.write({ type: "guard", tool: toolCall.name, reason: `turn scope ${turnScope}` });
-					return { block: true, reason: turnScope === "explain"
-						? "The user asked for an explanation, not a change. Nothing was written. Answer from what you have read, cite the file and line, and say what is still unknown. Suggest a change in words only."
-						: "The user asked you not to change anything. Nothing was written. Report what you found instead." };
+					return { block: true, reason: offReason() };
 				}
 				const verdict = guard.check({ name: toolCall.name, args: typed });
 				if (!verdict.allow) {
@@ -1245,6 +1260,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						return { block: true, reason: verdict.reason };
 					}
 					return { block: true, reason: verdict.reason, terminate: verdict.stop };
+				}
+				// A tool that is off for this turn is not in the list, so its call arrives as unreadable: give the real reason.
+				const off = toolCall.name === INVALID_CALL ? switchedOff(typed.raw) : undefined;
+				if (off) {
+					refused.set(toolCall.id, "blocked");
+					if (overview) overview.refusals++;
+					trace.write({ type: "guard", tool: off, reason: mode === "plan" ? "plan mode" : `turn scope ${turnScope}` });
+					return { block: true, reason: offReason() };
 				}
 				if (mcpNames.has(toolCall.name)) return undefined;
 				const benchRefusal = givenBench(toolCall.name, typed);
@@ -1760,7 +1783,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const step: Extract<SessionEvent, { type: "step" }> = {
 					type: "step",
 					id: event.toolCallId,
-					tool: invalid ? "unreadable call" : event.toolName,
+					tool: invalid ? switchedOff(args.raw) ?? "unreadable call" : event.toolName,
 					target: invalid ? "" : targetOf(args),
 					status: "running",
 					thinking,

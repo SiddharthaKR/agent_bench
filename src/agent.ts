@@ -275,7 +275,8 @@ export function formatToolSkeleton(tool: ToolHelp): string {
 	return lines.join("\n");
 }
 
-function extractToolName(raw: string): string | undefined {
+/** The tool a reply tried to call, also when the call itself could not be used. */
+export function extractToolName(raw: string): string | undefined {
 	for (const line of raw.replace(/\r\n/g, "\n").split("\n")) {
 		const t = line.trim();
 		if (!t.startsWith("@tool")) continue;

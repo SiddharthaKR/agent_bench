@@ -124,8 +124,8 @@ describe("plan and act modes", () => {
 		await expect(stat(path.join(workspace, "a.v"))).rejects.toThrow();
 		const step = live.at(-1)!.events.find((e) => e.type === "step");
 		expect(step).toBeDefined();
-		expect((step as { status: string; result: string }).status).toBe("error");
-		expect((step as { result: string }).result).toContain("write_file");
+		expect(step).toMatchObject({ tool: "write_file", status: "blocked" });
+		expect((step as { result: string }).result).toContain("Plan mode is read-only; switch to Act mode");
 	});
 
 	it("switching to act mode restores write tools and allows writing", async () => {
