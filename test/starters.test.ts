@@ -456,7 +456,7 @@ describe("FPGA skills, workflows, and examples", () => {
 		it("app builds and core tests pass with examples/rfsoc and examples/pyrpl deleted in a temporary copy", async () => {
 			const copyDir = await makeTempDir("starters-no-examples-");
 			const root = process.cwd();
-			const copyTargets = ["package.json", "tsconfig.json", "config.json", "src", "web", "agents", "workflows", "library", "test", "examples", "scripts", "desktop", "evals"];
+			const copyTargets = ["package.json", "tsconfig.json", "vitest.config.ts", "config.json", "src", "web", "agents", "workflows", "library", "test", "examples", "scripts", "desktop", "evals"];
 			const rfsocEx = path.join(root, "examples", "rfsoc");
 			const pyrplEx = path.join(root, "examples", "pyrpl");
 			for (const entry of copyTargets) {

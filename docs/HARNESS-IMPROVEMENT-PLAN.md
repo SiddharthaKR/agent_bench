@@ -2616,6 +2616,7 @@ This order supersedes older instructions to wait for the original matrix or keep
 
   12b ran out of time in all three, but none only on time: each list it sent was refused for its own mistakes. All three 12b tries began their first list with `then a ---` (copied from the tool list). Design C's template unchanged after every try; no Vivado left. Stopped as the user asked: no more fixes for this job, SE6 not started.
 - **Merge to master, 2026-12-24.** SE2-SE5, SE4b and fixes 1-3 came in as one commit. Then fix 3's fault: a full IP name (`vendor:library:name:version`) is never read as a block name; after its own short name it counts as the same IP said twice, otherwise the refusal shows the corrected line (EN/JA, tests written first). Not measured: no live run since. Still open: the 12b model copied `then a ---` from the tool list into its first list in all three tries.
+- **Isolation tests, 2026-12-24.** `eval-isolation` and `starters` typecheck a copy of the app; since `1bd830f` a test imports `vitest.config.ts`, which the copies left out. The copies now include it: 2/2 and 25/25 pass on Windows. Before that, every other file that failed in the full Windows run passed on a rerun with Icarus on the PATH (some needed a longer time limit on a busy PC).
 
 ### 2026-12-23: open pins back to the model (be13b81) helped once; asking in chat (HT1, 9d1c6e3) measured worse: 0 of 3 ILA runs reached a change
 
