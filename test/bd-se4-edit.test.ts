@@ -146,6 +146,23 @@ describe("SE4 the forms the app itself invites", () => {
 	});
 });
 
+describe("SE4 an IP named twice on an add line", () => {
+	const vlnv = "xilinx.com:ip:axis_switch:1.1";
+	it("a short name followed by the same IP's full name and a block name is one add", () => {
+		for (const line of [`add ip axis_switch ${vlnv} sw_0`, `add axis_switch ${vlnv} sw_0`]) expect(parseEditList(line, false), line).toEqual({ ok: true, lines: [{ no: 1, kind: "add", args: [vlnv, "sw_0"] }] });
+	});
+	it("a full IP name is never taken as the block's name: the refusal shows the corrected line, in English and Japanese", () => {
+		for (const line of [`add ip axis_switch ${vlnv}`, `add axis_switch ${vlnv}`]) {
+			expect(parseEditList(line, false), line).toEqual({ ok: false, text: `bd_edit found problems in the list; nothing was run:\n- line 1: ${vlnv} is an IP name, not a name for the new block: add ${vlnv} <new block>` });
+			expect(parseEditList(line, true), line).toEqual({ ok: false, text: `bd_edit のリストに問題があります。何も実行していません:\n- 1 行目: ${vlnv} は IP 名で、新しいブロックの名前ではありません: add ${vlnv} <新しいブロック>` });
+		}
+	});
+	it("two different IPs on one line are refused, not guessed", () => {
+		const parsed = parseEditList(`add ip axis_dwidth_converter ${vlnv} sw_0`, false);
+		expect(parsed.ok).toBe(false);
+	});
+});
+
 describe("SE4 a missing pin whose closest pin has another type", () => {
 	const fail = (...edit: string[][]) => ({ ok: false as const, stage: "change", text: "", edit: edit.map((e) => e.join("\t")) });
 	const base = ["newpin", "4", "/probe_core/SLOT_2_AXIS", "/probe_core", "/probe_core/SLOT_2_AXI,/probe_core/clk", "probe_ip", "N_TAPS=3"];

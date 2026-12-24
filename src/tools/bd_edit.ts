@@ -61,10 +61,19 @@ export function parseEditList(text: string, ja: boolean): { ok: true; lines: Edi
 		// The forms the app itself shows: "add ip <IP> <block>", and a setting as NAME=value or NAME = value. A value may
 		// contain = (only the first one splits); anything unclear is refused with the corrected line.
 		const slot = (en: string, jp: string) => (ja ? jp : en);
-		if (k === "add" && args[0]?.toLowerCase() === "ip") {
-			if (args.length === 3) args = args.slice(1);
-			else {
-				problems.push(`${at(no, ja)}${slot("add needs an IP name and a new block name", "IP 名と新しいブロック名が必要です")}: add ${args[1] ?? slot("<IP name>", "<IP 名>")} ${args[2] ?? slot("<new block>", "<新しいブロック>")}`);
+		if (k === "add") {
+			const ip = args[0]?.toLowerCase() === "ip";
+			if (ip) args = args.slice(1);
+			// A full IP name (vendor:library:name:version) is never a block name. After its own short name it says the IP twice.
+			if (args[1]?.includes(":")) {
+				if (args.length === 3 && args[1].split(":")[2] === args[0]) args = args.slice(1);
+				else {
+					problems.push(`${at(no, ja)}${slot(`${args[1]} is an IP name, not a name for the new block`, `${args[1]} は IP 名で、新しいブロックの名前ではありません`)}: add ${args[1]} ${args[2] ?? slot("<new block>", "<新しいブロック>")}`);
+					return;
+				}
+			}
+			if (ip && args.length !== 2) {
+				problems.push(`${at(no, ja)}${slot("add needs an IP name and a new block name", "IP 名と新しいブロック名が必要です")}: add ${args[0] ?? slot("<IP name>", "<IP 名>")} ${args[1] ?? slot("<new block>", "<新しいブロック>")}`);
 				return;
 			}
 		}
