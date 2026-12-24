@@ -27,8 +27,8 @@ function notHdlText(rel: string, ja = false): string {
 	const base = `${rel} is not a .v, .sv, .vh or .svh file.`;
 	const kind = /\.bd$/i.test(rel) ? "a block design" : /\.xci$/i.test(rel) ? "an IP" : /\.xpr$/i.test(rel) ? "a Vivado project" : /\.vhdl?$/i.test(rel) ? "VHDL" : undefined;
 	if (!kind) return base;
-	// IL4: when bd_info and bd_apply are offered, they read and change a block design.
-	const bd = kind === "a block design" ? (ja ? " ブロックデザインを読むには bd_info、変更するには bd_apply を使ってください (使える場合。コピーで試し、差分を見せ、ユーザーの承認後に適用します)。" : " Read a block design with bd_info and change it with bd_apply when they are offered (bd_apply tries the change on a copy, shows the difference and applies it after the user approves).") : "";
+	// IL4: when bd_info and bd_edit are offered, they read and change a block design (SE4: bd_edit first).
+	const bd = kind === "a block design" ? (ja ? " ブロックデザインを読むには bd_info、変更するには bd_edit を使ってください (使える場合。コピーで試し、差分を見せ、ユーザーの承認後に適用します)。" : " Read a block design with bd_info and change it with bd_edit when they are offered (bd_edit tries the change on a copy, shows the difference and applies it after the user approves).") : "";
 	return `${base} vivado_build synthesizes Verilog and SystemVerilog sources only; ${kind} is built by the project's own Tcl script in Vivado batch mode (vivado -mode batch -source <that script>.tcl, with run_shell, which asks the user first).${bd} Do not retry vivado_build with it.`;
 }
 const HEADER = /\.(vh|svh)$/i;

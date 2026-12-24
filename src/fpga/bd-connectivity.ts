@@ -1226,6 +1226,16 @@ function evaluateCommand(state: ParserState, words: TclWord[], depth: number): s
 		return "";
 	}
 
+	/**
+	 * A net given as `-net name` or, as write_bd_tcl writes a monitor or a second driver, `-intf_net
+	 * [get_bd_intf_nets name]`: the name, not the command's text (it showed on cards as "net get_bd_intf_nets x").
+	 */
+	function netWordName(st: ParserState, word: TclWord): string {
+		const raw = substituteVar(st, word);
+		const m = /^\s*get_bd_(?:intf_)?nets\s+(?:-\S+\s+)*\{?([^\s{}]+)\}?\s*$/.exec(raw);
+		return m ? m[1]! : raw;
+	}
+
 	if (cmd === "connect_bd_net") {
 		let netName: string | undefined;
 		const endpoints: BdEndpoint[] = [];
@@ -1233,7 +1243,7 @@ function evaluateCommand(state: ParserState, words: TclWord[], depth: number): s
 			const w = words[i]!;
 			const raw = substituteVar(state, w);
 			if (raw === "-net" && i + 1 < words.length) {
-				netName = resolvePathInInstance(state.currentInstance, substituteVar(state, words[++i]!));
+				netName = resolvePathInInstance(state.currentInstance, netWordName(state, words[++i]!));
 			} else if (raw === "-boundary_type" && i + 1 < words.length) {
 				i++;
 			} else if (raw.startsWith("-")) {
@@ -1262,7 +1272,7 @@ function evaluateCommand(state: ParserState, words: TclWord[], depth: number): s
 			const w = words[i]!;
 			const raw = substituteVar(state, w);
 			if (raw === "-intf_net" && i + 1 < words.length) {
-				netName = resolvePathInInstance(state.currentInstance, substituteVar(state, words[++i]!));
+				netName = resolvePathInInstance(state.currentInstance, netWordName(state, words[++i]!));
 			} else if (raw === "-boundary_type" && i + 1 < words.length) {
 				i++;
 			} else if (raw.startsWith("-")) {
@@ -2009,6 +2019,10 @@ export interface BdDesignDiff {
 	newIntfPins?: BdNewPins[];
 	/** Added pairs that no new pin explains: two existing nets joined. */
 	joinedNetConnections?: BdConnectionPair[];
+	/** SE4b: addresses by address space and segment; an existing one that moved is never applied. */
+	addedAddresses?: BdAddressAssignment[];
+	movedAddresses?: { before: BdAddressAssignment; after: BdAddressAssignment }[];
+	removedAddresses?: BdAddressAssignment[];
 }
 
 export interface BdNewPins { net: string; driver: string; pins: string[]; others: string[] }
@@ -2122,7 +2136,18 @@ export function diffBlockDesigns(baselineTcl: string, candidateTcl: string): BdD
 		}
 	}
 
+	const key = (a: BdAddressAssignment) => `${a.space}\u0000${a.segment}`;
+	const baseAddr = new Map(base.addresses.map((a) => [key(a), a]));
+	const candAddr = new Map(cand.addresses.map((a) => [key(a), a]));
+	const addedAddresses = cand.addresses.filter((a) => !baseAddr.has(key(a)));
+	const removedAddresses = base.addresses.filter((a) => !candAddr.has(key(a)));
+	const movedAddresses = base.addresses.flatMap((before) => {
+		const after = candAddr.get(key(before));
+		return after && (after.offset !== before.offset || after.range !== before.range) ? [{ before, after }] : [];
+	});
+
 	const hasChanges =
+		addedAddresses.length > 0 || removedAddresses.length > 0 || movedAddresses.length > 0 ||
 		addedCells.length > 0 ||
 		removedCells.length > 0 ||
 		netDiff.added.length > 0 ||
@@ -2137,6 +2162,9 @@ export function diffBlockDesigns(baselineTcl: string, candidateTcl: string): BdD
 		newNetPins: nets.lines,
 		newIntfPins: intfs.lines,
 		joinedNetConnections: [...nets.joined, ...intfs.joined],
+		addedAddresses,
+		movedAddresses,
+		removedAddresses,
 		hasChanges,
 		addedCells,
 		removedCells,
@@ -2185,7 +2213,24 @@ export function formatBlockDesignDiff(diff: BdDesignDiff): string {
 		lines.push("Removed interface connections:");
 		for (const [a, b] of diff.removedIntfConnections) lines.push(`- ${a} <-> ${b}`);
 	}
+	lines.push(...addressLines(diff, false));
 	return lines.join("\n");
+}
+
+/** write_bd_tcl names segments and spaces without the first /; shown with it, as bd_info shows blocks. */
+export const slashed = (p: string) => p === "default" ? p : `/${p.replace(/^\//, "")}`;
+
+/** SE4b: each new address with its range and the address space that reaches it; moved and removed ones apart. */
+function addressLines(diff: BdDesignDiff, ja: boolean): string[] {
+	const lines: string[] = [];
+	const at = (a: BdAddressAssignment) => ja ? `${slashed(a.segment)}: ${a.offsetHex}、範囲 ${a.rangeHex}、${slashed(a.space)} から` : `${slashed(a.segment)}: ${a.offsetHex}, range ${a.rangeHex}, reached from ${slashed(a.space)}`;
+	const section = (title: string, items: string[]) => { if (items.length) lines.push(title, ...items.map((i) => `- ${i}`)); };
+	section(ja ? "新しいアドレス:" : "New addresses:", (diff.addedAddresses ?? []).map(at));
+	section(ja ? "移動したアドレス:" : "Moved addresses:", (diff.movedAddresses ?? []).map(({ before, after }) => ja
+		? `${slashed(before.segment)} (${slashed(before.space)}): ${before.offsetHex}、範囲 ${before.rangeHex} -> ${after.offsetHex}、範囲 ${after.rangeHex}`
+		: `${slashed(before.segment)} in ${slashed(before.space)}: ${before.offsetHex}, range ${before.rangeHex} -> ${after.offsetHex}, range ${after.rangeHex}`));
+	section(ja ? "削除されたアドレス:" : "Removed addresses:", (diff.removedAddresses ?? []).map(at));
+	return lines;
 }
 
 /**
@@ -2211,6 +2256,7 @@ export function formatBlockDesignChanges(diff: BdDesignDiff, ja: boolean): strin
 	const intf = (l: BdNewPins) => `${l.pins.join(", ")} <- ${ja ? "インターフェースネット" : "interface net"} ${l.net} (${[l.driver, ...l.others].filter((r) => !l.pins.includes(r)).join(", ")})`;
 	section("New connections:", "新しい接続:", [...(diff.newNetPins ?? []).map(net), ...(diff.newIntfPins ?? []).map(intf)]);
 	section("Joined nets:", "つながったネット:", (diff.joinedNetConnections ?? []).map(pair));
+	lines.push(...addressLines(diff, ja));
 	return lines.join("\n");
 }
 

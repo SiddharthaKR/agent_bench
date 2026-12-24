@@ -168,7 +168,7 @@ function formatIpInterface(data: IpInterfaceData, trim: boolean, linesPerIp = 40
 		}
 	}
 	if (declared) {
-		lines.push("  note: this IP makes its pins when it is configured, so the catalog cannot list them. Create and configure it with bd_apply; if a pin name is wrong there, bd_apply lists the block's real pins.");
+		lines.push("  note: this IP makes its pins when it is configured, so the catalog cannot list them. Create and configure it with bd_edit; if a pin name is wrong there, bd_edit lists the block's real pins.");
 	}
 	if (lines.length > linesPerIp) {
 		const omitted = lines.length - linesPerIp;
@@ -212,7 +212,7 @@ export function ipPins(rawName: string, rawVersion?: string, root?: string): str
 	return formatIpInterface(data, false);
 }
 
-export function ipParams(rawName: string, filter = "", offset = 0, limit = 20, root?: string): string {
+export function ipParams(rawName: string, filter = "", offset = 0, limit = 20, root?: string, ja = false): string {
 	const { name } = plainIp(rawName);
 	if (!/^[A-Za-z0-9_]+$/.test(name)) return PLAIN_IP;
 	const vivadoRoot = findVivadoRoot(root);
@@ -234,6 +234,8 @@ export function ipParams(rawName: string, filter = "", offset = 0, limit = 20, r
 	const pageSize = Math.max(1, Math.min(Math.floor(Number.isFinite(limit) ? limit : 20), 50));
 	const page = params.slice(start, start + pageSize);
 	const lines = [`${vlnv} (${params.length} parameters)`];
+	// How a setting is written in a bd_edit list (the NAME = value lines below are not that form).
+	if (page[0]) lines.push(ja ? `  bd_edit のリストでは設定を次のように書きます: set <ブロック> ${page[0].name} <値>` : `  In a bd_edit list, write a setting as: set <block> ${page[0].name} <value>`);
 	for (const p of page) lines.push(`  ${p.name} = ${p.default}`);
 	if (start + pageSize < params.length) {
 		lines.push(`  ... next offset ${start + pageSize} of ${params.length}`);

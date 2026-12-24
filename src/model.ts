@@ -297,8 +297,10 @@ export function checkCall(
 	const tool = tools.find((t) => t.name === call.name);
 	if (!tool) {
 		// A Vivado block-design Tcl command written as a tool call belongs in bd_apply's Tcl body.
+		// SE4: with bd_edit offered, the list comes first.
+		const list = tools.some((t) => t.name === "bd_edit");
 		const tcl = /_bd_|^set_property$/.test(call.name) && tools.some((t) => t.name === "bd_apply")
-			? ` ${call.name} is a Vivado Tcl command, not a tool: write it inside the Tcl body of bd_apply (after ---).` : "";
+			? list ? ` ${call.name} is a Vivado Tcl command, not a tool: write the change as a bd_edit list (add, set, connect, disconnect), or put the Tcl inside the body of bd_apply (after ---).` : ` ${call.name} is a Vivado Tcl command, not a tool: write it inside the Tcl body of bd_apply (after ---).` : "";
 		return { ok: false, problem: `There is no tool named "${call.name}".${tcl} The tools are: ${tools.map((t) => t.name).join(", ")}.` };
 	}
 	const args: Record<string, string | number> = {};

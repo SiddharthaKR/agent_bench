@@ -3,17 +3,29 @@
 import * as path from "node:path";
 import type { AutoIntent } from "./factory/auto.ts";
 import { benchHeaders } from "./tbgen.ts";
-import { looksLikeTestbench } from "./tools/edit_policy.ts";
+import { asksToChangeTestbench, looksLikeTestbench } from "./tools/edit_policy.ts";
 
 /**
  * True when the user asked for a change (modify) or a repair (debug) and this turn changed no project file. A repair needs
  * a change outside testbenches: a new bench alone shows the defect but does not fix it. RFSoC board t05: the agent ran the
  * existing bench, changed nothing and answered that the counter now works.
  */
-export function missingRequestedChange(operation: AutoIntent, changed: readonly string[]): boolean {
+export function missingRequestedChange(operation: AutoIntent, changed: readonly string[], request?: string): boolean {
+	// SE5: a bench or a helper script the request did not ask for is scratch, not the change.
+	if (request !== undefined) changed = changed.filter((rel) => !isScratch(rel, request));
 	if (operation === "modify") return changed.length === 0;
 	if (operation === "debug") return !changed.some((rel) => !looksLikeTestbench(rel));
 	return false;
+}
+
+const SCRIPT_FILE = /\.(?:tcl|py|sh|ps1|bat|cmd|txt|log|md)$/i;
+const ASKS_SCRIPT = /\b(?:scripts?|tcl|python|shell|bash|powershell|readme|notes?|documentation|docs?|markdown)\b|スクリプト|ドキュメント|メモ|説明書/i;
+
+/** SE5: a testbench, or a script or text file, that the request neither asks for by kind nor names. */
+function isScratch(rel: string, request: string): boolean {
+	const name = rel.split("/").at(-1) ?? rel;
+	if (looksLikeTestbench(rel)) return !asksToChangeTestbench(request);
+	return SCRIPT_FILE.test(name) && !ASKS_SCRIPT.test(request) && !request.includes(name);
 }
 
 const CHANGE_VERB = /^(?:(?:please|also|now|then|and)\s+)*(?:add|fix|change|modify|edit|implement|update|make|rewrite|refactor|repair|correct|create|write|rename|insert|remove|delete|replace|extend|increase|decrease|set|resize|widen|narrow)\b/i;
@@ -25,7 +37,26 @@ const JA_CHANGE = /(?:修正|追加|変更|編集|実装|削除|作成|書き換
  */
 export function asksForChange(request: string): boolean {
 	if (JA_CHANGE.test(request)) return true;
-	return request.split(/[.,;:!?\n]|\band\b|\bthen\b/i).some((clause) => CHANGE_VERB.test(clause.trim()));
+	return request.split(/[.,;:!?\n]|\band\b|\bthen\b/i).some((clause) => {
+		const text = clause.trim();
+		// SE5: "can you add …", "could you …"; "I want …" asks for a thing, "I want to …" for what the verb says.
+		const wish = /^i\s+(?:want|would\s+like|'d\s+like|need)\b\s*(.*)$/i.exec(text);
+		if (wish) return /^(?:you\s+)?to\b/i.test(wish[1]!) ? CHANGE_VERB.test(wish[1]!.replace(/^(?:you\s+)?to\s+/i, "")) : wish[1]!.length > 0;
+		return CHANGE_VERB.test(text.replace(/^(?:can|could|would|will)\s+you\s+(?:please\s+|kindly\s+)?/i, ""));
+	});
+}
+
+const BUILD_WORDS = /\b(?:synth(?:esis|esize|esise|esized|esised)?|implementation|place[- ]and[- ]route|bitstreams?|bit\s*files?|timing|utili[sz]ation|run\s+vivado)\b|\bbuild\s+(?:it|this|the\s+(?:project|design|bitstream|hardware))\b|\b(?:implement|route)\s+the\s+(?:design|project)\b|合成|インプリ|配置配線|タイミング|ビットストリーム|ビルド/i;
+
+/** SE5: the request asks for a build: synthesis, implementation, timing or a bitstream (English and Japanese). */
+export function asksForBuild(request: string): boolean {
+	return BUILD_WORDS.test(request);
+}
+
+/** SE5: a shell command that runs synthesis, implementation or a bitstream in Vivado. */
+export function isBuildCommand(command: string): boolean {
+	return /\b(?:launch_runs|synth_design|opt_design|place_design|route_design|write_bitstream|synth_1|impl_1)\b/.test(command)
+		|| (/\bvivado\b/i.test(command) && /-source\s+\S*(?:build|synth|impl|bitstream|run_all)\S*\.tcl\b/i.test(command));
 }
 
 export interface ParameterCase { name: string; values: string[] }

@@ -445,7 +445,7 @@ describe("vivado_build is chat-only for the FPGA agent", () => {
 		expect(workflow.systemPrompt).not.toContain("vivado_report");
 		const chat = await loadAgent(fpga, { chat: true });
 		expect(chat.specs.map((s) => s.name)).toContain("vivado_build");
-		expect(chat.systemPrompt).toContain("use vivado_build to synthesize");
+		expect(chat.systemPrompt).toContain("and the project has no build tools, use vivado_build:");
 	});
 });
 

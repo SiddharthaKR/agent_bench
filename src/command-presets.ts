@@ -114,6 +114,51 @@ foreach n [lsort [get_bd_intf_nets -hierarchical -quiet]] {
   if {$m eq ""} { set m [lindex $ends 0] }
   _p "$n  from $m  to [_others $ends $m]  FREQ_HZ=[get_property -quiet CONFIG.FREQ_HZ $m]  CLK_DOMAIN=[get_property -quiet CONFIG.CLK_DOMAIN $m]  TDATA_NUM_BYTES=[get_property -quiet CONFIG.TDATA_NUM_BYTES $m]"
 }
+# SE3: the raw stream data for the groups bd_info adds: each stream's ends, the clock and reset Vivado associates with
+# each end (ASSOCIATED_BUSIF, ASSOCIATED_RESET; empty when not named), and every interface name on each block.
+proc _assoc {e} {
+  set name [get_property NAME $e]
+  set cell [get_bd_cells -quiet -of_objects $e]
+  if {$cell eq ""} { set clks [get_bd_ports -quiet -filter {TYPE == clk}]; set rsts [get_bd_ports -quiet -filter {TYPE == rst}] } else { set clks [get_bd_pins -quiet -of_objects $cell -filter {TYPE == clk}]; set rsts [get_bd_pins -quiet -of_objects $cell -filter {TYPE == rst}] }
+  set k {}
+  foreach c $clks { if {[lsearch -exact -nocase [split [get_property -quiet CONFIG.ASSOCIATED_BUSIF $c] :] $name] >= 0} { lappend k $c } }
+  if {[llength $k] != 1} { return [list E $e {} {} {} {} {} {}] }
+  set kn [get_bd_nets -quiet -of_objects $k]
+  set r {}
+  foreach rn [split [get_property -quiet CONFIG.ASSOCIATED_RESET $k] :] { foreach x $rsts { if {[string equal -nocase [get_property NAME $x] $rn]} { lappend r $x } } }
+  if {[llength $r] != 1} { return [list E $e $k $kn [expr {$kn eq "" ? "" : [_driver $kn]}] {} {} {}] }
+  set rn [get_bd_nets -quiet -of_objects $r]
+  return [list E $e $k $kn [expr {$kn eq "" ? "" : [_driver $kn]}] $r $rn [expr {$rn eq "" ? "" : [_driver $rn]}]]
+}
+set _sf [open reports/bd_streams.txt w]
+set ::_blocks {}
+proc _block {e sf} {
+  set cell [get_bd_cells -quiet -of_objects $e]
+  set b [expr {$cell eq "" ? "/" : $cell}]
+  if {[lsearch -exact $::_blocks $b] >= 0} { return }
+  lappend ::_blocks $b
+  set objs [expr {$cell eq "" ? [get_bd_intf_ports -quiet] : [get_bd_intf_pins -quiet -of_objects $cell]}]
+  set names {}
+  foreach o $objs { lappend names [get_property NAME $o] }
+  puts $sf [join [list P $b [join $names { }]] "\t"]
+}
+foreach n [lsort [get_bd_intf_nets -hierarchical -quiet]] {
+  set ends [concat [get_bd_intf_pins -quiet -of_objects $n] [get_bd_intf_ports -quiet -of_objects $n]]
+  set axis 0
+  foreach e $ends { if {[string match "*:axis_rtl:*" [get_property VLNV $e]]} { set axis 1; break } }
+  if {!$axis} { continue }
+  set m [lindex [concat [get_bd_intf_pins -quiet -of_objects $n -filter {MODE == Master}] [get_bd_intf_ports -quiet -of_objects $n -filter {MODE == Slave}]] 0]
+  if {$m eq ""} { continue }
+  set mon {}; set sinks {}
+  foreach e $ends { if {$e eq $m} { continue }; if {[get_property -quiet MODE $e] eq "Monitor"} { lappend mon $e } else { lappend sinks $e } }
+  foreach s $sinks {
+    puts $_sf [join [list S $n $m $s [join $mon ,]] "\t"]
+    puts $_sf [join [_assoc $m] "\t"]
+    puts $_sf [join [_assoc $s] "\t"]
+    _block $m $_sf; _block $s $_sf
+  }
+}
+close $_sf
 # GP1c: the single wires that are neither in an interface nor shown above as a clock or reset (a clock or reset
 # source, or a connected clock or reset input, whose net is listed above), such as a clocking wizard's locked.
 _p "== Other single-wire pins (per block: width, direction, net)"

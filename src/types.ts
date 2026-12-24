@@ -47,7 +47,8 @@ export interface ToolOutput {
 export interface BdTrial { failed: boolean; kind?: string; last?: string; saved?: true }
 
 /** GP3b: a bd_apply change saved in the project, and what was saved, read back from Vivado, in the session's language. */
-export interface BdSaved { bd: string; text: string }
+/** SE4: `tool` says which tool made the change, so bd_edit and bd_apply are reported apart. */
+export interface BdSaved { bd: string; text: string; tool: "bd_apply" | "bd_edit" }
 
 export interface FactoryFinal {
 	run: string;
@@ -90,7 +91,7 @@ export interface ToolContext {
 	/** Japanese edition: tool guidance written for this turn is in Japanese (code, paths and logs stay verbatim). */
 	ja?: boolean;
 	/** IL4: asks the user before bd_apply touches the project, whatever the approval settings; absent means it cannot ask. */
-	approveBlockDesign?: (request: { bd: string; xpr: string; tcl: string; difference: string }) => Promise<boolean>;
+	approveBlockDesign?: (request: { bd: string; xpr: string; tcl: string; difference: string; list?: string; tool?: "bd_apply" | "bd_edit" }) => Promise<boolean>;
 	/** The session's one Vivado for bd_info and bd_apply trials (tools/bd_vivado.ts); absent means a one-shot Vivado per call. */
 	bdVivado?: import("./tools/bd_vivado.ts").BdVivado;
 	/** GP3c: the user's request this turn, as written; bd_apply notes a pin it names that the change leaves out. */

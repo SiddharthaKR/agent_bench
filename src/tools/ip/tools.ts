@@ -24,8 +24,8 @@ export function ipTools(root?: string): ToolSpec[] {
 				{ name: "offset", type: "number", required: false, help: "Zero-based starting offset" },
 				{ name: "limit", type: "number", required: false, help: "Page size (1 to 50)" },
 			],
-			async run(args) {
-				return { ok: true, text: ipParams(String(args.name), args.filter?.toString(), Number(args.offset ?? 0), Number(args.limit ?? 20), root) };
+			async run(args, ctx) {
+				return { ok: true, text: ipParams(String(args.name), args.filter?.toString(), Number(args.offset ?? 0), Number(args.limit ?? 20), root, ctx?.ja === true) };
 			},
 		},
 	];

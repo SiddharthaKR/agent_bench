@@ -10,7 +10,7 @@ import { handoffFindingsOf } from "./shared/handoff.ts";
 import { checkBenchClaims, withholdBenchClaims } from "./bench-evidence.ts";
 import { reportCitationProblems, reportCitationRefusal } from "./report-citations.ts";
 import { checkFixClaims, FIX_EVIDENCE_REMINDER, successSentences, withholdFixClaims, withholdSuccessClaims } from "./fix-claims.ts";
-import { asksForChange, caseCoverage, caseDesign, openRequirements, limitsToNamedFiles, casesReminder, casesStatus, changeReminder, changeStatus, uncheckedStatus, missingRequestedChange, requestedParameterCases, type ParameterCase } from "./completion.ts";
+import { asksForBuild, asksForChange, caseCoverage, isBuildCommand, caseDesign, openRequirements, limitsToNamedFiles, casesReminder, casesStatus, changeReminder, changeStatus, uncheckedStatus, missingRequestedChange, requestedParameterCases, type ParameterCase } from "./completion.ts";
 import { checkVivadoClaims, VIVADO_EVIDENCE_REMINDER, withholdVivadoClaims } from "./vivado-claims.ts";
 import { choicesReminder, choicesUnanswered } from "./choice-defaults.ts";
 import { blockDesignTclRefusal, isBlockDesignTcl, shellCommandText } from "./tools/run_shell.ts";
@@ -838,12 +838,14 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 		// IL4: bd_apply always asks before it touches the project, on its own step's card, with the difference seen on a
 		// copy and the Tcl.
 		let bdApplyCall: string | undefined;
-		ctx.approveBlockDesign = ({ bd, xpr, tcl, difference }) => {
+		// SE4: bd_edit's card is the same, with the model's list in place of the app's Tcl.
+		ctx.approveBlockDesign = ({ bd, xpr, tcl, difference, list, tool }) => {
 			const ja = options.responseLanguage === "ja";
+			const body = list !== undefined ? `${ja ? "リスト" : "List"}:\n${list}` : `Tcl:\n${tcl}`;
 			return requestApproval({
-				type: "proposal", id: bdApplyCall ?? nextId("bd"), path: `bd_apply: ${bd}`, kind: "command",
+				type: "proposal", id: bdApplyCall ?? nextId("bd"), path: `${tool ?? "bd_apply"}: ${bd}`, kind: "command",
 				label: ja ? `ブロックデザインに適用 (${xpr})` : `Apply to block design (${xpr})`,
-				command: `${ja ? "コピーで確認した差分" : "Difference seen on a copy"}:\n${difference}\n\nTcl:\n${tcl}`, isNew: false, diff: lineDiff("", difference),
+				command: `${ja ? "コピーで確認した差分" : "Difference seen on a copy"}:\n${difference}\n\n${body}`, isNew: false, diff: lineDiff("", difference),
 			}, true, true);
 		};
 		const note = (text: string, tone: "info" | "bad" = "info", details?: string) => emit({ type: "note", id: nextId("n"), text, tone, ...(details ? { details } : {}) });
@@ -1175,13 +1177,13 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					changed = true;
 				}
 				// GP2a: bd_apply failures of one kind are counted over the turn; the sixth ends bd_apply with an answer from the result.
-				const bdTrial = toolCall.name === "bd_apply" ? (result.details as { bdTrial?: import("./types.ts").BdTrial } | undefined)?.bdTrial : undefined;
+				const bdTrial = toolCall.name === "bd_apply" || toolCall.name === "bd_edit" ? (result.details as { bdTrial?: import("./types.ts").BdTrial } | undefined)?.bdTrial : undefined;
 				if (bdTrial) {
-					const counted = guard.noteBdTrial(bdTrial, options.responseLanguage === "ja");
+					const counted = guard.noteBdTrial(bdTrial, options.responseLanguage === "ja", toolCall.name);
 					if (counted.stop && stopFinal.state === "none") {
 						stopFinal = { state: "pending", reason: counted.text!, answer: counted.text! };
 						reminded = verificationReminded = readReminded = benchReminded = changeReminded = casesReminded = true;
-						trace.write({ type: "guard", tool: toolCall.name, reason: `bd_apply stopped: repeated failures of one kind (${bdTrial.kind})` });
+						trace.write({ type: "guard", tool: toolCall.name, reason: `${toolCall.name} stopped: repeated failures of one kind (${bdTrial.kind})` });
 					} else if (counted.text) {
 						text = `${text}\n${counted.text}`;
 						changed = true;
@@ -1201,7 +1203,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				return changed ? { content: [{ type: "text", text }, ...result.content.filter((block) => block.type !== "text")] } : undefined;
 			},
 			beforeToolCall: async ({ toolCall, args }) => {
-				if (toolCall.name === "bd_apply") bdApplyCall = toolCall.id;
+				if (toolCall.name === "bd_apply" || toolCall.name === "bd_edit") bdApplyCall = toolCall.id;
 				const typed = (args ?? {}) as Record<string, string | number>;
 				// Daily H5: after the loop guard stopped the turn, nothing runs, an unreadable call included; once the final
 				// answer call was made, any call ends the turn.
@@ -1391,6 +1393,15 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					approvedPlans.set(planKey(typed), preview.fingerprint);
 					return undefined;
 				}
+				// SE5: a build only when the request asks for one. vivado_build has no card, so it is turned back here.
+				const buildRequest = activeRequest?.request ?? turnPrompt;
+				if (toolCall.name === "vivado_build" && !options.factory && !asksForBuild(buildRequest)) {
+					refused.set(toolCall.id, "blocked");
+					trace.write({ type: "guard", tool: toolCall.name, reason: "no build was asked for" });
+					return { block: true, reason: options.responseLanguage === "ja"
+						? "ユーザーはビルド (合成、インプリメンテーション、タイミング、ビットストリーム) を依頼していないため、vivado_build は実行しませんでした。依頼されたことを終え、ビルドが役立つ場合は回答でそう伝えてください。"
+						: "The user did not ask for a build (synthesis, implementation, timing or a bitstream), so vivado_build was not run. Finish what was asked; if a build would help, say so in your answer." };
+				}
 				const shell = toolCall.name === "run_shell";
 				// Block-design Tcl sent to the shell would only fail; it is turned back before the user is asked.
 				if (shell && isBlockDesignTcl(shellCommandText(typed))) {
@@ -1429,7 +1440,10 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 						...(delegation ? {
 							kind: "command" as const,
 							label: shell ? "Run command" : `Ask agent ${String(typed.agent ?? "").trim()}`.trim(),
-							command: preview.after,
+							// SE5: a build the user did not ask for says so on its card.
+							command: shell && !options.factory && isBuildCommand(preview.after) && !asksForBuild(buildRequest)
+								? `${options.responseLanguage === "ja" ? "ユーザーはビルドを依頼していません。" : "The user did not ask for a build."}\n\n${preview.after}`
+								: preview.after,
 						} : { kind: "edit" as const }),
 						isNew: preview.isNew,
 						diff: lineDiff(preview.before, preview.after),
@@ -1633,9 +1647,11 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 					}
 					// Daily H8: a change or repair request with no changed project file in this turn. One bounded reminder, then the
 					// answer carries a status line. Judged from the request and real file events, not the answer's wording.
-					const requested = operationOf(turnPrompt);
+					// SE5: a request that instructs a change ("could you widen …", "I want …") is a change even when its operation is unclear.
+					const operation = operationOf(turnPrompt);
+					const requested = operation === "unclear" && asksForChange(turnPrompt) ? "modify" : operation;
 					const changedNow = events.slice(currentTurnStart).flatMap((e) => e.type === "file" ? [e.path] : []);
-					const changeMissing = mode !== "plan" && canWrite && turnScope === "any" && !options.factory && message.provider !== HARNESS_PROVIDER && asksForChange(turnPrompt) && missingRequestedChange(requested, [...changedNow, ...bdSaves.map((saved) => saved.bd)]);
+					const changeMissing = mode !== "plan" && canWrite && turnScope === "any" && !options.factory && message.provider !== HARNESS_PROVIDER && asksForChange(turnPrompt) && missingRequestedChange(requested, [...changedNow, ...bdSaves.map((saved) => saved.bd)], turnPrompt);
 					if (changeMissing && !changeReminded) {
 						changeReminded = true;
 						unreadAnswers.add(message);
@@ -1762,7 +1778,7 @@ export async function createSession(options: SessionOptions): Promise<ResumableS
 				const buildEvidence = (event.result?.details as { buildEvidence?: import("./shared/api.ts").BuildEvidence } | undefined)?.buildEvidence;
 				const plotData = (event.result?.details as { plotData?: import("./shared/api.ts").CsvPlotData } | undefined)?.plotData;
 				const simOutcome = (event.result?.details as { simOutcome?: import("./shared/api.ts").SimOutcome } | undefined)?.simOutcome;
-				const bdSaved = event.toolName === "bd_apply" && !event.isError ? (event.result?.details as { bdSaved?: import("./types.ts").BdSaved } | undefined)?.bdSaved : undefined;
+				const bdSaved = (event.toolName === "bd_apply" || event.toolName === "bd_edit") && !event.isError ? (event.result?.details as { bdSaved?: import("./types.ts").BdSaved } | undefined)?.bdSaved : undefined;
 				if (bdSaved) bdSaves.push(bdSaved);
 				const workflowDraft = event.toolName === "propose_workflow" && !event.isError ? pendingWorkflowDrafts.shift() : undefined;
 				const step = steps.get(event.toolCallId);

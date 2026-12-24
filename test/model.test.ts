@@ -117,6 +117,9 @@ describe("checkCall", () => {
 		expect(checkCall({ name: "get_bd_pins", args: {} }, withBd)).toEqual({ ok: false, problem: 'There is no tool named "get_bd_pins". get_bd_pins is a Vivado Tcl command, not a tool: write it inside the Tcl body of bd_apply (after ---). The tools are: replace_lines, read_file, bd_apply.' });
 		expect(checkCall({ name: "get_bd_pins", args: {} }, tools)).toEqual({ ok: false, problem: 'There is no tool named "get_bd_pins". The tools are: replace_lines, read_file.' });
 		expect((checkCall({ name: "open_file", args: {} }, withBd) as { problem: string }).problem).not.toContain("Vivado Tcl");
+		// SE4: with bd_edit offered, the list comes first.
+		const withEdit = [...tools, { name: "bd_edit", args: [] }, { name: "bd_apply", args: [] }] as typeof tools;
+		expect((checkCall({ name: "connect_bd_net", args: {} }, withEdit) as { problem: string }).problem).toContain("connect_bd_net is a Vivado Tcl command, not a tool: write the change as a bd_edit list (add, set, connect, disconnect), or put the Tcl inside the body of bd_apply (after ---).");
 	});
 
 	it("ignores an empty --- section on a tool without text but rejects real text", () => {

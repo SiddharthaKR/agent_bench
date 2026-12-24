@@ -96,6 +96,10 @@ export function protectedRefusal(tool: string, args: Record<string, unknown>, ct
 	if (!resolved.ok) return undefined;
 	const fold = (value: string) => process.platform === "win32" ? value.toLowerCase() : value;
 	const target = fold(resolved.rel);
+	// SE5: a block design written as text breaks it (seen live: every later change failed).
+	if (/\.bd$/i.test(resolved.rel)) return ctx.ja
+		? `${resolved.rel} は Vivado のブロックデザインです。テキストとして編集すると壊れるため、何も書き込んでいません。bd_info で読み、bd_edit で変更してください。`
+		: `${resolved.rel} is a Vivado block design. Editing it as text breaks it, so nothing was written. Read it with bd_info and change it with bd_edit.`;
 	if (ctx.factoryOutputs && !ctx.factoryOutputs.some(name => fold(name) === target)) return `Factory step cannot edit undeclared output ${resolved.rel}.`;
 	for (const entry of ctx.protect ?? []) {
 		const given = resolveInWorkspace(ctx.workspace, entry);

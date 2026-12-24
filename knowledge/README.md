@@ -14,7 +14,7 @@ Every document is short and plain. Search with knowledge_search using a question
 | agent-bench-modify-existing-code.md | Change existing code safely with edit_text and compile |
 | agent-bench-debug.md | Debug compile, simulation and Vivado errors: trace_drivers, wave tools, knowledge_search |
 | agent-bench-learn-about-ip.md | Learn an IP's VLNV, pins and parameters: ip_search, ip_pins, ip_params |
-| agent-bench-change-block-design.md | Change a block design with bd_info and bd_apply, using only names you have seen |
+| agent-bench-change-block-design.md | Change a block design with bd_info and a bd_edit list (bd_apply for what a list cannot say), using only names you have seen |
 | vivado-add-ila-debug-core.md | Add an ILA or System ILA debug core to a block design, monitor AXI-Stream, clock and reset |
 | vivado-block-design-tcl.md | Block design Tcl commands: find cells, pins, nets; create, connect, validate, save |
 | vivado-common-errors.md | Vivado error messages and what to do (BD 41-701, Common 17-170, invalid command name) |

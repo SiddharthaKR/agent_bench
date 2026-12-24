@@ -88,8 +88,9 @@ export class LoopGuard {
 	 * GP2a: bd_apply failures are counted by kind (command and error, without names and values) over the turn, so
 	 * rewording a call or alternating two errors does not hide a repeat. A trial that validates resets every count.
 	 * From the third of a kind the reply names it; the sixth stops bd_apply, with a final answer written from the result.
+	 * SE4: bd_edit is counted the same way, and the texts name the tool that failed.
 	 */
-	noteBdTrial(trial: import("./types.ts").BdTrial, ja: boolean): { text?: string; stop?: true } {
+	noteBdTrial(trial: import("./types.ts").BdTrial, ja: boolean, tool = "bd_apply"): { text?: string; stop?: true } {
 		if (!trial.failed) { this.bdKinds.clear(); if (trial.saved) this.bdSaved = true; return {}; }
 		const kind = trial.kind ?? "";
 		const count = (this.bdKinds.get(kind) ?? 0) + 1;
@@ -97,14 +98,14 @@ export class LoopGuard {
 		// GP3b: after a save earlier in the turn, "nothing was changed" would be false; the failed calls changed nothing.
 		if (count >= BD_STOP) return { stop: true, text: this.bdSaved
 			? ja
-				? `同じ種類のエラー (${kind}) で ${count} 回失敗したため、このターンの bd_apply を止めました。失敗した呼び出しは何も変更していません。このターンで先に保存した変更はそのままです。最後のエラー: ${trial.last ?? ""}`
-				: `bd_apply was stopped for this turn after ${count} failures of the same kind (${kind}); those calls changed nothing. The change saved earlier in this turn stays. The last error: ${trial.last ?? ""}`
+				? `同じ種類のエラー (${kind}) で ${count} 回失敗したため、このターンの ${tool} を止めました。失敗した呼び出しは何も変更していません。このターンで先に保存した変更はそのままです。最後のエラー: ${trial.last ?? ""}`
+				: `${tool} was stopped for this turn after ${count} failures of the same kind (${kind}); those calls changed nothing. The change saved earlier in this turn stays. The last error: ${trial.last ?? ""}`
 			: ja
-				? `何も変更していません。同じ種類のエラー (${kind}) で ${count} 回失敗したため、このターンの bd_apply を止めました。最後のエラー: ${trial.last ?? ""}`
-				: `Nothing was changed. bd_apply was stopped for this turn after ${count} failures of the same kind (${kind}). The last error: ${trial.last ?? ""}` };
+				? `何も変更していません。同じ種類のエラー (${kind}) で ${count} 回失敗したため、このターンの ${tool} を止めました。最後のエラー: ${trial.last ?? ""}`
+				: `Nothing was changed. ${tool} was stopped for this turn after ${count} failures of the same kind (${kind}). The last error: ${trial.last ?? ""}` };
 		if (count >= 3) return { text: ja
-			? `bd_apply が同じ種類のエラー (${kind}) で ${count} 回失敗しました。同じ呼び出しを繰り返しても直りません。ブロックの実際のピンと設定 (bd_info, ip_pins, ip_params) を読むか、別の方法を試してください。`
-			: `bd_apply failed ${count} times with the same kind of error (${kind}). Sending it again will not fix it: read the block's real pins and settings (bd_info, ip_pins, ip_params) or try another way.` };
+			? `${tool} が同じ種類のエラー (${kind}) で ${count} 回失敗しました。同じ呼び出しを繰り返しても直りません。ブロックの実際のピンと設定 (bd_info, ip_pins, ip_params) を読むか、別の方法を試してください。`
+			: `${tool} failed ${count} times with the same kind of error (${kind}). Sending it again will not fix it: read the block's real pins and settings (bd_info, ip_pins, ip_params) or try another way.` };
 		return {};
 	}
 

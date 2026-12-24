@@ -7,7 +7,7 @@ import os from "node:os";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { bdApply, bdInfo, blockDesignProjects, refusedBdCommands, SAFE_BD_TCL, sweepStaleCopies, withBlockDesignTools, tclHints } from "../src/tools/block_design.ts";
+import { bdApply, bdEdit, bdInfo, missingAddresses, blockDesignProjects, refusedBdCommands, SAFE_BD_TCL, sweepStaleCopies, withBlockDesignTools, tclHints } from "../src/tools/block_design.ts";
 import { vivadoBuild } from "../src/tools/vivado_build.ts";
 import { BdVivado } from "../src/tools/bd_vivado.ts";
 import { createSession } from "../src/session.ts";
@@ -27,7 +27,8 @@ const tcl = (cells) => "proc create_root_design { parentCell } {\n" + cells.map(
 const read = () => fs.readFileSync(bd, "utf8").split("\n").filter(Boolean).map((l) => l.split(" ").slice(1));
 if (!script.includes("AB_STEP_open")) {
   fs.mkdirSync("reports", { recursive: true });
-  fs.writeFileSync("reports/bd_info.txt", "Block design: " + path.basename(bd, ".bd") + "\n== Cells\n" + read().map(([n, v]) => "/" + n + "  " + v).join("\n") + "\n");
+  fs.writeFileSync("reports/bd_info.txt", "Block design: " + path.basename(bd, ".bd") + "\n== Cells\n" + read().map(([n, v]) => "/" + n + "  " + v).join("\n") + "\n== AXI4-Stream nets\n/src_0_M_AXIS  from /src_0/M_AXIS\n");
+  if (script.includes("bd_streams.txt")) fs.writeFileSync("reports/bd_streams.txt", ["P\t/src_0\tM_AXIS", "P\t/core_0\tSLOT_0_AXIS SLOT_1_AXIS", "S\t/src_0_M_AXIS\t/src_0/M_AXIS\t/core_0/SLOT_0_AXIS\t", "E\t/src_0/M_AXIS\t/src_0/clk\tclk_net\t/clk_in\t/src_0/resetn\trst_net\t/rst_in", "E\t/core_0/SLOT_0_AXIS\t/core_0/clk\tclk_net\t/clk_in\t/core_0/resetn\trst_net\t/rst_in"].join("\n") + "\n");
   console.log("Wrote reports/bd_info.txt");
   process.exit(0);
 }
@@ -39,6 +40,8 @@ if (change.includes("WARN_CRIT")) console.log("CRITICAL WARNING: [BD 41-1] befor
 if (change.includes("NAMED_PIN") && script.includes("AB_PINS")) console.log("AB_PINS /src_0/clk,/src_0/done,/src_0/resetn");
 console.log("AB_STEP_change");
 if (change.includes("WARN_CRIT")) console.log("CRITICAL WARNING: [BD 41-2559] AXI interface port /S_0 is not associated to any clock port.");
+// SE4b: like Vivado's validation of a design whose new slave has no address, next to an old one that has none either.
+if (change.includes("NO_ADDRESS")) { console.log("CRITICAL WARNING: [BD 41-1356] Address block </mon_0/S_AXI/Reg> is not mapped into </cpu_0/Data>. Please use Address Editor to either map or exclude it."); console.log("CRITICAL WARNING: [BD 41-1356] Slave segment </src_0/S_AXI/Reg> is not assigned into address space </cpu_0/Data>. Please use Address Editor to either assign or exclude it."); }
 if (change.includes("FAIL_CHANGE")) { console.log('AB_ERROR change line 2: invalid command name "bogus"'); process.exit(2); }
 // Like Vivado: an empty lookup is reported with the block's pins only by a script that has the lookup check.
 if (change.includes("FAIL_LOOKUP")) { console.log(script.includes("AB_NOTFOUND") ? "AB_ERROR change line 3: AB_NOTFOUND get_bd_pins /core_0/M_AXIS_0 | /core_0 | clk,resetn | SLOT_0_AXIS,SLOT_1_AXIS" : "AB_ERROR change line 3: ERROR: [BD 41-84] Exec TCL: required object is not specified"); process.exit(2); }
@@ -49,7 +52,13 @@ if (change.includes("FAIL_KIND")) { console.log(script.includes("AB_KIND") ? "AB
 if (change.includes("FAIL_PORT")) { console.log(script.includes("AB_NOTFOUND") ? "AB_ERROR change line 1: AB_NOTFOUND get_bd_pins /clk | / | sys_clk | " : "AB_ERROR change line 1: ERROR: [BD 41-84] Exec TCL: required object is not specified"); process.exit(2); }
 if (change.includes("FAIL_OPTION")) { console.log("AB_ERROR change line 1: ERROR: [Common 17-170] Unknown option '-pin', please type 'connect_bd_net -help' for usage info."); // Like Vivado in a sourced script, -help returns its text: it shows only when the script prints it.
 if (script.includes("puts $_ab_h")) console.log("AB_HELP_BEGIN\nconnect_bd_net\nDescription: \nConnect port and pin object list.\nSyntax: \nconnect_bd_net  [-net <arg>] [-quiet]\n                <objects>...\nReturns: \nTCL_OK\nExamples:\n  The following example connects two pins:\n    connect_bd_net [get_bd_pins /a/x] \\\n       [get_bd_pins /b/y] \n    \n  Note: more text\nERROR: not part of the help\nAB_HELP_END"); process.exit(2); }
-const added = [...change.matchAll(/create_bd_cell -type ip -vlnv (\S+) (\w+)/g)].map((m) => [m[2], m[1]]);
+// SE4: a bd_edit list reaches Vivado only as _ed_run's data, and only a script with the app's procedure runs it.
+if (change.startsWith("_ed_run") && !(script.includes("proc _ed_run") && script.includes("interp alias $_ab_s _ed_run"))) { console.log('AB_ERROR change line 1: invalid command name "_ed_run"'); process.exit(2); }
+// Fix 2: like the app's procedure, a * setting reports what it set and what it left for the card.
+if (change.includes("{IN*_WIDTH}")) console.log("AB_EDIT_SET\t3\t/mon_0\tIN0_WIDTH,IN1_WIDTH\tIN2_WIDTH");
+if (change.includes("{bad_ip}")) { console.log("AB_EDIT\tnoip\t1\tbad_ip"); console.log("AB_EDIT\tnomatch\t3\tmon_0/SLOT_9_AXIS\t/mon_0/SLOT_0_AXIS,/mon_0/SLOT_1_AXIS,/mon_0/clk"); console.log("AB_ERROR change line 1: AB_EDIT_FAILED 2"); process.exit(2); }
+if (change.includes("{mon_0/clk}") && change.includes("{OPEN_CLOCK}")) { console.log("AB_EDIT_HINT\tclock\t/mon_0/clk\t/pll_0/clk_out1"); console.log("ERROR: [BD 41-758] The following clock pins are not connected"); console.log("AB_ERROR validate: validation failed"); process.exit(3); }
+const added = [...change.matchAll(/create_bd_cell -type ip -vlnv (\S+) (\w+)/g), ...change.matchAll(/\{\d+ add \{(\w+)\} \{(\w+)\}\}/g)].map((m) => m[0].startsWith("{") ? [m[2], "vendor:ip:" + m[1] + ":1.0"] : [m[2], m[1]]);
 if (change.includes("FAIL_VALIDATE")) { console.log("ERROR: [BD 41-758] The following clock pins are not connected"); console.log("/ila_0/clk"); console.log("INFO: [BD 1-1] later"); console.log("AB_ERROR validate: validation failed"); process.exit(3); }
 const next = [...cells, ...added];
 if (change.includes("WARN_CRIT")) console.log("AB_STEP_save\nCRITICAL WARNING: [BD 41-1938] from reading the design back");
@@ -101,7 +110,8 @@ function run(script) {
   const change = fs.readFileSync(braces(script, /open \{([^}]+)\} r/g)[0], "utf8");
   fs.writeFileSync(writes[0], tcl(mem));
   if (change.includes("DIE_SESSION")) process.exit(1);
-  for (const m of change.matchAll(/create_bd_cell -type ip -vlnv (\S+) (\w+)/g)) {
+  const edits = [...change.matchAll(/\{\d+ add \{(\w+)\} \{(\w+)\}\}/g)].map((m) => ["", "vendor:ip:" + m[1] + ":1.0", m[2]]);
+  for (const m of [...change.matchAll(/create_bd_cell -type ip -vlnv (\S+) (\w+)/g), ...edits]) {
     if (mem.some(([n]) => n === m[2])) { console.log("AB_ERROR change line 1: ERROR: [BD 41-79] Exec TCL: Specified object '/" + m[2] + "' already exists."); return; }
     mem.push([m[2], m[1]]);
   }
@@ -181,6 +191,9 @@ describe("IL4 target selection", () => {
 		expect(out.ok, out.text).toBe(true);
 		expect(out.text).toContain(`Block design hw prj/demo.srcs/sources_1/bd/sys/sys.bd of ${p.xpr} (read from a copy; the project was not opened):`);
 		expect(out.text).toContain("/src_0  vendor:ip:source:1.0");
+		// SE3: the stream groups, before the per-net list, also in the saved report.
+		expect(out.text).toContain("== Stream groups (streams between the same two blocks; a * path matches exactly the streams of its group)\n- 1 stream: /src_0/M_AXIS -> /core_0/SLOT_0_AXIS; clock /clk_in (net clk_net); reset /rst_in (net rst_net)\n== AXI4-Stream nets");
+		expect(await readFile(path.join(root, ".agentbench/bd/hw_prj_demo-sys/reports/bd_info.txt"), "utf8")).toContain("- 1 stream: /src_0/M_AXIS -> /core_0/SLOT_0_AXIS");
 		expect(out.text).toMatch(/Saved: \.agentbench\/bd\/hw_prj_demo-sys\/reports\/bd_info\.txt/);
 		const script = await readFile(path.join(root, ".agentbench/bd/hw_prj_demo-sys/bd_info.tcl"), "utf8");
 		expect(script).toMatch(/^open_project -read_only \{.*agentbench-bd-[^/]*\/hw prj\/demo\.xpr\}$/m);
@@ -215,7 +228,7 @@ describe("IL4 target selection", () => {
 		await project("prj", "demo", []);
 		expect((await withBlockDesignTools(base, root)).map((s) => s.name)).toEqual([]);
 		await project("prj2", "demo", ["sys"]);
-		expect((await withBlockDesignTools(base, root)).map((s) => s.name)).toEqual(["bd_info", "bd_apply"]);
+		expect((await withBlockDesignTools(base, root)).map((s) => s.name)).toEqual(["bd_info", "bd_edit", "bd_apply"]);
 	});
 	it("no Vivado", async () => {
 		await project("prj", "demo", ["sys"]);
@@ -379,6 +392,107 @@ describe("IL4 bd_apply", () => {
 	});
 });
 
+describe("SE4 bd_edit", () => {
+	const LIST = "add monitor mon_0\nset mon_0 SLOTS 2\nconnect mon_0/SLOT_*_AXIS /src_0/M_AXIS";
+	it.each([false, true])("the same card as bd_apply, with the list and the tool; saved with its name (ja=%s)", async (ja) => {
+		const p = await project("prj", "demo", ["sys"]);
+		const asked: { tcl: string; difference: string; list?: string; tool?: string }[] = [];
+		const out = await bdEdit.run({ content: LIST }, ctx({ approveBlockDesign: async (r) => { asked.push(r); return true; }, ...(ja ? { ja: true } : {}) }));
+		expect(out.ok, out.text).toBe(true);
+		expect(asked).toHaveLength(1);
+		expect(asked[0]!.list).toBe(LIST);
+		expect(asked[0]!.tool).toBe("bd_edit");
+		expect(asked[0]!.tcl).toBe("_ed_run {{1 add {monitor} {mon_0}} {2 set {mon_0} {SLOTS} {2}} {3 connect {mon_0/SLOT_*_AXIS} {/src_0/M_AXIS}}}");
+		expect(asked[0]!.difference).toContain(ja ? "追加されたブロック:\n- mon_0" : "Added cells:\n- mon_0");
+		expect(await readFile(p.bd("sys"), "utf8")).toContain("cell mon_0 vendor:ip:monitor:1.0");
+		expect(await calls()).toEqual(["copy", "project"]);
+		expect(out.bdSaved).toMatchObject({ tool: "bd_edit" });
+		expect(out.bdSaved!.text.split("\n")[0]).toBe(ja ? "bd_edit で prj/demo.srcs/sources_1/bd/sys/sys.bd に保存しました (Vivado から読み戻した内容):" : "Saved in prj/demo.srcs/sources_1/bd/sys/sys.bd with bd_edit, as read back from Vivado:");
+	});
+	it("bd_apply's own Tcl cannot call the list procedure", async () => {
+		await project("prj", "demo", ["sys"]);
+		const out = await bdApply.run({ content: "_ed_run {{1 add {monitor} {mon_0}}}" }, ctx({ approveBlockDesign: async () => true }));
+		expect(out.ok).toBe(false);
+		expect(out.text).toContain('invalid command name "_ed_run"');
+	});
+	it("a wrong line is refused before Vivado; the user is never asked", async () => {
+		await project("prj", "demo", ["sys"]);
+		let asked = 0;
+		const out = await bdEdit.run({ content: "add monitor\nlink a b" }, ctx({ approveBlockDesign: async () => { asked++; return true; } }));
+		expect(out.text.split("\n")).toEqual(["bd_edit found problems in the list; nothing was run:", "- line 1: add needs an IP name and a new block name: add <IP name> <new block>", "- line 2: \"link\" is not a kind of line. Use add, set, connect, disconnect, address or port."]);
+		expect(await calls()).toEqual([]);
+		expect(asked).toBe(0);
+	});
+	it.each([false, true])("every problem Vivado found comes back together, with the closest names (ja=%s)", async (ja) => {
+		await project("prj", "demo", ["sys"]);
+		let asked = 0;
+		const out = await bdEdit.run({ content: "add bad_ip mon_0\nset mon_0 SLOTS 2\nconnect mon_0/SLOT_9_AXIS /src_0/M_AXIS" }, ctx({ approveBlockDesign: async () => { asked++; return true; }, ...(ja ? { ja: true } : {}) }));
+		expect(out.ok).toBe(false);
+		expect(out.text.split("\n").slice(0, 3)).toEqual(ja
+			? ["bd_edit のリストに問題があります。何も変更していません (すべての行を確認しました):", "- 1 行目: カタログに bad_ip という IP はありません (ip_search で名前を探せます)。", "- 3 行目: mon_0/SLOT_9_AXIS に一致するものがありません。近い名前: /mon_0/SLOT_0_AXIS、/mon_0/SLOT_1_AXIS、/mon_0/clk"]
+			: ["bd_edit found problems in the list; nothing was changed (every line was checked):", "- line 1: no IP named bad_ip in the catalog (ip_search finds the name).", "- line 3: mon_0/SLOT_9_AXIS matches nothing. Closest: /mon_0/SLOT_0_AXIS, /mon_0/SLOT_1_AXIS, /mon_0/clk"]);
+		expect(out.text).toContain(ja ? "プロジェクトには触れていません。" : "The project was not touched.");
+		// A failed list keeps nothing: a block it added is not there next time (a live run sent only the connects).
+		expect(out.text).toContain(ja ? "このリストからは何も残っていません。直したリスト全体 (add の行も) をもう一度送ってください。" : "Nothing from this list was kept: send the whole list again, add lines included, with the fix.");
+		expect(out.bdTrial).toEqual({ failed: true, kind: "bd_edit: noip, nomatch", last: ja ? "- 1 行目: カタログに bad_ip という IP はありません (ip_search で名前を探せます)。" : "- line 1: no IP named bad_ip in the catalog (ip_search finds the name)." });
+		expect(asked).toBe(0);
+		expect(await calls()).toEqual(["copy"]);
+	});
+	it.each([false, true])("a set line with a * shows on the card which settings it changed (ja=%s)", async (ja) => {
+		await project("prj", "demo", ["sys"]);
+		const asked: { difference: string }[] = [];
+		const out = await bdEdit.run({ content: "add monitor mon_0\nset mon_0 NUM_PORTS 2\nset mon_0 IN*_WIDTH 4" }, ctx({ approveBlockDesign: async (r) => { asked.push(r); return true; }, ...(ja ? { ja: true } : {}) }));
+		expect(out.ok, out.text).toBe(true);
+		const note = ja ? "3 行目 (set mon_0 IN*_WIDTH 4) で変更した設定: IN0_WIDTH、IN1_WIDTH。/mon_0 にその番号のピンがないため変えていない設定: IN2_WIDTH。" : "Line 3 (set mon_0 IN*_WIDTH 4) changed: IN0_WIDTH, IN1_WIDTH. Left as they are, because no pin of /mon_0 has their number: IN2_WIDTH.";
+		expect(asked[0]!.difference).toContain(note);
+		expect(out.text).toContain(note);
+	});
+	it("an open clock fails validation and the list gets the clock its streams use, not connected", async () => {
+		await project("prj", "demo", ["sys"]);
+		const out = await bdEdit.run({ content: "add monitor mon_0\nconnect mon_0/clk OPEN_CLOCK" }, ctx({ approveBlockDesign: async () => true }));
+		expect(out.ok).toBe(false);
+		expect(out.text).toContain("validate_bd_design failed on a copy");
+		expect(out.text).toContain("Open clock and reset pins:\n- /mon_0/clk: the streams connected to this block use /pll_0/clk_out1 (connect mon_0/clk /pll_0/clk_out1).");
+		expect(out.text).toContain("Nothing from this list was kept: send the whole list again, add lines included, with the fix.");
+	});
+});
+
+describe("SE4b a missing address is never finished", () => {
+	it("counts only segments of new blocks or of their address spaces", () => {
+		const w = (seg: string, space: string) => `CRITICAL WARNING: [BD 41-1356] Address block <${seg}> is not mapped into <${space}>. Please use Address Editor to either map or exclude it.`;
+		expect(missingAddresses([w("/dma_9/S_AXI_LITE/Reg", "/cpu/Data"), w("/ram/S_AXI/Mem0", "/dma_9/Data_MM2S"), w("/old/S_AXI/Reg", "/cpu/Data"), "CRITICAL WARNING: [BD 41-2559] other"], ["dma_9"]))
+			.toEqual(["/dma_9/S_AXI_LITE/Reg → /cpu/Data", "/ram/S_AXI/Mem0 → /dma_9/Data_MM2S"]);
+		expect(missingAddresses([w("/dma_90/S/Reg", "/cpu/Data")], ["dma_9"])).toEqual([]);
+		// The wording Vivado 2025.2 really prints (seen on a MicroBlaze design with a DMA and no address auto).
+		const real = (seg: string, space: string) => `CRITICAL WARNING: [BD 41-1356] Slave segment <${seg}> is not assigned into address space <${space}>. Please use Address Editor to either assign or exclude it.`;
+		expect(missingAddresses([real("/dma_9/S_AXI_LITE/Reg", "/cpu/Data"), real("/old/S_AXI/Reg", "/cpu/Data")], ["dma_9"])).toEqual(["/dma_9/S_AXI_LITE/Reg → /cpu/Data"]);
+	});
+	it.each(["bd_apply", "bd_edit"] as const)("%s sends it back once, then the card, the result and the answer say it is not finished", async (tool) => {
+		await project("prj", "demo", ["sys"]);
+		const asked: { difference: string }[] = [];
+		const content = tool === "bd_apply" ? `${ADD}\n# NO_ADDRESS` : "add NO_ADDRESS mon_0";
+		const spec = tool === "bd_apply" ? bdApply : bdEdit;
+		const run = (ja = false) => spec.run({ content }, ctx({ approveBlockDesign: async (r) => { asked.push(r); return true; }, ...(ja ? { ja } : {}) }));
+		const first = await run();
+		expect(first.ok).toBe(false);
+		expect(first.text).toBe(`The change ran on a copy and validated, but nothing was applied and the user has not been asked yet: address segments of the new blocks have no address: /mon_0/S_AXI/Reg → /cpu_0/Data. A block without an address cannot be reached, so the design is not finished even though Vivado validated it. Give them addresses (in bd_edit, the line \`address auto\` gives addresses only to segments that have none), or say in your answer why they stay without. Calling ${tool} again with the same change asks the user and says the addresses are missing.`);
+		expect(asked).toHaveLength(0);
+		const second = await run();
+		expect(second.ok, second.text).toBe(true);
+		expect(asked[0]!.difference).toContain("Not finished: no address for /mon_0/S_AXI/Reg → /cpu_0/Data");
+		expect(asked[0]!.difference).not.toContain("no address for /src_0");
+		expect(second.text.split("\n")[1]).toBe("Not finished: no address for /mon_0/S_AXI/Reg → /cpu_0/Data");
+		expect(second.bdSaved!.text).toContain("Not finished: no address for /mon_0/S_AXI/Reg → /cpu_0/Data");
+	});
+	it("in Japanese", async () => {
+		await project("prj", "demo", ["sys"]);
+		const out = await bdEdit.run({ content: "add NO_ADDRESS mon_0\n# ja" }, ctx({ ja: true, approveBlockDesign: async () => true }));
+		expect(out.text).toContain("新しいブロックのアドレスセグメントにアドレスがありません: /mon_0/S_AXI/Reg → /cpu_0/Data。");
+		const again = await bdEdit.run({ content: "add NO_ADDRESS mon_0\n# ja" }, ctx({ ja: true, approveBlockDesign: async () => true }));
+		expect(again.bdSaved!.text).toContain("未完了: アドレスがありません: /mon_0/S_AXI/Reg → /cpu_0/Data");
+	});
+});
+
 describe("GP3c a pin the request names", () => {
 	it.each([false, true])("the card always carries the note, and so does the result (ja=%s)", async (ja) => {
 		await project("prj", "demo", ["sys"]);
@@ -394,13 +508,13 @@ describe("GP3c a pin the request names", () => {
 	});
 });
 
-describe("IL4 vivado_build points at bd_apply", () => {
-	it("refusing a .bd source names bd_info and bd_apply, in English and Japanese", async () => {
+describe("IL4 vivado_build points at bd_edit", () => {
+	it("refusing a .bd source names bd_info and bd_edit, in English and Japanese", async () => {
 		await mkdir(path.join(root, "bd"));
 		await writeFile(path.join(root, "bd", "sys.bd"), "{}");
 		const args = { top: "top", part: "xc7a35tcpg236-1", sources: "bd/sys.bd" };
-		expect((await vivadoBuild.run(args, ctx())).text).toContain("Read a block design with bd_info and change it with bd_apply when they are offered");
-		expect((await vivadoBuild.run(args, ctx({ ja: true }))).text).toContain("ブロックデザインを読むには bd_info、変更するには bd_apply を使ってください");
+		expect((await vivadoBuild.run(args, ctx())).text).toContain("Read a block design with bd_info and change it with bd_edit when they are offered");
+		expect((await vivadoBuild.run(args, ctx({ ja: true }))).text).toContain("ブロックデザインを読むには bd_info、変更するには bd_edit を使ってください");
 	});
 });
 
@@ -455,6 +569,34 @@ describe("IL4 in a session", () => {
 		await session.close();
 		expect(await gone(pid)).toBe(true);
 	}, 60_000);
+	it.each([false, true])("SE4: bd_edit asks on its own step even with allow-all on; a no leaves the project unchanged and is kept (ja=%s)", async (ja) => {
+		const p = await project("prj", "demo", ["sys"]);
+		const before = await readFile(p.bd("sys"), "utf8");
+		const list = "add monitor mon_0\nconnect mon_0/SLOT_0_AXIS /src_0/M_AXIS";
+		const model = fakeModel([call("bd_edit", list), call("bd_edit", list), "Not applied."]);
+		const session = await createSession({
+			id: "se4", agentDir: path.resolve(import.meta.dirname, "../agents/fpga"), workspace: root, server: { baseUrl: "http://fake/v1", model: "fake" },
+			commands: { compile: [], simulate: [] }, runsDir: `${root}-runs`, askFirst: false, yolo: true, exec: realExec, fetchFn: model.fetchFn, ...(ja ? { responseLanguage: "ja" as const } : {}),
+		});
+		const proposals: Extract<SessionEvent, { type: "proposal" }>[] = [];
+		session.subscribe((e) => { if (e.type === "proposal") { proposals.push(e); if (e.state === "pending") setTimeout(() => session.resolve(e.id, false), 0); } });
+		const done = idleAfterWork(session);
+		session.send("Add a monitor on the source stream.");
+		await done;
+		const system = model.requests[0]!.messages.find((m) => m.role === "system")!.content;
+		expect(system).toContain("bd_edit");
+		const pending = proposals.filter((e) => e.state === "pending");
+		expect(pending).toHaveLength(1);
+		expect(pending[0]!.path).toBe("bd_edit: prj/demo.srcs/sources_1/bd/sys/sys.bd");
+		expect(pending[0]!.command).toBe(`${ja ? "コピーで確認した差分" : "Difference seen on a copy"}:\n${ja ? "ブロック数" : "Blocks"}: 2 → 3\n${ja ? "ブロックデザインの変更:\n追加されたブロック:" : "Block design changed compared to baseline:\nAdded cells:"}\n- mon_0\n\n${ja ? "リスト" : "List"}:\n${list}`);
+		const step = session.events.find((e): e is Extract<SessionEvent, { type: "step" }> => e.type === "step" && e.tool === "bd_edit");
+		expect(pending[0]!.id).toBe(step?.id);
+		// GP2b: the same list after a no is declined without a second card.
+		const results = model.requests.at(-1)!.messages.filter((m) => m.role === "user").map((m) => m.content).join("\n");
+		expect(results).toContain(ja ? "ユーザーが承認しませんでした。" : "The user declined.");
+		expect(await readFile(p.bd("sys"), "utf8")).toBe(before);
+		await session.close();
+	}, 60_000);
 	it.each([false, true])("GP3b: after a save the answer shows what was saved, and the save counts as the requested change (ja=%s)", async (ja) => {
 		const p = await project("prj", "demo", ["sys"]);
 		const before = await readFile(p.bd("sys"), "utf8");
@@ -471,8 +613,8 @@ describe("IL4 in a session", () => {
 		expect(await readFile(p.bd("sys"), "utf8")).not.toBe(before);
 		const answers = session.events.filter((e): e is Extract<SessionEvent, { type: "agent" }> => e.type === "agent").map((e) => e.text);
 		expect(answers).toEqual([ja
-			? "Done.\n\nprj/demo.srcs/sources_1/bd/sys/sys.bd に保存しました (Vivado から読み戻した内容):\n追加されたブロック:\n- mon_0"
-			: "Done.\n\nSaved in prj/demo.srcs/sources_1/bd/sys/sys.bd, as read back from Vivado:\nAdded cells:\n- mon_0"]);
+			? "Done.\n\nbd_apply で prj/demo.srcs/sources_1/bd/sys/sys.bd に保存しました (Vivado から読み戻した内容):\n追加されたブロック:\n- mon_0"
+			: "Done.\n\nSaved in prj/demo.srcs/sources_1/bd/sys/sys.bd with bd_apply, as read back from Vivado:\nAdded cells:\n- mon_0"]);
 		// No reminder that nothing changed: one model call after the tool result.
 		expect(model.requests).toHaveLength(2);
 		await session.close();
@@ -480,7 +622,7 @@ describe("IL4 in a session", () => {
 	it.each([false, true])("GP2b: the same Tcl after a no is declined without a card until the next message (ja=%s)", async (ja) => {
 		const p = await project("prj", "demo", ["sys"]);
 		const before = await readFile(p.bd("sys"), "utf8");
-		const model = fakeModel([call("bd_apply", ADD), call("bd_apply", ADD), "Not applied.", call("bd_apply", ADD), "Not applied again."]);
+		const model = fakeModel([call("bd_apply", ADD), call("bd_apply", ADD), "Not applied.", "Still not applied.", call("bd_apply", ADD), "Not applied again."]);
 		const session = await createSession({
 			id: "gp2b", agentDir: path.resolve(import.meta.dirname, "../agents/fpga"), workspace: root, server: { baseUrl: "http://fake/v1", model: "fake" },
 			commands: { compile: [], simulate: [] }, runsDir: `${root}-runs`, askFirst: false, yolo: true, exec: realExec, fetchFn: model.fetchFn, ...(ja ? { responseLanguage: "ja" as const } : {}),
@@ -488,7 +630,7 @@ describe("IL4 in a session", () => {
 		const proposals: Extract<SessionEvent, { type: "proposal" }>[] = [];
 		session.subscribe((e) => { if (e.type === "proposal") { proposals.push(e); if (e.state === "pending") setTimeout(() => session.resolve(e.id, false), 0); } });
 		let done = idleAfterWork(session);
-		// A question, so the no-change reminder does not take a reply.
+		// SE5: "can you add …" asks for a change, so the no-change reminder takes one reply ("Still not applied.").
 		session.send("Can you add a monitor to the block design?");
 		await done;
 		expect(proposals.filter((e) => e.state === "pending")).toHaveLength(1);

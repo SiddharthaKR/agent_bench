@@ -13,36 +13,28 @@ Use this when: the user asks to add an ILA, a debug core, a logic analyzer, or t
 
 ## Steps for AXI-Stream connections (System ILA)
 
-1. Read the design first: list the cells and the AXI-Stream nets. Never guess names.
-   - `get_bd_cells`
-   - `get_bd_intf_nets`
-   - The clock of a stream: the clock pin of the block that drives it, for example `get_bd_pins -of_objects [get_bd_cells <block>] -filter {TYPE == clk}`.
+1. Read the design first with bd_info: its cells, stream groups and AXI-Stream nets, with the clock and reset each group uses. Never guess names.
 2. Decide which streams to watch: **every** stream the request names, not a sample. "The ADC streams" means all ADC streams in the design's stream list, so count them. A System ILA has up to 16 slots (ip_params shows `C_NUM_MONITOR_SLOTS = 1 (0 to 16)`); for more streams, add a second core.
-3. Create the core with one slot per stream, and connect each slot to the stream's **master** ("from") pin. The stream keeps working; the ILA only listens. Write one CONFIG.C_SLOT_n_INTF_TYPE and one connect line per stream, numbered from 0, and set C_NUM_MONITOR_SLOTS to how many there are. This example watches three streams; add or remove lines for your count:
-   ```tcl
-   set ila [create_bd_cell -type ip -vlnv xilinx.com:ip:system_ila:1.1 my_ila]
-   set_property -dict [list CONFIG.C_MON_TYPE {INTERFACE} CONFIG.C_NUM_MONITOR_SLOTS {3} \
-     CONFIG.C_SLOT_0_INTF_TYPE {xilinx.com:interface:axis_rtl:1.0} \
-     CONFIG.C_SLOT_1_INTF_TYPE {xilinx.com:interface:axis_rtl:1.0} \
-     CONFIG.C_SLOT_2_INTF_TYPE {xilinx.com:interface:axis_rtl:1.0}] $ila
-   connect_bd_intf_net [get_bd_intf_pins /src_a/M_AXIS] [get_bd_intf_pins my_ila/SLOT_0_AXIS]
-   connect_bd_intf_net [get_bd_intf_pins /src_b/M_AXIS] [get_bd_intf_pins my_ila/SLOT_1_AXIS]
-   connect_bd_intf_net [get_bd_intf_pins /src_c/M_AXIS] [get_bd_intf_pins my_ila/SLOT_2_AXIS]
+3. Write one bd_edit list: the core with one slot per stream, each slot on the stream's **master** ("from") pin. The stream keeps working; the ILA only listens. Set C_NUM_MONITOR_SLOTS to how many streams there are, then give the slots their interface type with one `set` line whose setting name has a `*` (it covers the slots the core has after the count is set). This example watches three streams; change the count and the stream paths for yours:
    ```
-4. Connect **both** the clock and the active-low reset, in the same bd_apply call. Validation complains about a missing clock but not about a missing reset, so do not wait for an error:
-   ```tcl
-   connect_bd_net [get_bd_pins /src_a/aclk] [get_bd_pins my_ila/clk]
-   connect_bd_net [get_bd_pins /my_rst/peripheral_aresetn] [get_bd_pins my_ila/resetn]
+   add system_ila my_ila
+   set my_ila C_MON_TYPE INTERFACE
+   set my_ila C_NUM_MONITOR_SLOTS 3
+   set my_ila C_SLOT_*_INTF_TYPE xilinx.com:interface:axis_rtl:1.0
+   connect my_ila/SLOT_*_AXIS /src_a/M_AXIS /src_b/M_AXIS /src_c/M_AXIS
+   connect my_ila/clk /src_a/aclk
+   connect my_ila/resetn /my_rst/peripheral_aresetn
    ```
-   Use the clock the streams already use, and the active-low reset (POLARITY=ACTIVE_LOW) of that same clock domain.
-5. Validate and save: `validate_bd_design` then `save_bd_design`.
+   When the streams form one group in bd_info, its `*` path can stand for all of them: `connect my_ila/SLOT_*_AXIS /src_*/M_AXIS`.
+4. Connect **both** the clock and the active-low reset, in the same list. Validation complains about a missing clock but not about a missing reset, so do not wait for an error. Use the clock the streams already use, and the active-low reset (POLARITY=ACTIVE_LOW) of that same clock domain; bd_info's stream groups name them.
+5. bd_edit validates and saves after the user approves; do not add those steps.
 
 ## Pin names on the debug cores
 
 - System ILA (INTERFACE mode): `clk`, `resetn`, `SLOT_0_AXIS`, `SLOT_1_AXIS`, … (one per slot).
 - System ILA (NATIVE mode): `clk`, `probe0`, `probe1`, … Set `CONFIG.C_MON_TYPE {NATIVE}`, `CONFIG.C_NUM_OF_PROBES {n}`, `CONFIG.C_PROBE0_WIDTH {w}`.
 - Plain ILA 6.2: `clk`, `probe0`, `probe1`, … Set `CONFIG.C_NUM_OF_PROBES {n}` and `CONFIG.C_PROBE0_WIDTH {w}`.
-- If unsure, list them after creating the cell: `get_bd_pins -of_objects [get_bd_cells my_ila]` and `get_bd_intf_pins -of_objects [get_bd_cells my_ila]`.
+- If unsure, use ip_pins, or connect with your best name: bd_edit answers a wrong pin of a new block with the block's real pins.
 
 ## Mistakes to avoid
 
@@ -50,7 +42,7 @@ Use this when: the user asks to add an ILA, a debug core, a logic analyzer, or t
 - `connect_bd_net` has no `-name` option. Use `-net <existing net>` or give two pins.
 - Watching only the first one or two streams when the request names more. One slot per requested stream.
 - Leaving `resetn` unconnected because validation did not complain.
-- `connect_bd_intf_net -intf_net <net> <slot>` can fail for a monitor slot. Use the master pin form in step 3.
+- Connecting a slot to the stream's net or slave pin. Use the master ("from") pin, as in step 3.
 - There is no `DATA_WIDTH`, `CLK_FREQ` or `CLK_SRC` property on the ILA. The width comes from the connected interface.
 - An ILA needs a free-running clock. A clock that stops will make the core show "not running" in Hardware Manager.
 

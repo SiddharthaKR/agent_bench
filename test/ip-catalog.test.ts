@@ -52,7 +52,7 @@ it("reads mapped pins, inherited conditions, associated buses, standalone pins a
 	// Catalog declarations ("*_decl") are not pins of a block: they are left out, with where the real names come from.
 	const generated = ipPins("blk_mem_gen", undefined, fixture);
 	expect(generated).toContain("this IP makes its pins when it is configured, so the catalog cannot list them");
-	expect(generated).toContain("bd_apply lists the block's real pins");
+	expect(generated).toContain("bd_edit lists the block's real pins");
 	expect(generated).not.toMatch(/_decl/);
 	expect(ipPins("axi_dma", "9.0", fixture)).toMatch(/not found.*9\.0/i);
 	// The VLNV ip_search prints works as the name; its version counts unless one is given.
@@ -69,6 +69,10 @@ it("pages and filters component parameters without including bus parameters", ()
 	expect(page).not.toContain("DATA_WIDTH");
 	expect(ipParams("axi_dma", "width", 0, 20, fixture)).toContain("DATA_WIDTH = 32");
 	expect(ipParams("axi_dma", "", 0, 20, fixture)).not.toContain("ASSOCIATED_BUSIF");
+});
+it("shows how to write a setting in a bd_edit list, in English and Japanese", () => {
+	expect(ipParams("axi_dma", "", 0, 1, fixture)).toContain("In a bd_edit list, write a setting as: set <block> USE_CLK <value>");
+	expect(ipParams("axi_dma", "", 0, 1, fixture, true)).toContain("bd_edit のリストでは設定を次のように書きます: set <ブロック> USE_CLK <値>");
 });
 it("shows a parameter's allowed range when the catalog gives one", () => {
 	const root = temp();

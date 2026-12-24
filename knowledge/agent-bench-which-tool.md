@@ -31,7 +31,8 @@ to: 80
 | Real pins of an IP | ip_pins | `name: system_ila` |
 | Parameters of an IP | ip_params | `name: system_ila` / `filter: SLOT` |
 | Read a block design | bd_info | `project: prj/my.xpr` |
-| Change a block design | bd_apply | body: block design Tcl only |
+| Change a block design | bd_edit | body: one change per line (add, set, connect, disconnect) |
+| Change a block design in a way a list cannot say | bd_apply | body: block design Tcl only |
 | Look up how to do something | knowledge_search | `query: add ila to block design` |
 | Look at a waveform | wave_signals, wave_find, wave_window | `file: sim/dump.vcd` |
 
